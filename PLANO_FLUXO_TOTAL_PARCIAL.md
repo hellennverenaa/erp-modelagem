@@ -1,7 +1,7 @@
 # Plano de implementação — fluxo total e parcial entre setores
 
 **Data:** 30/10/2026. **Referência:** TASK-048 no [plano ativo](IMPLEMENTATION_PLAN.md).
-**Estado:** planejamento documentado; implementação da funcionalidade não iniciada.
+**Estado:** lógica validada conceitualmente pela usuária; mapeamento do processo real pendente; implementação da funcionalidade não iniciada.
 **Branch desta entrega:** `feature/plano-fluxo-total-parcial`.
 
 ## 1. Objetivo e escopo
@@ -135,7 +135,7 @@ Setor encerrado, origem incompatível e fechamento fora da cadeia exigem retorno
 
 | Etapa | Entrega | Dependência / gate de saída |
 |---|---|---|
-| 048.1 — Contrato e mapa da rota | Fechar decisões abertas, transições, predecessores, autorização e mapear todos os escritores de rastreamento. | Resolver a regra antes do código dependente; alinhar TASK-014 e ramos pendentes da TASK-002. |
+| 048.1 — Contrato e mapa da rota | Levantar o fluxo físico com operação/gestão conforme seção 12; fechar decisões abertas, transições, predecessores, autorização e mapear escritores de rastreamento. | Mapa operacional validado no trecho a implementar antes do código dependente; alinhar TASK-014 e ramos pendentes da TASK-002. |
 | 048.2 — Banco e compatibilidade | Modo, eventos, idempotência e vínculos dos ciclos; migrations e índices justificados. | Contrato 048.1 e ensaio com dados antigos em desenvolvimento. |
 | 048.3 — Motor e API | Serviço transacional, total/parcial, cadeia, entrada inicial/fim da rota e proteção dos endpoints antigos. | 048.2; testes de dependências, concorrência, idempotência e RBAC. |
 | 048.4 — Operação e tickets | Opção na ordem, recebimento único, parcial/final, identificação física e feedback. | API 048.3; política de sessão/crachá e motivo definida. |
@@ -171,4 +171,74 @@ Na implementação: executar Vitest do backend, testes de integração com Postg
 - Nenhuma migration criada/aplicada; nenhuma consulta/escrita de banco. Builds e testes de aplicação não executados nesta entrega documental.
 - Verificação documental: conferir cadeia A → B → C, distinguir decisões de propostas e executar `git diff --check`; registrar resultado real no plano ativo antes da entrega.
 - Remoção local preexistente de `backend/trator.ts` preservada e excluída da entrega.
-- Próximo passo: iniciar 048.1, fechar decisões por área e atualizar os dois planos junto de cada entrega. Não marcar TASK-048 como concluída pela existência deste documento.
+- Próximo passo: iniciar 048.1 pelo levantamento do chão de fábrica da seção 12, fechar decisões por área e atualizar os dois planos junto de cada entrega. Não marcar TASK-048 como concluída pela existência deste documento.
+
+## 11. Aprendizado da simulação e validação conceitual — 30/10/2026
+
+A usuária confirmou que a lógica e o funcionamento esperados são os da simulação, mas informou que os setores e o andamento apresentados não correspondem integralmente à realidade. Portanto, **a lógica total/parcial está validada conceitualmente; a sequência de setores, o fluxo físico e suas dependências ainda não estão validados**. Isso não representa aceite de funcionalidade implementada ou teste em produção.
+
+### 11.1 Origem e limites do exemplo
+
+- Modelo usado: Fila Disruptor II Heritage, código `3060908`, presente em `backend/src/database/seed.ts`.
+- Planta Padrão e nomes dos setores também vieram do seed. Sua existência nesse arquivo não comprova cadastros atuais no banco nem sua aplicação à rotina real.
+- Ordem `SIM-001`, horários e movimentações foram fictícios; não foi consultado o banco em execução.
+- A rota do seed usada como contexto foi: Almoxarifado da Modelagem → Navalha → Corte Dublagem → Corte Ponte → Corte Lectra → Corte Atom → Corte Laser → Telas → Serigrafia → Apoio → Costura → Montagem → Laboratório.
+- Essa sequência é referência de dados de preparação/teste, **não um mapa aprovado da fábrica**. Não utilizá-la para fixar predecessores ou implementar bloqueios sem o levantamento operacional.
+- O exemplo assumiu etapas anteriores à Serigrafia concluídas e liberações de qualidade aplicáveis atendidas. Essas condições não foram verificadas em uma ordem real.
+
+### 11.2 Memória do cenário apresentado
+
+| Horário fictício | Acontecimento simulado | Efeito esperado |
+|---|---|---|
+| 08h | Apoio recebe parcial da Serigrafia. | Serigrafia e Apoio abertos. |
+| 08h40 | Costura recebe parcial do Apoio. | Serigrafia, Apoio e Costura abertos. |
+| 09h | Montagem recebe parcial da Costura. | Quatro setores abertos simultaneamente. |
+| 09h15 | Montagem tenta receber final da Costura enquanto Apoio está aberto. | Fechamento da Costura impedido; colaborador pode confirmar explicitamente recebimento parcial para o material continuar trabalhando. |
+| 09h30 | Apoio recebe final da Serigrafia. | Fecha somente Serigrafia. |
+| 10h | Costura recebe final do Apoio. | Fecha somente Apoio, com seus predecessores concluídos. |
+| 10h40 | Montagem recebe final da Costura. | Fecha somente Costura. |
+| 11h30 | Laboratório recebe parcial da Montagem. | Montagem e Laboratório abertos. |
+| 12h15 | Laboratório recebe final da Montagem. | Fecha somente Montagem. |
+| 13h | Laboratório declara conclusão final. | Proposta de encerramento da última etapa, condicionada às regras de qualidade/fechamento ainda a detalhar. Não equivale à liberação automática para produção. |
+
+Aprendizados preservados: terminar o material recebido até agora não significa terminar o setor; o anterior ainda pode enviar mais. Uma declaração final exige fechamento da cadeia anterior. Cada fechamento é explícito, nunca uma cascata automática. Recebimentos reais sucessivos geram eventos próprios com o mesmo ticket, sem quantificar o material. No total, o conjunto aguarda conclusão antes de avançar.
+
+### 11.3 Decisões que continuam abertas
+
+A validação da lógica não resolve automaticamente as escolhas da seção 5: identificação por crachá/sessão, motivo, inspeção por envio, configuração do modo, primeiro/último setor, paralelismo, correção/retrabalho, encerramento sem nova remessa e métricas. Também não define a relação real entre Bordado, Apoio, Serigrafia, Telas e demais tarefas preparatórias.
+
+## 12. Próximo passo — entender o chão de fábrica (048.1)
+
+### 12.1 Método proposto
+
+1. Acompanhar uma ordem real do início ao fim com pelo menos um representante da operação e alguém da gestão, ou reconstruir esse percurso com seus relatos e documentos. Registrar a origem de cada informação; não afirmar visita, entrevista ou validação que não aconteceu.
+2. Começar na abertura da ordem: quem abre, quem recebe a solicitação, quais preparações são necessárias e quando o material chega ao primeiro setor produtivo.
+3. Levantar o caminho físico do material separadamente das tarefas de preparação. Produzir navalha ou preparar telas pode acontecer em paralelo e não representar recebimento do lote; confirmar com os responsáveis em vez de presumir essa relação.
+4. Identificar setores efetivos, destinos permitidos, divisões e reuniões do material, dependências de término, responsáveis e exigências de qualidade.
+5. Desenhar o mapa operacional com setas e condições reais, incluindo o que varia por modelo, planta, processo e Lote Principal/Caixa Teste.
+6. Revisar com operação/gestão uma ordem comum e uma com exceções: avanço parcial, atividades paralelas, atraso, inspeção/reprovação ou retrabalho. Corrigir o mapa antes de adotá-lo como contrato.
+7. Atualizar este plano e o plano ativo com evidências, regras confirmadas e perguntas ainda abertas. Escolher um trecho pequeno e representativo, com dependências compreendidas, para o primeiro piloto.
+
+### 12.2 Roteiro para cada atividade/setor
+
+| Informação a levantar | O que registrar |
+|---|---|
+| Nome usado na operação | Nome real e correspondência com o cadastro atual; registrar divergências. |
+| Natureza da atividade | Material físico, preparação, aprovação ou outra tarefa; o que circula efetivamente. |
+| Recebimento | De quem vem, quem recebe, como comunica e como identifica ordem/tipo de lote. |
+| Trabalho realizado | Atividade e condição para considerar pronto o material recebido. |
+| Saídas e destinos | Quem transporta, para quais setores e em quais condições. |
+| Parcial e último envio | Quando pode enviar parte; quem sabe que não haverá mais envio e quem pode declarar isso. |
+| Dependências de fechamento | Quais tarefas/setores realmente precisam terminar, incluindo ramos paralelos e convergências. |
+| Validação e exceções | Inspeções, aprovações, retrabalho, retorno de material e como corrigem informes equivocados. |
+| Identificação física e bipagem | Ticket que acompanha o material, local do leitor e rotina de identificação do colaborador. |
+| Variações | Diferenças por modelo/planta e entre Lote Principal e Caixa Teste. |
+| Evidência e estado | Fonte, responsável consultado, data, confirmado ou pendente; sem guardar credenciais/dados sensíveis. |
+
+### 12.3 Resultado esperado e gate técnico
+
+Entregar mapa do fluxo real, matriz de dependências de fechamento, correspondência com os cadastros/tickets atuais, decisões de responsabilidade e exceções, além dos cenários de validação. Não cadastrar uma ordem linear artificial apenas para encaixar a operação no sistema.
+
+O código de execução dependente de setores/predecessores exige que esse trecho esteja compreendido e validado com o processo. O registro documental pode ser publicado enquanto o mapeamento continua pendente; a dependência bloqueia a implementação da regra desconhecida, não a publicação da documentação.
+
+**Ponto de retomada:** solicitar a descrição real desde a abertura da ordem até a chegada do material ao primeiro setor produtivo, identificando pessoas por função, atividades e documentos/materiais que acompanham o processo. Levantamento ainda não realizado; nenhum fluxo real ou piloto foi aprovado nesta sessão.
