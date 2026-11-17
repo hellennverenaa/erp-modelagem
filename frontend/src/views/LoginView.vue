@@ -57,20 +57,19 @@ async function handleLogin() {
     <div class="bg-grid" aria-hidden="true"></div>
 
     <main class="login-main">
-      <!-- Brand -->
-      <header class="brand-header">
-        <div class="brand-logo" aria-hidden="true">
-          <div class="logo-mark"></div>
-        </div>
-        <div class="brand-text">
-          <h1 class="brand-name">ERP Modelagem</h1>
-          <p class="brand-subtitle">Sistema de Rastreamento de Producao</p>
-        </div>
-      </header>
-
       <!-- Card -->
       <div class="login-card" role="main">
         <div class="card-inner">
+          <header class="brand-header">
+            <div class="brand-logo" aria-hidden="true">
+              <img src="/LogoAutomacao.png" alt="Logo Automação" class="logo-img" />
+            </div>
+            <div class="brand-text">
+              <h1 class="brand-name">ERP Modelagem</h1>
+              <p class="brand-subtitle">Sistema de Rastreamento de Producao</p>
+            </div>
+          </header>
+
           <div class="card-heading">
             <h2 class="card-title">Acesso ao Sistema</h2>
             <p class="card-desc">Insira suas credenciais do PORTAL UNIX</p>
@@ -138,9 +137,7 @@ async function handleLogin() {
 
       <!-- Footer -->
       <footer class="login-footer">
-        <span>Dass Couros &amp; Calcados</span>
-        <span class="footer-sep" aria-hidden="true">|</span>
-        <span>ERP v4.0.0</span>
+        <span>© 2026 Grupo DASS • Desenvolvido por DASS SEST</span>
       </footer>
     </main>
   </div>
@@ -178,30 +175,37 @@ async function handleLogin() {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 28rem;
+  max-width: 24rem;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2rem;
+  gap: 1.5rem;
 }
 
-@media (min-width: 1280px) { .login-main { max-width: 34rem; } }
-@media (min-width: 1536px) { .login-main { max-width: 40rem; } }
-@media (min-width: 1920px) { .login-main { max-width: 48rem; gap: 2.5rem; } }
-@media (min-width: 2560px) { .login-main { max-width: 64rem; gap: 3rem; } }
+@media (min-width: 1280px) { .login-main { max-width: 29rem; } }
+@media (min-width: 1536px) { .login-main { max-width: 34rem; } }
+@media (min-width: 1920px) { .login-main { max-width: 41rem; gap: 2rem; } }
+@media (min-width: 2560px) { .login-main { max-width: 52rem; gap: 2.5rem; } }
 
 /* ==============================
    BRAND HEADER
 ============================== */
 .brand-header {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 1rem;
+  justify-content: center;
+  gap: 0.5rem;
+  text-align: left;
+}
+
+.brand-text {
+  text-align: left;
 }
 
 .brand-logo {
-  width: 3rem;
-  height: 3rem;
+  width: 2.5rem;
+  height: 2.5rem;
   background: linear-gradient(135deg, #0f172a 0%, #1e40af 100%);
   border-radius: 0.75rem;
   display: flex;
@@ -209,17 +213,18 @@ async function handleLogin() {
   justify-content: center;
   box-shadow: 0 4px 16px rgba(30, 64, 175, 0.3);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
-.logo-mark {
-  width: 1.25rem;
-  height: 1.25rem;
-  background: #ffffff;
-  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+.logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0.6rem;
 }
 
 .brand-name {
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 700;
   color: #0f172a;
   letter-spacing: -0.025em;
@@ -228,7 +233,7 @@ async function handleLogin() {
 }
 
 .brand-subtitle {
-  font-size: 0.6875rem;
+  font-size: 0.625rem;
   font-weight: 600;
   color: #64748b;
   letter-spacing: 0.06em;
@@ -237,23 +242,23 @@ async function handleLogin() {
 }
 
 @media (min-width: 1536px) {
-  .brand-logo { width: 4rem; height: 4rem; border-radius: 1rem; }
-  .logo-mark { width: 1.625rem; height: 1.625rem; }
-  .brand-name { font-size: 1.75rem; }
-  .brand-subtitle { font-size: 0.8125rem; }
+  .brand-logo { width: 3.4rem; height: 3.4rem; border-radius: 0.9rem; }
+  .logo-mark { width: 2.2rem; height: 2.2rem; }
+  .brand-name { font-size: 1.5rem; }
+  .brand-subtitle { font-size: 0.7rem; }
 }
 @media (min-width: 2560px) {
-  .brand-logo { width: 5.5rem; height: 5.5rem; border-radius: 1.25rem; }
-  .logo-mark { width: 2.25rem; height: 2.25rem; }
-  .brand-name { font-size: 2.5rem; }
-  .brand-subtitle { font-size: 1.125rem; }
+  .brand-logo { width: 4.6rem; height: 4.6rem; border-radius: 1rem; }
+  .logo-mark { width: 3rem; height: 3rem; }
+  .brand-name { font-size: 2.1rem; }
+  .brand-subtitle { font-size: 0.95rem; }
 }
 
 /* ==============================
    LOGIN CARD
 ============================== */
 .login-card {
-  width: 100%;
+  width: 94%;
   background: #ffffff;
   border: 1px solid rgba(226, 232, 240, 0.8);
   border-radius: 1.25rem;
@@ -264,20 +269,20 @@ async function handleLogin() {
 }
 
 .card-inner {
-  padding: 2rem;
+  padding: 1.5rem;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.25rem;
 }
 
-@media (min-width: 1536px) { .card-inner { padding: 3rem; gap: 2rem; } }
-@media (min-width: 2560px) { .card-inner { padding: 4rem; gap: 2.5rem; } }
+@media (min-width: 1536px) { .card-inner { padding: 2.25rem; gap: 1.6rem; } }
+@media (min-width: 2560px) { .card-inner { padding: 3rem; gap: 2rem; } }
 
 /* ==============================
    CARD HEADING
 ============================== */
 .card-title {
-  font-size: 1.5rem;
+  font-size: 1.1rem;
   font-weight: 700;
   color: #0f172a;
   letter-spacing: -0.03em;
@@ -285,14 +290,14 @@ async function handleLogin() {
 }
 
 .card-desc {
-  font-size: 0.875rem;
+  font-size: 0.8rem;
   color: #64748b;
   margin: 0;
   line-height: 1.5;
 }
 
-@media (min-width: 1536px) { .card-title { font-size: 2rem; } .card-desc { font-size: 1.125rem; } }
-@media (min-width: 2560px) { .card-title { font-size: 2.75rem; } .card-desc { font-size: 1.5rem; } }
+@media (min-width: 1536px) { .card-title { font-size: 1.4rem; } .card-desc { font-size: 0.95rem; } }
+@media (min-width: 2560px) { .card-title { font-size: 1.8rem; } .card-desc { font-size: 1.25rem; } }
 
 /* ==============================
    ERROR BANNER
@@ -331,7 +336,7 @@ async function handleLogin() {
 .login-form {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
 }
 
 /* ==============================
@@ -344,15 +349,15 @@ async function handleLogin() {
 }
 
 .field-label {
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: #374151;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
-@media (min-width: 1536px) { .field-label { font-size: 0.9375rem; } }
-@media (min-width: 2560px) { .field-label { font-size: 1.25rem; } }
+@media (min-width: 1536px) { .field-label { font-size: 0.85rem; } }
+@media (min-width: 2560px) { .field-label { font-size: 1.1rem; } }
 
 .input-wrapper {
   position: relative;
@@ -373,8 +378,8 @@ async function handleLogin() {
 
 .field-input {
   width: 100%;
-  padding: 0.75rem 0.875rem 0.75rem 2.75rem;
-  font-size: 0.9375rem;
+  padding: 0.65rem 0.75rem 0.65rem 2.5rem;
+  font-size: 0.875rem;
   font-family: inherit;
   font-weight: 500;
   color: #0f172a;
@@ -406,18 +411,17 @@ async function handleLogin() {
 
 @media (min-width: 1536px) {
   .field-input {
-    font-size: 1.125rem;
-    padding: 1rem 1.125rem 1rem 3.25rem;
-    border-radius: 0.75rem;
+    font-size: 1rem;
+    padding: 0.85rem 1rem 0.85rem 3rem;
+    border-radius: 0.7rem;
   }
   .input-icon { left: 1.125rem; }
 }
 @media (min-width: 2560px) {
   .field-input {
-    font-size: 1.5rem;
-    padding: 1.375rem 1.375rem 1.375rem 4.25rem;
-    border-radius: 1rem;
-    border-width: 2px;
+    font-size: 1.3rem;
+    padding: 1.1rem 1.1rem 1.1rem 3.6rem;
+    border-radius: 0.85rem;
   }
   .input-icon { left: 1.375rem; }
 }
@@ -431,8 +435,8 @@ async function handleLogin() {
   justify-content: center;
   gap: 0.625rem;
   width: 100%;
-  padding: 0.875rem 1.5rem;
-  font-size: 0.9375rem;
+  padding: 0.75rem 1.25rem;
+  font-size: 0.875rem;
   font-weight: 700;
   font-family: inherit;
   letter-spacing: 0.01em;
@@ -478,17 +482,17 @@ async function handleLogin() {
 
 @media (min-width: 1536px) {
   .btn-submit {
-    font-size: 1.125rem;
-    padding: 1.125rem 2rem;
-    border-radius: 0.75rem;
+    font-size: 1rem;
+    padding: 0.95rem 1.5rem;
+    border-radius: 0.7rem;
   }
 }
 @media (min-width: 2560px) {
   .btn-submit {
-    font-size: 1.5rem;
-    padding: 1.5rem 2.5rem;
-    border-radius: 1rem;
-    gap: 0.75rem;
+    font-size: 1.3rem;
+    padding: 1.2rem 2rem;
+    border-radius: 0.85rem;
+    gap: 0.65rem;
   }
 }
 
@@ -499,16 +503,16 @@ async function handleLogin() {
   display: flex;
   align-items: center;
   gap: 0.625rem;
-  font-size: 0.6875rem;
+  font-size: 0.625rem;
   font-weight: 600;
   color: #94a3b8;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
+  text-transform: none;
 }
 
 .footer-sep { color: #cbd5e1; }
 
 @media (min-width: 2560px) {
-  .login-footer { font-size: 1rem; gap: 1rem; }
+  .login-footer { font-size: 0.875rem; gap: 0.8rem; }
 }
 </style>
