@@ -41,6 +41,7 @@ import { RbacCatalogItem } from '../entities/RbacCatalogItem';
 import { TicketSetor } from '../entities/TicketSetor';
 import { ConfiguracaoSistema } from '../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
+import { TransicaoFluxo } from '../entities/TransicaoFluxo';
 
 // Carrega as variáveis de ambiente do arquivo .env
 dotenv.config({
@@ -106,6 +107,7 @@ export const AppDataSource = new DataSource({
     TicketSetor,
     ConfiguracaoSistema,
     ConfiguracaoHistorico,
+    TransicaoFluxo,
   ],
   migrations: [__dirname + '/../migrations/**/*.{js,ts}'],
   subscribers: [],
