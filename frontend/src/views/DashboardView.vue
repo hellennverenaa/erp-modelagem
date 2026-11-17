@@ -184,7 +184,7 @@ onBeforeUnmount(() => {
       <div class="sidebar-brand">
         <div class="brand-lockup">
           <div class="brand-mark" aria-hidden="true">
-            <div class="brand-diamond"></div>
+            <img src="/LogoAutomacao.png" alt="Logo Automação" class="brand-logo-img" />
           </div>
           <Transition name="fade-slide">
             <div v-if="sidebarExpanded" class="brand-info">
@@ -372,7 +372,7 @@ onBeforeUnmount(() => {
           <Menu :size="20" aria-hidden="true" />
         </button>
         <div class="mobile-brand-mark" aria-hidden="true">
-          <div class="brand-diamond"></div>
+          <img src="/LogoAutomacao.png" alt="Logo Automação" class="brand-logo-img" />
         </div>
         <div class="mobile-brand-info">
           <span class="mobile-brand-name">ERP</span>
@@ -396,12 +396,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .dash-root {
-  --sidebar-bg: #0f172a;
+  --sidebar-bg: #0d162d;
   --sidebar-surface: #111c30;
   --sidebar-border: rgba(148, 163, 184, 0.14);
   --sidebar-muted: #94a3b8;
   --sidebar-text: #e2e8f0;
-  --sidebar-blue: #3b82f6;
+  --sidebar-blue: #4d46e0;
   display: flex;
   min-height: 100dvh;
   background: #f1f5f9;
@@ -419,6 +419,8 @@ onBeforeUnmount(() => {
   color: var(--sidebar-text);
   background: var(--sidebar-bg);
   border-right: 1px solid rgba(2, 6, 23, 0.35);
+  border-radius: 0 1rem 1rem 0;
+  backdrop-filter: blur(4px);
   transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), transform 0.24s ease, box-shadow 0.24s ease;
 }
 
@@ -453,15 +455,16 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-radius: 0.55rem;
-  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
-  box-shadow: 0 3px 12px rgba(37, 99, 235, 0.35);
+  background: linear-gradient(135deg, #6962ef, #4d46e0);
+  box-shadow: 0 3px 12px rgba(77, 70, 224, 0.3);
+  overflow: hidden;
 }
 
-.brand-diamond {
-  width: 0.65rem;
-  height: 0.65rem;
-  background: #fff;
-  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0.45rem;
 }
 
 .brand-info,
@@ -484,7 +487,7 @@ onBeforeUnmount(() => {
 
 .brand-sub,
 .mobile-brand-sub {
-  color: #7890b2;
+  color: #94a3b8;
   font-size: 0.65rem;
   font-weight: 600;
   letter-spacing: 0.075em;
@@ -499,9 +502,9 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  color: #9fb0c9;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(148, 163, 184, 0.18);
   border-radius: 0.6rem;
   cursor: pointer;
   transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
@@ -515,9 +518,9 @@ onBeforeUnmount(() => {
 .sidebar-toggle:hover,
 .search-compact:hover,
 .mobile-menu-toggle:hover {
-  color: #fff;
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(96, 165, 250, 0.35);
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(148, 163, 184, 0.28);
 }
 
 .sidebar-toggle:focus-visible,
@@ -527,7 +530,7 @@ onBeforeUnmount(() => {
 .nav-item:focus-visible,
 .btn-logout:focus-visible,
 .search-clear:focus-visible {
-  outline: 2px solid #60a5fa;
+  outline: 2px solid #4d46e0;
   outline-offset: 2px;
 }
 
@@ -566,10 +569,10 @@ onBeforeUnmount(() => {
   gap: 0.7rem;
   padding: 0.65rem 0.85rem;
   color: #fff;
-  background: linear-gradient(120deg, #1e40af, #2456d3);
-  border: 1px solid rgba(96, 165, 250, 0.2);
+  background: #4d46e0;
+  border: 1px solid rgba(162, 158, 255, 0.28);
   border-radius: 0.65rem;
-  box-shadow: 0 5px 14px rgba(29, 78, 216, 0.22);
+  box-shadow: 0 5px 14px rgba(77, 70, 224, 0.22);
   font-size: 0.83rem;
   font-weight: 700;
   text-decoration: none;
@@ -577,13 +580,13 @@ onBeforeUnmount(() => {
 }
 
 .btn-sidebar-action:hover {
-  background: linear-gradient(120deg, #1d4ed8, #2563eb);
-  box-shadow: 0 7px 18px rgba(29, 78, 216, 0.28);
+  background: #5b54eb;
+  box-shadow: 0 7px 18px rgba(77, 70, 224, 0.3);
   transform: translateY(-1px);
 }
 
 .btn-sidebar-action--active {
-  background: linear-gradient(120deg, #1e3a8a, #172554);
+  background: #3933b9;
 }
 
 .action-icon {
@@ -619,16 +622,16 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.6rem;
   padding: 0 0.75rem;
-  color: #8ea0bb;
-  background: rgba(2, 6, 23, 0.42);
-  border: 1px solid rgba(148, 163, 184, 0.13);
+  color: #000000;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 0.65rem;
   transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .search-control:focus-within {
-  background: rgba(2, 6, 23, 0.58);
-  border-color: rgba(96, 165, 250, 0.58);
+  background: #ffffff;
+  border-color: rgba(77, 70, 224, 0.5);
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
 
@@ -643,7 +646,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   padding: 0;
-  color: #e2e8f0;
+  color: #000000;
   background: transparent;
   border: 0;
   outline: 0;
@@ -652,7 +655,7 @@ onBeforeUnmount(() => {
 }
 
 .search-input::placeholder {
-  color: #71829e;
+  color: #000000;
 }
 
 .search-input::-webkit-search-cancel-button {
@@ -667,7 +670,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 0;
-  color: #9fb0c9;
+  color: #000000;
   background: transparent;
   border: 0;
   border-radius: 0.35rem;
@@ -675,8 +678,8 @@ onBeforeUnmount(() => {
 }
 
 .search-clear:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
+  color: #000000;
+  background: rgba(77, 70, 224, 0.08);
 }
 
 .sidebar--collapsed .sidebar-search {
@@ -697,8 +700,9 @@ onBeforeUnmount(() => {
   z-index: 30;
   width: 18rem;
   padding: 0.65rem;
-  background: #111c30;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #000000;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
   box-shadow: 0 18px 42px rgba(2, 6, 23, 0.38);
 }
@@ -726,14 +730,14 @@ onBeforeUnmount(() => {
 .nav-section + .nav-section {
   margin-top: 0.35rem;
   padding-top: 0.55rem;
-  border-top: 1px solid rgba(148, 163, 184, 0.1);
+  border-top: 1px solid #e2e8f0;
 }
 
 .nav-section-title {
   margin: 0;
   padding: 0.1rem 0.75rem 0.42rem;
   overflow: hidden;
-  color: #71829e;
+  color: #000000;
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.11em;
@@ -772,29 +776,29 @@ onBeforeUnmount(() => {
 }
 
 .nav-item:hover {
-  color: #e2e8f0;
-  background: rgba(255, 255, 255, 0.055);
+  color: #000000;
+  background: rgba(77, 70, 224, 0.06);
 }
 
 .nav-item--active {
-  color: #dbeafe;
-  background: rgba(37, 99, 235, 0.19);
-  border-color: rgba(96, 165, 250, 0.08);
+  color: #000000;
+  background: rgba(77, 70, 224, 0.11);
+  border-color: rgba(77, 70, 224, 0.12);
 }
 
 .nav-item--active::before {
-  background: #60a5fa;
+  background: #4d46e0;
 }
 
 .nav-icon {
   flex: 0 0 auto;
-  color: #8293ad;
+  color: #000000;
   transition: color 0.16s ease;
 }
 
 .nav-item:hover .nav-icon,
 .nav-item--active .nav-icon {
-  color: #7db4ff;
+  color: #000000;
 }
 
 .nav-label {
@@ -807,7 +811,7 @@ onBeforeUnmount(() => {
 
 .nav-active-chevron {
   flex: 0 0 auto;
-  color: #60a5fa;
+  color: #000000;
 }
 
 .sidebar--collapsed .sidebar-nav {
@@ -836,7 +840,7 @@ onBeforeUnmount(() => {
 
 .nav-empty {
   margin: 0.5rem 0.65rem;
-  color: #8ea0bb;
+  color: #000000;
   font-size: 0.75rem;
   line-height: 1.45;
 }
@@ -858,8 +862,8 @@ onBeforeUnmount(() => {
   gap: 0.65rem;
   padding: 0.45rem 0.55rem;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(148, 163, 184, 0.13);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 0.65rem;
 }
 
@@ -871,8 +875,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: #eff6ff;
-  background: linear-gradient(140deg, #1e40af, #0f2d6e);
-  border: 1px solid rgba(96, 165, 250, 0.25);
+  background: linear-gradient(140deg, #5f58eb, #4d46e0);
+  border: 1px solid rgba(77, 70, 224, 0.25);
   border-radius: 50%;
   font-size: 0.75rem;
   font-weight: 800;
@@ -893,14 +897,14 @@ onBeforeUnmount(() => {
 }
 
 .user-name {
-  color: #e2e8f0;
+  color: #000000;
   font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.25;
 }
 
 .user-role {
-  color: #91a1ba;
+  color: #000000;
   font-size: 0.65rem;
   font-weight: 550;
 }
@@ -911,9 +915,9 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.6rem;
   padding: 0.55rem 0.75rem;
-  color: #b9c5d7;
+  color: #000000;
   background: transparent;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  border: 1px solid #e2e8f0;
   border-radius: 0.62rem;
   cursor: pointer;
   font: inherit;
@@ -1214,4 +1218,34 @@ onBeforeUnmount(() => {
     transition-duration: 0.01ms !important;
   }
 }
+/* Dark text theme is paired with the restored dark sidebar for contrast. */
+.sidebar .brand-name { color: #f8fafc; }
+.sidebar .brand-sub { color: #8b9ab5; }
+.sidebar .sidebar-toggle,
+.sidebar .search-compact { color: #9fb0c9; background: rgba(255, 255, 255, 0.045); border-color: rgba(148, 163, 184, 0.16); }
+.sidebar .sidebar-toggle:hover,
+.sidebar .search-compact:hover { color: #fff; background: rgba(77, 70, 224, 0.2); border-color: rgba(129, 124, 255, 0.35); }
+.sidebar .search-control { color: #8ea0bb; background: rgba(2, 6, 23, 0.42); border-color: rgba(148, 163, 184, 0.13); }
+.sidebar .search-control:focus-within { background: rgba(2, 6, 23, 0.58); border-color: rgba(129, 124, 255, 0.58); }
+.sidebar .search-input { color: #e2e8f0; }
+.sidebar .search-input::placeholder { color: #71829e; }
+.sidebar .search-clear { color: #9fb0c9; }
+.sidebar .search-clear:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+.sidebar .sidebar-search-popover { color: #e2e8f0; background: #111c30; border-color: rgba(148, 163, 184, 0.2); }
+.sidebar .nav-section + .nav-section { border-color: rgba(148, 163, 184, 0.1); }
+.sidebar .nav-section-title { color: #71829e; }
+.sidebar .nav-item { color: #94a3b8; }
+.sidebar .nav-item:hover { color: #e2e8f0; background: rgba(255, 255, 255, 0.055); }
+.sidebar .nav-item--active { color: #e0e7ff; background: rgba(77, 70, 224, 0.22); border-color: rgba(129, 124, 255, 0.14); }
+.sidebar .nav-item--active::before { background: #817cff; }
+.sidebar .nav-icon { color: #8293ad; }
+.sidebar .nav-item:hover .nav-icon,
+.sidebar .nav-item--active .nav-icon,
+.sidebar .nav-active-chevron { color: #aaa6ff; }
+.sidebar .nav-empty { color: #8ea0bb; }
+.sidebar .user-chip { background: rgba(255, 255, 255, 0.045); border-color: rgba(148, 163, 184, 0.13); }
+.sidebar .user-name { color: #e2e8f0; }
+.sidebar .user-role { color: #91a1ba; }
+.sidebar .btn-logout { color: #b9c5d7; background: transparent; border-color: rgba(148, 163, 184, 0.12); }
+
 </style>
