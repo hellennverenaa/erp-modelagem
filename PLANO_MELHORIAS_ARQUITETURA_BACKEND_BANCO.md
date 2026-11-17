@@ -23,7 +23,7 @@ Este plano detalha **o que melhorar**, **por que melhorar** e **como executar** 
 flowchart TD
     subgraph P1["1. Arquitetura & Domínio"]
         A1["Motor de Configurações Dinâmicas (Zero Hardcode)"]
-        A2["Máquina de Estados de Rota e Bipagem"]
+        A2["Máquina de Estados & Arquitetura Dual (Total / Parcial TASK-048)"]
         A3["Separação Estrita de Camadas (Repo/Service)"]
         A4["Arquitetura Orientada a Eventos (Domain Events)"]
     end
@@ -37,7 +37,7 @@ flowchart TD
 
     subgraph P3["3. Banco de Dados & Modelagem"]
         D1["Tabelas de Configurações Tipadas com Auditoria"]
-        D2["Tabela de Transições de Fluxo e Regras de Bloqueio"]
+        D2["Tabela de Transições de Fluxo & Eventos de Transferência"]
         D3["Padronização de Chaves Primárias (UUIDv7)"]
         D4["Índices Compostos e Prevenção de Table Scans"]
         D5["Controle de Concorrência na Bipagem (Pessimistic Lock)"]
@@ -70,11 +70,32 @@ flowchart TD
 
 #### Ponto 1.2: Máquina de Estados para Ciclo de Vida da Ordem e Rastreamento
 - **Diagnóstico Atual**:
-  - `backend/src/controllers/rastreamentos.controller.ts` ultrapassa 900 linhas, contendo dezenas de `if`s aninhados para validar avanço de rota, retrocessos, handoff automático e setores simultâneos.
+  - `backend/src/controllers/rastreamentos.controller.ts` ultrapassava 900 linhas, contendo dezenas de `if`s aninhados para validar avanço de rota, retrocessos, handoff automático e setores simultâneos.
   - Regras do fluxo parcial/total (TASK-048) correm sério risco de gerar regressões se continuarem acopladas diretamente ao controlador HTTP.
 - **Proposta Arquitetural**:
   - Implementar o padrão **State Machine** (`OrderStateMachine` e `TrackingStateMachine`).
   - O controlador apenas recebe o comando de bipagem; a máquina de estados valida transições permitidas, pré-condições (checklists concluídos, etapas anteriores obrigatórias) e aplica o avanço de forma determinística e testável isoladamente.
+
+#### Ponto 1.2.1: Arquitetura Dual: Coexistência de Fluxo Total e Fluxo Parcial (TASK-048)
+- **Diagnóstico e Necessidade do Chão de Fábrica**:
+  - A operação real do calçado não avança exclusivamente em bloco fechado (Fluxo Total). Em ordens maiores ou com gargalos, lotes físicos precisam ser divididos e avançar parcialmente para setores posteriores (ex.: parte do cabedal cortado já segue para silk/apoio/costura enquanto o restante continua na navalha/corte).
+  - O ERP deve suportar **ambos os comportamentos simultaneamente**, definidos na ordem pelo parâmetro `permitir_avanco_parcial`.
+- **Definição Funcional & Regras de Domínio**:
+  - **Opção 1 — Fluxo Total (Em Bloco)**:
+    - O lote avança integralmente após a conclusão de 100% das tarefas e inspeções do setor.
+    - Utiliza o ciclo clássico de bipagem de entrada e saída. Apenas uma etapa sequencial fica aberta por vez.
+  - **Opção 2 — Fluxo Parcial (Avanço Declaratório TASK-048)**:
+    - **Sem contagem de pares ou volumes**: O acompanhamento é declaratório no recebimento no destino.
+    - **Ponto Único de Transferência**: O colaborador lê o ticket físico no setor de **destino**.
+    - **Declaração Operacional**:
+      - *Recebimento Parcial*: *"Ainda há material na origem"* $\rightarrow$ abre o destino e **mantém a origem aberta** (`EM_PROCESSO`).
+      - *Recebimento Final*: *"Não haverá mais envio da origem"* $\rightarrow$ abre o destino e **solicita o encerramento da origem**.
+    - **Fechamento Encadeado (Cadeia de Predecessores)**:
+      - O encerramento de um setor $B$ só é permitido se todos os seus predecessores obrigatórios (ex.: $A$) já estiverem **Concluídos**.
+      - Se $A$ ainda estiver aberto, o encerramento de $B$ é **bloqueado**, alertando o operador: *"Bloqueio: O setor A ainda está aberto. Deseja registrar como recebimento parcial?"*.
+    - **Simultaneidade Multissetorial**: Setores $A$, $B$ e $C$ podem estar abertos simultaneamente na mesma ordem sem bloqueios prematuros.
+    - **Idempotência com Mesmo Ticket**: Leituras sucessivas do mesmo ticket geram eventos distintos de transferência sem duplicar incorretamente entradas nem sobrescrever o autor da primeira leitura.
+    - **Primeiro e Último Setor**: O primeiro setor tem entrada física inicial; o último setor possui ação explícita de *Conclusão Final*, verificando cadeia e qualidade.
 
 #### Ponto 1.3: Separação Estrita de Camadas (Clean Layering & Repository Pattern)
 - **Diagnóstico Atual**:
@@ -138,6 +159,31 @@ flowchart TD
   - Tabela para desacoplar a lógica de avanço de ordens:
     - `id` (UUID), `status_origem` (varchar), `status_destino` (varchar), `acao_necessaria` (varchar), `permissao_necessaria` (varchar), `exige_checklist` (boolean), `bloqueia_se_divergencia` (boolean), `ativo` (boolean).
   - Isso transforma as regras do chão de fábrica em parâmetros configuráveis via interface de administração.
+
+#### Ponto 3.2.1: Tabela de Eventos de Transferência (`eventos_transferencia`) e Modo na Ordem
+- **Proposta de Modelagem para o Fluxo Parcial (TASK-048)**:
+  - Adicionar na tabela `erp_modelagem.ordens_teste`:
+    - `permitir_avanco_parcial` (boolean NOT NULL DEFAULT false): Seleciona o modo da ordem entre **Fluxo Total** (false) e **Fluxo Parcial** (true).
+  - Criar a tabela `erp_modelagem.eventos_transferencia` (com UUIDv7):
+    - `id` (uuid PRIMARY KEY)
+    - `chave_idempotencia` (varchar(100) NOT NULL UNIQUE)
+    - `ordem_teste_id` (uuid NOT NULL REFERENCES ordens_teste)
+    - `planta_id` (uuid NOT NULL REFERENCES plantas)
+    - `tipo_lote` (varchar(30) NOT NULL)
+    - `setor_origem_id` (uuid NOT NULL REFERENCES setores)
+    - `setor_destino_id` (uuid NOT NULL REFERENCES setores)
+    - `declaracao` (varchar(20) NOT NULL): `'PARCIAL'` ou `'FINAL'`
+    - `operador_id` (uuid NOT NULL REFERENCES usuarios)
+    - `observacao` (text NULL)
+    - `created_at` (TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now())
+  - **Índices Estratégicos**:
+    ```sql
+    CREATE INDEX idx_eventos_transferencia_ordem_lote 
+    ON erp_modelagem.eventos_transferencia (ordem_teste_id, tipo_lote, created_at DESC);
+
+    CREATE UNIQUE INDEX idx_eventos_transferencia_idempotencia 
+    ON erp_modelagem.eventos_transferencia (chave_idempotencia);
+    ```
 
 #### Ponto 3.3: Padronização Uniforme de Chaves Primárias com UUIDv7
 - **Diagnóstico Atual**:
@@ -227,14 +273,14 @@ gantt
 ### 🟢 FASE 1: Fundação Estrutural e Segurança Transacional
 *Meta: Eliminar mocks críticos, garantir concorrência de chão de fábrica e padronizar o backend.*
 
-- [ ] **Etapa 1.1 — Migração e Entidades de Configurações Tipadas**
-  - Criar migration TypeORM adicionando as tabelas `configuracoes_sistema` e `configuracao_historico`.
-  - Criar entidades TypeORM com tipagem JSON e enum de escopo (`global`, `planta`, `setor`).
-  - Implementar serviço de auditoria automática em transação para cada alteração de parâmetro.
-- [ ] **Etapa 1.2 — Substituição do Mock do `ConfiguracoesController` por CRUD Real**
-  - Implementar `ConfiguracoesService` e `ConfiguracoesRepository`.
-  - Substituir o array fixo de `configuracoes.controller.ts` pelo acesso real ao banco.
-  - Criar endpoints autenticados e protegidos por RBAC: `GET /configuracoes`, `GET /configuracoes/:chave`, `PUT /configuracoes/:chave`, `GET /configuracoes/:chave/historico`.
+- [x] **Etapa 1.1 — Migração e Entidades de Configurações Tipadas**
+  - Migration TypeORM aplicada adicionando as tabelas `configuracoes_sistema` e `configuracao_historico` com índices e seeds operacionais.
+  - Entidades TypeORM criadas com tipagem dinâmica (`string`, `number`, `boolean`, `json`) e escopo hierárquico (`setor -> planta -> global`).
+  - Serviço de auditoria automática em transação com versão incremental implementado.
+- [x] **Etapa 1.2 — Substituição do Mock do `ConfiguracoesController` por CRUD Real**
+  - Implementado `ConfiguracoesService` com resolução de escopo e conversão estrita de tipos.
+  - Substituído 100% dos dados fictícios de `configuracoes.controller.ts` por persistência no PostgreSQL.
+  - Endpoints autenticados e protegidos por RBAC implementados: `GET /configuracoes`, `GET /configuracoes/:chave`, `PUT /configuracoes/:chave`, `GET /configuracoes/:chave/historico`.
 - [ ] **Etapa 1.3 — Proteção contra Bipagem Concorrente no Chão de Fábrica**
   - Adicionar transação atômica com lock pessimista (`PESSIMISTIC_WRITE`) na busca do ticket e da ordem durante `registrarEntrada` e `registrarSaida`.
   - Adicionar `@VersionColumn()` nas ordens de teste para detecção de conflitos de concorrência.
@@ -243,20 +289,33 @@ gantt
 
 ---
 
-### 🟡 FASE 2: Desacoplamento de Domínio e Motor de Fluxo (TASK-048)
-*Meta: Isolar a lógica de avanço de esteira e eliminar os 40+ condicionais do controlador de rastreamento.*
+### 🟡 FASE 2: Desacoplamento de Domínio e Motor de Fluxo Dual (TASK-048)
+*Meta: Isolar a lógica de avanço de esteira e suportar simultaneamente Fluxo Total e Avanço Parcial.*
 
-- [ ] **Etapa 2.1 — Criação da Tabela e Repositório de Transições (`transicoes_fluxo`)**
-  - Migration para criar a tabela de transições válidas entre status.
-  - Carregar as transições padrão da fábrica (*Corte -> Apoio/Costura -> Montagem -> Qualidade -> Conclusão*).
-- [ ] **Etapa 2.2 — Implementação do `TrackingStateMachine`**
-  - Criar serviço de máquina de estados isolado com métodos:
-    - `canAdvance(ordem, setorOrigem, setorDestino, tipoLote): boolean`
-    - `validatePreconditions(ordem, setor): { allowed: boolean, reason?: string }`
-    - `executeTransition(ordem, context): Promise<Rastreamento>`
-  - Refatorar `RastreamentosController` para delegar 100% da validação de negócio à máquina de estados.
-- [ ] **Etapa 2.3 — Suporte Nativo a Fluxo Parcial e Total (TASK-048)**
-  - Integrar a lógica aprovada no `PLANO_FLUXO_TOTAL_PARCIAL.md` à máquina de estados, permitindo setores simultâneos sem bloqueio prematuro.
+- [x] **Etapa 2.1 — Criação da Tabela e Repositório de Transições (`transicoes_fluxo`)**
+  - Migration aplicada criando a tabela `transicoes_fluxo` (UUIDv7) e índices estratégicos.
+  - Carregadas as 20 transições padrão do ciclo produtivo (*Aguardando Modelagem -> Concorrência -> Corte -> Qualidade -> Retrabalho -> Silk/Costura -> Montagem -> Laboratório -> Consenso -> Liberação PCP*).
+- [x] **Etapa 2.2 — Implementação das Máquinas de Estado (`OrderStateMachine` e `TrackingStateMachine`)**
+  - Implementado `OrderStateMachine`: validação atômica de ciclo de vida, precondições de checklist concluído, divergências de qualidade e permissão RBAC.
+  - Implementado `TrackingStateMachine`: isolamento das regras de esteira (anti-retrocesso, anti-teletransporte, gate de qualidade seletiva A/B, cálculo dinâmico de SLA com pausas e handoff join de setores paralelos).
+  - Refatorado `RastreamentosController` (de 917 para 310 linhas) com 100% dos testes unitários passando.
+- [ ] **Etapa 2.3 — Suporte Nativo à Arquitetura Dual: Fluxo Total e Avanço Parcial (TASK-048)**
+  - **2.3.1 — Modelagem e Migrations Aditivas**:
+    - Adicionar coluna `permitir_avanco_parcial` na tabela `ordens_teste` (default: false).
+    - Criar entidade `EventoTransferencia` e tabela `eventos_transferencia` com chave de idempotência e índices.
+  - **2.3.2 — Motor de Transferência com Fechamento Encadeado**:
+    - Implementar serviço `transferencia-fluxo.service.ts` com validação de cadeia de predecessores da rota ativa congelada.
+    - Se declaração for `PARCIAL`: abre destino e mantém origem aberta (`EM_PROCESSO`).
+    - Se declaração for `FINAL`: valida se todos os predecessores obrigatórios da origem estão concluídos antes de encerrá-la; caso contrário, bloqueia e exige decisão explícita do operador.
+    - Tratar múltiplos recebimentos sucessivos com o mesmo ticket físico sem duplicar entradas.
+  - **2.3.3 — Endpoint Transacional e Contrato de API**:
+    - Implementar `POST /api/rastreamentos/transferencias` com suporte a idempotência e WebSocket pós-commit.
+    - Garantir compatibilidade transparente com `/bipar-entrada` e `/bipar-saida` para ordens no modo Fluxo Total.
+  - **2.3.4 — Interface de Bipagem Operacional (`BipagemView.vue`)**:
+    - Apresentar opções declaratórias (*Recebimento Parcial — ainda há material na origem* vs *Recebimento Final — não haverá mais envio da origem*) para ordens com avanço parcial ativo.
+    - Exibir feedback visual claro da cadeia de bloqueio quando predecessores impedirem encerramento final.
+  - **2.3.5 — Configuração no Cadastro de Ordens**:
+    - Exibir opção *"Permitir avanço parcial"* no Wizard de Nova Ordem e na Gestão de Ordens.
 
 ---
 

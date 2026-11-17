@@ -66,7 +66,7 @@ async function handleLogin() {
             </div>
             <div class="brand-text">
               <h1 class="brand-name">ERP Modelagem</h1>
-              <p class="brand-subtitle">Sistema de Rastreamento de Producao</p>
+              <p class="brand-subtitle">Sistema de Rastreamento de Teste de Producao</p>
             </div>
           </header>
 
