@@ -72,6 +72,7 @@ function possuiAcessoTodasPlantas(req: Request): Promise<boolean> {
 
 const updateManutencaoSchema = z.object({
   slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
+  permitirAvancoParcial: z.boolean().optional(),
   pecas: z.array(z.object({
     id: z.string().uuid(),
     setorCorteOpcaoId: z.string().uuid()
@@ -862,6 +863,21 @@ export class LotesController {
               ipAddress,
             }));
           }
+        }
+
+        if (parseResult.data.permitirAvancoParcial !== undefined && parseResult.data.permitirAvancoParcial !== lote.permitirAvancoParcial) {
+          const valorAnterior = lote.permitirAvancoParcial;
+          lote.permitirAvancoParcial = parseResult.data.permitirAvancoParcial;
+          logsParaSalvar.push(auditRepo.create({
+            usuarioId: auditUsuarioId,
+            plantaId: lote.plantaId,
+            acao: 'MODO_FLUXO_ALTERADO',
+            entidadeTipo: 'ordens_teste',
+            entidadeId: lote.id,
+            dadosAnteriores: { permitirAvancoParcial: valorAnterior },
+            dadosNovos: { permitirAvancoParcial: lote.permitirAvancoParcial },
+            ipAddress,
+          }));
         }
 
         await loteRepo.save(lote);

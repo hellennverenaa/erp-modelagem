@@ -10,6 +10,7 @@ import {
   Lock,
   ShieldCheck,
   Loader2,
+  Layers,
 } from '@lucide/vue'
 import api from '../../api/axios'
 import { formatDateTime } from '../../utils/date'
@@ -41,6 +42,7 @@ const loadingAuditoria = ref(false)
 
 const formManutencao = ref({
   slas: [] as SlaSetorFormItem[],
+  permitirAvancoParcial: false,
   pecas: [] as Array<{ id: string; nome: string; setorCorteOpcaoId: string }>,
 })
 
@@ -170,6 +172,7 @@ async function inicializarModal(ordem: OrdemTeste) {
 
   formManutencao.value = {
     slas: slasItems,
+    permitirAvancoParcial: Boolean(ordem.permitirAvancoParcial),
     pecas: pecasList.map((p) => ({
       id: p.id,
       nome: p.nome,
@@ -299,6 +302,7 @@ async function salvar() {
   loadingManutencao.value = true
   try {
     const payload: any = {
+      permitirAvancoParcial: Boolean(formManutencao.value.permitirAvancoParcial),
       pecas: formManutencao.value.pecas
         .filter((p) => p.setorCorteOpcaoId)
         .map((p) => ({
@@ -427,6 +431,31 @@ async function salvar() {
           <div class="modal-body p-6 space-y-4">
             <!-- ABA 1: Prazos e SLAs -->
             <div v-if="activeTab === 'geral'" class="space-y-5">
+              <!-- Configuração de Modo de Fluxo (TASK-048) -->
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-start justify-between gap-4">
+                <div class="flex items-start gap-3">
+                  <div class="p-2 rounded-lg bg-white border border-slate-200 text-blue-700 shrink-0 mt-0.5">
+                    <Layers :size="18" />
+                  </div>
+                  <div>
+                    <span class="text-xs font-bold text-slate-800 uppercase tracking-wider block">
+                      Modo de Fluxo da Ordem (TASK-048)
+                    </span>
+                    <p class="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      {{ formManutencao.permitirAvancoParcial ? 'Fluxo Parcial ativo: permite transferências declaratórias parciais entre setores sem exigir conclusão de 100% dos pares.' : 'Fluxo Total (em Bloco): o lote físico avança integralmente apenas após 100% de conclusão do setor.' }}
+                    </p>
+                  </div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+                  <input
+                    type="checkbox"
+                    v-model="formManutencao.permitirAvancoParcial"
+                    class="sr-only peer"
+                  />
+                  <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+              </div>
+
               <div class="flex items-center justify-between gap-3 flex-wrap">
                 <div class="flex items-center gap-2">
                   <Clock :size="14" class="text-slate-500 shrink-0" />

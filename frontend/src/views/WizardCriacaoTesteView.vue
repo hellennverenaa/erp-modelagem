@@ -55,6 +55,7 @@ interface OrdemTeste {
   dataInicio?: string
   prioridadePcp: string
   possuiCaixaTeste: boolean | null
+  permitirAvancoParcial?: boolean | null
   observacoes?: string | null
   modelo?: Modelo
   planta?: Planta
@@ -139,6 +140,7 @@ const formModelo = ref({
 const formOrdem = ref({
   plantaId: '',
   prioridadePcp: 'MEDIA',
+  permitirAvancoParcial: false,
   observacoes: '',
 })
 
@@ -379,6 +381,7 @@ async function submitOrdem() {
       modeloId: activeModelId.value,
       plantaId: formOrdem.value.plantaId,
       prioridadePcp: formOrdem.value.prioridadePcp,
+      permitirAvancoParcial: Boolean(formOrdem.value.permitirAvancoParcial),
       dataCorte: formModelo.value.dataCorte,
       observacoes: formOrdem.value.observacoes.trim() || null,
     })
@@ -473,6 +476,7 @@ async function selecionarOrdemPendente(ordem: OrdemTeste) {
   formOrdem.value = {
     plantaId: ordem.plantaId,
     prioridadePcp: ordem.prioridadePcp,
+    permitirAvancoParcial: Boolean(ordem.permitirAvancoParcial),
     observacoes: ordem.observacoes || '',
   }
   const loaded = await Promise.allSettled([carregarCatalogo(), carregarMaquinas()])
@@ -625,7 +629,7 @@ function iniciarNovaOrdem() {
   selectedExistingModelId.value = ''
   selectedInactiveBrandName.value = ''
   formModelo.value = { nome: '', codigoProduto: '', marcaId: '', dataCorte: '' }
-  formOrdem.value = { plantaId: plantasPermitidas.value[0]?.id || '', prioridadePcp: 'MEDIA', observacoes: '' }
+  formOrdem.value = { plantaId: plantasPermitidas.value[0]?.id || '', prioridadePcp: 'MEDIA', permitirAvancoParcial: false, observacoes: '' }
   errorModelo.value = ''
   errorOrdem.value = ''
 }
@@ -838,6 +842,24 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
                   <label for="observacoes" class="form-label">Observações da ordem</label>
                   <textarea id="observacoes" v-model="formOrdem.observacoes" class="form-textarea" rows="3" placeholder="Informações para a unidade e para a Modelagem..."></textarea>
                 </div>
+                <div class="form-group col-span-2">
+                  <div class="flow-option-card">
+                    <label class="flow-option-label" for="chk-avanco-parcial">
+                      <input
+                        id="chk-avanco-parcial"
+                        type="checkbox"
+                        v-model="formOrdem.permitirAvancoParcial"
+                        class="flow-option-checkbox"
+                      />
+                      <div class="flow-option-text">
+                        <span class="flow-option-title">Permitir Avanço Parcial entre Setores (TASK-048)</span>
+                        <span class="flow-option-desc">
+                          Habilita transferências declaratórias parciais sem exigir que 100% do setor anterior esteja concluído. Se desmarcado, opera em Fluxo Total em Bloco.
+                        </span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
               </div>
               <div class="wiz-footer-actions">
                 <button type="button" class="btn-secondary" :disabled="loadingOrdem" @click="currentStep = 1"><ArrowLeft :size="16" /> Voltar ao modelo</button>
@@ -1045,6 +1067,13 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 .wiz-toast { display: flex; align-items: flex-start; gap: .5rem; padding: .75rem .9rem; border: 1px solid; border-radius: .7rem; background: #fff; box-shadow: 0 10px 30px rgba(15,23,42,.12); font-size: .78rem; }
 .wiz-toast--success { border-color: #bbf7d0; color: #166534; }
 .wiz-toast--error { border-color: #fecaca; color: #b91c1c; }
+.flow-option-card { padding: 0.85rem 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 0.65rem; transition: all 0.15s ease; }
+.flow-option-card:hover { background: #f1f5f9; border-color: #cbd5e1; }
+.flow-option-label { display: flex; align-items: flex-start; gap: 0.75rem; cursor: pointer; }
+.flow-option-checkbox { margin-top: 0.2rem; width: 1.15rem; height: 1.15rem; border-radius: 0.25rem; accent-color: #2563eb; cursor: pointer; }
+.flow-option-text { display: flex; flex-direction: column; gap: 0.2rem; }
+.flow-option-title { font-size: 0.84rem; font-weight: 700; color: #1e293b; }
+.flow-option-desc { font-size: 0.76rem; color: #64748b; line-height: 1.4; }
 @media (max-width: 700px) {
   .wiz-stepper-header { align-items: flex-start; overflow-x: auto; padding: .8rem; }
   .wiz-step { min-width: 6.7rem; gap: .4rem; }

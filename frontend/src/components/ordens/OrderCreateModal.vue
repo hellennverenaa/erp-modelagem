@@ -28,6 +28,7 @@ const form = ref({
   modeloId: '',
   plantaId: '',
   prioridadePcp: '',
+  permitirAvancoParcial: false,
   observacoes: '',
 })
 
@@ -42,7 +43,7 @@ watch(
   () => props.modelValue,
   (isOpen) => {
     if (isOpen) {
-      form.value = { modeloId: '', plantaId: '', prioridadePcp: '', observacoes: '' }
+      form.value = { modeloId: '', plantaId: '', prioridadePcp: '', permitirAvancoParcial: false, observacoes: '' }
       formErrors.value = {}
     }
   }
@@ -71,6 +72,7 @@ async function handleCreateOrdem() {
       modeloId: form.value.modeloId,
       plantaId: form.value.plantaId,
       prioridadePcp: form.value.prioridadePcp,
+      permitirAvancoParcial: Boolean(form.value.permitirAvancoParcial),
       observacoes: form.value.observacoes || null,
     })
     emit('success', 'Ordem criada com status Aguardando Modelagem.')
@@ -227,6 +229,24 @@ async function handleCreateOrdem() {
                 placeholder="Anotações adicionais sobre esta ordem..."
                 rows="3"
               ></textarea>
+            </div>
+
+            <!-- Modo de Fluxo (TASK-048) -->
+            <div class="form-field">
+              <label class="flow-toggle-card" for="modal-chk-parcial">
+                <input
+                  id="modal-chk-parcial"
+                  type="checkbox"
+                  v-model="form.permitirAvancoParcial"
+                  class="flow-checkbox"
+                />
+                <div class="flow-toggle-content">
+                  <span class="flow-toggle-title">Permitir Avanço Parcial entre Setores (TASK-048)</span>
+                  <span class="flow-toggle-desc">
+                    Habilita avanço declaratório de lotes parciais entre setores sem bloqueio de quantidade. Se desmarcado, opera em Fluxo Total em Bloco.
+                  </span>
+                </div>
+              </label>
             </div>
 
             <!-- Info tip -->
@@ -543,6 +563,50 @@ async function handleCreateOrdem() {
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+.flow-toggle-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.flow-toggle-card:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.flow-checkbox {
+  margin-top: 0.15rem;
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 0.25rem;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.flow-toggle-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.flow-toggle-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.flow-toggle-desc {
+  font-size: 0.75rem;
+  color: #64748b;
+  line-height: 1.35;
 }
 
 .modal-enter-active,

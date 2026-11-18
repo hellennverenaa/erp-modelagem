@@ -33,6 +33,7 @@ interface OrdemTeste {
   codigoBarras: string
   status: string
   possuiCaixaTeste: boolean | null
+  permitirAvancoParcial?: boolean | null
 }
 
 interface TicketSetorLookup {
@@ -41,19 +42,24 @@ interface TicketSetorLookup {
   ordemCodigoBarras: string
   ordemStatus: string
   possuiCaixaTeste: boolean
+  permitirAvancoParcial?: boolean
   setorId: string
   setorNome: string
   tipoLote: 'LOTE_PRINCIPAL' | 'CAIXA_TESTE'
 }
 
 interface ResumoTicketOrdem {
+  id?: string
+  codigoBarras?: string
   setorId: string
   setorNomeSnapshot: string
   ordemEtapa: number
+  tipoLote?: 'LOTE_PRINCIPAL' | 'CAIXA_TESTE'
 }
 
 interface TicketsOrdem {
   rotaCongelada: boolean
+  permitirAvancoParcial?: boolean
   tickets: ResumoTicketOrdem[]
 }
 
@@ -64,13 +70,24 @@ const setoresAdmin = ref<Setor[]>([])
 const selecionouSetorId = ref('')
 const rotaOrdemId = ref('')
 const rotaCongelada = ref(false)
+const ticketsDaOrdem = ref<ResumoTicketOrdem[]>([])
 const tipoLote = ref<'LOTE_PRINCIPAL' | 'CAIXA_TESTE'>('LOTE_PRINCIPAL')
 const codigoLeitura = ref('')
 const lotesDisponiveis = ref<OrdemTeste[]>([])
 const ordemAtiva = ref<OrdemTeste | null>(null)
 const codigoTicketAtivo = ref<string | null>(null)
 
-const acaoPendente = ref<'entrada' | 'saida' | 'ocorrencia' | null>(null)
+const acaoPendente = ref<'entrada' | 'saida' | 'ocorrencia' | 'transferencia_parcial' | 'transferencia_final' | null>(null)
+
+// ─── ESTADO DO FLUXO PARCIAL E BLOQUEIO DE PREDECESSORES (TASK-048) ───
+const showBloqueioModal = ref(false)
+const bloqueioInfo = ref<{
+  setorBloqueadorId?: string
+  setorBloqueadorNome?: string
+  setorOrigemNome?: string
+  error?: string
+} | null>(null)
+const ultimoPayloadTransferencia = ref<any>(null)
 
 // ─── ESTADO DO MODO QUIOSQUE RFID (PASSO 8.2) ───
 const showRfidModal = ref(false)
@@ -131,6 +148,24 @@ const setorSelecionado = computed(() =>
 )
 const resumoRota = computed(() => setores.value.map(setor => setor.nome).join(' → '))
 const ordemAguardandoModelagem = computed(() => ordemAtiva.value?.status === 'AGUARDANDO_MODELAGEM')
+const ordemPermiteAvancoParcial = computed(() => Boolean(ordemAtiva.value?.permitirAvancoParcial))
+
+function getTextoAcaoPendente(acao: 'entrada' | 'saida' | 'ocorrencia' | 'transferencia_parcial' | 'transferencia_final' | null): string {
+  if (acao === 'entrada') return 'Entrada'
+  if (acao === 'saida') return 'Saída'
+  if (acao === 'ocorrencia') return 'Ocorrência'
+  if (acao === 'transferencia_parcial') return 'Recebimento Parcial (Origem continua em processo)'
+  if (acao === 'transferencia_final') return 'Recebimento Final (Encerramento da origem)'
+  return 'Ação'
+}
+
+function onEnterBarcode() {
+  if (ordemPermiteAvancoParcial.value) {
+    processarBipagem('transferencia_parcial')
+  } else {
+    processarBipagem('entrada')
+  }
+}
 
 // ─── 3. Funções e Métodos Auxiliares ───────────────────────────────────────
 function triggerToast(msg: string, type: 'success' | 'error' | 'info' = 'success') {
@@ -336,6 +371,35 @@ async function processarLeituraRfid() {
       const resLotes = await api.get('/lotes')
       lotesDisponiveis.value = resLotes.data
 
+    } else if (acao === 'transferencia_parcial' || acao === 'transferencia_final') {
+      const declaracao = acao === 'transferencia_parcial' ? 'PARCIAL' : 'FINAL'
+      const chaveIdempotencia = `tfer-${ordemTesteId}-${setorId}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+
+      const payload: any = {
+        codigoTicket: codigoTicketAtivo.value,
+        setorDestinoId: setorId,
+        tipoLote: tipoLote.value,
+        declaracao,
+        chaveIdempotencia,
+        codigoCrachao: cracha,
+      }
+      ultimoPayloadTransferencia.value = { ...payload }
+
+      await api.post('/rastreamentos/transferencias', payload)
+
+      const declaracaoTexto = declaracao === 'PARCIAL' ? 'Parcial' : 'Final'
+      const opNome = ordemAtiva.value?.codigoBarras || 'OP'
+      triggerToast(`Transferência ${declaracaoTexto} registrada com sucesso para ${opNome}.`, 'success')
+      tocarSomSucesso()
+
+      const resLotes = await api.get('/lotes')
+      lotesDisponiveis.value = resLotes.data
+
+      codigoLeitura.value = ''
+      ordemAtiva.value = null
+      codigoTicketAtivo.value = null
+      fecharRfidModal()
+
     } else {
       const endpoint = acao === 'entrada'
         ? '/rastreamentos/bipar-entrada'
@@ -369,6 +433,18 @@ async function processarLeituraRfid() {
     const status = err?.response?.status
     const errorData = err?.response?.data
     
+    if (status === 409 && errorData?.code === 'PREDECESSORES_ABERTOS') {
+      fecharRfidModal()
+      bloqueioInfo.value = {
+        setorBloqueadorId: errorData?.setorBloqueadorId,
+        setorBloqueadorNome: errorData?.setorBloqueadorNome || 'Predecessor',
+        setorOrigemNome: errorData?.setorOrigemNome || 'Setor Anterior',
+        error: errorData?.error || 'Existem setores anteriores que ainda não foram concluídos.',
+      }
+      showBloqueioModal.value = true
+      return
+    }
+
     if (status === 403 || status === 404) {
       rfidError.value = errorData?.error || 'Acesso negado ou crachá não encontrado.'
       if (rfidErrorTimeout) clearTimeout(rfidErrorTimeout)
@@ -392,6 +468,47 @@ async function processarLeituraRfid() {
   }
 }
 
+async function converterParaParcial() {
+  if (!ultimoPayloadTransferencia.value) {
+    fecharBloqueioModal()
+    return
+  }
+
+  loadingBip.value = true
+  try {
+    const payload = {
+      ...ultimoPayloadTransferencia.value,
+      declaracao: 'PARCIAL',
+      chaveIdempotencia: `tfer-retry-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    }
+
+    await api.post('/rastreamentos/transferencias', payload)
+
+    triggerToast('Transferência convertida e registrada como Recebimento Parcial com sucesso!', 'success')
+    tocarSomSucesso()
+
+    const resLotes = await api.get('/lotes')
+    lotesDisponiveis.value = resLotes.data
+
+    codigoLeitura.value = ''
+    ordemAtiva.value = null
+    codigoTicketAtivo.value = null
+    fecharBloqueioModal()
+  } catch (err: any) {
+    console.error('Erro ao converter para parcial:', err)
+    triggerToast(err?.response?.data?.error || 'Erro ao converter para recebimento parcial.', 'error')
+  } finally {
+    loadingBip.value = false
+  }
+}
+
+function fecharBloqueioModal() {
+  showBloqueioModal.value = false
+  bloqueioInfo.value = null
+  ultimoPayloadTransferencia.value = null
+  forcarFocoInput()
+}
+
 function fecharRfidModal() {
   showRfidModal.value = false
   rfidCode.value = ''
@@ -400,7 +517,7 @@ function fecharRfidModal() {
   forcarFocoInput()
 }
 
-async function processarBipagem(acao: 'entrada' | 'saida') {
+async function processarBipagem(acao: 'entrada' | 'saida' | 'transferencia_parcial' | 'transferencia_final') {
   const codigo = codigoLeitura.value.trim().toUpperCase()
 
   if (!codigo) {
@@ -426,6 +543,7 @@ async function processarBipagem(acao: 'entrada' | 'saida') {
         codigoBarras: ticketLido.ordemCodigoBarras,
         status: ticketLido.ordemStatus,
         possuiCaixaTeste: ticketLido.possuiCaixaTeste,
+        permitirAvancoParcial: ticketLido.permitirAvancoParcial ?? false,
       }
     } catch (err: any) {
       triggerToast(err?.response?.data?.error || `Ticket ou ordem com código "${codigo}" não localizado.`, 'error')
@@ -452,6 +570,11 @@ async function processarBipagem(acao: 'entrada' | 'saida') {
       const { data } = await api.get<TicketsOrdem>(`/lotes/${encodeURIComponent(loteEncontrado.id)}/tickets-setor`)
       rotaOrdemId.value = loteEncontrado.id
       rotaCongelada.value = data.rotaCongelada
+      ticketsDaOrdem.value = data.tickets || []
+
+      if (typeof data.permitirAvancoParcial === 'boolean') {
+        loteEncontrado.permitirAvancoParcial = data.permitirAvancoParcial
+      }
 
       if (data.rotaCongelada) {
         const setoresPorId = new Map<string, Setor>()
@@ -497,7 +620,6 @@ async function processarBipagem(acao: 'entrada' | 'saida') {
     tipoLote.value = ticketLido.tipoLote
     codigoTicketAtivo.value = ticketLido.codigoBarras
   } else {
-    codigoTicketAtivo.value = null
     tipoLote.value = 'LOTE_PRINCIPAL'
 
     if (isAdmin.value) {
@@ -518,6 +640,11 @@ async function processarBipagem(acao: 'entrada' | 'saida') {
         return
       }
     }
+
+    const ticketCorrespondente = ticketsDaOrdem.value.find(
+      t => t.setorId === selecionouSetorId.value && (!t.tipoLote || t.tipoLote === tipoLote.value)
+    )
+    codigoTicketAtivo.value = ticketCorrespondente?.codigoBarras ?? null
   }
 
   // Intermediário: Aproxime o crachá para registrar Entrada / Saída / Handoff
@@ -536,6 +663,7 @@ watch(codigoLeitura, (novoCodigo) => {
     ordemAtiva.value = null
     rotaOrdemId.value = ''
     rotaCongelada.value = false
+    ticketsDaOrdem.value = []
     setores.value = isAdmin.value ? setoresAdmin.value : []
     selecionouSetorId.value = ''
     tipoLote.value = 'LOTE_PRINCIPAL'
@@ -549,6 +677,7 @@ watch(codigoLeitura, (novoCodigo) => {
   if (!loteEncontrado || rotaOrdemId.value !== loteEncontrado.id) {
     rotaOrdemId.value = ''
     rotaCongelada.value = false
+    ticketsDaOrdem.value = []
     setores.value = isAdmin.value ? setoresAdmin.value : []
     selecionouSetorId.value = ''
     tipoLote.value = 'LOTE_PRINCIPAL'
@@ -649,6 +778,16 @@ onMounted(async () => {
             <p class="bp-card-desc">Chão de fábrica — Registro de rastreamento de produção</p>
           </div>
         </div>
+        <div v-if="ordemAtiva" class="bp-header-badge">
+          <span
+            class="flow-badge"
+            :class="ordemPermiteAvancoParcial ? 'flow-badge--parcial' : 'flow-badge--total'"
+          >
+            <Layers v-if="ordemPermiteAvancoParcial" :size="13" aria-hidden="true" />
+            <Box v-else :size="13" aria-hidden="true" />
+            <span>{{ ordemPermiteAvancoParcial ? 'Avanço Parcial (TASK-048)' : 'Fluxo Total (Bloco)' }}</span>
+          </span>
+        </div>
       </header>
 
       <form @submit.prevent class="bp-form">
@@ -722,7 +861,7 @@ onMounted(async () => {
                 placeholder="Aguardando bipagem..."
                 autocomplete="off"
                 :disabled="loadingBip"
-                @keydown.enter.prevent="processarBipagem('entrada')"
+                @keydown.enter.prevent="onEnterBarcode"
               />
             </div>
             <button
@@ -747,28 +886,78 @@ onMounted(async () => {
         </div>
 
         <!-- ── TOUCH TARGET BUTTONS ── -->
-        <div class="action-grid">
-          <button
-            type="button"
-            class="btn-action btn-action--entrada"
-            :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
-            @click="processarBipagem('entrada')"
-          >
-            <Loader2 v-if="loadingBip" :size="20" class="spinner" aria-hidden="true" />
-            <ArrowRight v-else :size="20" aria-hidden="true" />
-            <span>Registrar Entrada</span>
-          </button>
+        <div v-if="ordemPermiteAvancoParcial" class="action-section-parcial">
+          <div class="fluxo-mode-banner fluxo-mode-banner--parcial">
+            <Layers :size="20" class="fluxo-icon" aria-hidden="true" />
+            <div>
+              <strong>Modo de Avanço Parcial Ativo (TASK-048)</strong>
+              <p>Transferência declaratória no setor de destino. Declare se a origem ainda continua produzindo.</p>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            class="btn-action btn-action--saida"
-            :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
-            @click="processarBipagem('saida')"
-          >
-            <Loader2 v-if="loadingBip" :size="20" class="spinner" aria-hidden="true" />
-            <ArrowLeft v-else :size="20" aria-hidden="true" />
-            <span>Registrar Saída</span>
-          </button>
+          <div class="action-grid">
+            <button
+              type="button"
+              class="btn-action btn-action--parcial"
+              :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
+              @click="processarBipagem('transferencia_parcial')"
+            >
+              <Loader2 v-if="loadingBip && acaoPendente === 'transferencia_parcial'" :size="20" class="spinner" aria-hidden="true" />
+              <ArrowRight v-else :size="20" aria-hidden="true" />
+              <div class="btn-action-text">
+                <span class="btn-action-title">Recebimento Parcial</span>
+                <span class="btn-action-sub">Ainda há material na origem</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              class="btn-action btn-action--final"
+              :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
+              @click="processarBipagem('transferencia_final')"
+            >
+              <Loader2 v-if="loadingBip && acaoPendente === 'transferencia_final'" :size="20" class="spinner" aria-hidden="true" />
+              <CheckCircle2 v-else :size="20" aria-hidden="true" />
+              <div class="btn-action-text">
+                <span class="btn-action-title">Recebimento Final</span>
+                <span class="btn-action-sub">Não haverá mais envio da origem</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div v-else class="action-section-total">
+          <div v-if="ordemAtiva" class="fluxo-mode-banner fluxo-mode-banner--total">
+            <Box :size="20" class="fluxo-icon" aria-hidden="true" />
+            <div>
+              <strong>Modo Fluxo Total (Em Bloco)</strong>
+              <p>O lote avança integralmente apenas após 100% de conclusão do setor.</p>
+            </div>
+          </div>
+
+          <div class="action-grid">
+            <button
+              type="button"
+              class="btn-action btn-action--entrada"
+              :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
+              @click="processarBipagem('entrada')"
+            >
+              <Loader2 v-if="loadingBip && acaoPendente === 'entrada'" :size="20" class="spinner" aria-hidden="true" />
+              <ArrowRight v-else :size="20" aria-hidden="true" />
+              <span>Registrar Entrada</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn-action btn-action--saida"
+              :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
+              @click="processarBipagem('saida')"
+            >
+              <Loader2 v-if="loadingBip && acaoPendente === 'saida'" :size="20" class="spinner" aria-hidden="true" />
+              <ArrowLeft v-else :size="20" aria-hidden="true" />
+              <span>Registrar Saída</span>
+            </button>
+          </div>
         </div>
 
         <div class="ocorrencia-divider"></div>
@@ -989,7 +1178,7 @@ onMounted(async () => {
 
             <p class="bp-rfid-instruction">
               Aproxime o crachá para confirmar
-              <strong>{{ acaoPendente === 'entrada' ? 'Entrada' : acaoPendente === 'saida' ? 'Saída' : 'Ocorrência' }}</strong>
+              <strong>{{ getTextoAcaoPendente(acaoPendente) }}</strong>
             </p>
 
               <!-- Campo de código + botão câmera (alternativa ao RFID físico) -->
@@ -1033,6 +1222,67 @@ onMounted(async () => {
             >
               <X :size="18" />
               <span>Cancelar</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <!-- ══ MODAL DE BLOQUEIO DE PREDECESSORES (TASK-048) ═══════════════════ -->
+    <Transition name="block-pop">
+      <div v-if="showBloqueioModal" class="bloqueio-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-bloqueio-titulo">
+        <div class="bloqueio-modal-content">
+          <div class="bloqueio-modal-header">
+            <div class="bloqueio-modal-icon-wrapper">
+              <AlertTriangle :size="28" class="bloqueio-alert-icon" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="modal-bloqueio-titulo" class="bloqueio-modal-title">Bloqueio de Fechamento Encadeado</h2>
+              <span class="bloqueio-modal-desc">Dependência de esteira não concluída (TASK-048)</span>
+            </div>
+          </div>
+
+          <div class="bloqueio-modal-body">
+            <div class="bloqueio-alert-box">
+              <AlertCircle :size="20" class="bloqueio-info-icon" aria-hidden="true" />
+              <div class="bloqueio-alert-text">
+                <p>
+                  O setor anterior <strong>{{ bloqueioInfo?.setorBloqueadorNome || 'Predecessor' }}</strong> ainda possui trabalho em andamento e não foi finalizado.
+                </p>
+                <p class="bloqueio-alert-detail">
+                  Por regra de esteira, o setor de origem <strong>{{ bloqueioInfo?.setorOrigemNome || 'Origem' }}</strong> só pode ser encerrado definitivamente após a conclusão de todos os seus predecessores obrigatórios.
+                </p>
+              </div>
+            </div>
+
+            <p class="bloqueio-question">
+              Deseja confirmar este avanço como <strong>Recebimento Parcial</strong>?
+            </p>
+            <p class="bloqueio-subtext">
+              Isso abrirá o setor de destino mantendo a origem em processo, permitindo que a produção continue sem bloqueios.
+            </p>
+          </div>
+
+          <div class="bloqueio-modal-footer">
+            <button
+              type="button"
+              class="btn-action btn-action--parcial"
+              :disabled="loadingBip"
+              @click="converterParaParcial"
+            >
+              <Loader2 v-if="loadingBip" :size="20" class="spinner" aria-hidden="true" />
+              <Check :size="20" v-else aria-hidden="true" />
+              <span>Confirmar como Recebimento Parcial</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn-cancelar"
+              :disabled="loadingBip"
+              @click="fecharBloqueioModal"
+            >
+              <X :size="18" aria-hidden="true" />
+              <span>Cancelar Operação</span>
             </button>
           </div>
         </div>
@@ -1611,6 +1861,240 @@ onMounted(async () => {
 
 .btn-action--conferencia:hover:not(:disabled) {
   box-shadow: 0 6px 20px rgba(124, 58, 237, 0.25);
+}
+
+.btn-action--parcial {
+  background: linear-gradient(135deg, #065f46, #059669);
+  color: #ffffff;
+}
+
+.btn-action--parcial:hover:not(:disabled) {
+  box-shadow: 0 6px 20px rgba(5, 150, 105, 0.3);
+}
+
+.btn-action--final {
+  background: linear-gradient(135deg, #3730a3, #4f46e5);
+  color: #ffffff;
+}
+
+.btn-action--final:hover:not(:disabled) {
+  box-shadow: 0 6px 20px rgba(79, 70, 229, 0.3);
+}
+
+.btn-action-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.btn-action-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.btn-action-sub {
+  font-size: 0.75rem;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+/* ── Estilos de Fluxo Total / Parcial (TASK-048) ── */
+.bp-header-badge {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.flow-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.flow-badge--parcial {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.flow-badge--total {
+  background-color: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.action-section-parcial,
+.action-section-total {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.fluxo-mode-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.625rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.fluxo-mode-banner--parcial {
+  background-color: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+}
+
+.fluxo-mode-banner--total {
+  background-color: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1e40af;
+}
+
+.fluxo-icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+}
+
+/* ── Modal de Bloqueio de Predecessores ── */
+.bloqueio-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  z-index: 10001;
+}
+
+.bloqueio-modal-content {
+  background: #ffffff;
+  border-radius: 1rem;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+  width: 100%;
+  max-width: 520px;
+  overflow: hidden;
+  border: 1px solid #fed7aa;
+}
+
+.bloqueio-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  background: #fff7ed;
+  border-bottom: 1px solid #ffedd5;
+}
+
+.bloqueio-modal-icon-wrapper {
+  background: #ffedd5;
+  color: #ea580c;
+  padding: 0.625rem;
+  border-radius: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bloqueio-alert-icon {
+  color: #ea580c;
+}
+
+.bloqueio-modal-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #9a3412;
+  margin: 0;
+}
+
+.bloqueio-modal-desc {
+  font-size: 0.8125rem;
+  color: #c2410c;
+}
+
+.bloqueio-modal-body {
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.bloqueio-alert-box {
+  display: flex;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.bloqueio-info-icon {
+  flex-shrink: 0;
+  color: #dc2626;
+  margin-top: 0.125rem;
+}
+
+.bloqueio-alert-detail {
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: #b91c1c;
+}
+
+.bloqueio-question {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #1e293b;
+  margin: 0;
+}
+
+.bloqueio-subtext {
+  font-size: 0.8125rem;
+  color: #64748b;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.bloqueio-modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 1.25rem 1.5rem;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+}
+
+.btn-cancelar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  border-radius: 0.625rem;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-cancelar:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #1e293b;
 }
 
 .spinner {

@@ -299,22 +299,22 @@ gantt
   - Implementado `OrderStateMachine`: validação atômica de ciclo de vida, precondições de checklist concluído, divergências de qualidade e permissão RBAC.
   - Implementado `TrackingStateMachine`: isolamento das regras de esteira (anti-retrocesso, anti-teletransporte, gate de qualidade seletiva A/B, cálculo dinâmico de SLA com pausas e handoff join de setores paralelos).
   - Refatorado `RastreamentosController` (de 917 para 310 linhas) com 100% dos testes unitários passando.
-- [ ] **Etapa 2.3 — Suporte Nativo à Arquitetura Dual: Fluxo Total e Avanço Parcial (TASK-048)**
-  - **2.3.1 — Modelagem e Migrations Aditivas**:
+- [x] **Etapa 2.3 — Suporte Nativo à Arquitetura Dual: Fluxo Total e Avanço Parcial (TASK-048)**
+  - [x] **2.3.1 — Modelagem e Migrations Aditivas**:
     - Adicionar coluna `permitir_avanco_parcial` na tabela `ordens_teste` (default: false).
     - Criar entidade `EventoTransferencia` e tabela `eventos_transferencia` com chave de idempotência e índices.
-  - **2.3.2 — Motor de Transferência com Fechamento Encadeado**:
+  - [x] **2.3.2 — Motor de Transferência com Fechamento Encadeado**:
     - Implementar serviço `transferencia-fluxo.service.ts` com validação de cadeia de predecessores da rota ativa congelada.
     - Se declaração for `PARCIAL`: abre destino e mantém origem aberta (`EM_PROCESSO`).
     - Se declaração for `FINAL`: valida se todos os predecessores obrigatórios da origem estão concluídos antes de encerrá-la; caso contrário, bloqueia e exige decisão explícita do operador.
     - Tratar múltiplos recebimentos sucessivos com o mesmo ticket físico sem duplicar entradas.
-  - **2.3.3 — Endpoint Transacional e Contrato de API**:
+  - [x] **2.3.3 — Endpoint Transacional e Contrato de API**:
     - Implementar `POST /api/rastreamentos/transferencias` com suporte a idempotência e WebSocket pós-commit.
     - Garantir compatibilidade transparente com `/bipar-entrada` e `/bipar-saida` para ordens no modo Fluxo Total.
-  - **2.3.4 — Interface de Bipagem Operacional (`BipagemView.vue`)**:
+  - [x] **2.3.4 — Interface de Bipagem Operacional (`BipagemView.vue`)**:
     - Apresentar opções declaratórias (*Recebimento Parcial — ainda há material na origem* vs *Recebimento Final — não haverá mais envio da origem*) para ordens com avanço parcial ativo.
     - Exibir feedback visual claro da cadeia de bloqueio quando predecessores impedirem encerramento final.
-  - **2.3.5 — Configuração no Cadastro de Ordens**:
+  - [x] **2.3.5 — Configuração no Cadastro de Ordens**:
     - Exibir opção *"Permitir avanço parcial"* no Wizard de Nova Ordem e na Gestão de Ordens.
 
 ---

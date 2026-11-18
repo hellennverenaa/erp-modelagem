@@ -42,6 +42,7 @@ export interface OrdemTeste {
   status: string
   liberadoProducao: boolean
   possuiCaixaTeste: boolean | null
+  permitirAvancoParcial?: boolean
   observacoes: string | null
   slasPorSetor?: Record<string, number> | null
   pecasRemanejadas?: Record<string, string> | null
