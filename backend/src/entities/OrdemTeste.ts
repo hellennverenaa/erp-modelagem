@@ -13,6 +13,7 @@ import { Planta } from './Planta';
 import { Usuario } from './Usuario';
 import { Rastreamento } from './Rastreamento';
 import { TicketSetor } from './TicketSetor';
+import { EventoTransferencia } from './EventoTransferencia';
 
 export enum OrdemTesteStatus {
   AGUARDANDO_MODELAGEM         = 'AGUARDANDO_MODELAGEM',
@@ -119,6 +120,10 @@ export class OrdemTeste {
   @Column({ name: 'possui_caixa_teste', type: 'boolean', nullable: true, default: false })
   possuiCaixaTeste: boolean | null;
 
+  // Define se a ordem opera em Fluxo Total (false) ou Fluxo Parcial (true) - TASK-048
+  @Column({ name: 'permitir_avanco_parcial', type: 'boolean', default: false })
+  permitirAvancoParcial: boolean;
+
   @Column({ type: 'text', nullable: true })
   observacoes: string | null;
 
@@ -128,6 +133,9 @@ export class OrdemTeste {
 
   @OneToMany(() => TicketSetor, (ticket) => ticket.ordemTeste)
   ticketsSetor: TicketSetor[];
+
+  @OneToMany(() => EventoTransferencia, (evento) => evento.ordemTeste)
+  eventosTransferencia: EventoTransferencia[];
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

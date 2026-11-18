@@ -42,6 +42,7 @@ import { TicketSetor } from '../entities/TicketSetor';
 import { ConfiguracaoSistema } from '../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
 import { TransicaoFluxo } from '../entities/TransicaoFluxo';
+import { EventoTransferencia } from '../entities/EventoTransferencia';
 
 // Carrega as variáveis de ambiente do arquivo .env
 dotenv.config({
@@ -108,6 +109,7 @@ export const AppDataSource = new DataSource({
     ConfiguracaoSistema,
     ConfiguracaoHistorico,
     TransicaoFluxo,
+    EventoTransferencia,
   ],
   migrations: [__dirname + '/../migrations/**/*.{js,ts}'],
   subscribers: [],

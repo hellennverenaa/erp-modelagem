@@ -10,6 +10,12 @@ import {
   trackingStateMachine,
   TrackingDomainError,
 } from '../services/tracking-state-machine.service';
+import {
+  transferenciaFluxoService,
+  FechamentoEncadeadoBloqueadoError,
+} from '../services/transferencia-fluxo.service';
+import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
+import { OrdemTeste } from '../entities/OrdemTeste';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -60,6 +66,17 @@ const biparSaidaSchema = z.object({
   codigoCrachao: z.string().optional().nullable(),
   pecaId: z.string().uuid().optional().nullable(),
   codigoTicket: z.string().trim().min(1).max(64).optional(),
+});
+
+const registrarTransferenciaSchema = z.object({
+  codigoTicket: z.string().trim().min(1, 'codigoTicket é obrigatório'),
+  setorDestinoId: z.string().uuid().optional(),
+  setorOrigemId: z.string().uuid().optional(),
+  tipoLote: z.nativeEnum(TipoLote).optional().default(TipoLote.LOTE_PRINCIPAL),
+  declaracao: z.nativeEnum(DeclaracaoTransferencia),
+  chaveIdempotencia: z.string().trim().optional(),
+  codigoCrachao: z.string().optional().nullable(),
+  observacao: z.string().trim().optional(),
 });
 
 export class RastreamentosController {
@@ -382,6 +399,181 @@ export class RastreamentosController {
       console.error('[RastreamentosController.getHistorico] Erro:', error);
       return res.status(500).json({
         error: 'Erro interno ao buscar histórico de rastreamento.',
+        code: 'INTERNAL_ERROR',
+      });
+    }
+  };
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // POST /api/rastreamentos/transferencias
+  // Registra transferência declaratória (Parcial ou Final) entre setores (TASK-048)
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  public registrarTransferencia = async (req: Request, res: Response): Promise<Response> => {
+    const parseResult = registrarTransferenciaSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        error: 'Dados de transferência inválidos.',
+        code: 'VALIDATION_ERROR',
+        details: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    const {
+      codigoTicket,
+      setorDestinoId,
+      setorOrigemId,
+      tipoLote,
+      declaracao,
+      chaveIdempotencia,
+      codigoCrachao,
+      observacao,
+    } = parseResult.data;
+
+    let operadorId = req.user?.userId;
+    if (!operadorId) {
+      return res.status(401).json({ error: 'Usuário não autenticado.', code: 'UNAUTHENTICATED' });
+    }
+
+    const localOperadorId = await resolveLocalOperadorId(req.user);
+    if (localOperadorId) {
+      operadorId = localOperadorId;
+    }
+
+    try {
+      if (codigoCrachao) {
+        const usuarioRepo = AppDataSource.getRepository(Usuario);
+        const crachaoNormalizado = Usuario.normalizarCodigoCrachao(codigoCrachao);
+        const operadorReal = await usuarioRepo.findOne({
+          where: [
+            { codigoCracha: crachaoNormalizado },
+            { rfid: crachaoNormalizado },
+            { codigoCrachao: crachaoNormalizado },
+            { codigoBarrasCracha: crachaoNormalizado },
+          ],
+        });
+
+        if (!operadorReal) {
+          return res.status(404).json({
+            error: 'Crachá não cadastrado no sistema.',
+            code: 'CRACHA_NAO_ENCONTRADO',
+          });
+        }
+        operadorId = operadorReal.id;
+      }
+
+      const resultado = await transferenciaFluxoService.processarTransferencia({
+        codigoTicket,
+        setorDestinoId,
+        setorOrigemId,
+        tipoLote,
+        declaracao,
+        chaveIdempotencia,
+        operadorId,
+        observacao,
+      });
+
+      return res.status(200).json({
+        message: 'Transferência registrada com sucesso.',
+        resultado,
+      });
+    } catch (error) {
+      if (error instanceof FechamentoEncadeadoBloqueadoError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+          setorBloqueadorId: error.setorBloqueadorId,
+          setorBloqueadorNome: error.setorBloqueadorNome,
+          setorOrigemNome: error.setorOrigemNome,
+        });
+      }
+
+      if (error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
+
+      console.error('[RastreamentosController.registrarTransferencia] Erro:', error);
+      return res.status(500).json({
+        error: 'Erro interno ao processar transferência de fluxo.',
+        code: 'INTERNAL_ERROR',
+      });
+    }
+  };
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // GET /api/rastreamentos/estado-ordem/:ordemTesteId
+  // Retorna o status multissetorial da ordem (setores abertos, concluídos e modo)
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  public getEstadoFluxoOrdem = async (req: Request, res: Response): Promise<Response> => {
+    const { ordemTesteId } = req.params;
+    if (!ordemTesteId || !isUuidString(String(ordemTesteId))) {
+      return res.status(400).json({ error: 'ordemTesteId inválido.', code: 'VALIDATION_ERROR' });
+    }
+
+    try {
+      const ordemRepo = AppDataSource.getRepository(OrdemTeste);
+      const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
+
+      const ordem = await ordemRepo.findOne({
+        where: { id: String(ordemTesteId) },
+        select: {
+          id: true,
+          status: true,
+          codigoBarras: true,
+          permitirAvancoParcial: true,
+          possuiCaixaTeste: true,
+          rotaVersao: true,
+          rotaSnapshot: true,
+        },
+      });
+
+      if (!ordem) {
+        return res.status(404).json({ error: 'Ordem de teste não encontrada.', code: 'ORDEM_NOT_FOUND' });
+      }
+
+      const rastreamentos = await rastreamentoRepo
+        .createQueryBuilder('r')
+        .leftJoinAndSelect('r.setor', 'setor')
+        .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId: ordem.id })
+        .orderBy('r.dataEntrada', 'ASC')
+        .getMany();
+
+      const setoresAbertos = rastreamentos
+        .filter((r) => r.status === RastreamentoStatus.EM_PROCESSO && r.dataEntrada !== null)
+        .map((r) => ({
+          setorId: r.setorId,
+          setorNome: r.setor?.nome,
+          tipoLote: r.tipoLote,
+          dataEntrada: r.dataEntrada,
+        }));
+
+      const setoresConcluidos = rastreamentos
+        .filter((r) => r.status === RastreamentoStatus.CONCLUIDO)
+        .map((r) => ({
+          setorId: r.setorId,
+          setorNome: r.setor?.nome,
+          tipoLote: r.tipoLote,
+          dataEntrada: r.dataEntrada,
+          dataSaida: r.dataSaida,
+        }));
+
+      return res.json({
+        ordemId: ordem.id,
+        codigoBarras: ordem.codigoBarras,
+        statusGeral: ordem.status,
+        permitirAvancoParcial: ordem.permitirAvancoParcial,
+        possuiCaixaTeste: ordem.possuiCaixaTeste,
+        setoresAbertos,
+        setoresConcluidos,
+      });
+    } catch (error) {
+      console.error('[RastreamentosController.getEstadoFluxoOrdem] Erro:', error);
+      return res.status(500).json({
+        error: 'Erro interno ao consultar estado de fluxo da ordem.',
         code: 'INTERNAL_ERROR',
       });
     }

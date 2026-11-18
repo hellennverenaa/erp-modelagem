@@ -24,6 +24,7 @@ const createLoteSchema = z.object({
   plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
   prioridadePcp: z.string().min(1, { message: 'prioridadePcp é obrigatória.' }),
   possuiCaixaTeste: z.boolean().optional().default(false),
+  permitirAvancoParcial: z.boolean().optional().default(false),
   observacoes: z.string().optional().nullable(),
   slasPorSetor: z.record(z.string(), z.number()).optional().nullable(),
 });
@@ -32,6 +33,7 @@ const criarOrdemPcpSchema = z.object({
   modeloId: z.string().uuid(),
   plantaId: z.string().uuid(),
   prioridadePcp: z.enum(['BAIXA', 'MEDIA', 'ALTA', 'URGENTE']),
+  permitirAvancoParcial: z.boolean().optional().default(false),
   dataCorte: z.string().nullable().optional().refine(
     (value) => value == null || Number.isFinite(new Date(value).getTime()),
     'Previsão de corte inválida.',
@@ -55,6 +57,7 @@ const finalizarModelagemSchema = z.object({
 const updateLoteSchema = z.object({
   status: z.nativeEnum(OrdemTesteStatus).optional(),
   liberadoProducao: z.boolean().optional(),
+  permitirAvancoParcial: z.boolean().optional(),
   observacoes: z.string().optional().nullable(),
 });
 
@@ -446,6 +449,7 @@ export class LotesController {
         plantaId,
         prioridadePcp,
         possuiCaixaTeste,
+        permitirAvancoParcial,
         observacoes,
         slasPorSetor
       } = parseResult.data;
@@ -506,6 +510,7 @@ export class LotesController {
           status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
           liberadoProducao: false,
           possuiCaixaTeste,
+          permitirAvancoParcial: permitirAvancoParcial ?? false,
           observacoes: observacoes || null,
           slasPorSetor: slasDaOrdem,
           rotaVersao: versao,
@@ -574,7 +579,7 @@ export class LotesController {
         });
       }
 
-      const { status, liberadoProducao, observacoes } = parseResult.data;
+      const { status, liberadoProducao, permitirAvancoParcial, observacoes } = parseResult.data;
 
       if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
         return res.status(409).json({
@@ -610,6 +615,9 @@ export class LotesController {
       }
       if (liberadoProducao !== undefined) {
         lote.liberadoProducao = liberadoProducao;
+      }
+      if (permitirAvancoParcial !== undefined) {
+        lote.permitirAvancoParcial = permitirAvancoParcial;
       }
       if (observacoes !== undefined) {
         lote.observacoes = observacoes;
