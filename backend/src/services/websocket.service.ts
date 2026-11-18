@@ -1,12 +1,16 @@
 import { Server, Socket } from 'socket.io';
 import { Server as HttpServer } from 'http';
 import jwt from 'jsonwebtoken';
+import Redis from 'ioredis';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { AppDataSource } from '../config/database';
 import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { obterPermissoesGlobais } from './rbac.service';
 import { logger } from '../config/logger';
+import { isAllowedOrigin } from '../config/cors';
+import { getRedisConfig } from '../config/redis';
 
 const ROOMS_BY_EVENT: Record<string, string[]> = {
   'peca:avanco': ['screen:gerencial', 'screen:rastreamento'],
@@ -20,10 +24,12 @@ const ROOMS_BY_EVENT: Record<string, string[]> = {
   'etiquetas:concluida': ['screen:gerencial', 'screen:rastreamento'],
   'etiquetas:erro': ['screen:gerencial', 'screen:rastreamento'],
 };
-import { isAllowedOrigin } from '../config/cors';
 
 class WebSocketService {
   private io: Server | null = null;
+  private pubClient: Redis | null = null;
+  private subClient: Redis | null = null;
+  private isRedisAdapterActive = false;
 
   public init(httpServer: HttpServer): Server {
     this.io = new Server(httpServer, {
@@ -39,6 +45,8 @@ class WebSocketService {
       pingInterval: 25000,
       transports: ['websocket', 'polling'],
     });
+
+    this.configureRedisAdapter();
 
     const jwtSecret = process.env.JWT_SECRET;
     if (!jwtSecret) {
@@ -135,6 +143,88 @@ class WebSocketService {
   public emitToUser(userId: string, event: string, data: any): void {
     if (!this.io || !userId) return;
     this.io.to(`user:${userId}`).emit(event, data);
+  }
+
+  /**
+   * Configura o Redis Adapter para distribuição pub/sub horizontal entre múltiplos nós da API.
+   */
+  private configureRedisAdapter(): void {
+    if (process.env.NODE_ENV === 'test' || process.env.REDIS_ENABLED === 'false') {
+      logger.info('[WebSocket] Operando com adapter in-memory (Redis desativado pelo ambiente).');
+      return;
+    }
+
+    try {
+      const redisConfig = getRedisConfig();
+      this.pubClient = new Redis(redisConfig);
+      this.subClient = this.pubClient.duplicate();
+
+      this.pubClient.on('error', (err) => {
+        logger.error({ err: err.message }, '[WebSocket Redis Adapter] Erro de conexão no pubClient:');
+      });
+      this.subClient.on('error', (err) => {
+        logger.error({ err: err.message }, '[WebSocket Redis Adapter] Erro de conexão no subClient:');
+      });
+
+      Promise.all([this.pubClient.connect(), this.subClient.connect()])
+        .then(() => {
+          if (this.io && this.pubClient && this.subClient) {
+            this.io.adapter(createAdapter(this.pubClient, this.subClient));
+            this.isRedisAdapterActive = true;
+            logger.info('[WebSocket Redis Adapter] Conectado e ativo para escalabilidade horizontal multi-instância.');
+          }
+        })
+        .catch((err) => {
+          logger.warn({ err: err.message }, '[WebSocket Redis Adapter] Falha ao conectar ao Redis. Operando com adapter local.');
+          this.isRedisAdapterActive = false;
+        });
+    } catch (err: any) {
+      logger.warn({ err: err.message }, '[WebSocket Redis Adapter] Falha na inicialização do adapter Redis.');
+      this.isRedisAdapterActive = false;
+    }
+  }
+
+  /**
+   * Indica se a distribuição horizontal via Redis Adapter está operacional.
+   */
+  public isAdapterActive(): boolean {
+    return this.isRedisAdapterActive;
+  }
+
+  /**
+   * Encerramento gracioso das conexões pub/sub do Redis e do servidor Socket.IO.
+   */
+  public async close(): Promise<void> {
+    if (this.pubClient) {
+      try {
+        await this.pubClient.quit();
+      } catch (err: any) {
+        logger.error({ err: err.message }, '[WebSocket] Erro ao fechar pubClient:');
+      }
+      this.pubClient = null;
+    }
+
+    if (this.subClient) {
+      try {
+        await this.subClient.quit();
+      } catch (err: any) {
+        logger.error({ err: err.message }, '[WebSocket] Erro ao fechar subClient:');
+      }
+      this.subClient = null;
+    }
+
+    this.isRedisAdapterActive = false;
+
+    if (this.io) {
+      try {
+        await new Promise<void>((resolve) => {
+          this.io?.close(() => resolve());
+        });
+      } catch (err: any) {
+        logger.error({ err: err.message }, '[WebSocket] Erro ao encerrar Socket.IO:');
+      }
+      this.io = null;
+    }
   }
 }
 

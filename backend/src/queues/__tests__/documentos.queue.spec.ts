@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   DocumentosQueueService,
   DocumentoJobType,
@@ -9,7 +9,6 @@ import { EtiquetaService, EtiquetaDTO } from '../../services/etiqueta.service';
 import * as dossieService from '../../services/dossie.service';
 import { AppDataSource } from '../../config/database';
 import { DossieStatus } from '../../entities/DossieModelo';
-import fs from 'fs';
 
 vi.mock('../../services/websocket.service', () => ({
   webSocketService: {

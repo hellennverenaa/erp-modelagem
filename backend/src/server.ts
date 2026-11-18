@@ -127,6 +127,7 @@ async function startServer(): Promise<void> {
       logger.info('🛑 Encerrando servidor ERP...');
       await closeDocumentosWorker();
       await documentosQueueService.close();
+      await webSocketService.close();
       await closeRedis();
       if (AppDataSource.isInitialized) {
         await AppDataSource.destroy().catch(() => undefined);

@@ -334,8 +334,10 @@ gantt
   - Geração de dossiês compilados (`triggerGeracaoDossie`) migrada para processamento enfileirado com retry exponencial e eventos WebSocket (`dossie:concluido` e `dossie:erro`).
   - Emissões em lote de etiquetas e tickets (`POST /api/etiquetas/gerar-async`, `POST /api/etiquetas/tickets-ordem-async` ou parâmetro `?async=true`) passam a responder `202 Accepted` imediatamente com `jobId`, consulta de status em `GET /api/etiquetas/jobs/:jobId`, download em `GET /api/etiquetas/jobs/:jobId/download`, e notificação em tempo real via WebSocket (`etiquetas:concluida`).
   - Suporte resiliente a fallback in-memory assíncrono para ambientes de testes e quando o Redis estiver desativado/offline.
-- [ ] **Etapa 3.3 — Redis Adapter para Socket.IO**
-  - Integrar `@socket.io/redis-adapter` no `webSocketService` preparando a arquitetura para múltiplas réplicas do backend.
+- [x] **Etapa 3.3 — Redis Adapter para Socket.IO**
+  - Integrado `@socket.io/redis-adapter` no `webSocketService` com conexões dedicadas pub/sub via ioredis (`pubClient` e `subClient`).
+  - Distribuição horizontal de eventos de bipagem, torre de controle e notificações de renderização entre múltiplos nós da API.
+  - Fallback automático para in-memory adapter em testes ou quando o Redis estiver desativado/offline, com encerramento gracioso no shutdown do servidor.
 
 ---
 
