@@ -70,7 +70,12 @@ export class TransferenciaFluxoService {
     const rastreamentoRepo = manager.getRepository(Rastreamento);
     const eventoRepo = manager.getRepository(EventoTransferencia);
 
-    // 1. Busca e validação do Ticket de setor lido no leitor do destino
+    // 1. Busca e validação do Ticket de setor lido no leitor do destino (com lock pessimista)
+    await ticketRepo.findOne({
+      where: { codigoBarras: dto.codigoTicket.trim().toUpperCase() },
+      lock: { mode: 'pessimistic_write' },
+    });
+
     const ticket = await ticketRepo.findOne({
       where: { codigoBarras: dto.codigoTicket.trim().toUpperCase() },
       relations: { setor: true },
@@ -92,7 +97,12 @@ export class TransferenciaFluxoService {
       );
     }
 
-    // 2. Busca e validação da Ordem de Teste
+    // 2. Busca e validação da Ordem de Teste (com lock pessimista)
+    await ordemRepo.findOne({
+      where: { id: ordemTesteId },
+      lock: { mode: 'pessimistic_write' },
+    });
+
     const ordem = await ordemRepo.findOne({
       where: { id: ordemTesteId },
       relations: { modelo: true, planta: true },

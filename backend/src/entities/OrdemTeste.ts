@@ -4,6 +4,7 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  VersionColumn,
   ManyToOne,
   OneToMany,
   JoinColumn,
@@ -123,6 +124,10 @@ export class OrdemTeste {
   // Define se a ordem opera em Fluxo Total (false) ou Fluxo Parcial (true) - TASK-048
   @Column({ name: 'permitir_avanco_parcial', type: 'boolean', default: false })
   permitirAvancoParcial: boolean;
+
+  // Controle de concorrência otimista (Etapa 1.3)
+  @VersionColumn({ default: 1 })
+  versao: number;
 
   @Column({ type: 'text', nullable: true })
   observacoes: string | null;
