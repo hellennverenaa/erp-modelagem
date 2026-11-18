@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { OcorrenciaProducao, StatusOcorrencia } from '../entities/OcorrenciaProducao';
-import { Inspecao, TipoInspecao, ResultadoInspecao } from '../entities/Inspecao';
+import { Inspecao, TipoInspecao } from '../entities/Inspecao';
 import { Retrabalho } from '../entities/Retrabalho';
 import { Anexo } from '../entities/Anexo';
 import { Planta } from '../entities/Planta';
@@ -360,69 +360,65 @@ export class DashboardController {
       });
 
       // ==========================================
-      // KPI C: INSPEÇÕES DE SAÍDA / FPY
+      // KPI C: INSPEÇÕES DE SAÍDA / FPY (Otimizado via SQL Agregado)
       // ==========================================
       const queryInspecoes = AppDataSource
         .getRepository(Inspecao)
         .createQueryBuilder('insp')
-        .leftJoinAndSelect('insp.setor', 'setor')
-        .leftJoinAndSelect('setor.planta', 'plantaSetor')
-        .leftJoinAndSelect('insp.ordemTeste', 'ordem')
-        .leftJoinAndSelect('ordem.planta', 'plantaOrdem')
-        .where('insp.tipoInspecao = :tipo', { tipo: TipoInspecao.SAIDA_SETOR });
+        .leftJoin('insp.setor', 'setor')
+        .leftJoin('setor.planta', 'plantaSetor')
+        .leftJoin('insp.ordemTeste', 'ordem')
+        .leftJoin('ordem.planta', 'plantaOrdem')
+        .select('"insp"."setor_id"', 'setorId')
+        .addSelect('"setor"."nome"', 'setor')
+        .addSelect('COALESCE("ordem"."planta_id"::text, "setor"."planta_id"::text, \'PLANTA_DESCONHECIDA\')', 'plantaId')
+        .addSelect('COALESCE("plantaOrdem"."nome", "plantaSetor"."nome", \'Planta não informada\')', 'planta')
+        .addSelect('COUNT(*)::int', 'total')
+        .addSelect("COUNT(*) FILTER (WHERE \"insp\".\"resultado\" IN ('APROVADO', 'APROVADO_CONCESSAO'))::int", 'aprovadas')
+        .where('"insp"."tipoInspecao" = :tipo', { tipo: TipoInspecao.SAIDA_SETOR });
 
-      if (escopo.plantaId) queryInspecoes.andWhere('ordem.plantaId = :plantaId', { plantaId: escopo.plantaId });
-      if (filtros.setorId) queryInspecoes.andWhere('insp.setorId = :setorId', { setorId: filtros.setorId });
+      if (escopo.plantaId) {
+        queryInspecoes.andWhere('(ordem.plantaId = :plantaId OR (ordem.plantaId IS NULL AND setor.plantaId = :plantaId))', { plantaId: escopo.plantaId });
+      }
+      if (filtros.setorId) {
+        queryInspecoes.andWhere('insp.setorId = :setorId', { setorId: filtros.setorId });
+      }
       aplicarFiltroPeriodo(queryInspecoes, 'insp.dataInspecao', filtros);
 
-      const inspecoes = await queryInspecoes.getMany();
-      const fpyPorSetor: Record<string, {
+      queryInspecoes
+        .groupBy('"insp"."setor_id"')
+        .addGroupBy('"setor"."nome"')
+        .addGroupBy('COALESCE("ordem"."planta_id"::text, "setor"."planta_id"::text, \'PLANTA_DESCONHECIDA\')')
+        .addGroupBy('COALESCE("plantaOrdem"."nome", "plantaSetor"."nome", \'Planta não informada\')');
+
+      const fpyRows: Array<{
         setorId: string;
-        setor: string;
+        setor: string | null;
         plantaId: string;
         planta: string;
         total: number;
         aprovadas: number;
-      }> = {};
+      }> = await queryInspecoes.getRawMany();
+
       let totalInspGlobal = 0;
       let aprovadasGlobal = 0;
 
-      for (const inspecao of inspecoes) {
-        const setorId = inspecao.setorId;
-        const plantaId = inspecao.ordemTeste?.plantaId ?? inspecao.setor?.plantaId ?? 'PLANTA_DESCONHECIDA';
-        const chave = `${plantaId}:${setorId}`;
-        if (!fpyPorSetor[chave]) {
-          fpyPorSetor[chave] = {
-            setorId,
-            setor: inspecao.setor?.nome ?? 'SETOR DESCONHECIDO',
-            plantaId,
-            planta: inspecao.ordemTeste?.planta?.nome ?? inspecao.setor?.planta?.nome ?? 'Planta não informada',
-            total: 0,
-            aprovadas: 0,
-          };
-        }
-        fpyPorSetor[chave].total += 1;
-        totalInspGlobal += 1;
+      const fpySetores = fpyRows.map((dados) => {
+        const total = Number(dados.total || 0);
+        const aprovadas = Number(dados.aprovadas || 0);
+        totalInspGlobal += total;
+        aprovadasGlobal += aprovadas;
 
-        // Mantém a regra atual: APROVADO_CONCESSAO também entra como aprovada.
-        if (
-          inspecao.resultado === ResultadoInspecao.APROVADO ||
-          inspecao.resultado === ResultadoInspecao.APROVADO_CONCESSAO
-        ) {
-          fpyPorSetor[chave].aprovadas += 1;
-          aprovadasGlobal += 1;
-        }
-      }
-
-      const fpySetores = Object.values(fpyPorSetor).map((dados) => ({
-        setorId: dados.setorId,
-        setor: dados.setor,
-        plantaId: dados.plantaId,
-        planta: dados.planta,
-        totalInspecoes: dados.total,
-        aprovadasPrimeira: dados.aprovadas,
-        fpyPercentual: safeNum((dados.aprovadas / dados.total) * 100),
-      }));
+        return {
+          setorId: dados.setorId,
+          setor: dados.setor ?? 'SETOR DESCONHECIDO',
+          plantaId: dados.plantaId,
+          planta: dados.planta,
+          totalInspecoes: total,
+          aprovadasPrimeira: aprovadas,
+          fpyPercentual: safeNum(total > 0 ? (aprovadas / total) * 100 : 0),
+        };
+      });
       fpySetores.sort((a, b) => a.fpyPercentual - b.fpyPercentual);
 
       const kpiC = {
@@ -432,77 +428,76 @@ export class DashboardController {
       };
 
       // ==========================================
-      // KPI D: RETRABALHOS
+      // KPI D: RETRABALHOS (Otimizado via SQL Agregado)
       // ==========================================
       const queryRetrabalhos = AppDataSource
         .getRepository(Retrabalho)
         .createQueryBuilder('rt')
-        .leftJoinAndSelect('rt.setorOrigem', 'setorOrigem')
-        .leftJoinAndSelect('setorOrigem.planta', 'plantaSetor')
-        .leftJoinAndSelect('rt.divergencia', 'divergencia')
-        .leftJoinAndSelect('rt.ordemTeste', 'ordem')
-        .leftJoinAndSelect('ordem.planta', 'plantaOrdem');
+        .leftJoin('rt.setorOrigem', 'setorOrigem')
+        .leftJoin('setorOrigem.planta', 'plantaSetor')
+        .leftJoin('rt.divergencia', 'divergencia')
+        .leftJoin('rt.ordemTeste', 'ordem')
+        .leftJoin('ordem.planta', 'plantaOrdem')
+        .select('"rt"."setor_origem_id"', 'setorId')
+        .addSelect('"setorOrigem"."nome"', 'setorOrigem')
+        .addSelect('COALESCE("ordem"."planta_id"::text, "setorOrigem"."planta_id"::text, \'PLANTA_DESCONHECIDA\')', 'plantaId')
+        .addSelect('COALESCE("plantaOrdem"."nome", "plantaSetor"."nome", \'Planta não informada\')', 'planta')
+        .addSelect('COUNT(*)::int', 'totalRetrabalhos')
+        .addSelect(`ROUND(AVG(
+          CASE 
+            WHEN "rt"."data_inicio" IS NOT NULL AND "rt"."data_fim" IS NOT NULL 
+            THEN GREATEST(0, EXTRACT(EPOCH FROM ("rt"."data_fim" - "rt"."data_inicio")) / 60)
+            ELSE NULL 
+          END
+        ))::int`, 'tempoMedioMin')
+        .addSelect('string_agg(DISTINCT "divergencia"."tipo_divergencia", \', \')', 'tiposDivergencia');
 
-      if (escopo.plantaId) queryRetrabalhos.andWhere('ordem.plantaId = :plantaId', { plantaId: escopo.plantaId });
-      if (filtros.setorId) queryRetrabalhos.andWhere('rt.setorOrigemId = :setorId', { setorId: filtros.setorId });
+      if (escopo.plantaId) {
+        queryRetrabalhos.andWhere('(ordem.plantaId = :plantaId OR (ordem.plantaId IS NULL AND setorOrigem.plantaId = :plantaId))', { plantaId: escopo.plantaId });
+      }
+      if (filtros.setorId) {
+        queryRetrabalhos.andWhere('rt.setorOrigemId = :setorId', { setorId: filtros.setorId });
+      }
       aplicarFiltroPeriodo(queryRetrabalhos, 'COALESCE(rt.dataInicio, rt.createdAt)', filtros);
 
-      const retrabalhos = await queryRetrabalhos.getMany();
-      const retrabalhoPorSetor: Record<string, {
+      queryRetrabalhos
+        .groupBy('"rt"."setor_origem_id"')
+        .addGroupBy('"setorOrigem"."nome"')
+        .addGroupBy('COALESCE("ordem"."planta_id"::text, "setorOrigem"."planta_id"::text, \'PLANTA_DESCONHECIDA\')')
+        .addGroupBy('COALESCE("plantaOrdem"."nome", "plantaSetor"."nome", \'Planta não informada\')');
+
+      const retrabalhoRows: Array<{
         setorId: string;
-        setor: string;
+        setorOrigem: string | null;
         plantaId: string;
         planta: string;
-        total: number;
-        tempos: number[];
-        divergencias: Set<string>;
-      }> = {};
-      let totalRetrabalhos = 0;
+        totalRetrabalhos: number;
+        tempoMedioMin: number | null;
+        tiposDivergencia: string | null;
+      }> = await queryRetrabalhos.getRawMany();
 
-      for (const retrabalho of retrabalhos) {
-        const setorId = retrabalho.setorOrigemId;
-        const plantaId = retrabalho.ordemTeste?.plantaId ?? retrabalho.setorOrigem?.plantaId ?? 'PLANTA_DESCONHECIDA';
-        const chave = `${plantaId}:${setorId}`;
-        if (!retrabalhoPorSetor[chave]) {
-          retrabalhoPorSetor[chave] = {
-            setorId,
-            setor: retrabalho.setorOrigem?.nome ?? 'SETOR DESCONHECIDO',
-            plantaId,
-            planta: retrabalho.ordemTeste?.planta?.nome ?? retrabalho.setorOrigem?.planta?.nome ?? 'Planta não informada',
-            total: 0,
-            tempos: [],
-            divergencias: new Set(),
-          };
-        }
-
-        retrabalhoPorSetor[chave].total += 1;
-        totalRetrabalhos += 1;
-        if (retrabalho.dataInicio && retrabalho.dataFim) {
-          retrabalhoPorSetor[chave].tempos.push(
-            Math.max(0, Math.floor((retrabalho.dataFim.getTime() - retrabalho.dataInicio.getTime()) / 60000)),
-          );
-        }
-        if (retrabalho.divergencia?.tipoDivergencia) {
-          retrabalhoPorSetor[chave].divergencias.add(retrabalho.divergencia.tipoDivergencia);
-        }
+      let totalRetrabalhosGlobal = 0;
+      for (const row of retrabalhoRows) {
+        totalRetrabalhosGlobal += Number(row.totalRetrabalhos || 0);
       }
 
-      const retrabalhoSetores = Object.values(retrabalhoPorSetor).map((dados) => ({
-        setorId: dados.setorId,
-        setorOrigem: dados.setor,
-        plantaId: dados.plantaId,
-        planta: dados.planta,
-        totalRetrabalhos: dados.total,
-        tempoMedioMin: dados.tempos.length > 0
-          ? Math.round(dados.tempos.reduce((soma, valor) => soma + valor, 0) / dados.tempos.length)
-          : null,
-        tiposDivergencia: Array.from(dados.divergencias).join(', ') || 'Não especificada',
-        percentualDoTotal: safeNum(totalRetrabalhos > 0 ? (dados.total / totalRetrabalhos) * 100 : 0),
-      }));
+      const retrabalhoSetores = retrabalhoRows.map((dados) => {
+        const total = Number(dados.totalRetrabalhos || 0);
+        return {
+          setorId: dados.setorId,
+          setorOrigem: dados.setorOrigem ?? 'SETOR DESCONHECIDO',
+          plantaId: dados.plantaId,
+          planta: dados.planta,
+          totalRetrabalhos: total,
+          tempoMedioMin: dados.tempoMedioMin != null ? Number(dados.tempoMedioMin) : null,
+          tiposDivergencia: dados.tiposDivergencia || 'Não especificada',
+          percentualDoTotal: safeNum(totalRetrabalhosGlobal > 0 ? (total / totalRetrabalhosGlobal) * 100 : 0),
+        };
+      });
       retrabalhoSetores.sort((a, b) => b.totalRetrabalhos - a.totalRetrabalhos);
 
       const kpiD = {
-        totalRetrabalhos,
+        totalRetrabalhos: totalRetrabalhosGlobal,
         setores: retrabalhoSetores,
       };
 

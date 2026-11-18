@@ -8,6 +8,7 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Modelo } from './Modelo';
 import { Planta } from './Planta';
@@ -55,6 +56,8 @@ export interface OrdemRotaSnapshot {
 }
 
 @Entity({ name: 'ordens_teste' })
+@Index('idx_ordem_teste_planta_status_created', ['plantaId', 'status', 'createdAt'])
+@Index('idx_ordem_teste_status_data_inicio', ['status', 'dataInicio'])
 export class OrdemTeste {
   @PrimaryGeneratedColumn('uuid')
   id: string;
