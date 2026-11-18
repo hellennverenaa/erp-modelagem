@@ -14,6 +14,7 @@ import { In, IsNull } from 'typeorm';
 import { RouteIntegrityError, validatePersistedModelRoute } from '../services/route-integrity.service';
 import { Setor } from '../entities/Setor';
 import { webSocketService } from '../services/websocket.service';
+import { logger } from '../config/logger';
 
 // ═══ Schema de Validação Zod para a Inspeção ═══
 const createInspecaoSchema = z.object({
@@ -99,8 +100,8 @@ export class InspecoesController {
       return res.status(201).json(await repo.save(anexo));
     } catch (error) {
       // O arquivo desta requisição não deve ficar órfão se a gravação falhar.
-      await unlink(req.file.path).catch(() => console.error('[InspecoesController] Falha ao limpar arquivo de anexo.'));
-      console.error('[InspecoesController] Falha ao persistir anexo.');
+      await unlink(req.file.path).catch((cleanupErr) => logger.error({ err: cleanupErr, requestId: req.requestId }, '[InspecoesController] Falha ao limpar arquivo de anexo.'));
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[InspecoesController] Falha ao persistir anexo.');
       return res.status(500).json({ error: 'Não foi possível salvar a foto.', code: 'INSPECAO_ATTACHMENT_FAILED' });
     }
   };
@@ -109,7 +110,7 @@ export class InspecoesController {
    * GET /api/inspecoes/pendentes
    * Lista os rastreamentos ativos (status EM_PROCESSO) de setores pertencentes à Categoria B (Gate Obrigatório)
    */
-  public getPendentes = async (_req: Request, res: Response): Promise<Response> => {
+  public getPendentes = async (req: Request, res: Response): Promise<Response> => {
     try {
       const SETORES_EXCLUIDOS = [
         'ALMOXARIFADO_MODELAGEM',
@@ -160,7 +161,7 @@ export class InspecoesController {
 
       return res.json(pendentes);
     } catch (error: any) {
-      console.error('[InspecoesController] Erro ao buscar inspeções pendentes:', error);
+      logger.error({ err: error, requestId: req.requestId, query: req.query }, '[InspecoesController] Erro ao buscar inspeções pendentes:');
       return res.status(500).json({ error: 'Erro ao buscar inspeções pendentes.' });
     }
   };
@@ -342,7 +343,7 @@ export class InspecoesController {
       });
 
     } catch (error: any) {
-      console.error('[InspecoesController] Erro ao registrar inspeção:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[InspecoesController] Erro ao registrar inspeção:');
       return res.status(400).json({
         error: error.message || 'Erro ao registrar inspeção.',
         code: 'INSPECAO_SAVE_FAILED'
@@ -354,7 +355,7 @@ export class InspecoesController {
    * GET /api/inspecoes/divergencias
    * Lista todas as divergências ativas
    */
-  public getDivergencias = async (_req: Request, res: Response): Promise<Response> => {
+  public getDivergencias = async (req: Request, res: Response): Promise<Response> => {
     try {
       const divergenciaRepo = AppDataSource.getRepository(Divergencia);
       const divergencias = await divergenciaRepo.find({
@@ -363,7 +364,7 @@ export class InspecoesController {
       });
       return res.json(divergencias);
     } catch (error) {
-      console.error('[InspecoesController] Erro ao buscar divergências:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[InspecoesController] Erro ao buscar divergências:');
       return res.status(500).json({ error: 'Erro ao buscar divergências' });
     }
   };
@@ -465,7 +466,7 @@ export class InspecoesController {
       });
 
     } catch (error: any) {
-      console.error('[InspecoesController] Erro ao criar retrabalho:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[InspecoesController] Erro ao criar retrabalho:');
       return res.status(500).json({ error: error.message || 'Erro ao criar retrabalho' });
     }
   };

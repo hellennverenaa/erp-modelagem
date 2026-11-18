@@ -1,4 +1,5 @@
 import puppeteer, { Browser, PDFOptions } from 'puppeteer';
+import { logger } from '../config/logger';
 
 /**
  * Serviço Singleton resiliente para gerenciamento do ciclo de vida do Puppeteer/Chromium.
@@ -41,7 +42,7 @@ export class PuppeteerService {
         });
 
         browser.on('disconnected', () => {
-          console.warn('[PuppeteerService] Instância do Chromium desconectada. Próxima requisição reinicializará o processo.');
+          logger.warn('[PuppeteerService] Instância do Chromium desconectada. Próxima requisição reinicializará o processo.');
           this.browser = null;
         });
 
@@ -50,11 +51,11 @@ export class PuppeteerService {
         if (!this.shutdownRegistered) {
           const gracefulShutdown = async () => {
             if (this.browser) {
-              console.log('[PuppeteerService] Encerrando processo Chromium...');
+              logger.info('[PuppeteerService] Encerrando processo Chromium...');
               try {
                 await this.browser.close();
               } catch (err) {
-                console.error('[PuppeteerService] Erro ao encerrar Chromium:', err);
+                logger.error({ err }, '[PuppeteerService] Erro ao encerrar Chromium:');
               }
               this.browser = null;
             }
@@ -103,7 +104,7 @@ export class PuppeteerService {
       try {
         await page.close();
       } catch (err) {
-        console.warn('[PuppeteerService] Falha não impeditiva ao fechar aba do Chromium:', err);
+        logger.warn({ err }, '[PuppeteerService] Falha não impeditiva ao fechar aba do Chromium:');
       }
     }
   }
@@ -116,7 +117,7 @@ export class PuppeteerService {
       try {
         await this.browser.close();
       } catch (err) {
-        console.error('[PuppeteerService] Erro ao fechar Chromium:', err);
+        logger.error({ err }, '[PuppeteerService] Erro ao fechar Chromium:');
       }
       this.browser = null;
     }

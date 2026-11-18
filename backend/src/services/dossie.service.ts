@@ -11,6 +11,7 @@ import { In } from 'typeorm';
 import { PuppeteerService } from './puppeteer.service';
 import path from 'path';
 import fs from 'fs';
+import { logger } from '../config/logger';
 
 const tiposOcorrenciaLegiveis: Partial<Record<TipoOcorrencia, string>> = {
   [TipoOcorrencia.LIBERACAO_PARCIAL]: 'Liberação parcial',
@@ -421,7 +422,7 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
     });
 
     if (!dossie) {
-      console.error(`[DossieService] Dossiê com ID ${dossieId} não encontrado.`);
+      logger.error({ dossieId }, `[DossieService] Dossiê com ID ${dossieId} não encontrado.`);
       return;
     }
 
@@ -519,10 +520,10 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
     };
 
     await dossieRepo.save(dossie);
-    console.log(`[DossieService] Dossiê gerado e concluído com sucesso: ${fullPath} (${stats.size} bytes)`);
+    logger.info({ dossieId, fullPath, size: stats.size }, '[DossieService] Dossiê gerado e concluído com sucesso.');
 
   } catch (error: any) {
-    console.error(`[DossieService] Falha ao gerar dossiê para ID ${dossieId}:`, error);
+    logger.error({ err: error, dossieId }, `[DossieService] Falha ao gerar dossiê para ID ${dossieId}:`);
 
     // Atualiza status do Dossiê para ERRO
     try {
@@ -536,7 +537,7 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
         await dossieRepo.save(dossie);
       }
     } catch (dbErr) {
-      console.error('[DossieService] Erro ao salvar status de falha do dossiê no banco:', dbErr);
+      logger.error({ err: dbErr, dossieId }, '[DossieService] Erro ao salvar status de falha do dossiê no banco:');
     }
   }
 }
@@ -545,12 +546,12 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
  * Wrapper assíncrono para acionar a geração de PDF em background (non-blocking)
  */
 export function triggerGeracaoDossie(dossieId: string): void {
-  console.log(`[DossieService] Disparando geração do dossiê em background para ID: ${dossieId}`);
+  logger.info({ dossieId }, '[DossieService] Disparando geração do dossiê em background.');
   processarGeracaoDossie(dossieId)
     .then(() => {
-      console.log(`[DossieService] Processamento em background finalizado para ID: ${dossieId}`);
+      logger.info({ dossieId }, '[DossieService] Processamento em background finalizado com sucesso.');
     })
     .catch((err) => {
-      console.error(`[DossieService] Falha crítica em background para ID ${dossieId}:`, err);
+      logger.error({ err, dossieId }, `[DossieService] Falha crítica em background para ID ${dossieId}:`);
     });
 }

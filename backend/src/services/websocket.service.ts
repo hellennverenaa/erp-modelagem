@@ -6,6 +6,7 @@ import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { obterPermissoesGlobais } from './rbac.service';
+import { logger } from '../config/logger';
 
 const ROOMS_BY_EVENT: Record<string, string[]> = {
   'peca:avanco': ['screen:gerencial', 'screen:rastreamento'],
@@ -49,7 +50,7 @@ class WebSocketService {
         const tokenStr = String(tokenRaw || '').replace(/^Bearer\s+/i, '');
 
         if (!tokenStr) {
-          console.warn(`[WebSocket Auth] Rejeitado — Token de autenticação ausente. Socket ID: ${socket.id}`);
+          logger.warn({ socketId: socket.id }, '[WebSocket Auth] Rejeitado — Token de autenticação ausente.');
           return next(new Error('TOKEN_EXPIRED'));
         }
 
@@ -95,15 +96,15 @@ class WebSocketService {
         if (permissions.TELA_RASTREAMENTO === true) socket.join('screen:rastreamento');
         next();
       } catch (err: any) {
-        console.warn(`[WebSocket Auth] Rejeitado — Falha no token do Socket ID ${socket.id}:`, err.message);
+        logger.warn({ socketId: socket.id, err: err.message }, '[WebSocket Auth] Rejeitado — Falha no token do Socket:');
         return next(new Error('TOKEN_EXPIRED'));
       }
     });
 
     this.io.on('connection', (socket) => {
-      console.log(`[WebSocket] Cliente autenticado e conectado: ${socket.id}`);
+      logger.info({ socketId: socket.id, userId: socket.data?.user?.userId }, '[WebSocket] Cliente autenticado e conectado.');
       socket.on('disconnect', () => {
-        console.log(`[WebSocket] Cliente desconectado: ${socket.id}`);
+        logger.info({ socketId: socket.id }, '[WebSocket] Cliente desconectado.');
       });
     });
 

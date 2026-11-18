@@ -9,6 +9,7 @@ import { TicketSetor } from '../entities/TicketSetor';
 import { EtiquetaService, EtiquetaDTO } from '../services/etiqueta.service';
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
+import { logger } from '../config/logger';
 
 const gerarEtiquetasSchema = z.object({
   ordemTesteIds: z.array(z.string().uuid({ message: 'Os IDs das ordens de teste devem ser UUIDs validos.' })).min(1, {
@@ -150,7 +151,7 @@ export const imprimirEtiquetas = async (req: Request, res: Response): Promise<Re
 
     return res.status(200).send(pdfBuffer);
   } catch (error: any) {
-    console.error('[EtiquetaController] Falha ao processar impressao de etiquetas:', error);
+    logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao processar impressao de etiquetas:');
     return res.status(500).json({
       error: 'Erro interno ao gerar etiquetas em PDF.',
       code: 'ETIQUETA_INTERNAL_ERROR',
@@ -227,7 +228,7 @@ export const gerarEtiquetas = async (req: Request, res: Response): Promise<Respo
     return res.status(200).send(pdfBuffer);
 
   } catch (error: any) {
-    console.error('[EtiquetaController] Falha ao processar geracao de etiquetas:', error);
+    logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao processar geracao de etiquetas:');
     return res.status(500).json({
       error: 'Erro interno ao gerar etiquetas de rastreamento em PDF.',
       code: 'ETIQUETA_INTERNAL_ERROR',
@@ -291,7 +292,7 @@ export const gerarTicketsSetor = async (req: Request, res: Response): Promise<Re
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error: any) {
-    console.error('[EtiquetaController] Falha ao gerar tickets por setor:', error);
+    logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets por setor:');
     return res.status(500).json({
       error: 'Erro interno ao gerar tickets de setor em PDF.',
       code: 'ETIQUETA_TICKETS_SETOR_ERROR',
@@ -322,7 +323,7 @@ export const gerarTicketsCorte = async (req: Request, res: Response): Promise<Re
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error) {
-    console.error('[EtiquetaController] Falha ao gerar tickets de Corte:', error);
+    logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets de Corte:');
     return res.status(500).json({ error: 'Erro interno ao gerar tickets de Corte.', code: 'ETIQUETA_TICKETS_CORTE_ERROR' });
   }
 };
@@ -367,7 +368,7 @@ export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response):
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error) {
-    console.error('[EtiquetaController] Falha ao gerar tickets completos da ordem:', error);
+    logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets completos da ordem:');
     return res.status(500).json({ error: 'Erro interno ao gerar tickets da ordem.', code: 'ETIQUETA_TICKETS_ORDEM_ERROR' });
   }
 };

@@ -18,6 +18,7 @@ import {
 } from '../services/transferencia-fluxo.service';
 import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { logger } from '../config/logger';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -219,7 +220,7 @@ export class RastreamentosController {
       if (error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[RastreamentosController.biparEntrada] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[RastreamentosController.biparEntrada] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao registrar bipagem de entrada.',
         code: 'INTERNAL_ERROR',
@@ -399,7 +400,7 @@ export class RastreamentosController {
       if (error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[RastreamentosController.biparSaida] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[RastreamentosController.biparSaida] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao registrar bipagem de saída.',
         code: 'INTERNAL_ERROR',
@@ -464,7 +465,7 @@ export class RastreamentosController {
         historico: historicoComTipoSetor,
       });
     } catch (error) {
-      console.error('[RastreamentosController.getHistorico] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[RastreamentosController.getHistorico] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao buscar histórico de rastreamento.',
         code: 'INTERNAL_ERROR',
@@ -570,7 +571,7 @@ export class RastreamentosController {
         });
       }
 
-      console.error('[RastreamentosController.registrarTransferencia] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[RastreamentosController.registrarTransferencia] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao processar transferência de fluxo.',
         code: 'INTERNAL_ERROR',
@@ -646,7 +647,7 @@ export class RastreamentosController {
         setoresConcluidos,
       });
     } catch (error) {
-      console.error('[RastreamentosController.getEstadoFluxoOrdem] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[RastreamentosController.getEstadoFluxoOrdem] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao consultar estado de fluxo da ordem.',
         code: 'INTERNAL_ERROR',

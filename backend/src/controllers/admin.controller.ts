@@ -20,6 +20,7 @@ import { AdminRbacService, AdminRbacError } from '../services/admin-rbac.service
 import { MarcaService, MarcaServiceError } from '../services/marca.service';
 import { parseDateOnly } from '../utils/date.utils';
 import { registrarAuditoria } from '../services/auditoria.service';
+import { logger } from '../config/logger';
 
 function isAutomationActor(req: Request): boolean {
   const user = req.user;
@@ -130,7 +131,7 @@ export class AdminController {
       if (error?.code === '23505') {
         return res.status(409).json({ error: 'Já existe um modelo com este código de produto.', code: 'MODELO_DUPLICATE_CODE' });
       }
-      console.error('[AdminController] Erro ao criar modelo para o PCP:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar modelo para o PCP:');
       return res.status(500).json({ error: 'Erro ao cadastrar modelo.', code: 'MODELO_CREATE_FAILED' });
     }
   }
@@ -171,7 +172,7 @@ export class AdminController {
       return res.json({ message: 'Previsão de corte atualizada.', modelo });
     } catch (error: any) {
       if (error?.status && error?.code) return res.status(error.status).json({ error: error.message, code: error.code });
-      console.error('[AdminController] Erro ao atualizar previsão de corte:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar previsão de corte:');
       return res.status(500).json({ error: 'Erro ao atualizar a previsão de corte.', code: 'DATA_CORTE_UPDATE_FAILED' });
     }
   }
@@ -184,7 +185,7 @@ export class AdminController {
       const perfis = await AdminRbacService.listarPerfis(isAutomationActor(req));
       return res.json(perfis);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar perfis:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar perfis:');
       return res.status(500).json({ error: 'Erro ao listar perfis' });
     }
   }
@@ -210,7 +211,7 @@ export class AdminController {
       if (error instanceof AdminRbacError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao criar perfil:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar perfil:');
       return res.status(500).json({ error: 'Erro ao criar perfil.' });
     }
   }
@@ -242,7 +243,7 @@ export class AdminController {
       if (error instanceof AdminRbacError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao atualizar perfil:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil:');
       return res.status(500).json({ error: 'Erro ao atualizar perfil.' });
     }
   }
@@ -252,7 +253,7 @@ export class AdminController {
    * Inclui tipoOpcaoValor (config_opcoes.valor) para o frontend realizar
    * análise dinâmica do tipo do setor sem UUIDs hardcoded.
    */
-  public async getSetores(_req: Request, res: Response): Promise<Response> {
+  public async getSetores(req: Request, res: Response): Promise<Response> {
     try {
       const setorRepo = AppDataSource.getRepository(Setor);
       const configOpcaoRepo = AppDataSource.getRepository(ConfigOpcao);
@@ -276,7 +277,7 @@ export class AdminController {
 
       return res.json(setoresEnriquecidos);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar setores:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar setores:');
       return res.status(500).json({ error: 'Erro ao listar setores' });
     }
   }
@@ -306,7 +307,7 @@ export class AdminController {
 
       return res.json(opcoes);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar config_opcoes:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar config_opcoes:');
       return res.status(500).json({ error: 'Erro ao listar opções de configuração' });
     }
   }
@@ -316,7 +317,7 @@ export class AdminController {
    * Regra de negócio 1:1: um modelo só pode ter UM teste de produção.
    * Este endpoint alimenta exclusivamente o dropdown da tela "Nova Ordem de Teste".
    */
-  public async getModelos(_req: Request, res: Response): Promise<Response> {
+  public async getModelos(req: Request, res: Response): Promise<Response> {
     try {
       const modeloRepo = AppDataSource.getRepository(Modelo);
 
@@ -333,7 +334,7 @@ export class AdminController {
 
       return res.json(modelos);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar modelos disponíveis:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar modelos disponíveis:');
       return res.status(500).json({ error: 'Erro ao listar modelos' });
     }
   }
@@ -342,7 +343,7 @@ export class AdminController {
    * Lista TODOS os modelos ativos do catálogo (para a tela GestaoModelosView).
    * Inclui todos — com ou sem ordem de teste.
    */
-  public async getAllModelos(_req: Request, res: Response): Promise<Response> {
+  public async getAllModelos(req: Request, res: Response): Promise<Response> {
     try {
       const modeloRepo = AppDataSource.getRepository(Modelo);
       const modelos = await modeloRepo
@@ -353,7 +354,7 @@ export class AdminController {
         .getMany();
       return res.json(modelos);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar catálogo de modelos:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar catálogo de modelos:');
       return res.status(500).json({ error: 'Erro ao listar catálogo de modelos' });
     }
   }
@@ -375,7 +376,7 @@ export class AdminController {
       }
       return res.json(modelo);
     } catch (error) {
-      console.error('[AdminController] Erro ao buscar modelo por identificador:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao buscar modelo por identificador:');
       return res.status(500).json({ error: 'Erro ao buscar modelo.' });
     }
   }
@@ -447,7 +448,7 @@ export class AdminController {
       if (error?.code === 'MODELO_DUPLICATE_CODE' || error?.code === 'MARCA_NOT_FOUND') {
         return res.status(error.status).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao criar modelo:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar modelo:');
       return res.status(500).json({ error: 'Erro ao criar modelo.' });
     }
   }
@@ -481,7 +482,7 @@ export class AdminController {
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
       if (error?.code === 'MODELO_NOT_FOUND') return res.status(404).json({ error: error.message, code: error.code });
       if (error?.code === 'MODEL_PIECES_MANAGED_BY_ORDER') return res.status(409).json({ error: error.message, code: error.code });
-      console.error('[AdminController] Erro ao atualizar peças do modelo:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar peças do modelo:');
       return res.status(500).json({ error: 'Erro ao atualizar as peças do modelo.' });
     }
   }
@@ -489,23 +490,23 @@ export class AdminController {
   /**
    * Lista todas as marcas ativas (para dropdown do formulário de criação de modelos).
    */
-  public async getMarcas(_req: Request, res: Response): Promise<Response> {
+  public async getMarcas(req: Request, res: Response): Promise<Response> {
     try {
       const marcas = await MarcaService.listarMarcas(true);
       return res.json(marcas);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar marcas:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar marcas:');
       return res.status(500).json({ error: 'Erro ao listar marcas' });
     }
   }
 
   /** Lista marcas ativas e inativas para a tela administrativa. */
-  public async getTodasMarcas(_req: Request, res: Response): Promise<Response> {
+  public async getTodasMarcas(req: Request, res: Response): Promise<Response> {
     try {
       const marcas = await MarcaService.listarMarcas(false);
       return res.json(marcas);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar marcas para administração:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar marcas para administração:');
       return res.status(500).json({ error: 'Erro ao carregar marcas.' });
     }
   }
@@ -528,7 +529,7 @@ export class AdminController {
       if (error instanceof MarcaServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao criar marca:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar marca:');
       return res.status(500).json({ error: 'Erro ao cadastrar marca.' });
     }
   }
@@ -556,7 +557,7 @@ export class AdminController {
       if (error instanceof MarcaServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao atualizar marca:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar marca:');
       return res.status(500).json({ error: 'Erro ao atualizar marca.' });
     }
   }
@@ -564,7 +565,7 @@ export class AdminController {
   /**
    * Lista todas as plantas industriais cadastradas no sistema.
    */
-  public async getPlantas(_req: Request, res: Response): Promise<Response> {
+  public async getPlantas(req: Request, res: Response): Promise<Response> {
     try {
       const plantaRepo = AppDataSource.getRepository(Planta);
       const plantas = await plantaRepo.find({
@@ -573,7 +574,7 @@ export class AdminController {
       });
       return res.json(plantas);
     } catch (error) {
-      console.error('[AdminController] Erro ao listar plantas:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar plantas:');
       return res.status(500).json({ error: 'Erro ao listar plantas' });
     }
   }
@@ -616,7 +617,7 @@ export class AdminController {
         ),
       })));
     } catch (error) {
-      console.error('[AdminController] Erro ao listar usuários:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar usuários:');
       return res.status(500).json({ error: 'Erro ao listar usuários' });
     }
   }
@@ -648,17 +649,17 @@ export class AdminController {
       });
       return res.json(permissoes);
     } catch (error) {
-      console.error('[AdminController] Erro ao buscar permissões:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao buscar permissões:');
       return res.status(500).json({ error: 'Erro ao buscar permissões' });
     }
   }
 
   /** Catálogo de telas e ações exibidas na matriz RBAC. */
-  public async getCatalogoPermissoes(_req: Request, res: Response): Promise<Response> {
+  public async getCatalogoPermissoes(req: Request, res: Response): Promise<Response> {
     try {
       return res.json(await carregarCatalogoRbac());
     } catch (error) {
-      console.error('[AdminController] Erro ao carregar catálogo RBAC:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao carregar catálogo RBAC:');
       return res.status(500).json({ error: 'Erro ao carregar catálogo de permissões.' });
     }
   }
@@ -678,7 +679,7 @@ export class AdminController {
         usuario: row.usuario ? { nomeCompleto: row.usuario.nomeCompleto, usuario: row.usuario.usuario } : null,
       })) });
     } catch (error) {
-      console.error('[AdminController] Erro ao carregar auditoria RBAC:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao carregar auditoria RBAC:');
       return res.status(500).json({ error: 'Erro ao carregar auditoria de acessos.' });
     }
   }
@@ -696,7 +697,7 @@ export class AdminController {
     try {
       catalogo = await carregarCatalogoRbac();
     } catch (error) {
-      console.error('[AdminController] Erro ao carregar catálogo RBAC:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao carregar catálogo RBAC:');
       return res.status(500).json({ error: 'Erro ao validar catálogo de permissões.' });
     }
     const screenKeys = new Set(catalogo.screens.flatMap(({ viewPermission, editPermission }) => [viewPermission, editPermission].filter(Boolean) as string[]));
@@ -751,7 +752,7 @@ export class AdminController {
       if (error instanceof AdminRbacError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController.updatePermissoes] Erro crítico ao atualizar permissões:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController.updatePermissoes] Erro crítico ao atualizar permissões:');
       return res.status(500).json({ error: 'Erro ao atualizar permissões no banco de dados.' });
     }
   }
@@ -807,7 +808,7 @@ export class AdminController {
       if (error instanceof AdminRbacError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao atualizar perfil do usuário:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil do usuário:');
       return res.status(500).json({ error: 'Erro ao atualizar perfil do usuário.' });
     }
   }
@@ -834,7 +835,7 @@ export class AdminController {
       if (error instanceof AdminRbacError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[AdminController] Erro ao atualizar permissão individual de pausa do SLA:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar permissão individual de pausa do SLA:');
       return res.status(500).json({ error: 'Erro ao atualizar permissão para interromper o SLA.' });
     }
   }

@@ -10,10 +10,20 @@ export const logger = pino({
       'req.headers.authorization',
       'req.headers.cookie',
       'password',
+      '*.password',
       'token',
+      '*.token',
       'refreshToken',
+      '*.refreshToken',
       'senha',
-      'secret'
+      '*.senha',
+      'secret',
+      '*.secret',
+      'cpf',
+      'codigoCrachao',
+      'codigoCracha',
+      'rfid',
+      'codigoBarrasCracha'
     ],
     censor: '[REDACTED]'
   },

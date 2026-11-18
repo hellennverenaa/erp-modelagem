@@ -8,6 +8,7 @@ import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.midd
 import { ModelPiecesError, saveModelPieces } from '../services/model-pieces.service';
 import { lockModelConfiguration } from '../services/route-integrity.service';
 import { registrarAuditoria } from '../services/auditoria.service';
+import { logger } from '../config/logger';
 
 const router = Router();
 
@@ -31,7 +32,7 @@ router.get('/modelo/:modeloId', exigirAlgumaPermissao([
 
     return res.json(pecas);
   } catch (error) {
-    console.error('[PecasRouter] Erro ao buscar pecas do modelo:', error);
+    logger.error({ err: error, requestId: req.requestId, params: req.params }, '[PecasRouter] Erro ao buscar pecas do modelo:');
     return res.status(500).json({ error: 'Erro ao buscar peças do modelo.' });
   }
 });
@@ -70,7 +71,7 @@ router.post('/modelo/:modeloId', exigirAlgumaPermissao([
     if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
     if (error?.code === 'MODELO_NOT_FOUND') return res.status(404).json({ error: error.message, code: error.code });
     if (error?.code === 'MODEL_PIECES_MANAGED_BY_ORDER') return res.status(409).json({ error: error.message, code: error.code });
-    console.error('[PecasRouter] Erro ao salvar peças do modelo:', error);
+    logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[PecasRouter] Erro ao salvar peças do modelo:');
     return res.status(400).json({ error: error.message || 'Erro ao salvar peças do modelo.' });
   }
 });
@@ -126,7 +127,7 @@ router.get('/', exigirAlgumaPermissao(['TELA_CATALOGO_PECAS', 'TELA_NOVA_ORDEM_T
 
     return res.json(pecas);
   } catch (error) {
-    console.error('[PecasRouter] Erro ao buscar catálogo de peças:', error);
+    logger.error({ err: error, requestId: req.requestId, query: req.query }, '[PecasRouter] Erro ao buscar catálogo de peças:');
     return res.status(500).json({ error: 'Erro ao buscar catálogo de peças.' });
   }
 });
@@ -175,7 +176,7 @@ router.post('/', exigirPermissao('EDITAR_TELA_CATALOGO_PECAS'), async (req: Requ
     });
     return res.status(201).json(saved);
   } catch (error: any) {
-    console.error('[PecasRouter] Erro ao criar peça no catálogo:', error);
+    logger.error({ err: error, requestId: req.requestId, body: req.body }, '[PecasRouter] Erro ao criar peça no catálogo:');
     return res.status(400).json({ error: error.message || 'Erro ao cadastrar peça no catálogo.' });
   }
 });

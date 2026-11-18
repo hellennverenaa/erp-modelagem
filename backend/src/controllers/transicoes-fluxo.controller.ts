@@ -9,6 +9,7 @@ import {
   PreCondicaoDivergenciaError,
   PermissaoInsuficienteTransicaoError,
 } from '../services/order-state-machine.service';
+import { logger } from '../config/logger';
 
 const transicionarOrdemSchema = z.object({
   statusDestino: z.string().trim().min(1, 'statusDestino é obrigatório'),
@@ -45,7 +46,7 @@ export class TransicoesFluxoController {
         transicoesPermitidas: transicoes,
       });
     } catch (error) {
-      console.error('[TransicoesFluxoController.getTransicoesOrdem] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[TransicoesFluxoController.getTransicoesOrdem] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao consultar transições de fluxo.',
         code: 'INTERNAL_ERROR',
@@ -104,7 +105,7 @@ export class TransicoesFluxoController {
         return res.status(403).json({ error: error.message, code: 'PERMISSAO_INSUFICIENTE' });
       }
 
-      console.error('[TransicoesFluxoController.transicionarOrdem] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[TransicoesFluxoController.transicionarOrdem] Erro:');
       return res.status(500).json({
         error: 'Erro ao executar transição de estado.',
         code: 'INTERNAL_ERROR',

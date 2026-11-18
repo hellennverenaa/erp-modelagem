@@ -8,6 +8,7 @@ import {
 import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema } from '../schemas/configuracoes.schema';
 import { AppDataSource } from '../config/database';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { logger } from '../config/logger';
 
 export class ConfiguracoesController {
   /**
@@ -24,7 +25,7 @@ export class ConfiguracoesController {
       const configuracoes = await configuracoesService.listar(parsedQuery.data);
       return res.json(configuracoes);
     } catch (error) {
-      console.error('[ConfiguracoesController] Erro ao obter configurações:', error);
+      logger.error({ err: error, requestId: req.requestId, query: req.query }, '[ConfiguracoesController] Erro ao obter configurações:');
       return res.status(500).json({ error: 'Erro ao obter configurações do sistema.' });
     }
   }
@@ -45,7 +46,7 @@ export class ConfiguracoesController {
       if (error instanceof ConfiguracaoNaoEncontradaError) {
         return res.status(404).json({ error: error.message });
       }
-      console.error('[ConfiguracoesController] Erro ao buscar configuração por chave:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params, query: req.query }, '[ConfiguracoesController] Erro ao buscar configuração por chave:');
       return res.status(500).json({ error: 'Erro interno ao consultar configuração.' });
     }
   }
@@ -92,7 +93,7 @@ export class ConfiguracoesController {
       if (error instanceof ValorConfiguracaoInvalidoError) {
         return res.status(400).json({ error: error.message });
       }
-      console.error('[ConfiguracoesController] Erro ao atualizar configuração:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[ConfiguracoesController] Erro ao atualizar configuração:');
       return res.status(500).json({ error: 'Erro ao atualizar configuração.' });
     }
   }
@@ -110,7 +111,7 @@ export class ConfiguracoesController {
       if (error instanceof ConfiguracaoNaoEncontradaError) {
         return res.status(404).json({ error: error.message });
       }
-      console.error('[ConfiguracoesController] Erro ao obter histórico de configuração:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[ConfiguracoesController] Erro ao obter histórico de configuração:');
       return res.status(500).json({ error: 'Erro ao obter histórico da configuração.' });
     }
   }
@@ -134,7 +135,7 @@ export class ConfiguracoesController {
 
       return res.json(opcoes);
     } catch (error) {
-      console.error('[ConfiguracoesController] Erro ao buscar opções por categoria:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[ConfiguracoesController] Erro ao buscar opções por categoria:');
       return res.status(500).json({ error: 'Erro ao buscar opções por categoria.' });
     }
   }

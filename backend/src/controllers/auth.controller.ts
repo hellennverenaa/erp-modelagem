@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AuthService, AuthError } from '../services/auth.service';
 import { obterPermissoesGlobais, usuarioPodeInterromperSla } from '../services/rbac.service';
+import { logger } from '../config/logger';
 
 export class AuthController {
   private forwardSessionCookies(res: Response, cookies?: string[]): void {
@@ -37,7 +38,7 @@ export class AuthController {
         plantaId: req.user.plantaId,
       });
     } catch (error) {
-      console.error('[AuthController.me] Erro ao carregar permissões do usuário:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AuthController.me] Erro ao carregar permissões do usuário:');
       return res.status(500).json({ error: 'Erro ao carregar permissões do usuário.', code: 'AUTH_SESSION_LOAD_FAILED' });
     }
   };
@@ -97,7 +98,7 @@ export class AuthController {
         });
       }
 
-      console.error('[AuthController.login] Erro inesperado no login:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AuthController.login] Erro inesperado no login:');
       return res.status(500).json({
         error: 'Erro interno durante o processo de autenticação.',
         code: 'AUTH_INTERNAL_ERROR'
@@ -117,7 +118,7 @@ export class AuthController {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
 
-      console.error('[AuthController.refresh] Erro inesperado ao renovar a sessão.');
+      logger.error({ err: error, requestId: req.requestId }, '[AuthController.refresh] Erro inesperado ao renovar a sessão.');
       return res.status(500).json({
         error: 'Erro interno durante a renovação da sessão.',
         code: 'AUTH_REFRESH_INTERNAL_ERROR'
@@ -145,7 +146,7 @@ export class AuthController {
       }
 
       this.clearSessionCookies(res);
-      console.error('[AuthController.logout] Erro inesperado ao encerrar a sessão.');
+      logger.error({ err: error, requestId: req.requestId }, '[AuthController.logout] Erro inesperado ao encerrar a sessão.');
       return res.status(500).json({ error: 'Erro no logout', code: 'AUTH_LOGOUT_INTERNAL_ERROR' });
     }
   };
@@ -175,7 +176,7 @@ export class AuthController {
         });
       }
 
-      console.error('[AuthController.validarCracha] Erro no banco de dados:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[AuthController.validarCracha] Erro no banco de dados:');
       return res.status(500).json({
         error: error.message || 'Erro interno de banco de dados ao validar crachá.',
         code: 'INTERNAL_SERVER_ERROR'

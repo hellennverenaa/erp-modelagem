@@ -10,6 +10,7 @@ import { Anexo } from '../entities/Anexo';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
 import { perfilPossuiPermissao } from '../services/rbac.service';
+import { logger } from '../config/logger';
 
 const dataFiltroSchema = z.string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'A data deve usar o formato AAAA-MM-DD.')
@@ -161,7 +162,7 @@ export class DashboardController {
       if (error instanceof DashboardRequestError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[DashboardController] Erro ao carregar filtros:', error);
+      logger.error({ err: error, requestId: req.requestId, query: req.query }, '[DashboardController] Erro ao carregar filtros:');
       return res.status(500).json({ error: 'Erro ao carregar filtros do Dashboard' });
     }
   };
@@ -510,7 +511,7 @@ export class DashboardController {
       if (error instanceof DashboardRequestError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[DashboardController] Erro ao carregar KPIs:', error);
+      logger.error({ err: error, requestId: req.requestId, query: req.query }, '[DashboardController] Erro ao carregar KPIs:');
       return res.status(500).json({ error: 'Erro ao carregar KPIs do Dashboard' });
     }
   };

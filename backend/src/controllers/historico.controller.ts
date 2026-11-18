@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
+import { logger } from '../config/logger';
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import {
   buscarMovimentacoes,
@@ -90,7 +91,7 @@ export class HistoricoController {
     if (error instanceof HistoricoRequestError) {
       return res.status(error.statusCode).json({ error: error.message, code: error.code });
     }
-    console.error(`[HistoricoController] ${contexto}:`, error);
+    logger.error({ err: error, contexto }, `[HistoricoController] ${contexto}:`);
     return res.status(500).json({
       error: 'Não foi possível consultar o histórico de movimentações.',
       code: 'HISTORICO_CONSULTA_FAILED',

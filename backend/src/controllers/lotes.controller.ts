@@ -17,6 +17,7 @@ import { getSetorCorteOpcaoEfetiva, mapearSubsetoresParaTiposDeSetor } from '../
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 import { LoteService, LoteServiceError } from '../services/lote.service';
 import { TicketService, TicketServiceError } from '../services/ticket.service';
+import { logger } from '../config/logger';
 
 // ═══ Schemas de Validação Zod ═══
 const createLoteSchema = z.object({
@@ -109,7 +110,7 @@ export class LotesController {
           ...error.extra
         });
       }
-      console.error('[LotesController] Erro ao criar ordem do PCP:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao criar ordem do PCP:');
       return res.status(500).json({ error: 'Erro ao criar a ordem do PCP.', code: 'PCP_ORDER_CREATE_FAILED' });
     }
   };
@@ -138,7 +139,7 @@ export class LotesController {
     } catch (error: any) {
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
       if (error instanceof LoteServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
-      console.error('[LotesController] Erro ao salvar configuração de peças da Modelagem:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao salvar configuração de peças da Modelagem:');
       return res.status(500).json({ error: 'Erro ao salvar as peças da Modelagem.', code: 'MODELAGEM_PIECES_SAVE_FAILED' });
     }
   };
@@ -163,7 +164,7 @@ export class LotesController {
     } catch (error: any) {
       if (error instanceof RouteIntegrityError) return res.status(400).json({ error: error.message, code: error.code });
       if (error instanceof LoteServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
-      console.error('[LotesController] Erro ao finalizar configuração da Modelagem:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao finalizar configuração da Modelagem:');
       return res.status(500).json({ error: 'Erro ao finalizar a configuração da Modelagem.', code: 'MODELAGEM_FINALIZE_FAILED' });
     }
   };
@@ -255,7 +256,7 @@ export class LotesController {
 
       return res.json(lotesComSla);
     } catch (error) {
-      console.error('[LotesController] Erro ao buscar ordens de teste:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar ordens de teste:');
       return res.status(500).json({ error: 'Erro ao listar ordens de teste' });
     }
   };
@@ -323,7 +324,7 @@ export class LotesController {
         }))
       });
     } catch (error) {
-      console.error('[LotesController] Erro ao buscar ordem de teste:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar ordem de teste:');
       return res.status(500).json({ error: 'Erro ao buscar ordem de teste' });
     }
   };
@@ -342,7 +343,7 @@ export class LotesController {
       if (error instanceof TicketServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[LotesController] Erro ao buscar tickets por setor:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar tickets por setor:');
       return res.status(500).json({ error: 'Erro ao buscar tickets por setor.' });
     }
   };
@@ -358,7 +359,7 @@ export class LotesController {
       if (error instanceof TicketServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[LotesController] Erro ao resolver ticket por código:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao resolver ticket por código:');
       return res.status(500).json({ error: 'Erro ao localizar o ticket de setor.' });
     }
   };
@@ -415,7 +416,7 @@ export class LotesController {
         });
       }
 
-      console.error('[LotesController] Erro ao finalizar wizard:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao finalizar wizard:');
       return res.status(500).json({
         error: 'Erro ao finalizar o novo teste. Nenhuma etapa foi confirmada.',
         code: 'NEW_TEST_FINALIZATION_FAILED',
@@ -539,7 +540,7 @@ export class LotesController {
       if (error instanceof RouteIntegrityError) {
         return res.status(400).json({ error: error.message, code: error.code });
       }
-      console.error('[LotesController] Erro ao criar ordem de teste:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao criar ordem de teste:');
       return res.status(400).json({
         error: error.message || 'Erro ao criar ordem de teste.',
         code: 'LOTE_CREATE_FAILED'
@@ -632,7 +633,7 @@ export class LotesController {
       });
 
     } catch (error: any) {
-      console.error('[LotesController] Erro ao atualizar ordem de teste:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao atualizar ordem de teste:');
       return res.status(400).json({
         error: error.message || 'Erro ao atualizar ordem de teste.',
         code: 'LOTE_UPDATE_FAILED'
@@ -934,7 +935,7 @@ export class LotesController {
       if (error?.statusCode) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
-      console.error('[LotesController.updateManutencao] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController.updateManutencao] Erro:');
       return res.status(500).json({
         error: 'Erro ao salvar a configuração da ordem.',
         code: 'CONFIGURACAO_ORDEM_FAILED',
@@ -990,7 +991,7 @@ export class LotesController {
 
       return res.json(result);
     } catch (error: any) {
-      console.error('[LotesController.getAuditoria] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController.getAuditoria] Erro:');
       return res.status(500).json({
         error: error.message || 'Erro ao buscar histórico de auditoria.',
         code: 'AUDITORIA_FETCH_FAILED'

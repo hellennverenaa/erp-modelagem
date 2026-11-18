@@ -281,11 +281,13 @@ gantt
   - Implementado `ConfiguracoesService` com resolução de escopo e conversão estrita de tipos.
   - Substituído 100% dos dados fictícios de `configuracoes.controller.ts` por persistência no PostgreSQL.
   - Endpoints autenticados e protegidos por RBAC implementados: `GET /configuracoes`, `GET /configuracoes/:chave`, `PUT /configuracoes/:chave`, `GET /configuracoes/:chave/historico`.
-- [ ] **Etapa 1.3 — Proteção contra Bipagem Concorrente no Chão de Fábrica**
-  - Adicionar transação atômica com lock pessimista (`PESSIMISTIC_WRITE`) na busca do ticket e da ordem durante `registrarEntrada` e `registrarSaida`.
+- [x] **Etapa 1.3 — Proteção contra Bipagem Concorrente no Chão de Fábrica**
+  - Adicionar transação atômica com lock pessimista (`PESSIMISTIC_WRITE`) na busca do ticket e da ordem durante `biparEntrada`, `biparSaida` e `processarTransferencia`.
   - Adicionar `@VersionColumn()` nas ordens de teste para detecção de conflitos de concorrência.
-- [ ] **Etapa 1.4 — Padronização de Logs Estruturados e Sanitização**
-  - Substituir ocorrências de `console.log` e `console.warn` pelo Pino Logger injetando contexto estruturado.
+- [x] **Etapa 1.4 — Padronização de Logs Estruturados e Sanitização**
+  - Substituir ocorrências de `console.log`, `console.warn` e `console.error` pelo Pino Logger injetando contexto estruturado (`requestId`, `err`, metadados).
+  - Suporte bidirecional a `X-Correlation-Id` e `X-Request-ID` no middleware `requestLogger`.
+  - Sanitização e máscara de campos sensíveis (senhas, tokens, cookies, crachás/RFID).
 
 ---
 

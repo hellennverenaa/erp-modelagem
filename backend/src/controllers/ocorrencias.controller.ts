@@ -9,6 +9,7 @@ import { Usuario } from '../entities/Usuario';
 import { webSocketService } from '../services/websocket.service';
 import { RouteIntegrityError, validatePersistedModelRoute } from '../services/route-integrity.service';
 import { usuarioPodeInterromperSla } from '../services/rbac.service';
+import { logger } from '../config/logger';
 
 const criarOcorrenciaSchema = z.object({
   ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID valido.' }),
@@ -122,12 +123,12 @@ export class OcorrenciasController {
 
       return res.status(201).json(ocorrenciaSalva);
     } catch (error: any) {
-      console.error('[OcorrenciasController] Erro ao criar ocorrencia:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[OcorrenciasController] Erro ao criar ocorrencia:');
       return res.status(500).json({ error: 'Erro ao registrar ocorrencia de producao' });
     }
   };
 
-  public getOcorrencias = async (_req: Request, res: Response): Promise<Response> => {
+  public getOcorrencias = async (req: Request, res: Response): Promise<Response> => {
     try {
       const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
       const ocorrencias = await ocorrenciaRepo.find({
@@ -140,7 +141,7 @@ export class OcorrenciasController {
       });
       return res.json(ocorrencias);
     } catch (error: any) {
-      console.error('[OcorrenciasController] Erro ao buscar ocorrencias:', error);
+      logger.error({ err: error, requestId: req.requestId }, '[OcorrenciasController] Erro ao buscar ocorrencias:');
       return res.status(500).json({ error: 'Erro ao buscar ocorrencias' });
     }
   };
@@ -172,7 +173,7 @@ export class OcorrenciasController {
 
       return res.json(ocorrencia);
     } catch (error: any) {
-      console.error('[OcorrenciasController] Erro ao resolver ocorrencia:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[OcorrenciasController] Erro ao resolver ocorrencia:');
       return res.status(500).json({ error: 'Erro ao resolver ocorrencia' });
     }
   };
@@ -211,7 +212,7 @@ export class OcorrenciasController {
 
       return res.status(201).json(anexoSalvo);
     } catch (error: any) {
-      console.error('[OcorrenciasController] Erro ao fazer upload de anexo:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[OcorrenciasController] Erro ao fazer upload de anexo:');
       return res.status(500).json({ error: 'Erro ao realizar upload de foto' });
     }
   };

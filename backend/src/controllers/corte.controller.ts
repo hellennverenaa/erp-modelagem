@@ -6,6 +6,7 @@ import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastream
 import { Setor } from '../entities/Setor';
 import { RouteIntegrityError, validatePersistedModelRoute } from '../services/route-integrity.service';
 import { getSetorCorteOpcaoIdsDaOrdem, mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
+import { logger } from '../config/logger';
 
 export class CorteController {
   /**
@@ -106,7 +107,7 @@ export class CorteController {
         rastreamentos: rastreamentosCriados
       });
     } catch (error: any) {
-      console.error('[CorteController.distribuirCorte] Erro:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[CorteController.distribuirCorte] Erro:');
       return res.status(500).json({ error: error.message || 'Erro ao distribuir corte' });
     }
   }
