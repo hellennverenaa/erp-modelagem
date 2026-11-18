@@ -14,6 +14,8 @@ import { requestLogger } from './middlewares/requestLogger';
 import { logger } from './config/logger';
 import { webSocketService } from './services/websocket.service';
 import { initRedis, closeRedis } from './config/redis';
+import { initDocumentosWorker, closeDocumentosWorker } from './workers/documentos.worker';
+import { documentosQueueService } from './queues/documentos.queue';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ERP Chão de Fábrica v4.0 — Servidor Principal
@@ -112,6 +114,7 @@ async function startServer(): Promise<void> {
     logger.info('📦 Banco de dados conectado com sucesso via TypeORM!');
 
     await initRedis();
+    initDocumentosWorker();
 
     webSocketService.init(httpServer);
     httpServer.listen(Number(port), '0.0.0.0', () => {
@@ -122,6 +125,8 @@ async function startServer(): Promise<void> {
 
     const shutdown = async () => {
       logger.info('🛑 Encerrando servidor ERP...');
+      await closeDocumentosWorker();
+      await documentosQueueService.close();
       await closeRedis();
       if (AppDataSource.isInitialized) {
         await AppDataSource.destroy().catch(() => undefined);

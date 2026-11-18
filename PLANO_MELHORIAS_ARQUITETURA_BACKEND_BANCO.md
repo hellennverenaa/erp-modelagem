@@ -329,9 +329,11 @@ gantt
   - Implementar serviço `CacheService` com padrão Cache-Aside (`remember`), TTL dinâmico e deleção atômica por padrão (`delByPattern`).
   - Cache-Aside implementado para Catálogo de Peças (`GET /catalogo-pecas` e `GET /pecas/modelo/:modeloId`), Catálogo RBAC e Permissões Globais (`obterPermissoesGlobais`, `carregarCatalogoRbac`), e Modelos/Rotas Modelo (`listarModelos`, `getRota`).
   - Invalidação automática ativada nos métodos de escrita (criação de peças, atualização de perfis/permissões e alteração de rotas).
-- [ ] **Etapa 3.2 — Worker Assíncrono para Geração de Etiquetas (Puppeteer Cluster)**
-  - Isolar o Puppeteer em um processamento por worker com fila (BullMQ).
-  - Emissões em lote de etiquetas passam a responder imediatamente um `jobId` e notificar o término via WebSocket para a interface do operador.
+- [x] **Etapa 3.2 — Worker Assíncrono para Geração de Etiquetas e Dossiês (Puppeteer Cluster / BullMQ)**
+  - Isolada a renderização Puppeteer em background com fila `documentos-renderizacao` usando BullMQ e controle estrito de concorrência (`PUPPETEER_CONCURRENCY=2`).
+  - Geração de dossiês compilados (`triggerGeracaoDossie`) migrada para processamento enfileirado com retry exponencial e eventos WebSocket (`dossie:concluido` e `dossie:erro`).
+  - Emissões em lote de etiquetas e tickets (`POST /api/etiquetas/gerar-async`, `POST /api/etiquetas/tickets-ordem-async` ou parâmetro `?async=true`) passam a responder `202 Accepted` imediatamente com `jobId`, consulta de status em `GET /api/etiquetas/jobs/:jobId`, download em `GET /api/etiquetas/jobs/:jobId/download`, e notificação em tempo real via WebSocket (`etiquetas:concluida`).
+  - Suporte resiliente a fallback in-memory assíncrono para ambientes de testes e quando o Redis estiver desativado/offline.
 - [ ] **Etapa 3.3 — Redis Adapter para Socket.IO**
   - Integrar `@socket.io/redis-adapter` no `webSocketService` preparando a arquitetura para múltiplas réplicas do backend.
 

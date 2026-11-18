@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { In } from 'typeorm';
+import path from 'path';
+import fs from 'fs';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
@@ -10,6 +12,8 @@ import { EtiquetaService, EtiquetaDTO } from '../services/etiqueta.service';
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 import { logger } from '../config/logger';
+import { uploadDir } from '../config/uploads';
+import { documentosQueueService } from '../queues/documentos.queue';
 
 const gerarEtiquetasSchema = z.object({
   ordemTesteIds: z.array(z.string().uuid({ message: 'Os IDs das ordens de teste devem ser UUIDs validos.' })).min(1, {
@@ -217,6 +221,23 @@ export const gerarEtiquetas = async (req: Request, res: Response): Promise<Respo
       tipoLote,
     }));
 
+    // Se solicitado processamento assíncrono (ou em lote via fila)
+    if (req.query.async === 'true') {
+      const jobId = await documentosQueueService.adicionarJobEtiquetas(etiquetasDTO, {
+        userId: req.user?.userId,
+        requestId: req.requestId,
+        nomeArquivo: 'etiquetas-rastreamento.pdf',
+      });
+
+      return res.status(202).json({
+        jobId,
+        status: 'PROCESSANDO',
+        totalEtiquetas: etiquetasDTO.length,
+        message: 'Geração de etiquetas adicionada à fila assíncrona com sucesso.',
+        statusUrl: `/api/etiquetas/jobs/${jobId}`,
+      });
+    }
+
     // 4. Chamar o servico de etiquetas com Puppeteer
     const pdfBuffer = await EtiquetaService.gerarPdfEtiquetas(etiquetasDTO);
 
@@ -362,6 +383,22 @@ export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response):
       return res.status(404).json({ error: 'A ordem não possui tickets para impressão.', code: 'TICKETS_ORDEM_NOT_FOUND' });
     }
 
+    if (req.query.async === 'true') {
+      const jobId = await documentosQueueService.adicionarJobEtiquetas(etiquetas, {
+        userId: req.user.userId,
+        requestId: req.requestId,
+        nomeArquivo: `tickets-ordem-${ordem.codigoBarras}.pdf`,
+      });
+
+      return res.status(202).json({
+        jobId,
+        status: 'PROCESSANDO',
+        totalEtiquetas: etiquetas.length,
+        message: 'Geração de tickets da ordem adicionada à fila assíncrona com sucesso.',
+        statusUrl: `/api/etiquetas/jobs/${jobId}`,
+      });
+    }
+
     const pdfBuffer = await EtiquetaService.gerarPdfEtiquetas(etiquetas);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline; filename="tickets-completos-da-ordem.pdf"');
@@ -370,5 +407,65 @@ export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response):
   } catch (error) {
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets completos da ordem:');
     return res.status(500).json({ error: 'Erro interno ao gerar tickets da ordem.', code: 'ETIQUETA_TICKETS_ORDEM_ERROR' });
+  }
+};
+
+/**
+ * Endpoint assíncrono dedicado para geração em lote de etiquetas.
+ */
+export const gerarEtiquetasAsync = async (req: Request, res: Response): Promise<Response | void> => {
+  req.query.async = 'true';
+  return gerarEtiquetas(req, res);
+};
+
+/**
+ * Endpoint assíncrono dedicado para geração de tickets completos da ordem.
+ */
+export const gerarTicketsOrdemAsync = async (req: Request, res: Response): Promise<Response | void> => {
+  req.query.async = 'true';
+  return gerarTicketsCompletosDaOrdem(req, res);
+};
+
+/**
+ * Consulta status de renderização de um job assíncrono de etiquetas.
+ */
+export const obterStatusJobEtiqueta = async (req: Request, res: Response): Promise<Response> => {
+  try {
+    const jobId = String(req.params.jobId || '');
+    const status = await documentosQueueService.obterStatusJob(jobId);
+    if (!status) {
+      return res.status(404).json({ error: 'Job de renderização não encontrado.', code: 'JOB_NOT_FOUND' });
+    }
+    return res.status(200).json(status);
+  } catch (error) {
+    logger.error({ err: error, requestId: req.requestId, params: req.params }, '[EtiquetaController] Erro ao consultar status do job:');
+    return res.status(500).json({ error: 'Erro ao consultar status do job.', code: 'JOB_STATUS_ERROR' });
+  }
+};
+
+/**
+ * Download do arquivo PDF gerado pelo worker após a conclusão do job.
+ */
+export const downloadJobEtiqueta = async (req: Request, res: Response): Promise<Response | void> => {
+  try {
+    const jobId = String(req.params.jobId || '');
+    const filePath = path.join(uploadDir, `etiquetas_${jobId}.pdf`);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({
+        error: 'Arquivo de etiquetas não encontrado ou ainda em processamento.',
+        code: 'ETIQUETA_FILE_NOT_FOUND',
+      });
+    }
+
+    const stat = fs.statSync(filePath);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="etiquetas-${jobId}.pdf"`);
+    res.setHeader('Content-Length', stat.size);
+
+    const stream = fs.createReadStream(filePath);
+    return stream.pipe(res);
+  } catch (error) {
+    logger.error({ err: error, requestId: req.requestId, params: req.params }, '[EtiquetaController] Erro ao baixar etiquetas do job:');
+    return res.status(500).json({ error: 'Erro ao baixar arquivo de etiquetas.', code: 'ETIQUETA_DOWNLOAD_ERROR' });
   }
 };

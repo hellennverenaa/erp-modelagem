@@ -13,6 +13,12 @@ const ROOMS_BY_EVENT: Record<string, string[]> = {
   'rastreamento:atualizado': ['screen:gerencial', 'screen:rastreamento'],
   'gargalo:update': ['screen:gerencial'],
   'dashboard:update': ['screen:gerencial'],
+  'ordem:status': ['screen:gerencial', 'screen:rastreamento'],
+  'transferencia:realizada': ['screen:gerencial', 'screen:rastreamento'],
+  'dossie:concluido': ['screen:gerencial', 'screen:rastreamento'],
+  'dossie:erro': ['screen:gerencial', 'screen:rastreamento'],
+  'etiquetas:concluida': ['screen:gerencial', 'screen:rastreamento'],
+  'etiquetas:erro': ['screen:gerencial', 'screen:rastreamento'],
 };
 import { isAllowedOrigin } from '../config/cors';
 
@@ -92,6 +98,7 @@ class WebSocketService {
         };
 
         socket.data.user = user;
+        if (user.userId) socket.join(`user:${user.userId}`);
         if (permissions.TELA_TORRE_CONTROLE === true) socket.join('screen:gerencial');
         if (permissions.TELA_RASTREAMENTO === true) socket.join('screen:rastreamento');
         next();
@@ -112,9 +119,22 @@ class WebSocketService {
   }
 
   public emit(event: string, data: any): void {
+    if (!this.io) return;
     const rooms = ROOMS_BY_EVENT[event];
-    if (!this.io || !rooms?.length) return;
-    this.io.to(rooms[0]).to(rooms[1] || rooms[0]).emit(event, data);
+    if (!rooms?.length) {
+      this.io.emit(event, data);
+      return;
+    }
+    let emitter: any = this.io;
+    for (const room of rooms) {
+      emitter = emitter.to(room);
+    }
+    emitter.emit(event, data);
+  }
+
+  public emitToUser(userId: string, event: string, data: any): void {
+    if (!this.io || !userId) return;
+    this.io.to(`user:${userId}`).emit(event, data);
   }
 }
 

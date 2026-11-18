@@ -12,6 +12,7 @@ import { PuppeteerService } from './puppeteer.service';
 import path from 'path';
 import fs from 'fs';
 import { logger } from '../config/logger';
+import { documentosQueueService } from '../queues/documentos.queue';
 
 const tiposOcorrenciaLegiveis: Partial<Record<TipoOcorrencia, string>> = {
   [TipoOcorrencia.LIBERACAO_PARCIAL]: 'Liberação parcial',
@@ -543,15 +544,12 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
 }
 
 /**
- * Wrapper assíncrono para acionar a geração de PDF em background (non-blocking)
+ * Wrapper assíncrono para acionar a geração de PDF em background via fila BullMQ / Worker
  */
-export function triggerGeracaoDossie(dossieId: string): void {
-  logger.info({ dossieId }, '[DossieService] Disparando geração do dossiê em background.');
-  processarGeracaoDossie(dossieId)
-    .then(() => {
-      logger.info({ dossieId }, '[DossieService] Processamento em background finalizado com sucesso.');
-    })
-    .catch((err) => {
-      logger.error({ err, dossieId }, `[DossieService] Falha crítica em background para ID ${dossieId}:`);
-    });
+export async function triggerGeracaoDossie(
+  dossieId: string,
+  options?: { ordemTesteId?: string; userId?: string; requestId?: string }
+): Promise<string> {
+  logger.info({ dossieId, options }, '[DossieService] Disparando geração do dossiê na fila de documentos.');
+  return documentosQueueService.adicionarJobDossie(dossieId, options);
 }

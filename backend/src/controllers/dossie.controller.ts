@@ -61,11 +61,16 @@ export class DossieController {
         dossie = await dossieRepo.save(dossie);
       }
 
-      // Dispara geração do PDF em background
-      triggerGeracaoDossie(dossie.id);
+      // Dispara geração do PDF em background via fila assíncrona BullMQ
+      const jobId = await triggerGeracaoDossie(dossie.id, {
+        ordemTesteId: dossie.ordemTesteId,
+        userId: req.user.userId,
+        requestId: req.requestId,
+      });
 
       return res.status(201).json({
         id: dossie.id,
+        jobId,
         ordemTesteId: dossie.ordemTesteId,
         status: dossie.status,
         urlDocumento: `/api/dossies/download/${dossie.id}`,
