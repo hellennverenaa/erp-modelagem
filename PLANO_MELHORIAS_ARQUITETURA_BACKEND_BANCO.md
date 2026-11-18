@@ -348,8 +348,11 @@ gantt
   - Migration `1792605300000-AdicionaIndicesCompostosOtimizacao.ts` executada com sucesso, aplicando índices compostos estratégicos no PostgreSQL: `idx_ordem_teste_planta_status_created`, `idx_ordem_teste_status_data_inicio`, `idx_rastreamento_lookup_esteira`, `idx_tickets_setor_codigo_setor`, `idx_inspecoes_tipo_setor_resultado`, `idx_retrabalhos_setor_data_inicio`.
   - Mapeados decoradores `@Index` nas entidades TypeORM `OrdemTeste`, `Rastreamento` e `TicketSetor`.
   - Reescrevemos as consultas do `dashboard.controller.ts` para KPI C (FPY e Inspeções) e KPI D (Retrabalhos e Divergências) eliminando a iteração em memória de milhares de registros e transferindo a agregação para o PostgreSQL via `GROUP BY`, `FILTER (WHERE ...)` e funções analíticas nativas.
-- [ ] **Etapa 4.2 — Estratégia de Particionamento de Tabelas Volumosas**
-  - Planejar particionamento declarativo do PostgreSQL por intervalo de tempo (`RANGE (created_at)`) para as tabelas `audit_log` e `rastreamentos` (partições anuais/mensais).
+- [x] **Etapa 4.2 — Estratégia de Particionamento de Tabelas Volumosas**
+  - Migration `1792605400000-EstrategiaParticionamentoAuditLog.ts` executada com sucesso, implementando particionamento declarativo nativo do PostgreSQL `RANGE (created_at)` para a tabela `audit_log` (partições anuais `audit_log_y2025`, `audit_log_y2026`, `audit_log_y2027` e partição residual `audit_log_default`).
+  - Criada função PL/pgSQL `garantir_particao_audit_log(ano INT)` para provisionamento DDL dinâmico e seguro de partições sem downtime ou lock exclusivo em toda a tabela.
+  - Implementado serviço de manutenção `PartitionMaintenanceService` com rotina preventiva de checagem e queries analíticas de metadados de partições (`pg_partition_tree`).
+  - Documentação arquitetural exaustiva consolidada em `docs/PLANO_PARTICIONAMENTO_BANCO.md` cobrindo o particionamento declarativo de `audit_log` e o plano de migração para `rastreamentos`.
 - [ ] **Etapa 4.3 — Construção da Aba Configurações no Frontend (Vue 3)**
   - Criar módulo `/dashboard/configuracoes` com navegação interna por abas:
     - *Geral & Parâmetros Industriais*
