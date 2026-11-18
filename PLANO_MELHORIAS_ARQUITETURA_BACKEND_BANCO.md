@@ -324,13 +324,11 @@ gantt
 ### 🟠 FASE 3: Performance, Cache e Background Processing (Redis & Puppeteer)
 *Meta: Blindar a API contra picos de CPU e acelerar tempos de resposta para < 30ms.*
 
-- [ ] **Etapa 3.1 — Integração com Redis e Camada de Cache**
-  - Criar módulo `config/redis.ts` conectando ao container `erp-redis` (porta 6379).
-  - Implementar interceptor de cache para:
-    - Autocomplete e listagem de Catálogo de Peças (`GET /catalogo-pecas`).
-    - Catálogo RBAC e Permissões Globais (`GET /admin/rbac/catalog`).
-    - Modelos e Rotas Modelo aprovadas.
-  - Adicionar invalidação de cache automática nos métodos de escrita.
+- [x] **Etapa 3.1 — Integração com Redis e Camada de Cache**
+  - Criar módulo `config/redis.ts` conectando ao container `erp-redis` (porta 6379 com senha e pool resiliente).
+  - Implementar serviço `CacheService` com padrão Cache-Aside (`remember`), TTL dinâmico e deleção atômica por padrão (`delByPattern`).
+  - Cache-Aside implementado para Catálogo de Peças (`GET /catalogo-pecas` e `GET /pecas/modelo/:modeloId`), Catálogo RBAC e Permissões Globais (`obterPermissoesGlobais`, `carregarCatalogoRbac`), e Modelos/Rotas Modelo (`listarModelos`, `getRota`).
+  - Invalidação automática ativada nos métodos de escrita (criação de peças, atualização de perfis/permissões e alteração de rotas).
 - [ ] **Etapa 3.2 — Worker Assíncrono para Geração de Etiquetas (Puppeteer Cluster)**
   - Isolar o Puppeteer em um processamento por worker com fila (BullMQ).
   - Emissões em lote de etiquetas passam a responder imediatamente um `jobId` e notificar o término via WebSocket para a interface do operador.

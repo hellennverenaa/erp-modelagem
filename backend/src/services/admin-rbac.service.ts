@@ -8,6 +8,7 @@ import { AuditLog } from '../entities/AuditLog';
 import { PERFIL_ADMIN_AUTOMACAO, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiPermissao } from './rbac.service';
 import { carregarCatalogoRbac } from './rbac-catalog.service';
+import { cacheService } from './cache.service';
 
 export class AdminRbacError extends Error {
   constructor(
@@ -156,7 +157,7 @@ export class AdminRbacService {
       perfil.ativo = dados.ativo;
     }
 
-    return await AppDataSource.transaction(async (manager) => {
+    const resultado = await AppDataSource.transaction(async (manager) => {
       const atualizado = await manager.getRepository(Perfil).save(perfil);
       const novos = { nome: atualizado.nome, descricao: atualizado.descricao, ativo: atualizado.ativo };
       if (JSON.stringify(anteriores) !== JSON.stringify(novos)) {
@@ -172,6 +173,9 @@ export class AdminRbacService {
       }
       return atualizado;
     });
+
+    await cacheService.delByPattern('rbac:*');
+    return resultado;
   }
 
   /**
@@ -226,7 +230,7 @@ export class AdminRbacService {
     const itemsToSave = [...byPermissionKey.values()];
     const profileIds = [...new Set(itemsToSave.map(({ perfilId }) => perfilId))];
 
-    return await AppDataSource.transaction(async (manager) => {
+    const resultado = await AppDataSource.transaction(async (manager) => {
       const profiles = await manager.getRepository(Perfil).findBy({ id: In(profileIds), ativo: true });
       if (profiles.length !== profileIds.length) {
         throw new AdminRbacError('Um ou mais perfis não existem ou estão inativos.', 404, 'PERFIL_NOT_FOUND');
@@ -289,6 +293,9 @@ export class AdminRbacService {
       }
       return saved;
     });
+
+    await cacheService.delByPattern('rbac:*');
+    return resultado;
   }
 
   /**
@@ -372,7 +379,7 @@ export class AdminRbacService {
       }
     }
 
-    return await AppDataSource.transaction(async (manager) => {
+    const resultado = await AppDataSource.transaction(async (manager) => {
       const atualizado = await manager.getRepository(Usuario).save(user);
       const novos = { perfilId: atualizado.perfilId, setorId: atualizado.setorId };
       if (JSON.stringify(anteriores) !== JSON.stringify(novos)) {
@@ -388,6 +395,9 @@ export class AdminRbacService {
       }
       return atualizado;
     });
+
+    await cacheService.delByPattern('rbac:*');
+    return resultado;
   }
 
   /**

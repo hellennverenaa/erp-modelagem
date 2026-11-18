@@ -10,6 +10,7 @@ import { lockModelConfiguration, RouteIntegrityError, validateRouteIntegrity } f
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
+import { cacheService } from '../services/cache.service';
 
 const itemRotaSchema = z.object({
   setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
@@ -30,10 +31,12 @@ export class RotasController {
   /** Lista modelos ativos para configuração de rotas, mesmo que já tenham ordem. */
   public listarModelos = async (_req: Request, res: Response): Promise<Response> => {
     try {
-      const modelos = await AppDataSource.getRepository(Modelo).find({
-        select: { id: true, nome: true, codigoProduto: true },
-        where: { ativo: true },
-        order: { nome: 'ASC' },
+      const modelos = await cacheService.remember('modelos:ativos', 900, async () => {
+        return await AppDataSource.getRepository(Modelo).find({
+          select: { id: true, nome: true, codigoProduto: true },
+          where: { ativo: true },
+          order: { nome: 'ASC' },
+        });
       });
       return res.json(modelos);
     } catch (error) {
@@ -154,6 +157,9 @@ export class RotasController {
         return { itensSalvos, versao };
       });
 
+      await cacheService.delByPattern(`rota:${modeloId}:*`);
+      await cacheService.del('modelos:ativos');
+
       return res.status(200).json({
         message: 'Rota de produção salva com sucesso.',
         totalSetores: resultado.itensSalvos.length,
@@ -196,20 +202,25 @@ export class RotasController {
       if (!acessoTodasPlantas && plantaId !== req.user.plantaId) {
         return res.status(403).json({ error: 'Não é permitido consultar a rota de outra planta.', code: 'PLANTA_FORBIDDEN' });
       }
-      const rotaRepo = AppDataSource.getRepository(RotaModelo);
-      const rotas = await rotaRepo.find({
-        where: { modeloId, plantaId },
-        relations: { setor: true },
-        order: { ordem: 'ASC' }
+
+      const rotaCacheKey = `rota:${modeloId}:${plantaId}`;
+      const resultadoRota = await cacheService.remember(rotaCacheKey, 1800, async () => {
+        const rotaRepo = AppDataSource.getRepository(RotaModelo);
+        const rotas = await rotaRepo.find({
+          where: { modeloId, plantaId },
+          relations: { setor: true },
+          order: { ordem: 'ASC' }
+        });
+        const versao = rotas.reduce((maior, etapa) => Math.max(maior, etapa.versao || 1), 0);
+        const rota = rotas.filter((etapa) => (etapa.versao || 1) === versao && etapa.setor?.ativo);
+        return { versao, rota };
       });
-      const versao = rotas.reduce((maior, etapa) => Math.max(maior, etapa.versao || 1), 0);
-      const rota = rotas.filter((etapa) => (etapa.versao || 1) === versao && etapa.setor?.ativo);
 
       return res.status(200).json({
         modeloId,
         plantaId,
-        versao,
-        rota
+        versao: resultadoRota.versao,
+        rota: resultadoRota.rota
       });
 
     } catch (error: any) {

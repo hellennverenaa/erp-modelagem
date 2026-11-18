@@ -9,6 +9,7 @@ import { ModelPiecesError, saveModelPieces } from '../services/model-pieces.serv
 import { lockModelConfiguration } from '../services/route-integrity.service';
 import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
+import { cacheService } from '../services/cache.service';
 
 const router = Router();
 
@@ -22,12 +23,13 @@ router.get('/modelo/:modeloId', exigirAlgumaPermissao([
 ]), async (req: Request, res: Response) => {
   try {
     const modeloId = req.params.modeloId as string;
-    const pecaRepo = AppDataSource.getRepository(Peca);
-    
-    const pecas = await pecaRepo.find({
-      where: { modeloId },
-      relations: { catalogoPeca: true, setorCorteOpcao: true },
-      order: { nome: 'ASC' }
+    const pecas = await cacheService.remember(`pecas:modelo:${modeloId}`, 1800, async () => {
+      const pecaRepo = AppDataSource.getRepository(Peca);
+      return await pecaRepo.find({
+        where: { modeloId },
+        relations: { catalogoPeca: true, setorCorteOpcao: true },
+        order: { nome: 'ASC' }
+      });
     });
 
     return res.json(pecas);
@@ -60,13 +62,18 @@ router.post('/modelo/:modeloId', exigirAlgumaPermissao([
       if (!modelo) throw Object.assign(new Error('Modelo não encontrado.'), { code: 'MODELO_NOT_FOUND' });
       const ordem = await manager.getRepository(OrdemTeste).findOne({ where: { modeloId: modelo.id }, select: { id: true } });
       if (ordem) throw Object.assign(new Error('As peças deste modelo devem ser alteradas pela configuração da ordem na fila da Modelagem.'), { code: 'MODEL_PIECES_MANAGED_BY_ORDER' });
-      return saveModelPieces(manager, modelo.id, parsed.data.pecas, {
+      const result = await saveModelPieces(manager, modelo.id, parsed.data.pecas, {
         usuarioId: req.user?.userId ?? null,
         plantaId: null,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
+      return { result, modeloIdVal: modelo.id };
     });
-    return res.status(201).json(saved);
+
+    await cacheService.del(`pecas:modelo:${saved.modeloIdVal}`);
+    await cacheService.delByPattern(`rota:${saved.modeloIdVal}:*`);
+
+    return res.status(201).json(saved.result);
   } catch (error: any) {
     if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
     if (error?.code === 'MODELO_NOT_FOUND') return res.status(404).json({ error: error.message, code: error.code });
@@ -82,35 +89,35 @@ router.post('/modelo/:modeloId', exigirAlgumaPermissao([
  */
 router.get('/', exigirAlgumaPermissao(['TELA_CATALOGO_PECAS', 'TELA_NOVA_ORDEM_TESTE']), async (req: Request, res: Response) => {
   try {
-    const { CatalogoPeca } = await import('../entities/CatalogoPeca');
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
     const page = req.query.page ? Math.max(1, Number(req.query.page) || 1) : undefined;
     const limit = req.query.limit ? Math.max(1, Math.min(200, Number(req.query.limit) || 50)) : undefined;
 
-    const repo = AppDataSource.getRepository(CatalogoPeca);
-    let query = repo.createQueryBuilder('p').where('p.ativo = true');
-    
-    if (q) {
-      query = query.andWhere('(LOWER(p.nome) LIKE :q OR LOWER(p.numero) LIKE :q OR LOWER(p.codigo_original) LIKE :q)', {
-        q: `%${q.toLowerCase()}%`
-      });
-    }
+    const cacheKey = `catalogo_pecas:lista:${q ? encodeURIComponent(q.toLowerCase()) : 'all'}:${page || 1}:${limit || 50}`;
 
-    query = query.orderBy('p.numero', 'ASC').addOrderBy('p.nome', 'ASC');
+    const { pecas, total } = await cacheService.remember(cacheKey, 3600, async () => {
+      const { CatalogoPeca } = await import('../entities/CatalogoPeca');
+      const repo = AppDataSource.getRepository(CatalogoPeca);
+      let query = repo.createQueryBuilder('p').where('p.ativo = true');
+      
+      if (q) {
+        query = query.andWhere('(LOWER(p.nome) LIKE :q OR LOWER(p.numero) LIKE :q OR LOWER(p.codigo_original) LIKE :q)', {
+          q: `%${q.toLowerCase()}%`
+        });
+      }
 
-    let pecas: InstanceType<typeof CatalogoPeca>[];
-    let total = 0;
+      query = query.orderBy('p.numero', 'ASC').addOrderBy('p.nome', 'ASC');
 
-    if (page !== undefined || limit !== undefined) {
-      const take = limit || 50;
-      const skip = ((page || 1) - 1) * take;
-      const [items, count] = await query.skip(skip).take(take).getManyAndCount();
-      pecas = items;
-      total = count;
-    } else {
-      pecas = await query.getMany();
-      total = pecas.length;
-    }
+      if (page !== undefined || limit !== undefined) {
+        const take = limit || 50;
+        const skip = ((page || 1) - 1) * take;
+        const [items, count] = await query.skip(skip).take(take).getManyAndCount();
+        return { pecas: items, total: count };
+      } else {
+        const items = await query.getMany();
+        return { pecas: items, total: items.length };
+      }
+    });
 
     res.setHeader('X-Total-Count', total);
 
@@ -174,6 +181,9 @@ router.post('/', exigirPermissao('EDITAR_TELA_CATALOGO_PECAS'), async (req: Requ
       });
       return pecaSalva;
     });
+
+    await cacheService.delByPattern('catalogo_pecas:lista:*');
+
     return res.status(201).json(saved);
   } catch (error: any) {
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[PecasRouter] Erro ao criar peça no catálogo:');

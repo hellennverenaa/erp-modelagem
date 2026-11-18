@@ -13,6 +13,7 @@ import { errorHandler } from './middlewares/errorHandler';
 import { requestLogger } from './middlewares/requestLogger';
 import { logger } from './config/logger';
 import { webSocketService } from './services/websocket.service';
+import { initRedis, closeRedis } from './config/redis';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ERP Chão de Fábrica v4.0 — Servidor Principal
@@ -110,12 +111,26 @@ async function startServer(): Promise<void> {
     }
     logger.info('📦 Banco de dados conectado com sucesso via TypeORM!');
 
+    await initRedis();
+
     webSocketService.init(httpServer);
     httpServer.listen(Number(port), '0.0.0.0', () => {
       logger.info(`🚀 Servidor ERP rodando com sucesso na porta ${port}`);
       logger.info(`📖 Documentação Swagger disponível em: http://localhost:${port}/api-docs`);
       logger.info('🔒 Helmet, CORS, Rate Limiting e Correlation ID ativos');
     });
+
+    const shutdown = async () => {
+      logger.info('🛑 Encerrando servidor ERP...');
+      await closeRedis();
+      if (AppDataSource.isInitialized) {
+        await AppDataSource.destroy().catch(() => undefined);
+      }
+      process.exit(0);
+    };
+
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
   } catch (error: any) {
     logger.fatal({ err: error }, 'Não foi possível iniciar o backend: confirme o PostgreSQL, as migrações e as variáveis de ambiente.');
     if (AppDataSource.isInitialized) {
