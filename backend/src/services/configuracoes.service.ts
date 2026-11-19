@@ -1,6 +1,8 @@
 import { AppDataSource } from '../config/database';
 import { ConfiguracaoSistema, TipoConfiguracao, EscopoConfiguracao } from '../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
+import { ConfigCategoria } from '../entities/ConfigCategoria';
+import { ConfigOpcao } from '../entities/ConfigOpcao';
 
 export interface AtualizarConfiguracaoDTO {
   valor: any;
@@ -228,6 +230,82 @@ export class ConfiguracoesService {
       where: { configuracaoId },
       order: { createdAt: 'DESC' },
     });
+  }
+
+  /**
+   * Lista o histórico recente global de alterações de configurações.
+   */
+  public async listarHistoricoRecente(limite = 50): Promise<ConfiguracaoHistorico[]> {
+    return this.historicoRepo.find({
+      relations: { configuracao: true },
+      order: { createdAt: 'DESC' },
+      take: Math.min(limite, 100),
+    });
+  }
+
+  /**
+   * Lista todas as categorias e suas respectivas opções ativas/inativas.
+   */
+  public async listarCategoriasComOpcoes(): Promise<ConfigCategoria[]> {
+    const catRepo = AppDataSource.getRepository(ConfigCategoria);
+    return catRepo.find({
+      relations: { opcoes: true },
+      order: {
+        nomeExibicao: 'ASC',
+      },
+    });
+  }
+
+  /**
+   * Cria uma nova opção de configuração vinculada a uma categoria.
+   */
+  public async criarOpcao(
+    categoriaIdOuSlug: string,
+    dados: { valor: string; label: string; ordem?: number }
+  ): Promise<ConfigOpcao> {
+    const catRepo = AppDataSource.getRepository(ConfigCategoria);
+    const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
+
+    let categoria = await catRepo.findOne({ where: { slug: categoriaIdOuSlug } });
+    if (!categoria && /^[0-9a-f-]{36}$/i.test(categoriaIdOuSlug)) {
+      categoria = await catRepo.findOne({ where: { id: categoriaIdOuSlug } });
+    }
+
+    if (!categoria) {
+      throw new Error(`Categoria '${categoriaIdOuSlug}' não encontrada.`);
+    }
+
+    const ordem = dados.ordem ?? ((await opcaoRepo.count({ where: { categoriaId: categoria.id } })) + 1);
+
+    const novaOpcao = opcaoRepo.create({
+      categoriaId: categoria.id,
+      valor: dados.valor.trim(),
+      label: dados.label.trim(),
+      ordem,
+      ativo: true,
+    });
+
+    return opcaoRepo.save(novaOpcao);
+  }
+
+  /**
+   * Atualiza ou alterna status de uma opção de catálogo.
+   */
+  public async atualizarOpcao(
+    id: string,
+    dados: { label?: string; ativo?: boolean; ordem?: number }
+  ): Promise<ConfigOpcao> {
+    const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
+    const opcao = await opcaoRepo.findOne({ where: { id } });
+    if (!opcao) {
+      throw new Error(`Opção com ID '${id}' não encontrada.`);
+    }
+
+    if (dados.label !== undefined) opcao.label = dados.label.trim();
+    if (dados.ativo !== undefined) opcao.ativo = dados.ativo;
+    if (dados.ordem !== undefined) opcao.ordem = dados.ordem;
+
+    return opcaoRepo.save(opcao);
   }
 }
 

@@ -257,9 +257,11 @@ export class AdminController {
     try {
       const setorRepo = AppDataSource.getRepository(Setor);
       const configOpcaoRepo = AppDataSource.getRepository(ConfigOpcao);
+      const incluirInativos = req.query.incluirInativos === 'true';
+      const where = incluirInativos ? {} : { ativo: true };
 
       const setores = await setorRepo.find({
-        where: { ativo: true },
+        where,
         order: { ordemFluxo: 'ASC' }
       });
 
@@ -279,6 +281,30 @@ export class AdminController {
     } catch (error) {
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar setores:');
       return res.status(500).json({ error: 'Erro ao listar setores' });
+    }
+  }
+
+  /**
+   * Atualiza ou altera status de um setor.
+   */
+  public async patchSetor(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } = req.params;
+      const setorRepo = AppDataSource.getRepository(Setor);
+      const setor = await setorRepo.findOne({ where: { id: String(id) } });
+      if (!setor) return res.status(404).json({ error: 'Setor não encontrado' });
+
+      const { ativo, nome, ordemFluxo, isCondicional } = req.body;
+      if (ativo !== undefined) setor.ativo = Boolean(ativo);
+      if (nome !== undefined) setor.nome = String(nome).trim();
+      if (ordemFluxo !== undefined) setor.ordemFluxo = Number(ordemFluxo);
+      if (isCondicional !== undefined) setor.isCondicional = Boolean(isCondicional);
+
+      const atualizado = await setorRepo.save(setor);
+      return res.json({ mensagem: 'Setor atualizado com sucesso', setor: atualizado });
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[AdminController] Erro ao atualizar setor:');
+      return res.status(500).json({ error: 'Erro ao atualizar setor' });
     }
   }
 
@@ -568,14 +594,41 @@ export class AdminController {
   public async getPlantas(req: Request, res: Response): Promise<Response> {
     try {
       const plantaRepo = AppDataSource.getRepository(Planta);
+      const incluirInativas = req.query.incluirInativas === 'true';
+      const where = incluirInativas ? {} : { ativo: true };
       const plantas = await plantaRepo.find({
-        where: { ativo: true },
+        where,
         order: { nome: 'ASC' }
       });
       return res.json(plantas);
     } catch (error) {
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar plantas:');
       return res.status(500).json({ error: 'Erro ao listar plantas' });
+    }
+  }
+
+  /**
+   * Atualiza ou alterna status de uma planta.
+   */
+  public async patchPlanta(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } = req.params;
+      const plantaRepo = AppDataSource.getRepository(Planta);
+      const planta = await plantaRepo.findOne({ where: { id: String(id) } });
+      if (!planta) return res.status(404).json({ error: 'Planta não encontrada' });
+
+      const { ativo, nome, endereco, cidade, estado } = req.body;
+      if (ativo !== undefined) planta.ativo = Boolean(ativo);
+      if (nome !== undefined) planta.nome = String(nome).trim();
+      if (endereco !== undefined) planta.endereco = String(endereco).trim();
+      if (cidade !== undefined) planta.cidade = String(cidade).trim();
+      if (estado !== undefined) planta.estado = String(estado).trim();
+
+      const atualizado = await plantaRepo.save(planta);
+      return res.json({ mensagem: 'Planta atualizada com sucesso', planta: atualizado });
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[AdminController] Erro ao atualizar planta:');
+      return res.status(500).json({ error: 'Erro ao atualizar planta' });
     }
   }
 

@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { TransicaoFluxo } from '../entities/TransicaoFluxo';
 import {
   orderStateMachine,
   TransicaoInvalidaError,
@@ -110,6 +111,53 @@ export class TransicoesFluxoController {
         error: 'Erro ao executar transição de estado.',
         code: 'INTERNAL_ERROR',
       });
+    }
+  };
+
+  /**
+   * GET /api/admin/transicoes-fluxo
+   * Retorna a matriz completa de transições de fluxo configuradas no sistema.
+   */
+  public listarTodasTransicoes = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const transicaoRepo = AppDataSource.getRepository(TransicaoFluxo);
+      const transicoes = await transicaoRepo.find({
+        order: { ordem: 'ASC', statusOrigem: 'ASC' },
+      });
+      return res.json(transicoes);
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId }, '[TransicoesFluxoController.listarTodasTransicoes] Erro:');
+      return res.status(500).json({ error: 'Erro ao listar transições de fluxo.' });
+    }
+  };
+
+  /**
+   * PATCH /api/admin/transicoes-fluxo/:id
+   * Atualiza regras e flags operacionais de uma transição de fluxo (exigeChecklist, bloqueiaSeDivergencia, ativo).
+   */
+  public atualizarTransicao = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const { id } = req.params;
+      const transicaoRepo = AppDataSource.getRepository(TransicaoFluxo);
+      const transicao = await transicaoRepo.findOne({ where: { id: String(id) } });
+
+      if (!transicao) {
+        return res.status(404).json({ error: 'Transição de fluxo não encontrada.' });
+      }
+
+      const { ativo, exigeChecklist, bloqueiaSeDivergencia, descricao, ordem } = req.body;
+
+      if (ativo !== undefined) transicao.ativo = Boolean(ativo);
+      if (exigeChecklist !== undefined) transicao.exigeChecklist = Boolean(exigeChecklist);
+      if (bloqueiaSeDivergencia !== undefined) transicao.bloqueiaSeDivergencia = Boolean(bloqueiaSeDivergencia);
+      if (descricao !== undefined) transicao.descricao = String(descricao);
+      if (ordem !== undefined && Number.isInteger(Number(ordem))) transicao.ordem = Number(ordem);
+
+      const atualizado = await transicaoRepo.save(transicao);
+      return res.json({ mensagem: 'Transição atualizada com sucesso.', transicao: atualizado });
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[TransicoesFluxoController.atualizarTransicao] Erro:');
+      return res.status(500).json({ error: 'Erro ao atualizar transição de fluxo.' });
     }
   };
 }

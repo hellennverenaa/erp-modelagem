@@ -17,6 +17,7 @@ import {
   MonitorPlay,
   Activity,
   Search,
+  Settings,
   X
 } from '@lucide/vue'
 
@@ -45,13 +46,14 @@ const navItems = [
   { to: '/dashboard/inspecao', label: 'Inspeção de Qualidade', icon: ShieldCheck, permission: 'TELA_INSPECAO_QUALIDADE' },
   { to: '/dashboard/rbac', label: 'Permissões RBAC', icon: ShieldCheck, permission: 'TELA_GESTAO_RBAC' },
   { to: '/dashboard/historico', label: 'Histórico de Movimentações', icon: Activity, permission: 'TELA_HISTORICO_MOVIMENTACOES' },
+  { to: '/dashboard/configuracoes', label: 'Configurações', icon: Settings, permission: 'TELA_CONFIGURACOES' },
 ]
 
 const navSections = [
   { id: 'overview', label: 'Acesso rápido', items: [navItems[0], navItems[1]] },
   { id: 'modelagem', label: 'Modelagem', items: [navItems[2], navItems[3], navItems[4]] },
   { id: 'producao', label: 'Produção', items: [navItems[5], navItems[6], navItems[7]] },
-  { id: 'administracao', label: 'Administração', items: [navItems[8], navItems[9]] },
+  { id: 'administracao', label: 'Administração', items: [navItems[8], navItems[9], navItems[10]] },
 ]
 
 const visibleNavSections = computed(() => {
@@ -61,8 +63,11 @@ const visibleNavSections = computed(() => {
     .map(section => ({
       ...section,
       items: section.items.filter(item => {
-        const allowed = item.to === '/dashboard/rbac'
-          ? authStore.isAdminAutomacao.value || authStore.hasPermission(item.permission)
+        const allowed = (item.to === '/dashboard/rbac' || item.to === '/dashboard/configuracoes')
+          ? authStore.isAdminAutomacao.value ||
+            authStore.hasPermission(item.permission) ||
+            authStore.hasPermission('ADMINISTRAR_CONFIGURACOES') ||
+            authStore.hasPermission('TELA_GESTAO_RBAC')
           : authStore.hasPermission(item.permission)
 
         return allowed && (!query || normalizeSearchText(item.label).includes(query))

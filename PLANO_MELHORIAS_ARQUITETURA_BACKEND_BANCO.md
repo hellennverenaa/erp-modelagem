@@ -353,15 +353,17 @@ gantt
   - Criada função PL/pgSQL `garantir_particao_audit_log(ano INT)` para provisionamento DDL dinâmico e seguro de partições sem downtime ou lock exclusivo em toda a tabela.
   - Implementado serviço de manutenção `PartitionMaintenanceService` com rotina preventiva de checagem e queries analíticas de metadados de partições (`pg_partition_tree`).
   - Documentação arquitetural exaustiva consolidada em `docs/PLANO_PARTICIONAMENTO_BANCO.md` cobrindo o particionamento declarativo de `audit_log` e o plano de migração para `rastreamentos`.
-- [ ] **Etapa 4.3 — Construção da Aba Configurações no Frontend (Vue 3)**
-  - Criar módulo `/dashboard/configuracoes` com navegação interna por abas:
-    - *Geral & Parâmetros Industriais*
-    - *Plantas e Setores*
-    - *Regras de Fluxo e Transições*
-    - *Catálogos Auxiliares (Categorias e Opções)*
-    - *SLAs e Qualidade*
-    - *Histórico e Auditoria de Configurações*
-  - Conectar aos endpoints dinâmicos criados na Fase 1.
+- [x] **Etapa 4.3 — Construção da Aba Configurações no Frontend (Vue 3)**
+  - Criada view unificada `ConfiguracoesSistemaView.vue` em `/dashboard/configuracoes` com navegação interna por 6 sub-abas:
+    - *Geral & Parâmetros Industriais*: Gestão de parâmetros dinâmicos de produção e etiquetas com inputs tipados, toggles booleanos rápidos e modal de edição auditada.
+    - *Plantas e Setores*: Visualização de unidades industriais e sequenciamento de setores fabris, com badges de status e toggles de ativação/desativação.
+    - *Regras de Fluxo e Transições*: Matriz completa das 20 transições da máquina de estados (`transicoes_fluxo`), banner da arquitetura dual (Fluxo Total vs Avanço Parcial Task-048), visualizador gráfico do pipeline da esteira e toggles para `exigeChecklist` e `bloqueiaSeDivergencia`.
+    - *Catálogos Auxiliares (Categorias e Opções)*: Seletor de categorias com contadores dinâmicos (`subsetor_corte`, `setor_tipo`), tabela de opções e modal para inclusão de novos itens.
+    - *SLAs e Qualidade*: Cards analíticos para `SLA_PADRAO_SETOR_MINUTOS`, tolerâncias de atraso, pausa por ocorrência grave e travas bloqueantes de qualidade.
+    - *Histórico e Auditoria de Configurações*: Tabela completa de auditoria com diff visual de valor anterior vs novo valor, usuário responsável e justificativa operacional obrigatória.
+  - Criado serviço de API `configuracoes-sistema.service.ts` e estendidos endpoints no backend (`/api/configuracoes/historico`, `/api/configuracoes/categorias`, `/api/configuracoes/opcoes`, `/api/admin/transicoes-fluxo`, `/api/admin/plantas/:id`, `/api/admin/setores/:id`).
+  - Rota protegida `/dashboard/configuracoes` registrada no `router/index.ts` e atalho integrado ao menu de navegação em `DashboardView.vue`.
+  - 128/128 testes unitários passando no backend (`vitest`) e build de produção no frontend concluído sem nenhum erro de tipo (`vue-tsc -b && vite build`).
 
 ---
 

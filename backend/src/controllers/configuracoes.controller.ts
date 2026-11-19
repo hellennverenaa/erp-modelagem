@@ -117,6 +117,70 @@ export class ConfiguracoesController {
   }
 
   /**
+   * GET /api/configuracoes/historico
+   * Retorna os registros recentes de auditoria de configurações.
+   */
+  public async getHistoricoGeral(req: Request, res: Response): Promise<Response> {
+    try {
+      const limite = Number(req.query.limite) || 50;
+      const historico = await configuracoesService.listarHistoricoRecente(limite);
+      return res.json(historico);
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId, query: req.query }, '[ConfiguracoesController] Erro ao obter histórico geral:');
+      return res.status(500).json({ error: 'Erro ao obter histórico recente de configurações.' });
+    }
+  }
+
+  /**
+   * GET /api/configuracoes/categorias
+   * Retorna todas as categorias com suas opções para a aba de Catálogos Auxiliares.
+   */
+  public async getCategorias(req: Request, res: Response): Promise<Response> {
+    try {
+      const categorias = await configuracoesService.listarCategoriasComOpcoes();
+      return res.json(categorias);
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId }, '[ConfiguracoesController] Erro ao obter categorias e opções:');
+      return res.status(500).json({ error: 'Erro ao listar categorias auxiliares.' });
+    }
+  }
+
+  /**
+   * POST /api/configuracoes/opcoes
+   * Cria uma nova opção em uma categoria auxiliar.
+   */
+  public async criarOpcao(req: Request, res: Response): Promise<Response> {
+    try {
+      const { categoria, valor, label, ordem } = req.body;
+      if (!categoria || !valor || !label) {
+        return res.status(400).json({ error: 'Os campos categoria, valor e label são obrigatórios.' });
+      }
+
+      const opcao = await configuracoesService.criarOpcao(categoria, { valor, label, ordem });
+      return res.status(201).json({ mensagem: 'Opção cadastrada com sucesso.', opcao });
+    } catch (error: any) {
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[ConfiguracoesController] Erro ao criar opção:');
+      return res.status(400).json({ error: error.message || 'Erro ao cadastrar opção auxiliar.' });
+    }
+  }
+
+  /**
+   * PATCH /api/configuracoes/opcoes/:id
+   * Atualiza ou alterna status de uma opção auxiliar.
+   */
+  public async atualizarOpcao(req: Request, res: Response): Promise<Response> {
+    try {
+      const id = String(req.params.id);
+      const { label, ativo, ordem } = req.body;
+      const opcao = await configuracoesService.atualizarOpcao(id, { label, ativo, ordem });
+      return res.json({ mensagem: 'Opção atualizada com sucesso.', opcao });
+    } catch (error: any) {
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[ConfiguracoesController] Erro ao atualizar opção:');
+      return res.status(400).json({ error: error.message || 'Erro ao atualizar opção auxiliar.' });
+    }
+  }
+
+  /**
    * GET /api/config/opcoes/:categoria
    * Retorna opções ativas filtradas pelo slug da categoria (preservando retrocompatibilidade).
    */

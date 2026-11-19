@@ -8,6 +8,8 @@ import {
 import { AppDataSource } from '../../config/database';
 import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../../entities/ConfiguracaoHistorico';
+import { ConfigCategoria } from '../../entities/ConfigCategoria';
+import { ConfigOpcao } from '../../entities/ConfigOpcao';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -20,6 +22,8 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   let service: ConfiguracoesService;
   let mockConfigRepo: any;
   let mockHistoricoRepo: any;
+  let mockCategoriaRepo: any;
+  let mockOpcaoRepo: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -37,9 +41,24 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
       save: vi.fn((data: any) => Promise.resolve(data)),
     };
 
+    mockCategoriaRepo = {
+      find: vi.fn(),
+      findOne: vi.fn(),
+    };
+
+    mockOpcaoRepo = {
+      find: vi.fn(),
+      findOne: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
+      create: vi.fn((data: any) => ({ ...data, id: 'op-mock-uuid' })),
+      save: vi.fn((data: any) => Promise.resolve(data)),
+    };
+
     (AppDataSource.getRepository as any).mockImplementation((entity: any) => {
       if (entity === ConfiguracaoSistema) return mockConfigRepo;
       if (entity === ConfiguracaoHistorico) return mockHistoricoRepo;
+      if (entity === ConfigCategoria) return mockCategoriaRepo;
+      if (entity === ConfigOpcao) return mockOpcaoRepo;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
 
@@ -257,6 +276,88 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
         order: { createdAt: 'DESC' },
       });
       expect(res).toHaveLength(1);
+    });
+  });
+
+  describe('listarHistoricoRecente', () => {
+    it('deve listar registros recentes com limite respeitado', async () => {
+      const mockHistoricos = [{ id: 'h-1' }, { id: 'h-2' }];
+      mockHistoricoRepo.find.mockResolvedValue(mockHistoricos);
+
+      const res = await service.listarHistoricoRecente(25);
+
+      expect(res).toEqual(mockHistoricos);
+      expect(mockHistoricoRepo.find).toHaveBeenCalledWith({
+        relations: { configuracao: true },
+        order: { createdAt: 'DESC' },
+        take: 25,
+      });
+    });
+  });
+
+  describe('listarCategoriasComOpcoes', () => {
+    it('deve listar categorias com relacionamento de opcoes ordenado por nomeExibicao', async () => {
+      const mockCategorias = [{ id: 'cat-1', slug: 'subsetor_corte', opcoes: [] }];
+      mockCategoriaRepo.find.mockResolvedValue(mockCategorias);
+
+      const res = await service.listarCategoriasComOpcoes();
+
+      expect(res).toEqual(mockCategorias);
+      expect(mockCategoriaRepo.find).toHaveBeenCalledWith({
+        relations: { opcoes: true },
+        order: { nomeExibicao: 'ASC' },
+      });
+    });
+  });
+
+  describe('criarOpcao', () => {
+    it('deve criar e persistir opcao vinculada a categoria pelo slug', async () => {
+      mockCategoriaRepo.findOne.mockResolvedValue({ id: 'cat-uuid-1', slug: 'subsetor_corte' });
+      mockOpcaoRepo.count.mockResolvedValue(2);
+
+      const res = await service.criarOpcao('subsetor_corte', {
+        valor: 'NOVA_MAQUINA',
+        label: 'Nova Máquina',
+      });
+
+      expect(mockOpcaoRepo.create).toHaveBeenCalledWith({
+        categoriaId: 'cat-uuid-1',
+        valor: 'NOVA_MAQUINA',
+        label: 'Nova Máquina',
+        ordem: 3,
+        ativo: true,
+      });
+      expect(res).toBeDefined();
+    });
+
+    it('deve lançar erro se a categoria não for encontrada', async () => {
+      mockCategoriaRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.criarOpcao('cat_inexistente', { valor: 'V', label: 'L' })
+      ).rejects.toThrow("Categoria 'cat_inexistente' não encontrada.");
+    });
+  });
+
+  describe('atualizarOpcao', () => {
+    it('deve atualizar label e status ativo de uma opcao existente', async () => {
+      const mockOpcao = { id: 'op-1', label: 'Antigo', ativo: true, ordem: 1 };
+      mockOpcaoRepo.findOne.mockResolvedValue(mockOpcao);
+
+      const res = await service.atualizarOpcao('op-1', { label: 'Novo', ativo: false });
+
+      expect(mockOpcao.label).toBe('Novo');
+      expect(mockOpcao.ativo).toBe(false);
+      expect(mockOpcaoRepo.save).toHaveBeenCalledWith(mockOpcao);
+      expect(res).toEqual(mockOpcao);
+    });
+
+    it('deve lançar erro se opcao nao for localizada', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.atualizarOpcao('op-inexistente', { ativo: true })
+      ).rejects.toThrow("Opção com ID 'op-inexistente' não encontrada.");
     });
   });
 });

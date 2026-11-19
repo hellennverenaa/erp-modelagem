@@ -50,6 +50,70 @@ router.get(
 
 /**
  * @swagger
+ * /api/configuracoes/historico:
+ *   get:
+ *     summary: Retorna histórico recente de auditoria de configurações
+ *     tags:
+ *       - configuracoes
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Histórico recente de configurações retornado com sucesso
+ */
+router.get(
+  '/historico',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getHistoricoGeral.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/categorias:
+ *   get:
+ *     summary: Lista todas as categorias e opções auxiliares
+ *     tags:
+ *       - configuracoes
+ *     responses:
+ *       200:
+ *         description: Categorias auxiliares retornadas com sucesso
+ */
+router.get(
+  '/categorias',
+  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getCategorias.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes:
+ *   post:
+ *     summary: Cadastra uma nova opção em uma categoria auxiliar
+ *     tags:
+ *       - configuracoes
+ */
+router.post(
+  '/opcoes',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.criarOpcao.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes/{id}:
+ *   patch:
+ *     summary: Atualiza ou altera status de uma opção auxiliar
+ *     tags:
+ *       - configuracoes
+ */
+router.patch(
+  '/opcoes/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.atualizarOpcao.bind(configuracoesController)
+);
+
+/**
+ * @swagger
  * /api/configuracoes/opcoes/{categoria}:
  *   get:
  *     summary: Retorna opções de cadastro por categoria (ex: subsetor_corte)
