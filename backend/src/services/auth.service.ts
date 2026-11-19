@@ -7,6 +7,7 @@ import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.
 import { obterPermissoesGlobais, usuarioPodeInterromperSla } from './rbac.service';
 import { Planta } from '../entities/Planta';
 import { logger } from '../config/logger';
+import { garantirSetoresOperacionaisPlantas } from './setor.service';
 
 export interface SsoLoginResult {
   token: string;
@@ -432,6 +433,7 @@ export class AuthService {
           ativo: true
         });
         planta = await plantaRepository.save(planta);
+        await garantirSetoresOperacionaisPlantas(AppDataSource.manager, planta.id);
       }
 
       userLocal = usuarioRepository.create({
