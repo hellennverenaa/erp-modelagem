@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { ConfiguracoesController } from '../controllers/configuracoes.controller';
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema } from '../schemas/configuracoes.schema';
 
 const router = Router();
 const configuracoesController = new ConfiguracoesController();
@@ -45,6 +47,7 @@ const ESCRITA_CONFIGURACOES_PERMISSOES = [
 router.get(
   '/',
   exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ query: filtrosConfiguracaoSchema }),
   configuracoesController.getConfiguracoes.bind(configuracoesController)
 );
 
@@ -210,7 +213,7 @@ router.get(
  *       200:
  *         description: Configuração atualizada com sucesso
  *       400:
- *         description: Tipo inválido ou payload incorreto
+ *         $ref: '#/components/responses/ValidationError'
  *       403:
  *         description: Configuração protegida ou permissão negada
  *       404:
@@ -219,6 +222,7 @@ router.get(
 router.put(
   '/:chave',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ body: atualizarConfiguracaoSchema }),
   configuracoesController.updateConfiguracao.bind(configuracoesController)
 );
 
