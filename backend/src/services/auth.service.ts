@@ -6,6 +6,8 @@ import { Perfil } from '../entities/Perfil';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { obterPermissoesGlobais, usuarioPodeInterromperSla } from './rbac.service';
 import { Planta } from '../entities/Planta';
+import { logger } from '../config/logger';
+import { garantirSetoresOperacionaisPlantas } from './setor.service';
 
 export interface SsoLoginResult {
   token: string;
@@ -121,7 +123,7 @@ export class AuthService {
         { timeout: 5000 }
       );
 
-      console.log('[AuthService] Autenticação concluída pelo serviço legado.');
+      logger.info('[AuthService] Autenticação concluída pelo serviço legado.');
       return {
         data: response.data,
         setCookies: this.extrairCookiesSessao(response.headers),
@@ -131,10 +133,10 @@ export class AuthService {
       const status = axiosError.response?.status;
       const isTimeout = axiosError.code === 'ECONNABORTED' || axiosError.message?.includes('timeout');
 
-      console.error('[AuthService] Falha na comunicação com o serviço legado.', {
+      logger.error({
         status: status || null,
         code: axiosError.code || null,
-      });
+      }, '[AuthService] Falha na comunicação com o serviço legado.');
 
       if (status === 401 || status === 403) {
         throw new AuthError(
@@ -263,7 +265,7 @@ export class AuthService {
       });
       return emailResponse.data?.email || null;
     } catch (emailError: any) {
-      console.warn('[AuthService] Não foi possível buscar o e-mail do usuário no legado:', emailError.message || emailError);
+      logger.warn({ matricula, err: emailError.message || emailError }, '[AuthService] Não foi possível buscar o e-mail do usuário no legado:');
       return null;
     }
   }
@@ -431,6 +433,7 @@ export class AuthService {
           ativo: true
         });
         planta = await plantaRepository.save(planta);
+        await garantirSetoresOperacionaisPlantas(AppDataSource.manager, planta.id);
       }
 
       userLocal = usuarioRepository.create({

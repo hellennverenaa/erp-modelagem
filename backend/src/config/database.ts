@@ -39,6 +39,10 @@ import { CatalogoItemChecklist } from '../entities/CatalogoItemChecklist';
 import { EtapaCortePeca } from '../entities/EtapaCortePeca';
 import { RbacCatalogItem } from '../entities/RbacCatalogItem';
 import { TicketSetor } from '../entities/TicketSetor';
+import { ConfiguracaoSistema } from '../entities/ConfiguracaoSistema';
+import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
+import { TransicaoFluxo } from '../entities/TransicaoFluxo';
+import { EventoTransferencia } from '../entities/EventoTransferencia';
 
 // Carrega as variáveis de ambiente do arquivo .env
 dotenv.config({
@@ -101,7 +105,11 @@ export const AppDataSource = new DataSource({
     CatalogoPeca,
     CatalogoItemChecklist,
     RbacCatalogItem,
-    TicketSetor
+    TicketSetor,
+    ConfiguracaoSistema,
+    ConfiguracaoHistorico,
+    TransicaoFluxo,
+    EventoTransferencia,
   ],
   migrations: [__dirname + '/../migrations/**/*.{js,ts}'],
   subscribers: [],

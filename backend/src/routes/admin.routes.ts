@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
+import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao, exigirAdminAutomacao, exigirPermissao } from '../middlewares/rbac.middleware';
 
 const router = Router();
@@ -124,8 +125,12 @@ router.patch('/perfis/:id', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_
  *         description: Não autorizado
  */
 router.get('/setores', exigirAlgumaPermissaoOuAdminAutomacao([
-  'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC',
+  'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
 ]), adminController.getSetores);
+
+router.patch('/setores/:id', exigirAlgumaPermissaoOuAdminAutomacao([
+  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+]), adminController.patchSetor);
 
 /**
  * @swagger
@@ -184,7 +189,33 @@ router.get('/modelos', exigirAlgumaPermissao([
  *       401:
  *         description: Não autorizado
  */
-router.get('/plantas', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA']), adminController.getPlantas);
+router.get('/plantas', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']), adminController.getPlantas);
+
+router.patch('/plantas/:id', exigirAlgumaPermissaoOuAdminAutomacao([
+  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+]), adminController.patchPlanta);
+
+/**
+ * @swagger
+ * /api/admin/transicoes-fluxo:
+ *   get:
+ *     summary: Lista todas as regras de transição de fluxo da esteira
+ *     tags: [Admin]
+ */
+router.get('/transicoes-fluxo', exigirAlgumaPermissaoOuAdminAutomacao([
+  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES', 'TELA_TORRE_CONTROLE',
+]), transicoesFluxoController.listarTodasTransicoes);
+
+/**
+ * @swagger
+ * /api/admin/transicoes-fluxo/{id}:
+ *   patch:
+ *     summary: Atualiza regras de uma transição de fluxo
+ *     tags: [Admin]
+ */
+router.patch('/transicoes-fluxo/:id', exigirAlgumaPermissaoOuAdminAutomacao([
+  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+]), transicoesFluxoController.atualizarTransicao);
 
 /**
  * @swagger

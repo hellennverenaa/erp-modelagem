@@ -1,392 +1,57 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue'
 import {
   Layers,
   Plus,
   RefreshCw,
   Search,
-  X,
   Package,
-  AlertCircle,
-  ChevronDown,
-  Loader2,
   CheckCircle2,
   XCircle,
   Tag,
   Calendar,
-  ArrowRight,
-  ArrowLeft,
   Scissors,
-  Trash2
 } from '@lucide/vue'
-import api from '../api/axios'
 import { authStore } from '../api/auth.store'
-import { configStore } from '../api/config.store'
-import { formatDate, formatDateOnly, toDateInputValue } from '../utils/date'
+import { formatDate, formatDateOnly } from '../utils/date'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
+import ModeloWizardModal from '../components/modelos/ModeloWizardModal.vue'
+import { useGestaoModelos } from '../composables/useGestaoModelos'
 
-// ─── Tipos ───────────────────────────────────────────────────────────────────
-interface Marca {
-  id: string
-  nome: string
-  ativo: boolean
-}
-
-interface PecaInfo {
-  id: string
-  nome: string
-  setorCorteOpcaoId?: string
-}
-
-interface Modelo {
-  id: string
-  nome: string
-  codigoProduto: string
-  dataCorte: string | null
-  status: string
-  ativo: boolean
-  marca: Marca | null
-  marcaId: string
-  pecas?: PecaInfo[]
-  createdAt: string
-}
-
-interface Toast {
-  id: number
-  type: 'success' | 'error'
-  message: string
-}
-
-interface CatalogoItem {
-  id: string
-  numero: string
-  nome: string
-  codigoOriginal: string | null
-}
-
-interface MaquinaOpcao {
-  id: string
-  label: string
-  valor: string
-}
-
-interface PecaSelecionada {
-  catalogoPecaId: string
-  pecaModeloId?: string
-  numero: string
-  nome: string
-  codigoOriginal: string | null
-  setorCorteOpcaoId: string
-}
-
-// ─── Estado ──────────────────────────────────────────────────────────────────
-const modelos = ref<Modelo[]>([])
-const marcas  = ref<Marca[]>([])
-
-const loading       = ref(true)
-const loadingCreate = ref(false)
-const showModal     = ref(false)
-const showBrandManager = ref(false)
-const modalStep     = ref(1) // 1: Modelo, 2: Peças
-const editingModeloId = ref('')
-const searchQuery   = ref('')
-const toasts        = ref<Toast[]>([])
-let toastCounter    = 0
-
-// ─── Formulário do Modelo ───────────────────────────────────────────────────
-const form = ref({
-  marcaId:       '',
-  codigoProduto: '',
-  nome:          '',
-  dataCorte:     '',
-})
-const formErrors = ref<Record<string, string>>({})
-
-// ─── Peças do Modelo (Passo 2) ───────────────────────────────────────────────
-const pecasSelecionadas = ref<PecaSelecionada[]>([])
-const catalogoPecas = ref<CatalogoItem[]>([])
-const maquinasCorte = ref<MaquinaOpcao[]>([])
-const searchPecaText = ref('')
-const showAutocomplete = ref(false)
-const autocompleteRef = ref<HTMLElement | null>(null)
-
-function handleClickOutside(e: MouseEvent) {
-  if (autocompleteRef.value && !autocompleteRef.value.contains(e.target as Node)) {
-    showAutocomplete.value = false
-  }
-}
-
-// ─── Config de Status ────────────────────────────────────────────────────────
-const statusConfig: Record<string, { label: string; cls: string }> = {
-  CADASTRADO:    { label: 'Cadastrado',    cls: 'badge--slate' },
-  EM_TESTE:      { label: 'Em Teste',      cls: 'badge--blue'  },
-  LIBERADO:      { label: 'Liberado',      cls: 'badge--green' },
-  NAO_LIBERADO:  { label: 'Não Liberado', cls: 'badge--red'   },
-}
-
-function getStatusBadge(s: string) {
-  return statusConfig[s] ?? { label: s, cls: 'badge--slate' }
-}
-
-// ─── Computed ────────────────────────────────────────────────────────────────
-const filteredModelos = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return modelos.value
-  return modelos.value.filter(
-    (m) =>
-      m.nome.toLowerCase().includes(q) ||
-      m.codigoProduto.toLowerCase().includes(q) ||
-      (m.marca?.nome ?? '').toLowerCase().includes(q)
-  )
-})
-
-const podeEditarCatalogo = computed(() => authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS'))
-
-const stats = computed(() => ({
-  total:       modelos.value.length,
-  emTeste:     modelos.value.filter((m) => m.status === 'EM_TESTE').length,
-  liberados:   modelos.value.filter((m) => m.status === 'LIBERADO').length,
-  cadastrados: modelos.value.filter((m) => m.status === 'CADASTRADO').length,
-}))
-
-const filteredCatalogo = computed(() => {
-  const q = searchPecaText.value.trim().toLowerCase()
-  if (!q) return catalogoPecas.value.slice(0, 12)
-  return catalogoPecas.value.filter(item =>
-    item.numero.toLowerCase().includes(q) ||
-    item.nome.toLowerCase().includes(q) ||
-    (item.codigoOriginal && item.codigoOriginal.toLowerCase().includes(q))
-  ).slice(0, 15)
-})
-
-// ─── Toast ───────────────────────────────────────────────────────────────────
-function addToast(type: 'success' | 'error', message: string) {
-  const id = ++toastCounter
-  toasts.value.push({ id, type, message })
-  setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id) }, 4500)
-}
-
-function sanitizeCodigoProduto(event: Event) {
-  const input = event.target as HTMLInputElement
-  const codigo = input.value.replace(/\D/g, '').slice(0, 50)
-  form.value.codigoProduto = codigo
-  input.value = codigo
-}
-
-// ─── Requisicoes ─────────────────────────────────────────────────────────────
-async function fetchModelos(force = false) {
-  loading.value = true
-  try {
-    const data = await configStore.getCatalogoModelos(force)
-    modelos.value = data as any
-  } catch {
-    addToast('error', 'Erro ao carregar catálogo de modelos.')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function fetchMarcas(force = false) {
-  try {
-    const data = await configStore.getMarcas(force)
-    marcas.value = data as any
-  } catch {
-    addToast('error', 'Erro ao carregar marcas.')
-  }
-}
-
-async function handleMarcaCreated(marca: Marca) {
-  configStore.invalidateMarcas()
-  await fetchMarcas(true)
-  form.value.marcaId = marca.id
-  addToast('success', `Marca "${marca.nome}" cadastrada e selecionada.`)
-}
-
-async function handleMarcaUpdated(marca: Marca) {
-  configStore.invalidateMarcas()
-  await fetchMarcas(true)
-  if (!marca.ativo && form.value.marcaId === marca.id) {
-    form.value.marcaId = ''
-  }
-}
-
-async function fetchStep2Options() {
-  try {
-    const [catRes, maqList] = await Promise.all([
-      api.get<CatalogoItem[]>('/catalogo-pecas'),
-      configStore.getMaquinasCorte()
-    ])
-    catalogoPecas.value = catRes.data || []
-    maquinasCorte.value = maqList
-  } catch (err) {
-    console.error('[GestaoModelosView] Erro ao buscar catálogo/máquinas:', err)
-  }
-}
-
-function advanceToStep2() {
-  formErrors.value = {}
-
-  if (!form.value.marcaId.trim())       formErrors.value.marcaId = 'Selecione uma marca.'
-  if (!form.value.codigoProduto.trim()) formErrors.value.codigoProduto = 'Código do produto é obrigatório.'
-  else if (!/^[0-9]+$/.test(form.value.codigoProduto.trim())) formErrors.value.codigoProduto = 'Use somente números no código do produto.'
-  if (!form.value.nome.trim())          formErrors.value.nome = 'Nome do modelo é obrigatório.'
-
-  if (Object.keys(formErrors.value).length > 0) return
-  modalStep.value = 2
-}
-
-function addPecaFromCatalogo(item: CatalogoItem) {
-  const jaExiste = pecasSelecionadas.value.some(p => p.catalogoPecaId === item.id)
-  if (jaExiste) {
-    addToast('error', `A peça ${item.numero} - ${item.nome} já foi adicionada.`)
-    return
-  }
-
-  const defaultMaquinaId = maquinasCorte.value[0]?.id || ''
-
-  pecasSelecionadas.value.push({
-    catalogoPecaId: item.id,
-    numero: item.numero,
-    nome: item.nome,
-    codigoOriginal: item.codigoOriginal,
-    setorCorteOpcaoId: defaultMaquinaId
-  })
-
-  searchPecaText.value = ''
-  showAutocomplete.value = false
-}
-
-function vincularPecaExistente(peca: PecaSelecionada, catalogoPecaId: string) {
-  const item = catalogoPecas.value.find((opcao) => opcao.id === catalogoPecaId)
-  if (!item) return
-  const duplicada = pecasSelecionadas.value.some((outra) => outra !== peca && outra.catalogoPecaId === item.id)
-  if (duplicada) {
-    peca.catalogoPecaId = ''
-    addToast('error', `A peça ${item.numero} - ${item.nome} já está vinculada a este modelo.`)
-    return
-  }
-  peca.catalogoPecaId = item.id
-  peca.numero = item.numero
-  peca.nome = item.nome
-  peca.codigoOriginal = item.codigoOriginal
-}
-
-function removePeca(index: number) {
-  pecasSelecionadas.value.splice(index, 1)
-}
-
-async function handleCreateModelo() {
-  formErrors.value = {}
-
-  if (!form.value.marcaId.trim())       formErrors.value.marcaId = 'Selecione uma marca.'
-  if (!form.value.codigoProduto.trim()) formErrors.value.codigoProduto = 'Código do produto é obrigatório.'
-  if (!form.value.nome.trim())          formErrors.value.nome = 'Nome do modelo é obrigatório.'
-
-  if (Object.keys(formErrors.value).length > 0) {
-    modalStep.value = 1
-    return
-  }
-
-  loadingCreate.value = true
-  try {
-    if (pecasSelecionadas.value.some((peca) => !peca.catalogoPecaId || !peca.setorCorteOpcaoId)) {
-      addToast('error', 'Vincule cada peça do catálogo e selecione seu sub-setor de corte.')
-      return
-    }
-    if (editingModeloId.value) {
-      await api.put(`/admin/modelos/${editingModeloId.value}/pecas`, {
-        pecas: pecasSelecionadas.value.map((peca) => ({
-          id: peca.pecaModeloId,
-          catalogoPecaId: peca.catalogoPecaId,
-          setorCorteOpcaoId: peca.setorCorteOpcaoId,
-        }))
-      })
-      addToast('success', `Peças do modelo "${form.value.nome}" atualizadas.`)
-    } else {
-      await api.post('/admin/modelos', {
-        marcaId:       form.value.marcaId,
-        codigoProduto: form.value.codigoProduto.trim(),
-        nome:          form.value.nome.trim(),
-        dataCorte:     form.value.dataCorte ? form.value.dataCorte : null,
-        pecas:         pecasSelecionadas.value.map((peca) => ({
-          catalogoPecaId: peca.catalogoPecaId,
-          setorCorteOpcaoId: peca.setorCorteOpcaoId,
-        }))
-      })
-      addToast('success', `Modelo "${form.value.nome}" cadastrado com sucesso.`)
-    }
-    configStore.invalidateModelos()
-    await fetchModelos(true)
-    closeModal()
-  } catch (err: any) {
-    const code      = err?.response?.data?.code
-    const serverMsg = err?.response?.data?.error
-
-    if (code === 'MODELO_DUPLICATE_CODE') {
-      modalStep.value = 1
-      formErrors.value.codigoProduto = 'Este código de produto já está em uso.'
-    } else {
-      addToast('error', typeof serverMsg === 'string' ? serverMsg : 'Erro ao cadastrar modelo.')
-    }
-  } finally {
-    loadingCreate.value = false
-  }
-}
-
-// ─── Modal ───────────────────────────────────────────────────────────────────
-function openModal() {
-  editingModeloId.value = ''
-  modalStep.value = 1
-  form.value = { marcaId: '', codigoProduto: '', nome: '', dataCorte: '' }
-  pecasSelecionadas.value = []
-  formErrors.value = {}
-  showModal.value = true
-  fetchStep2Options()
-}
-
-async function openEditPecas(modelo: Modelo) {
-  editingModeloId.value = modelo.id
-  modalStep.value = 2
-  formErrors.value = {}
-  searchPecaText.value = ''
-  showModal.value = true
-  await fetchStep2Options()
-  try {
-    const { data } = await api.get(`/admin/modelos/${modelo.id}`)
-    form.value = {
-      marcaId: data.marcaId,
-      codigoProduto: data.codigoProduto,
-      nome: data.nome,
-      dataCorte: toDateInputValue(data.dataCorte),
-    }
-    pecasSelecionadas.value = (data.pecas || []).map((peca: any) => ({
-      pecaModeloId: peca.id,
-      catalogoPecaId: peca.catalogoPecaId || peca.catalogoPeca?.id || '',
-      numero: peca.catalogoPeca?.numero || 'Vincular',
-      nome: peca.catalogoPeca?.nome || peca.nome,
-      codigoOriginal: peca.catalogoPeca?.codigoOriginal || null,
-      setorCorteOpcaoId: peca.setorCorteOpcaoId || '',
-    }))
-  } catch (err: any) {
-    closeModal()
-    addToast('error', err?.response?.data?.error || 'Não foi possível carregar as peças deste modelo.')
-  }
-}
-
-function closeModal() {
-  showModal.value = false
-  editingModeloId.value = ''
-}
-
-// ─── Lifecycle ───────────────────────────────────────────────────────────────
-onMounted(async () => {
-  document.addEventListener('click', handleClickOutside)
-  await Promise.all([fetchModelos(), fetchMarcas()])
-})
-
-onUnmounted(() => {
-  document.removeEventListener('click', handleClickOutside)
-})
+const {
+  marcas,
+  loading,
+  loadingCreate,
+  showModal,
+  showBrandManager,
+  modalStep,
+  editingModeloId,
+  searchQuery,
+  toasts,
+  form,
+  formErrors,
+  pecasSelecionadas,
+  catalogoPecas,
+  maquinasCorte,
+  searchPecaText,
+  showAutocomplete,
+  filteredModelos,
+  podeEditarCatalogo,
+  stats,
+  filteredCatalogo,
+  getStatusBadge,
+  sanitizeCodigoProduto,
+  fetchModelos,
+  handleMarcaCreated,
+  handleMarcaUpdated,
+  advanceToStep2,
+  addPecaFromCatalogo,
+  vincularPecaExistente,
+  removePeca,
+  handleCreateModelo,
+  openModal,
+  openEditPecas,
+  closeModal,
+} = useGestaoModelos()
 </script>
 
 <template>
@@ -576,295 +241,30 @@ onUnmounted(() => {
     </div>
 
     <!-- Modal — Wizard de Cadastro de Modelo (2 Passos) -->
-    <Teleport to="body">
-      <Transition name="modal">
-        <div
-          v-if="showModal"
-          class="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-title-modelos"
-          @click.self="closeModal"
-        >
-          <div class="modal-panel modal-panel--wide">
-            <!-- Header com Indicador de Passos -->
-            <div class="modal-header">
-              <div class="modal-header-left">
-                <div class="modal-icon-wrap" aria-hidden="true">
-                  <Layers :size="18" />
-                </div>
-                <div>
-                  <h2 id="modal-title-modelos" class="modal-title">
-                    {{ editingModeloId ? `Editar peças — ${form.nome}` : 'Novo Modelo de Calçado' }}
-                  </h2>
-                  <div class="modal-step-badge">
-                    <span v-if="!editingModeloId">Passo {{ modalStep }} de 2 — </span>
-                    {{ editingModeloId ? 'Vinculação de Peças' : (modalStep === 1 ? 'Dados Gerais' : 'Vinculação de Peças') }}
-                  </div>
-                </div>
-              </div>
-              <button
-                id="btn-close-modal-modelos"
-                type="button"
-                class="modal-close"
-                @click="closeModal"
-                aria-label="Fechar modal"
-              >
-                <X :size="16" aria-hidden="true" />
-              </button>
-            </div>
-
-            <!-- Body PASSO 1: Dados do Modelo -->
-            <div v-if="modalStep === 1" class="modal-body">
-              <p class="modal-description">
-                Passo 1: Informe a marca, código, nome e a previsão da data de corte do modelo.
-              </p>
-
-              <!-- Marca -->
-              <div class="form-field">
-                <div class="form-label-row">
-                  <label for="sel-marca" class="form-label">
-                    Marca <span class="required-star" aria-hidden="true">*</span>
-                  </label>
-                  <button
-                    id="btn-gerenciar-marcas"
-                    v-if="podeEditarCatalogo"
-                    type="button"
-                    class="brand-manage-link"
-                    @click="showBrandManager = true"
-                  >
-                    <Tag :size="13" aria-hidden="true" />
-                    <span>Gerenciar marcas</span>
-                  </button>
-                </div>
-                <div class="select-wrap">
-                  <select
-                    id="sel-marca"
-                    v-model="form.marcaId"
-                    class="form-select"
-                    :class="{ 'form-select--error': formErrors.marcaId }"
-                  >
-                    <option value="" disabled>
-                      {{ marcas.length ? 'Selecione uma marca...' : 'Nenhuma marca ativa cadastrada' }}
-                    </option>
-                    <option v-for="m in marcas" :key="m.id" :value="m.id">{{ m.nome }}</option>
-                  </select>
-                  <ChevronDown :size="14" class="select-chevron" aria-hidden="true" />
-                </div>
-                <span v-if="formErrors.marcaId" class="form-error" role="alert">
-                  <AlertCircle :size="12" aria-hidden="true" />
-                  {{ formErrors.marcaId }}
-                </span>
-              </div>
-
-              <div class="form-field">
-                <label for="inp-codigo" class="form-label">
-                  Código do Produto <span class="required-star" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="inp-codigo"
-                  v-model="form.codigoProduto"
-                  type="text"
-                  inputmode="numeric"
-                  pattern="[0-9]*"
-                  class="form-input"
-                  :class="{ 'form-input--error': formErrors.codigoProduto }"
-                  placeholder="Ex: 502698"
-                  maxlength="50"
-                  @input="sanitizeCodigoProduto"
-                />
-                <span v-if="formErrors.codigoProduto" class="form-error" role="alert">
-                  <AlertCircle :size="12" aria-hidden="true" />
-                  {{ formErrors.codigoProduto }}
-                </span>
-              </div>
-
-              <!-- Nome do Modelo -->
-              <div class="form-field">
-                <label for="inp-nome" class="form-label">
-                  Nome do Modelo <span class="required-star" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="inp-nome"
-                  v-model="form.nome"
-                  type="text"
-                  class="form-input"
-                  :class="{ 'form-input--error': formErrors.nome }"
-                  placeholder="Ex: AIR MAX EXCELLENCE"
-                  maxlength="150"
-                />
-                <span v-if="formErrors.nome" class="form-error" role="alert">
-                  <AlertCircle :size="12" aria-hidden="true" />
-                  {{ formErrors.nome }}
-                </span>
-              </div>
-
-              <!-- Data de Corte (Previsão) -->
-              <div class="form-field">
-                <label for="inp-datacorte" class="form-label">
-                  Data de Corte (Previsão) <span class="optional-tag">opcional</span>
-                </label>
-                <input
-                  id="inp-datacorte"
-                  v-model="form.dataCorte"
-                  type="date"
-                  class="form-input"
-                />
-                <span class="field-hint">Previsão da data de corte para programação da OP.</span>
-              </div>
-            </div>
-
-            <!-- Body PASSO 2: Vinculação de Peças -->
-            <div v-else-if="modalStep === 2" class="modal-body">
-              <p class="modal-description">
-                {{ editingModeloId
-                  ? 'Atualize os vínculos das peças existentes ou adicione peças do catálogo, selecionando o sub-setor de corte de cada uma.'
-                  : 'Adicione as peças técnicas do catálogo a este modelo e selecione o sub-setor onde cada peça é cortada.' }}
-              </p>
-
-              <!-- Autocomplete do Catálogo -->
-              <div class="pecas-ac-container" ref="autocompleteRef">
-                <label class="form-label">Pesquisar Peça no Catálogo Global</label>
-                <div class="ac-input-wrap">
-                  <Search :size="15" class="ac-icon" />
-                  <input
-                    type="text"
-                    v-model="searchPecaText"
-                    @focus="showAutocomplete = true"
-                    placeholder="Buscar por número (ex: 026) ou nome (ex: GÁSPEA)..."
-                    class="ac-input"
-                  />
-                </div>
-
-                <!-- Dropdown de resultados -->
-                <div v-if="showAutocomplete && filteredCatalogo.length > 0" class="ac-dropdown">
-                  <div
-                    v-for="item in filteredCatalogo"
-                    :key="item.id"
-                    class="ac-item"
-                    @mousedown.prevent="addPecaFromCatalogo(item)"
-                  >
-                    <span class="ac-badge">{{ item.numero }}</span>
-                    <span class="ac-name">{{ item.nome }}</span>
-                    <span v-if="item.codigoOriginal" class="ac-ref">Ref: {{ item.codigoOriginal }}</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Lista de Peças Selecionadas -->
-              <div class="pecas-list-block">
-                <div class="pecas-list-title">Peças Atribuídas ao Modelo ({{ pecasSelecionadas.length }})</div>
-                
-                <div v-if="pecasSelecionadas.length === 0" class="pecas-empty">
-                  <Scissors :size="28" class="text-slate-400" />
-                  <span>Nenhuma peça vinculada ainda. Utilize o campo de busca acima.</span>
-                </div>
-
-                <div v-else class="pecas-table-wrap">
-                  <table class="pecas-table">
-                    <thead>
-                      <tr>
-                        <th style="width: 70px; text-align: center;">Nº</th>
-                        <th>Nome da Peça</th>
-                        <th>Máquina de Corte</th>
-                        <th style="width: 50px; text-align: center;">Remover</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="(p, idx) in pecasSelecionadas" :key="p.pecaModeloId || p.catalogoPecaId || idx" class="peca-row">
-                        <td style="text-align: center;">
-                          <span v-if="p.catalogoPecaId" class="peca-badge">{{ p.numero }}</span>
-                          <select
-                            v-else
-                            class="maquina-select"
-                            :value="p.catalogoPecaId"
-                            aria-label="Vincular peça existente ao catálogo"
-                            @change="vincularPecaExistente(p, ($event.target as HTMLSelectElement).value)"
-                          >
-                            <option value="">Vincular ao catálogo…</option>
-                            <option v-for="item in catalogoPecas" :key="item.id" :value="item.id">
-                              {{ item.numero }} — {{ item.nome }}
-                            </option>
-                          </select>
-                        </td>
-                        <td>
-                          <strong>{{ p.nome }}</strong>
-                        </td>
-                        <td>
-                          <select v-model="p.setorCorteOpcaoId" class="maquina-select">
-                            <option value="">Selecione o sub-setor de corte</option>
-                            <option v-for="m in maquinasCorte" :key="m.id" :value="m.id">
-                              {{ m.label }}
-                            </option>
-                          </select>
-                        </td>
-                        <td style="text-align: center;">
-                          <button
-                            type="button"
-                            class="btn-del-peca"
-                            @click="removePeca(idx)"
-                            :disabled="loadingCreate || Boolean(editingModeloId)"
-                            title="Remover peça"
-                          >
-                            <Trash2 :size="14" />
-                          </button>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-
-            <!-- Footer com Ações de Navegação -->
-            <div class="modal-footer">
-              <button
-                v-if="modalStep === 1"
-                id="btn-cancel-modelo"
-                type="button"
-                class="btn-outline"
-                @click="closeModal"
-                :disabled="loadingCreate"
-              >
-                Cancelar
-              </button>
-              <button
-                v-if="modalStep === 2 && !editingModeloId"
-                type="button"
-                class="btn-outline"
-                @click="modalStep = 1"
-                :disabled="loadingCreate"
-              >
-                <ArrowLeft :size="15" aria-hidden="true" />
-                <span>Voltar aos Dados</span>
-              </button>
-
-              <button
-                v-if="modalStep === 1"
-                type="button"
-                class="btn-primary"
-                @click="advanceToStep2"
-              >
-                <span>Avançar para Peças</span>
-                <ArrowRight :size="15" aria-hidden="true" />
-              </button>
-              <button
-                v-if="modalStep === 2"
-                id="btn-confirm-modelo"
-                type="button"
-                class="btn-primary"
-                @click="handleCreateModelo"
-                :disabled="loadingCreate"
-              >
-                <Loader2 v-if="loadingCreate" :size="15" class="spin-anim" aria-hidden="true" />
-                <Plus v-else :size="15" aria-hidden="true" />
-                <span>{{ loadingCreate ? 'Salvando...' : (editingModeloId ? 'Salvar Peças' : 'Salvar Modelo') }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <ModeloWizardModal
+      :show-modal="showModal"
+      :editing-modelo-id="editingModeloId"
+      v-model:modal-step="modalStep"
+      :loading-create="loadingCreate"
+      :pode-editar-catalogo="podeEditarCatalogo"
+      :marcas="marcas"
+      :form="form"
+      :form-errors="formErrors"
+      :pecas-selecionadas="pecasSelecionadas"
+      :catalogo-pecas="catalogoPecas"
+      :filtered-catalogo="filteredCatalogo"
+      :maquinas-corte="maquinasCorte"
+      v-model:search-peca-text="searchPecaText"
+      v-model:show-autocomplete="showAutocomplete"
+      @close="closeModal"
+      @open-brand-manager="showBrandManager = true"
+      @sanitize-codigo="sanitizeCodigoProduto"
+      @advance-step2="advanceToStep2"
+      @add-peca="addPecaFromCatalogo"
+      @vincular-peca="vincularPecaExistente"
+      @remove-peca="removePeca"
+      @submit="handleCreateModelo"
+    />
 
     <BrandManagerModal
       v-if="showBrandManager"

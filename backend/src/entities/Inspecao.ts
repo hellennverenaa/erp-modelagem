@@ -1,6 +1,7 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
@@ -8,6 +9,7 @@ import {
   OneToMany,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { OrdemTeste } from './OrdemTeste';
 import { Setor } from './Setor';
 import { Usuario } from './Usuario';
@@ -31,8 +33,15 @@ export enum ResultadoInspecao {
 
 @Entity({ name: 'inspecoes' })
 export class Inspecao {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Ordem de teste que está sendo inspecionada
   @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })

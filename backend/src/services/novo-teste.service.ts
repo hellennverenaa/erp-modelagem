@@ -213,6 +213,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
       liberadoProducao: false,
       possuiCaixaTeste: input.ordem.possuiCaixaTeste,
+      permitirAvancoParcial: input.ordem.permitirAvancoParcial ?? false,
       observacoes: input.ordem.observacoes || null,
       slasPorSetor,
       rotaVersao,

@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { AppDataSource } from '../config/database';
+import { logger } from '../config/logger';
 import { CatalogoPeca } from '../entities/CatalogoPeca';
 
 const EXPECTED_HEADER = ['col1', 'col2', 'col3', 'col4', 'col5'];
@@ -203,7 +204,7 @@ function printReport(input: {
     rejeitadas: input.rejected.length,
     detalhesRejeicao: input.rejected.slice(0, 20),
   };
-  console.log(JSON.stringify(report, null, 2));
+  logger.info({ report }, 'Relatório de importação do catálogo de peças');
 }
 
 async function main() {
@@ -226,7 +227,7 @@ async function main() {
       const existing = await AppDataSource.getRepository(CatalogoPeca).find();
       const plan = buildImportPlan(parsed.rows, existing);
       printReport({ mode: 'prévia', source: 'docs/Dados.csv', dataRows: parsed.dataRows, plan, rejected: parsed.rejected });
-      console.log('Prévia somente leitura. Para gravar, execute: npm run import:catalogo-pecas -- --apply');
+      logger.info('Prévia somente leitura. Para gravar, execute: npm run import:catalogo-pecas -- --apply');
       return;
     }
 
@@ -272,6 +273,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`[Importador de catálogo] ${error.message || error}`);
+  logger.error({ err: error?.message || error }, `[Importador de catálogo] ${error.message || error}`);
   process.exitCode = 1;
 });

@@ -5,6 +5,7 @@ import { OrdemTeste } from '../entities/OrdemTeste';
 import { triggerGeracaoDossie } from '../services/dossie.service';
 import { z } from 'zod';
 import fs from 'fs';
+import { logger } from '../config/logger';
 
 const gerarDossieSchema = z.object({
   ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' })
@@ -60,11 +61,16 @@ export class DossieController {
         dossie = await dossieRepo.save(dossie);
       }
 
-      // Dispara geração do PDF em background
-      triggerGeracaoDossie(dossie.id);
+      // Dispara geração do PDF em background via fila assíncrona BullMQ
+      const jobId = await triggerGeracaoDossie(dossie.id, {
+        ordemTesteId: dossie.ordemTesteId,
+        userId: req.user.userId,
+        requestId: req.requestId,
+      });
 
       return res.status(201).json({
         id: dossie.id,
+        jobId,
         ordemTesteId: dossie.ordemTesteId,
         status: dossie.status,
         urlDocumento: `/api/dossies/download/${dossie.id}`,
@@ -73,7 +79,7 @@ export class DossieController {
       });
 
     } catch (error) {
-      console.error('[DossieController] Erro ao registrar dossiê:', error);
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[DossieController] Erro ao registrar dossiê:');
       return res.status(500).json({ error: 'Erro interno ao iniciar a geração do dossiê' });
     }
   };
@@ -103,7 +109,7 @@ export class DossieController {
         updatedAt: dossie.updatedAt
       });
     } catch (error) {
-      console.error('[DossieController] Erro ao buscar dossiê:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[DossieController] Erro ao buscar dossiê:');
       return res.status(500).json({ error: 'Erro ao buscar dossiê' });
     }
   };
@@ -130,7 +136,7 @@ export class DossieController {
       res.setHeader('Content-Disposition', `attachment; filename=dossie_${dossie.ordemTesteId}.pdf`);
       return res.sendFile(dossie.caminhoPdf);
     } catch (error) {
-      console.error('[DossieController] Erro ao efetuar download do PDF:', error);
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[DossieController] Erro ao efetuar download do PDF:');
       return res.status(500).json({ error: 'Erro ao efetuar download do PDF' });
     }
   };

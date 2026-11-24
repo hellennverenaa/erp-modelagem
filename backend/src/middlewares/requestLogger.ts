@@ -17,13 +17,14 @@ declare global {
  * associa-o à requisição e calcula com precisão a latência de execução (durationMs).
  */
 export function requestLogger(req: Request, res: Response, next: NextFunction): void {
-  const incomingId = req.headers['x-request-id'];
+  const incomingId = req.headers['x-request-id'] || req.headers['x-correlation-id'];
   const requestId = (typeof incomingId === 'string' && incomingId.trim()) 
     ? incomingId.trim() 
     : randomUUID();
 
   req.requestId = requestId;
   res.setHeader('X-Request-ID', requestId);
+  res.setHeader('X-Correlation-Id', requestId);
 
   const startHrTime = process.hrtime.bigint();
 

@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { OrdemTeste } from './OrdemTeste';
 import { Peca } from './Peca';
@@ -26,6 +27,7 @@ export enum RastreamentoStatus {
 }
 
 @Entity({ name: 'rastreamentos' })
+@Index('idx_rastreamento_lookup_esteira', ['ordemTesteId', 'setorId', 'tipoLote', 'dataSaida'])
 export class Rastreamento {
   @PrimaryColumn('uuid')
   id: string;

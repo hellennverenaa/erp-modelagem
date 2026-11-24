@@ -72,6 +72,24 @@ API REST para rastreamento de testes de produção calçadista.
             },
           },
         },
+        ValidationError: {
+          type: 'object',
+          required: ['error', 'code', 'detalhes'],
+          properties: {
+            error: { type: 'string', example: 'Dados de entrada inválidos.' },
+            code: { type: 'string', example: 'VALIDATION_ERROR' },
+            detalhes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  campo: { type: 'string', example: 'body.numero' },
+                  mensagem: { type: 'string', example: 'Número da peça é obrigatório.' },
+                },
+              },
+            },
+          },
+        },
         Pagination: {
           type: 'object',
           properties: {
@@ -225,6 +243,18 @@ API REST para rastreamento de testes de produção calçadista.
             status: { type: 'string', enum: ['EM_PROCESSO', 'CONCLUIDO', 'REPROVADO', 'EM_RETRABALHO'], example: 'EM_PROCESSO' },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
+          },
+        },
+      },
+      responses: {
+        ValidationError: {
+          description: 'Dados de entrada inválidos (Zod validateRequest)',
+          content: {
+            'application/json': {
+              schema: {
+                $ref: '#/components/schemas/ValidationError',
+              },
+            },
           },
         },
       },

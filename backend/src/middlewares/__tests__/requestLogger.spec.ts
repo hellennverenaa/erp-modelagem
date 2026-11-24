@@ -56,6 +56,18 @@ describe('requestLogger - Correlation ID e Logging de Requisições', () => {
 
     expect(mockReq.requestId).toBe('custom-correlation-id-123');
     expect(mockRes.setHeader).toHaveBeenCalledWith('X-Request-ID', 'custom-correlation-id-123');
+    expect(mockRes.setHeader).toHaveBeenCalledWith('X-Correlation-Id', 'custom-correlation-id-123');
+    expect(nextFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('deve propagar o correlation ID quando informado no cabeçalho x-correlation-id', () => {
+    mockReq.headers['x-correlation-id'] = 'custom-correlation-from-header-456';
+
+    requestLogger(mockReq, mockRes, nextFn);
+
+    expect(mockReq.requestId).toBe('custom-correlation-from-header-456');
+    expect(mockRes.setHeader).toHaveBeenCalledWith('X-Request-ID', 'custom-correlation-from-header-456');
+    expect(mockRes.setHeader).toHaveBeenCalledWith('X-Correlation-Id', 'custom-correlation-from-header-456');
     expect(nextFn).toHaveBeenCalledTimes(1);
   });
 

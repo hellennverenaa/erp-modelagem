@@ -1,87 +1,200 @@
 import { Router } from 'express';
 import { ConfiguracoesController } from '../controllers/configuracoes.controller';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema } from '../schemas/configuracoes.schema';
 
 const router = Router();
 const configuracoesController = new ConfiguracoesController();
+
+const LEITURA_CONFIGURACOES_PERMISSOES = [
+  'TELA_GESTAO_ORDENS',
+  'TELA_CONSTRUTOR_ROTA',
+  'TELA_NOVA_ORDEM_TESTE',
+  'TELA_BIPAGEM',
+  'TELA_GESTAO_RBAC',
+  'TELA_TORRE_CONTROLE',
+];
+
+const ESCRITA_CONFIGURACOES_PERMISSOES = [
+  'ADMINISTRAR_CONFIGURACOES',
+  'TELA_GESTAO_RBAC',
+];
 
 /**
  * @swagger
  * /api/configuracoes:
  *   get:
- *     summary: Lista todas as configurações dinâmicas e opções do sistema
- *     description: Retorna os parâmetros de controle, tolerâncias de qualidade e mapeamento de setores.
+ *     summary: Lista todas as configurações dinâmicas e tipadas do sistema
+ *     tags:
+ *       - configuracoes
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: categoria
+ *         schema: { type: string }
+ *         description: Filtrar por categoria (ex: sla, qualidade, etiquetas)
+ *       - in: query
+ *         name: escopo
+ *         schema: { type: string, enum: [global, planta, setor] }
+ *     responses:
+ *       200:
+ *         description: Lista de configurações retornada com sucesso
+ *       401:
+ *         description: Não autorizado
+ */
+router.get(
+  '/',
+  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ query: filtrosConfiguracaoSchema }),
+  configuracoesController.getConfiguracoes.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/historico:
+ *   get:
+ *     summary: Retorna histórico recente de auditoria de configurações
  *     tags:
  *       - configuracoes
  *     security:
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: Configurações carregadas com sucesso
- *         content:
- *           application/json:
- *             schema:
- *               type: array
- *               items:
- *                 type: object
- *                 properties:
- *                   id: { type: string, format: uuid }
- *                   categoria: { type: string }
- *                   chave: { type: string }
- *                   valor: { type: string }
- *                   ativo: { type: boolean }
- *       401:
- *         description: Token JWT inválido ou ausente
- *       500:
- *         description: Erro interno do servidor
+ *         description: Histórico recente de configurações retornado com sucesso
  */
-router.get('/', exigirAlgumaPermissao([
-  'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
-]), configuracoesController.getConfiguracoes);
+router.get(
+  '/historico',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getHistoricoGeral.bind(configuracoesController)
+);
 
 /**
- * GET /api/config/opcoes/:categoria ou /api/configuracoes/opcoes/:categoria
- * Retorna opções ativas filtradas pela categoria (ex: subsetor_corte)
+ * @swagger
+ * /api/configuracoes/categorias:
+ *   get:
+ *     summary: Lista todas as categorias e opções auxiliares
+ *     tags:
+ *       - configuracoes
+ *     responses:
+ *       200:
+ *         description: Categorias auxiliares retornadas com sucesso
  */
-router.get('/opcoes/:categoria', exigirAlgumaPermissao([
-  'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
-]), async (req, res) => {
-  try {
-    const { AppDataSource } = await import('../config/database');
-    const { ConfigOpcao } = await import('../entities/ConfigOpcao');
-    const categoria = req.params.categoria;
-    const repo = AppDataSource.getRepository(ConfigOpcao);
-    const opcoes = await repo
-      .createQueryBuilder('o')
-      .innerJoin('o.categoria', 'c')
-      .where('c.slug = :categoria', { categoria })
-      .andWhere('o.ativo = true')
-      .orderBy('o.ordem', 'ASC')
-      .getMany();
-    return res.json(opcoes);
-  } catch (error) {
-    console.error('[ConfiguracoesRouter] Erro ao buscar opcoes por categoria:', error);
-    return res.status(500).json({ error: 'Erro ao buscar opções por categoria.' });
-  }
-});
+router.get(
+  '/categorias',
+  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getCategorias.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes:
+ *   post:
+ *     summary: Cadastra uma nova opção em uma categoria auxiliar
+ *     tags:
+ *       - configuracoes
+ */
+router.post(
+  '/opcoes',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.criarOpcao.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes/{id}:
+ *   patch:
+ *     summary: Atualiza ou altera status de uma opção auxiliar
+ *     tags:
+ *       - configuracoes
+ */
+router.patch(
+  '/opcoes/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.atualizarOpcao.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes/{categoria}:
+ *   get:
+ *     summary: Retorna opções de cadastro por categoria (ex: subsetor_corte)
+ *     tags:
+ *       - configuracoes
+ *     parameters:
+ *       - in: path
+ *         name: categoria
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Lista de opções ativas
+ */
+router.get(
+  '/opcoes/:categoria',
+  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getOpcoesPorCategoria.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/{chave}:
+ *   get:
+ *     summary: Obtém uma configuração com resolução de escopo (setor -> planta -> global)
+ *     tags:
+ *       - configuracoes
+ *     parameters:
+ *       - in: path
+ *         name: chave
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Configuração localizada
+ *       404:
+ *         description: Configuração não encontrada
+ */
+router.get(
+  '/:chave',
+  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getConfiguracaoPorChave.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/{chave}/historico:
+ *   get:
+ *     summary: Retorna a trilha de auditoria e versões da configuração
+ *     tags:
+ *       - configuracoes
+ *     parameters:
+ *       - in: path
+ *         name: chave
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Histórico retornado com sucesso
+ */
+router.get(
+  '/:chave/historico',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  configuracoesController.getHistoricoConfiguracao.bind(configuracoesController)
+);
 
 /**
  * @swagger
  * /api/configuracoes/{chave}:
  *   put:
- *     summary: Atualiza o valor de uma configuração dinâmica do ERP
- *     description: Altera parâmetros globais operacionais por meio de sua chave identificadora.
+ *     summary: Atualiza o valor de uma configuração dinâmica gravando histórico
  *     tags:
  *       - configuracoes
- *     security:
- *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: chave
  *         required: true
- *         schema:
- *           type: string
- *         description: Chave única da configuração
+ *         schema: { type: string }
  *     requestBody:
  *       required: true
  *       content:
@@ -92,26 +205,25 @@ router.get('/opcoes/:categoria', exigirAlgumaPermissao([
  *               - valor
  *             properties:
  *               valor:
+ *                 description: Novo valor tipado da configuração
+ *               justificativa:
  *                 type: string
- *                 example: "Novo valor operacional"
+ *                 description: Motivo da alteração operacional
  *     responses:
  *       200:
  *         description: Configuração atualizada com sucesso
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 chave: { type: string }
- *                 valor: { type: string }
- *                 mensagem: { type: string }
- *       401:
- *         description: Token JWT inválido ou ausente
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403:
+ *         description: Configuração protegida ou permissão negada
  *       404:
- *         description: Chave de configuração não localizada
- *       500:
- *         description: Erro interno do servidor
+ *         description: Configuração não encontrada
  */
-router.put('/:chave', exigirPermissao('ADMINISTRAR_CONFIGURACOES'), configuracoesController.updateConfiguracao);
+router.put(
+  '/:chave',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ body: atualizarConfiguracaoSchema }),
+  configuracoesController.updateConfiguracao.bind(configuracoesController)
+);
 
 export default router;

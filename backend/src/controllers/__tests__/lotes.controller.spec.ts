@@ -1,0 +1,215 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Request, Response } from 'express';
+import { AppDataSource } from '../../config/database';
+import { perfilPossuiPermissao } from '../../services/rbac.service';
+import { LotesController } from '../lotes.controller';
+import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
+import { Peca } from '../../entities/Peca';
+import { RotaModelo } from '../../entities/RotaModelo';
+import { Rastreamento, TipoLote } from '../../entities/Rastreamento';
+
+vi.mock('../../config/database', () => ({
+  AppDataSource: {
+    getRepository: vi.fn(),
+  },
+}));
+
+vi.mock('../../services/rbac.service', () => ({
+  perfilPossuiPermissao: vi.fn(),
+}));
+
+function criarResponseMock() {
+  return {
+    status: vi.fn().mockReturnThis(),
+    json: vi.fn().mockReturnThis(),
+    setHeader: vi.fn(),
+  } as unknown as Response;
+}
+
+describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('getLotes evita joins 1:N na query principal e carrega peças/rotas/rastreamentos em lote', async () => {
+    vi.mocked(perfilPossuiPermissao).mockResolvedValue(true);
+
+    const ordemMock: any = {
+      id: 'ord-1',
+      modeloId: 'mod-1',
+      plantaId: 'planta-1',
+      rotaVersao: 2,
+      codigoBarras: 'OP-100',
+      status: OrdemTesteStatus.COSTURA,
+      slasPorSetor: null,
+      modelo: { id: 'mod-1', nome: 'Runner', codigoProduto: '1001' },
+      planta: { id: 'planta-1', nome: 'Itabuna' },
+    };
+
+    const ordemQbMock: any = {
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
+      getManyAndCount: vi.fn().mockResolvedValue([[ordemMock], 1]),
+    };
+
+    const pecaRepoMock = {
+      find: vi.fn().mockResolvedValue([{ id: 'p-1', modeloId: 'mod-1', nome: 'Cabedal' }]),
+    };
+    const rotaRepoMock = {
+      find: vi.fn().mockResolvedValue([
+        { id: 'r-v1', modeloId: 'mod-1', plantaId: 'planta-1', versao: 1, ordem: 1 },
+        { id: 'r-v2', modeloId: 'mod-1', plantaId: 'planta-1', versao: 2, ordem: 1 },
+        { id: 'r-outra', modeloId: 'mod-1', plantaId: 'planta-2', versao: 2, ordem: 1 },
+      ]),
+    };
+    const rastRepoMock = {
+      find: vi.fn().mockResolvedValue([
+        { id: 'rast-1', ordemTesteId: 'ord-1', setorId: 'set-1', tipoLote: TipoLote.LOTE_PRINCIPAL },
+      ]),
+    };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === OrdemTeste) return { createQueryBuilder: () => ordemQbMock } as any;
+      if (entity === Peca) return pecaRepoMock as any;
+      if (entity === RotaModelo) return rotaRepoMock as any;
+      if (entity === Rastreamento) return rastRepoMock as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const controller = new LotesController();
+    const req = {
+      user: { perfilId: 'perfil-admin', plantaId: null },
+      query: { page: '1', limit: '10' },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getLotes(req, res);
+
+    const joins = ordemQbMock.leftJoinAndSelect.mock.calls.map((c: any[]) => c[0]);
+    expect(joins).toEqual(['ordem.modelo', 'modelo.marca', 'ordem.planta', 'ordem.criadoPor']);
+    expect(joins).not.toContain('modelo.pecas');
+    expect(joins).not.toContain('modelo.rotas');
+    expect(joins).not.toContain('ordem.rastreamentos');
+
+    expect(pecaRepoMock.find).toHaveBeenCalledTimes(1);
+    expect(rotaRepoMock.find).toHaveBeenCalledTimes(1);
+    expect(rastRepoMock.find).toHaveBeenCalledTimes(1);
+
+    expect(res.setHeader).toHaveBeenCalledWith('X-Total-Count', 1);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total: 1,
+        page: 1,
+        limit: 10,
+        data: [
+          expect.objectContaining({
+            id: 'ord-1',
+            rastreamentos: [expect.objectContaining({ id: 'rast-1' })],
+            modelo: expect.objectContaining({
+              pecas: [expect.objectContaining({ id: 'p-1' })],
+              rotas: [expect.objectContaining({ id: 'r-v2' })],
+            }),
+          }),
+        ],
+      }),
+    );
+  });
+
+  it('getLotesRastreamentoTv filtra status finais no SQL, aplica projeção estrita e reaproveita rotaSnapshot', async () => {
+    vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+
+    const ordemComSnapshot: any = {
+      id: 'ord-tv-1',
+      modeloId: 'mod-1',
+      plantaId: 'planta-1',
+      codigoBarras: 'OP-TV-1',
+      status: OrdemTesteStatus.COSTURA,
+      possuiCaixaTeste: false,
+      permitirAvancoParcial: true,
+      slasPorSetor: null,
+      rotaSnapshot: {
+        versao: 1,
+        plantaId: 'planta-1',
+        etapas: [{ setorId: 'set-1', nome: 'Costura', ordem: 1, bipagemApenasSaida: false }],
+        slasPorSetor: { 'set-1': 120 },
+      },
+      modelo: { id: 'mod-1', nome: 'Model TV', codigoProduto: '2002' },
+    };
+
+    const ordemQbMock: any = {
+      leftJoin: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
+      getManyAndCount: vi.fn().mockResolvedValue([[ordemComSnapshot], 1]),
+    };
+
+    const rastQbMock: any = {
+      leftJoin: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([
+        { id: 'r-1', ordemTesteId: 'ord-tv-1', setorId: 'set-1', tipoLote: TipoLote.LOTE_PRINCIPAL },
+      ]),
+    };
+
+    const rotaRepoMock = { find: vi.fn() };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === OrdemTeste) return { createQueryBuilder: () => ordemQbMock } as any;
+      if (entity === Rastreamento) return { createQueryBuilder: () => rastQbMock } as any;
+      if (entity === RotaModelo) return rotaRepoMock as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const controller = new LotesController();
+    const req = {
+      user: { perfilId: 'perfil-op', plantaId: 'planta-1' },
+      query: { limit: '50' },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getLotesRastreamentoTv(req, res);
+
+    expect(ordemQbMock.where).toHaveBeenCalledWith(
+      'ordem.status NOT IN (:...statusFinais)',
+      expect.objectContaining({
+        statusFinais: [
+          OrdemTesteStatus.APROVADO,
+          OrdemTesteStatus.REPROVADO,
+          OrdemTesteStatus.LIBERADO_PRODUCAO,
+        ],
+      }),
+    );
+    expect(ordemQbMock.andWhere).toHaveBeenCalledWith('ordem.plantaId = :plantaId', { plantaId: 'planta-1' });
+    expect(rotaRepoMock.find).not.toHaveBeenCalled();
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total: 1,
+        limit: 50,
+        data: [
+          expect.objectContaining({
+            id: 'ord-tv-1',
+            modelo: expect.objectContaining({
+              rotas: [
+                expect.objectContaining({
+                  setorId: 'set-1',
+                  ordem: 1,
+                  slaAlvoMin: 120,
+                }),
+              ],
+            }),
+          }),
+        ],
+      }),
+    );
+  });
+});

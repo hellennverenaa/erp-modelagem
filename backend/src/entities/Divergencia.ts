@@ -1,6 +1,7 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
@@ -8,6 +9,7 @@ import {
   OneToMany,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { OrdemTeste } from './OrdemTeste';
 import { Inspecao } from './Inspecao';
 import { Peca } from './Peca';
@@ -17,8 +19,15 @@ import { Retrabalho } from './Retrabalho';
 
 @Entity({ name: 'divergencias' })
 export class Divergencia {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Ordem de teste afetada
   @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })

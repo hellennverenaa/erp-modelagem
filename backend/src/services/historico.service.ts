@@ -68,6 +68,7 @@ WITH eventos AS (
       WHEN 'PECA_CATALOGO_CRIADA' THEN 'Peça adicionada ao catálogo'
       WHEN 'SLA_ALTERADO' THEN 'SLA da ordem alterado'
       WHEN 'PECA_REMANEJADA' THEN 'Peça remanejada na ordem'
+      WHEN 'SETOR_REABERTO_FLUXO_PARCIAL' THEN 'Setor reaberto no fluxo parcial'
       ELSE 'Alteração de configuração registrada'
     END AS descricao,
     auditoria.usuario_id::text AS usuario_id,
@@ -671,6 +672,54 @@ WITH eventos AS (
   JOIN setores setor ON setor.id = rastreamento.setor_id
   LEFT JOIN usuarios usuario ON usuario.id = etapa.operador_id
   WHERE etapa.data_fim IS NOT NULL
+
+  UNION ALL
+
+  SELECT
+    'transferencia:' || evento_tx.id::text,
+    evento_tx.created_at,
+    'BIPAGEM'::text,
+    CASE
+      WHEN evento_tx.setor_origem_id = evento_tx.setor_destino_id THEN 'TRANSFERENCIA_CONCLUSAO_FINAL'
+      WHEN evento_tx.declaracao = 'FINAL' THEN 'TRANSFERENCIA_FINAL'
+      ELSE 'TRANSFERENCIA_PARCIAL'
+    END,
+    CASE
+      WHEN evento_tx.setor_origem_id = evento_tx.setor_destino_id THEN
+        'Conclusão final declarada em ' || destino.nome
+      WHEN evento_tx.declaracao = 'FINAL' THEN
+        'Transferência final: ' || origem.nome || ' → ' || destino.nome
+      ELSE
+        'Transferência parcial: ' || origem.nome || ' → ' || destino.nome
+    END,
+    evento_tx.operador_id::text,
+    COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
+    evento_tx.planta_id::text,
+    planta.nome,
+    destino.id::text,
+    destino.nome,
+    ordem.id::text,
+    ordem.codigo_barras,
+    'eventos_transferencia'::text,
+    evento_tx.id::text,
+    NULL::jsonb,
+    NULL::jsonb,
+    jsonb_strip_nulls(jsonb_build_object(
+      'declaracao', evento_tx.declaracao,
+      'tipoLote', evento_tx."tipoLote",
+      'setorOrigemId', evento_tx.setor_origem_id,
+      'setorOrigem', origem.nome,
+      'setorDestinoId', evento_tx.setor_destino_id,
+      'setorDestino', destino.nome,
+      'observacao', evento_tx.observacao
+    )),
+    NULL::text
+  FROM eventos_transferencia evento_tx
+  JOIN ordens_teste ordem ON ordem.id = evento_tx.ordem_teste_id
+  JOIN plantas planta ON planta.id = evento_tx.planta_id
+  JOIN setores origem ON origem.id = evento_tx.setor_origem_id
+  JOIN setores destino ON destino.id = evento_tx.setor_destino_id
+  LEFT JOIN usuarios usuario ON usuario.id = evento_tx.operador_id
 )
 `;
 
@@ -774,6 +823,10 @@ function rotularAcao(acao: string): string {
     FECHAMENTO_LOTE: 'Fechamento de lote',
     ETAPA_APOIO_INICIADA: 'Etapa de Apoio iniciada',
     ETAPA_APOIO_CONCLUIDA: 'Etapa de Apoio concluída',
+    TRANSFERENCIA_PARCIAL: 'Transferência parcial',
+    TRANSFERENCIA_FINAL: 'Transferência final',
+    TRANSFERENCIA_CONCLUSAO_FINAL: 'Conclusão final do último setor',
+    SETOR_REABERTO_FLUXO_PARCIAL: 'Setor reaberto no fluxo parcial',
   };
   return rotulos[acao] ?? acao.toLocaleLowerCase('pt-BR').replace(/_/g, ' ');
 }

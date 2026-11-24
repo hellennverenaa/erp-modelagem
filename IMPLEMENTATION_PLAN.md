@@ -1,6 +1,6 @@
 # Plano de implementação — ERP Modelagem
 
-**Atualizado em 22/10/2026.** Esta lista mantém trabalho que ainda requer decisão, implementação, integração ou validação. Tarefas já integradas e validadas foram removidas. Quando o código está na `main`, mas falta validação funcional ou de banco, a pendência aparece explicitamente.
+**Atualizado em 30/10/2026.** Esta lista mantém trabalho que ainda requer decisão, implementação, integração ou validação. Tarefas já integradas e validadas foram removidas. Quando o código está na `main`, mas falta validação funcional ou de banco, a pendência aparece explicitamente.
 
 ## Regras de negócio pendentes
 
@@ -13,7 +13,13 @@
 
 **Tickets — integrado; validação física pendente.** A impressão dos grupos Lote Principal, Caixa Teste (quando habilitada) e Corte já está disponível. A impressão combinada foi conferida em um teste de duas páginas; os builds do backend e frontend e o carregamento do DataSource passaram, e a usuária confirmou que o `npm run dev` iniciou após as migrations. Ainda falta ler fisicamente os códigos, conferir o PDF combinado com os três grupos e validar o alinhamento do gabarito A4 na folha.
 
-**Transferências parciais — decisão da gerente pendente.** Não iniciar análise de solução nem implementação até a decisão. Se aprovada, revisar os requisitos anteriormente discutidos: saída parcial sem controle de quantidade, motivo obrigatório, setor de origem permanecendo aberto e recebimento por crachá no setor seguinte.
+**Transferências parciais — planejamento autorizado pela usuária em 30/10/2026; implementação pendente (TASK-048).** O requisito evoluiu para fluxo total/parcial selecionável, sem controle de numeração ou quantidade, com transferência registrada no recebimento e fechamento em cadeia. O registro anterior de decisão gerencial pendente e de motivo obrigatório fica preservado como histórico: a usuária autorizou o planejamento atual; obrigatoriedade de motivo e política de sessão/crachá ainda precisam de definição. Ver [PLANO_FLUXO_TOTAL_PARCIAL.md](PLANO_FLUXO_TOTAL_PARCIAL.md).
+
+### Fluxo total/parcial e fechamento em cadeia (TASK-048)
+
+**Estado: lógica validada conceitualmente pela usuária; mapeamento do processo real pendente; funcionalidade não implementada.** Permitir A/B/C abertos simultaneamente por informes parciais, sem rastrear numeração/quantidade. Uma movimentação no recebimento atualiza origem/destino. Um recebimento final encerra a origem somente quando seus predecessores obrigatórios estiverem concluídos: B não encerra enquanto A estiver aberto, e C depende de B. Encerrar A não encerra B automaticamente.
+
+Contrato, diagnóstico, decisões confirmadas/abertas, etapas 048.1–048.7 e critérios de aceite estão no [plano detalhado da raiz](PLANO_FLUXO_TOTAL_PARCIAL.md). Dependências: base de execução por snapshot da TASK-014 antes ou junto do motor; regras da TASK-002 para ramos ainda indefinidos; diagnóstico da TASK-022 nos caminhos de Corte/Apoio; adaptar TASK-016 ao estado multissetorial e TASK-017 às métricas com sobreposição; ampliar jornada TASK-023. Nenhuma sucessora dependente de contrato indefinido está liberada por este registro. Próximo passo: 048.1, levantar o fluxo físico desde a abertura da ordem com operação/gestão, separar preparação de circulação do material e validar o mapa no trecho a implementar. A usuária confirmou a lógica da simulação, mas informou que seus setores/andamento não correspondem integralmente à fábrica. O seed não é rota operacional aprovada. Cenário e roteiro de levantamento registrados nas seções 11–12 do plano detalhado.
 
 ### Indicador de Lead Time por modelo com tênis (TASK-032)
 **Estado: integrado via PR #14; validações visuais e dos dados pendentes.** Confirmar com dados reais se o Lote Principal mais recente por modelo, ordenado pelos maiores Lead Times e limitado a dez resultados, representa a comparação desejada. Validar modelos sem identificador, marca ou Lead Time positivo; apresentação, seleção e detalhes; teclado e rolagem horizontal em telas estreitas.
@@ -21,11 +27,15 @@
 ### Execução da rota da ordem no backend (TASK-014)
 **Estado: implementação pendente.** Usar o snapshot da ordem para validar etapas permitidas, sequência e condições; associar cada bipagem à etapa da ordem e manter compatibilidade com ordens antigas.
 
+**Dependência atualizada em 30/10/2026:** compartilhar as regras com TASK-048; conclusão anterior obrigatória distingue transferência total de parcial e não pode impedir setores simultâneos no modo parcial. Fechamento final continua dependente da cadeia.
+
 ### Bipagem orientada à rota da ordem (TASK-015)
 **Estado: integrada via PR #18; validação funcional pendente.** No ambiente operacional, testar operador comum e administrador; leitura de ticket seguida de crachá; entrada e saída; ticket fora da rota; crachá não cadastrado; código antigo da ordem com setor de sessão pertencente à rota; e ordem sem snapshot. O build do backend e frontend e os testes automatizados já passaram. Nenhuma migration foi criada para esta tarefa.
 
 ### TV de rastreamento usando o snapshot da ordem (TASK-016)
 **Estado: implementação pendente.** Exibir snapshot e progresso real da ordem em vez da rota atual do modelo, preservando o histórico quando o modelo for editado.
+
+**Contrato adicional da TASK-048:** representar múltiplos setores abertos e dependências, sem inferir localização exclusiva ou percentual de material. Integrar após disponibilidade do contrato de estado/eventos.
 
 ### Dados reais da Torre de Controle (TASK-017)
 **Estado: implementação disponível na branch `feature/dados-reais-torre-controle`; validação com dados de produção pendente.** A análise confirmou que `GET /api/dashboard/kpis` consulta entidades reais, sem fixtures, mas ignorava a planta do usuário, não recebia filtros, agrupava setores somente pelo nome, preenchia Lead Time sem bipagens com um tipo de lote presumido, devolvia `totalRastreamentos` igual a `totalInspecoes`, representava duração ausente como zero e não correspondia ao contrato Swagger. O frontend também registrava o payload integral no console e não atualizava os KPIs após inspeções/retrabalhos.
@@ -56,6 +66,8 @@ O FPY continua calculado por registro de inspeção `SAIDA_SETOR` (não por peç
 
 ### Jornada integrada (TASK-023)
 **Estado: validação pendente.** Validar o fluxo completo de modelo, peças, rota, ordem, bipagem e Torre, incluindo cadastros individuais, permissões, anexos, horários e integridade dos dados.
+
+**Ampliação da TASK-048:** incluir fluxo total/parcial, cadeia A/B/C, recebimentos repetidos, qualidade, retrabalho, autorização, compatibilidade e leitura física; depende das respectivas etapas implementadas, não apenas do documento de planejamento.
 
 ## Verificação de migrations por ambiente
 
@@ -170,3 +182,20 @@ As migrations abaixo foram confirmadas somente no PostgreSQL local. O estado em 
 - Consulta somente leitura via `buscarMovimentacoes` no banco local executou sem erro; retornou 1 item na amostra e total de 141 registros. O processo da API foi reiniciado com `ts-node src/server.ts` sem executar migrations e iniciou na porta `3001`.
 - `git diff --check` aprovado. Não foi feita chamada autenticada à interface após o reinício; validação visual/autenticada continua pendente. Nenhum registro ou migration foi alterado nesta correção.
 - Próximo passo: conferir `/dashboard/historico` com uma sessão renovada e atualizar a descrição do PR #24.
+
+## Registro do planejamento — TASK-048, 30/10/2026
+
+- Escopo: documentar fluxo total/parcial declaratório, sem numeração/quantidade, transferência única no recebimento e fechamento em cadeia. Criado `PLANO_FLUXO_TOTAL_PARCIAL.md` na raiz; decisões abertas, contratos propostos, módulos afetados, etapas 048.1–048.7 e critérios de aceite registrados.
+- Branch documental: `feature/plano-fluxo-total-parcial`, criada a partir do checkout `main` em `cd50646`. A remoção preexistente de `backend/trator.ts` foi preservada e está fora desta entrega.
+- Revisão documental da sequência A → B → C e vínculos relativos realizada; `git diff --check` aprovado nesta revisão. Conferir também o diff preparado antes do commit.
+- Nenhum código de aplicação alterado, nenhuma migration criada/aplicada e nenhuma consulta ou escrita no banco. Builds/testes não executados por se tratar de documentação; o plano registra os checks necessários para a implementação futura.
+- TASK-048 permanece com implementação pendente. As dependências de execução da rota, visibilidade, qualidade e jornada estão registradas; decisões abertas não foram tratadas como aprovadas.
+- Próximo passo: executar 048.1 e consolidar as regras pendentes antes do código dependente. Publicação desta documentação segue commit/push/PR, sem presumir revisão, merge ou aceite da funcionalidade.
+
+## Aprendizado da simulação — TASK-048, 30/10/2026
+
+- A usuária validou conceitualmente a lógica total/parcial e o fechamento em cadeia, mas apontou divergências entre os setores/andamento do exemplo e o chão de fábrica. Isso não é aceite de implementação, teste funcional ou aprovação da rota do seed.
+- Atualizado `PLANO_FLUXO_TOTAL_PARCIAL.md` com origem e limites dos dados, memória da simulação fictícia SIM-001, decisões ainda abertas e roteiro para mapear uma ordem real, distinguindo tarefas preparatórias de movimentações de material.
+- Mapeamento/entrevistas ainda não realizados. Próximo passo: levantar da abertura da ordem ao primeiro setor produtivo, depois validar dependências reais e escolher trecho para piloto. Código dependente de uma relação desconhecida aguarda a definição dessa relação.
+- Entrega somente documental na branch `feature/plano-fluxo-total-parcial`; PR #25 aberto na entrega anterior, sem pressupor merge/revisão. Remoção preexistente de `backend/trator.ts` preservada e fora do escopo.
+- Nenhum código ou banco alterado; nenhuma migration criada/aplicada. Builds/testes de aplicação não executados por ser documentação. Verificação desta revisão: leitura cruzada de decisões, exemplo e próximo passo realizada; `git diff --check` aprovado.

@@ -1,18 +1,23 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  VersionColumn,
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Index,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { Modelo } from './Modelo';
 import { Planta } from './Planta';
 import { Usuario } from './Usuario';
 import { Rastreamento } from './Rastreamento';
 import { TicketSetor } from './TicketSetor';
+import { EventoTransferencia } from './EventoTransferencia';
 
 export enum OrdemTesteStatus {
   AGUARDANDO_MODELAGEM         = 'AGUARDANDO_MODELAGEM',
@@ -53,9 +58,18 @@ export interface OrdemRotaSnapshot {
 }
 
 @Entity({ name: 'ordens_teste' })
+@Index('idx_ordem_teste_planta_status_created', ['plantaId', 'status', 'createdAt'])
+@Index('idx_ordem_teste_status_data_inicio', ['status', 'dataInicio'])
 export class OrdemTeste {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Modelo a ser testado nesta Ordem de Teste
   @ManyToOne(() => Modelo, (modelo) => modelo.ordensTeste, { nullable: false, onDelete: 'RESTRICT' })
@@ -119,6 +133,14 @@ export class OrdemTeste {
   @Column({ name: 'possui_caixa_teste', type: 'boolean', nullable: true, default: false })
   possuiCaixaTeste: boolean | null;
 
+  // Define se a ordem opera em Fluxo Total (false) ou Fluxo Parcial (true) - TASK-048
+  @Column({ name: 'permitir_avanco_parcial', type: 'boolean', default: false })
+  permitirAvancoParcial: boolean;
+
+  // Controle de concorrência otimista (Etapa 1.3)
+  @VersionColumn({ default: 1 })
+  versao: number;
+
   @Column({ type: 'text', nullable: true })
   observacoes: string | null;
 
@@ -128,6 +150,9 @@ export class OrdemTeste {
 
   @OneToMany(() => TicketSetor, (ticket) => ticket.ordemTeste)
   ticketsSetor: TicketSetor[];
+
+  @OneToMany(() => EventoTransferencia, (evento) => evento.ordemTeste)
+  eventosTransferencia: EventoTransferencia[];
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

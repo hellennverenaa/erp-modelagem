@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { LotesController } from '../controllers/lotes.controller';
+import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
 import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
 import { verificaToken } from '../middlewares/auth.middleware';
 
@@ -100,6 +101,7 @@ router.post(
  *         description: Erro interno do servidor
  */
 router.get('/', lotesController.getLotes);
+router.get('/rastreamento-tv', lotesController.getLotesRastreamentoTv);
 
 /**
  * @swagger
@@ -261,5 +263,11 @@ router.put(
   lotesController.updateManutencao,
 );
 router.get('/:id/auditoria', exigirPermissao('TELA_GESTAO_ORDENS'), lotesController.getAuditoria);
+router.get('/:id/transicoes', transicoesFluxoController.getTransicoesOrdem);
+router.post(
+  '/:id/transicionar',
+  exigirPermissao('EDITAR_TELA_GESTAO_ORDENS'),
+  transicoesFluxoController.transicionarOrdem,
+);
 
 export default router;

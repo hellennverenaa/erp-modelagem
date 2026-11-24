@@ -20,6 +20,7 @@ function dashboardStartPath(): string {
     ['TELA_INSPECAO_QUALIDADE', '/dashboard/inspecao'],
     ['TELA_RASTREAMENTO', '/dashboard/rastreamento'],
     ['TELA_NOVA_ORDEM_TESTE', '/dashboard/novo-teste'],
+    ['TELA_CONFIGURACOES', '/dashboard/configuracoes'],
   ]
   return preferredScreens.find(([key]) => user?.permissoes?.[key] === true)?.[1] || '/dashboard/acesso-negado'
 }
@@ -116,6 +117,12 @@ const router = createRouter({
           meta: { requiresAuth: true, permission: 'TELA_RASTREAMENTO' },
         },
         {
+          path: 'configuracoes',
+          name: 'configuracoes-sistema',
+          component: () => import('../views/ConfiguracoesSistemaView.vue'),
+          meta: { requiresAuth: true, permission: 'TELA_CONFIGURACOES' },
+        },
+        {
           path: 'acesso-negado',
           name: 'acesso-negado',
           component: {
@@ -165,6 +172,16 @@ router.beforeEach(async (to) => {
 
     if (to.name === 'rbac' && !authStore.isAdminAutomacao.value && !authStore.hasPermission('TELA_GESTAO_RBAC')) {
       return { name: 'acesso-negado' }
+    }
+
+    if (to.name === 'configuracoes-sistema') {
+      const temAcesso =
+        authStore.isAdminAutomacao.value ||
+        authStore.hasPermission('ADMINISTRAR_CONFIGURACOES') ||
+        authStore.hasPermission('TELA_GESTAO_RBAC') ||
+        authStore.hasPermission('TELA_CONFIGURACOES')
+      if (!temAcesso) return { name: 'acesso-negado' }
+      return true
     }
 
     const permission = to.meta.permission

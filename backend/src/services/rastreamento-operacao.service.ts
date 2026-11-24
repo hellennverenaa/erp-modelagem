@@ -1,0 +1,455 @@
+import { In } from 'typeorm';
+import { AppDataSource } from '../config/database';
+import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
+import { OcorrenciaProducao } from '../entities/OcorrenciaProducao';
+import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { Usuario } from '../entities/Usuario';
+import { TicketSetor } from '../entities/TicketSetor';
+import { OrdemTeste } from '../entities/OrdemTeste';
+import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
+import { webSocketService } from './websocket.service';
+import {
+  trackingStateMachine,
+  TrackingDomainError,
+  HandoffResult,
+} from './tracking-state-machine.service';
+import { transferenciaFluxoService } from './transferencia-fluxo.service';
+import { runWithPostCommit } from '../utils/post-commit';
+
+const isUuidString = (val: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+
+export class RastreamentoOperacaoService {
+  public async resolveLocalOperadorId(userObj: any): Promise<string | null> {
+    if (!userObj) return null;
+    const usuarioRepo = AppDataSource.getRepository(Usuario);
+    const candidate = userObj.userId || userObj.id || userObj.usuario || userObj.username;
+    if (!candidate || typeof candidate !== 'string') return null;
+
+    if (isUuidString(candidate)) {
+      const found = await usuarioRepo.findOne({ where: { id: candidate } });
+      if (found) return found.id;
+    }
+
+    const foundByUsuario = await usuarioRepo.findOne({ where: { usuario: candidate } });
+    if (foundByUsuario) return foundByUsuario.id;
+
+    if (userObj.email && typeof userObj.email === 'string') {
+      const foundByEmail = await usuarioRepo.findOne({ where: { email: userObj.email } });
+      if (foundByEmail) return foundByEmail.id;
+    }
+
+    return null;
+  }
+
+  public async resolverOperadorPorCracha(codigoCrachao: string, obrigatorio = false): Promise<string> {
+    const crachaoNormalizado = Usuario.normalizarCodigoCrachao(codigoCrachao);
+    if (!crachaoNormalizado) {
+      if (obrigatorio) {
+        throw new TrackingDomainError('O código do crachá é obrigatório.', 'CRACHA_OBRIGATORIO', 400);
+      }
+      throw new TrackingDomainError('Crachá não cadastrado no sistema.', 'CRACHA_NAO_ENCONTRADO', 404);
+    }
+
+    const usuarioRepo = AppDataSource.getRepository(Usuario);
+    const operadorReal = await usuarioRepo.findOne({
+      where: [
+        { codigoCracha: crachaoNormalizado },
+        { rfid: crachaoNormalizado },
+        { codigoCrachao: crachaoNormalizado },
+        { codigoBarrasCracha: crachaoNormalizado },
+      ],
+    });
+
+    if (!operadorReal) {
+      throw new TrackingDomainError('Crachá não cadastrado no sistema.', 'CRACHA_NAO_ENCONTRADO', 404);
+    }
+
+    return operadorReal.id;
+  }
+
+  public async executarBipagemEntrada(input: {
+    ordemTesteId: string;
+    setorId: string;
+    tipoLote: TipoLote;
+    status?: RastreamentoStatus;
+    pecaId?: string | null;
+    estacaoId?: string | null;
+    codigoTicket?: string;
+    operadorId: string;
+  }) {
+    return runWithPostCommit(async (manager, onCommit) => {
+      const ordemRepo = manager.getRepository(OrdemTeste);
+      const ordem = await ordemRepo.findOne({
+        where: { id: input.ordemTesteId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!ordem) {
+        throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+      }
+
+      if (input.codigoTicket) {
+        await manager.getRepository(TicketSetor).findOne({
+          where: { codigoBarras: input.codigoTicket.trim().toUpperCase() },
+          lock: { mode: 'pessimistic_write' },
+        });
+      }
+
+      const validacao = await trackingStateMachine.validarEntrada(
+        {
+          ordemTesteId: input.ordemTesteId,
+          setorId: input.setorId,
+          tipoLote: input.tipoLote,
+          pecaId: input.pecaId,
+          status: input.status,
+          codigoTicket: input.codigoTicket,
+        },
+        manager,
+      );
+
+      const rastreamentoRepo = manager.getRepository(Rastreamento);
+      let salvoPopulado: Rastreamento;
+      let statusHttp: number;
+
+      if (validacao.registroPendente) {
+        const registroExistente = validacao.registroPendente;
+        registroExistente.dataEntrada = new Date();
+        registroExistente.operadorEntradaId = input.operadorId;
+        if (input.estacaoId) registroExistente.estacaoId = input.estacaoId;
+        registroExistente.status = RastreamentoStatus.EM_PROCESSO;
+
+        const salvo = await rastreamentoRepo.save(registroExistente);
+        salvoPopulado =
+          (await rastreamentoRepo.findOne({
+            where: { id: salvo.id },
+            relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
+          })) || salvo;
+        statusHttp = 200;
+      } else {
+        const novoRastreamento = rastreamentoRepo.create({
+          ordemTesteId: input.ordemTesteId,
+          setorId: input.setorId,
+          tipoLote: input.tipoLote,
+          pecaId: input.pecaId ?? null,
+          estacaoId: input.estacaoId ?? null,
+          operadorEntradaId: input.operadorId,
+          dataEntrada: new Date(),
+          status: RastreamentoStatus.EM_PROCESSO,
+        });
+
+        const salvo = await rastreamentoRepo.save(novoRastreamento);
+        salvoPopulado =
+          (await rastreamentoRepo.findOne({
+            where: { id: salvo.id },
+            relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
+          })) || salvo;
+        statusHttp = 201;
+      }
+
+      onCommit(() => {
+        webSocketService.emit('peca:avanco', { action: 'entrada', data: salvoPopulado });
+        webSocketService.emit('rastreamento:atualizado', { action: 'entrada', data: salvoPopulado });
+      });
+
+      return { salvoPopulado, statusHttp };
+    });
+  }
+
+  public async executarBipagemSaida(input: {
+    ordemTesteId: string;
+    setorId: string;
+    tipoLote: TipoLote;
+    pecaId?: string | null;
+    codigoTicket?: string;
+    operadorId: string;
+  }) {
+    return runWithPostCommit(async (manager, onCommit) => {
+      const ordemRepo = manager.getRepository(OrdemTeste);
+      const ordem = await ordemRepo.findOne({
+        where: { id: input.ordemTesteId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!ordem) {
+        throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+      }
+
+      if (input.codigoTicket) {
+        await manager.getRepository(TicketSetor).findOne({
+          where: { codigoBarras: input.codigoTicket.trim().toUpperCase() },
+          lock: { mode: 'pessimistic_write' },
+        });
+      }
+
+      const validacao = await trackingStateMachine.validarSaida(
+        {
+          ordemTesteId: input.ordemTesteId,
+          setorId: input.setorId,
+          tipoLote: input.tipoLote,
+          pecaId: input.pecaId,
+          codigoTicket: input.codigoTicket,
+        },
+        manager,
+      );
+
+      const rastreamento = validacao.rastreamento;
+      const agora = new Date();
+
+      const ocorrenciaRepo = manager.getRepository(OcorrenciaProducao);
+      const ocorrencias = await ocorrenciaRepo
+        .createQueryBuilder('oc')
+        .where('(oc.rastreamentoId = :rastreamentoId OR (oc.ordemTesteId = :ordemTesteId AND oc.setorId = :setorId))', {
+          rastreamentoId: rastreamento.id,
+          ordemTesteId: rastreamento.ordemTesteId,
+          setorId: rastreamento.setorId,
+        })
+        .andWhere('oc.interrompeSla = true')
+        .getMany();
+
+      const sla = trackingStateMachine.calcularSla(rastreamento.dataEntrada!, agora, ocorrencias);
+
+      const rastreamentoRepo = manager.getRepository(Rastreamento);
+      rastreamento.dataSaida = agora;
+      rastreamento.operadorSaidaId = input.operadorId;
+      rastreamento.inspecaoSaidaId = validacao.inspecaoSaidaId;
+      rastreamento.tempoPermanenciaMin = sla.tempoPermanenciaMin;
+      rastreamento.tempoPausadoMin = sla.tempoPausadoMin;
+      rastreamento.status = RastreamentoStatus.CONCLUIDO;
+
+      const atualizado = await rastreamentoRepo.save(rastreamento);
+      const atualizadoPopulado =
+        (await rastreamentoRepo.findOne({
+          where: { id: atualizado.id },
+          relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
+        })) || atualizado;
+
+      let handoffResult: HandoffResult | null = null;
+      if (validacao.isSetorHandoffAutomatico) {
+        handoffResult = await trackingStateMachine.processarHandoffAutomatico(
+          input.ordemTesteId,
+          input.setorId,
+          input.tipoLote,
+          input.pecaId,
+          input.operadorId,
+          validacao.etapasRotaAtiva,
+          manager,
+        );
+      }
+
+      onCommit(() => {
+        webSocketService.emit('peca:avanco', { action: 'saida', data: atualizadoPopulado });
+        webSocketService.emit('rastreamento:atualizado', { action: 'saida', data: atualizadoPopulado });
+
+        if (validacao.isSetorHandoffAutomatico && handoffResult && !handoffResult.aguardandoParalelos) {
+          for (const prox of handoffResult.proximosRastreamentos) {
+            webSocketService.emit('peca:avanco', { action: 'handoff', data: prox });
+            webSocketService.emit('rastreamento:atualizado', { action: 'handoff', data: prox });
+          }
+        }
+      });
+
+      return {
+        atualizadoPopulado,
+        sla,
+        isSetorHandoffAutomatico: validacao.isSetorHandoffAutomatico,
+        handoffResult,
+      };
+    });
+  }
+
+  public async executarTransferencia(input: {
+    codigoTicket: string;
+    setorDestinoId?: string;
+    setorOrigemId?: string;
+    tipoLote: TipoLote;
+    declaracao: DeclaracaoTransferencia;
+    chaveIdempotencia?: string;
+    codigoCrachao: string;
+    observacao?: string;
+  }) {
+    const idOperadorTransferencia = await this.resolverOperadorPorCracha(input.codigoCrachao, true);
+
+    return runWithPostCommit(async (manager, onCommit) => {
+      const resultado = await transferenciaFluxoService.processarTransferencia(
+        {
+          codigoTicket: input.codigoTicket,
+          setorDestinoId: input.setorDestinoId,
+          setorOrigemId: input.setorOrigemId,
+          tipoLote: input.tipoLote,
+          declaracao: input.declaracao,
+          chaveIdempotencia: input.chaveIdempotencia,
+          operadorId: idOperadorTransferencia,
+          observacao: input.observacao,
+        },
+        manager,
+      );
+
+      onCommit(() => {
+        transferenciaFluxoService.emitirEventosPosCommit(resultado);
+      });
+
+      return resultado;
+    });
+  }
+
+  public async executarConclusaoUltimoSetor(input: {
+    codigoTicket: string;
+    tipoLote?: TipoLote;
+    chaveIdempotencia?: string;
+    codigoCrachao: string;
+    observacao?: string;
+  }) {
+    const operadorId = await this.resolverOperadorPorCracha(input.codigoCrachao, true);
+
+    return runWithPostCommit(async (manager, onCommit) => {
+      const resultado = await transferenciaFluxoService.concluirUltimoSetor(
+        {
+          codigoTicket: input.codigoTicket,
+          tipoLote: input.tipoLote,
+          chaveIdempotencia: input.chaveIdempotencia,
+          operadorId,
+          observacao: input.observacao,
+        },
+        manager,
+      );
+
+      onCommit(() => {
+        transferenciaFluxoService.emitirEventosPosCommit(resultado);
+      });
+
+      return resultado;
+    });
+  }
+
+  public async executarReaberturaSetor(input: {
+    ordemTesteId: string;
+    setorId: string;
+    tipoLote: TipoLote;
+    codigoCrachao: string;
+    justificativa: string;
+    ipAddress?: string | null;
+  }) {
+    const operadorId = await this.resolverOperadorPorCracha(input.codigoCrachao, true);
+
+    return runWithPostCommit(async (manager, onCommit) => {
+      const resultado = await transferenciaFluxoService.reabrirSetorEncerrado(
+        {
+          ordemTesteId: input.ordemTesteId,
+          setorId: input.setorId,
+          tipoLote: input.tipoLote,
+          operadorId,
+          justificativa: input.justificativa,
+          ipAddress: input.ipAddress ?? null,
+        },
+        manager,
+      );
+
+      onCommit(() => {
+        webSocketService.emit('transferencia:reaberta', {
+          ordemTesteId: resultado.ordemTesteId,
+          setorId: resultado.setorId,
+          tipoLote: resultado.tipoLote,
+          setoresAbertos: resultado.setoresAbertos,
+          setoresConcluidos: resultado.setoresConcluidos,
+        });
+        webSocketService.emit('rastreamento:atualizado', { action: 'reabertura', data: resultado.rastreamento });
+      });
+
+      return resultado;
+    });
+  }
+
+  public async buscarHistoricoOrdem(ordemTesteId: string) {
+    const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
+    const historico = await rastreamentoRepo
+      .createQueryBuilder('r')
+      .leftJoinAndSelect('r.setor', 'setor')
+      .leftJoinAndSelect('r.operadorEntrada', 'operadorEntrada')
+      .leftJoinAndSelect('r.operadorSaida', 'operadorSaida')
+      .leftJoinAndSelect('r.estacao', 'estacao')
+      .leftJoinAndSelect('r.peca', 'peca')
+      .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId })
+      .orderBy('r.dataEntrada', 'ASC')
+      .getMany();
+
+    const tipoOpcaoIds = [...new Set(historico.map((r) => r.setor?.tipoOpcaoId).filter(Boolean) as string[])];
+    const opcoes = tipoOpcaoIds.length > 0
+      ? await AppDataSource.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds) } })
+      : [];
+    const valorPorOpcao = new Map(opcoes.map((op) => [op.id, op.valor]));
+
+    const historicoComTipoSetor = historico.map((r) => ({
+      ...r,
+      operadorEntradaNome: r.operadorEntrada?.nomeCompleto || null,
+      operadorSaidaNome: r.operadorSaida?.nomeCompleto || null,
+      setor: {
+        ...r.setor,
+        tipoSetor: r.setor?.tipoOpcaoId ? (valorPorOpcao.get(r.setor.tipoOpcaoId) ?? null) : null,
+      },
+    }));
+
+    return {
+      ordemTesteId,
+      total: historico.length,
+      historico: historicoComTipoSetor,
+    };
+  }
+
+  public async buscarEstadoFluxoOrdem(ordemTesteId: string) {
+    const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({
+      where: { id: ordemTesteId },
+      select: {
+        id: true,
+        status: true,
+        codigoBarras: true,
+        permitirAvancoParcial: true,
+        possuiCaixaTeste: true,
+        rotaVersao: true,
+        rotaSnapshot: true,
+      },
+    });
+
+    if (!ordem) {
+      throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+    }
+
+    const rastreamentos = await AppDataSource.getRepository(Rastreamento)
+      .createQueryBuilder('r')
+      .leftJoinAndSelect('r.setor', 'setor')
+      .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId: ordem.id })
+      .orderBy('r.dataEntrada', 'ASC')
+      .getMany();
+
+    const setoresAbertos = rastreamentos
+      .filter((r) => r.status === RastreamentoStatus.EM_PROCESSO && r.dataEntrada !== null)
+      .map((r) => ({
+        setorId: r.setorId,
+        setorNome: r.setor?.nome,
+        tipoLote: r.tipoLote,
+        dataEntrada: r.dataEntrada,
+      }));
+
+    const setoresConcluidos = rastreamentos
+      .filter((r) => r.status === RastreamentoStatus.CONCLUIDO)
+      .map((r) => ({
+        setorId: r.setorId,
+        setorNome: r.setor?.nome,
+        tipoLote: r.tipoLote,
+        dataEntrada: r.dataEntrada,
+        dataSaida: r.dataSaida,
+      }));
+
+    return {
+      ordemId: ordem.id,
+      codigoBarras: ordem.codigoBarras,
+      statusGeral: ordem.status,
+      permitirAvancoParcial: ordem.permitirAvancoParcial,
+      possuiCaixaTeste: ordem.possuiCaixaTeste,
+      setoresAbertos,
+      setoresConcluidos,
+    };
+  }
+}
+
+export const rastreamentoOperacaoService = new RastreamentoOperacaoService();

@@ -1,19 +1,28 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { Inspecao } from './Inspecao';
 import { Peca } from './Peca';
 
 @Entity({ name: 'inspecao_pecas' })
 export class InspecaoPeca {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Inspeção global vinculada
   @ManyToOne(() => Inspecao, (inspecao) => inspecao.inspecaoPecas, { nullable: false, onDelete: 'CASCADE' })

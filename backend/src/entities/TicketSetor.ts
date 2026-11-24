@@ -18,6 +18,7 @@ import { Setor } from './Setor';
 @Unique('uq_tickets_setor_ordem_setor_tipo_lote', ['ordemTesteId', 'setorId', 'tipoLote'])
 @Unique('uq_tickets_setor_codigo_barras', ['codigoBarras'])
 @Index('idx_tickets_setor_ordem_etapa', ['ordemTesteId', 'ordemEtapa'])
+@Index('idx_tickets_setor_codigo_setor', ['codigoBarras', 'setorId'])
 export class TicketSetor {
   @PrimaryColumn('uuid')
   id: string;

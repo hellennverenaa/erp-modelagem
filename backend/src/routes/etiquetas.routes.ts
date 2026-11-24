@@ -2,9 +2,13 @@ import { Router } from 'express';
 import {
   imprimirEtiquetas,
   gerarEtiquetas,
+  gerarEtiquetasAsync,
   gerarTicketsSetor,
   gerarTicketsCorte,
   gerarTicketsCompletosDaOrdem,
+  gerarTicketsOrdemAsync,
+  obterStatusJobEtiqueta,
+  downloadJobEtiqueta,
 } from '../controllers/etiqueta.controller';
 import { exigirAlgumaPermissao, verificarPermissaoSetor } from '../middlewares/rbac.middleware';
 
@@ -129,6 +133,30 @@ router.post(
     'EDITAR_TELA_GESTAO_ORDENS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'EDITAR_TELA_BIPAGEM',
   ]),
   gerarTicketsCompletosDaOrdem,
+);
+
+router.post(
+  '/gerar-async',
+  exigirAlgumaPermissao(['EDITAR_TELA_GESTAO_ORDENS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'EDITAR_TELA_BIPAGEM']),
+  gerarEtiquetasAsync,
+);
+
+router.post(
+  '/tickets-ordem-async',
+  exigirAlgumaPermissao(['EDITAR_TELA_GESTAO_ORDENS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'EDITAR_TELA_BIPAGEM']),
+  gerarTicketsOrdemAsync,
+);
+
+router.get(
+  '/jobs/:jobId',
+  exigirAlgumaPermissao(['EDITAR_TELA_GESTAO_ORDENS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'EDITAR_TELA_BIPAGEM']),
+  obterStatusJobEtiqueta,
+);
+
+router.get(
+  '/jobs/:jobId/download',
+  exigirAlgumaPermissao(['EDITAR_TELA_GESTAO_ORDENS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'EDITAR_TELA_BIPAGEM']),
+  downloadJobEtiqueta,
 );
 
 export default router;

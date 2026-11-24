@@ -3,6 +3,7 @@ import { AppDataSource } from '../config/database';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../services/rbac.service';
+import { logger } from '../config/logger';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Middleware de RBAC Dinâmico — Zero Hardcode
@@ -78,7 +79,7 @@ export function verificarPermissaoSetor(
       // Permissão concedida — prossegue para o controller
       next();
     } catch (err) {
-      console.error('[RBAC] Erro ao consultar permissões:', err);
+      logger.error({ err, requestId: req.requestId, acao }, '[RBAC] Erro ao consultar permissões:');
       res.status(500).json({
         error: 'Erro interno ao verificar permissões.',
         code: 'RBAC_INTERNAL_ERROR',
@@ -128,7 +129,7 @@ export function exigirPermissao(acao: string) {
       }
       next();
     } catch (error) {
-      console.error('[RBAC] Erro ao consultar permissão global:', error);
+      logger.error({ err: error, requestId: req.requestId, acao }, '[RBAC] Erro ao consultar permissão global:');
       res.status(500).json({ error: 'Erro interno ao verificar permissões.', code: 'RBAC_INTERNAL_ERROR' });
     }
   };
@@ -155,7 +156,7 @@ export function exigirAlgumaPermissao(acoes: string[]) {
       }
       next();
     } catch (error) {
-      console.error('[RBAC] Erro ao consultar permissões globais:', error);
+      logger.error({ err: error, requestId: req.requestId, acoes }, '[RBAC] Erro ao consultar permissões globais:');
       res.status(500).json({ error: 'Erro interno ao verificar permissões.', code: 'RBAC_INTERNAL_ERROR' });
     }
   };
@@ -190,7 +191,7 @@ export function exigirAlgumaPermissaoOuAdminAutomacao(acoes: string[]) {
       }
       next();
     } catch (error) {
-      console.error('[RBAC] Erro ao consultar permissões globais:', error);
+      logger.error({ err: error, requestId: req.requestId, acoes }, '[RBAC] Erro ao consultar permissões globais:');
       res.status(500).json({ error: 'Erro interno ao verificar permissões.', code: 'RBAC_INTERNAL_ERROR' });
     }
   };

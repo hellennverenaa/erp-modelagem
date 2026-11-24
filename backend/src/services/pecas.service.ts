@@ -1,0 +1,162 @@
+import { AppDataSource } from '../config/database';
+import { Peca } from '../entities/Peca';
+import { Modelo } from '../entities/Modelo';
+import { OrdemTeste } from '../entities/OrdemTeste';
+import { CatalogoPeca } from '../entities/CatalogoPeca';
+import { saveModelPieces } from './model-pieces.service';
+import { lockModelConfiguration } from './route-integrity.service';
+import { registrarAuditoria, ContextoAuditoria } from './auditoria.service';
+import { cacheService } from './cache.service';
+import { runWithPostCommit } from '../utils/post-commit';
+
+export class PecasServiceError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PecasServiceError';
+  }
+}
+
+export interface PecaModeloInput {
+  id?: string;
+  catalogoPecaId: string;
+  setorCorteOpcaoId: string;
+}
+
+export interface CriarCatalogoPecaInput {
+  numero: string;
+  nome: string;
+  codigoOriginal?: string | null;
+  descricao?: string | null;
+}
+
+export class PecasService {
+  public async listarPecasDoModelo(modeloId: string): Promise<Peca[]> {
+    return cacheService.remember(`pecas:modelo:${modeloId}`, 1800, async () => {
+      return AppDataSource.getRepository(Peca).find({
+        where: { modeloId },
+        relations: { catalogoPeca: true, setorCorteOpcao: true },
+        order: { nome: 'ASC' },
+      });
+    });
+  }
+
+  public async salvarPecasDoModelo(
+    modeloId: string,
+    pecas: PecaModeloInput[],
+    auditoria: ContextoAuditoria,
+  ): Promise<Peca[]> {
+    return runWithPostCommit(async (manager, onCommit) => {
+      await lockModelConfiguration(manager, modeloId);
+
+      const modelo = await manager.getRepository(Modelo).findOne({
+        where: { id: modeloId },
+        select: { id: true },
+      });
+      if (!modelo) {
+        throw new PecasServiceError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
+      }
+
+      const ordem = await manager.getRepository(OrdemTeste).findOne({
+        where: { modeloId: modelo.id },
+        select: { id: true },
+      });
+      if (ordem) {
+        throw new PecasServiceError(
+          409,
+          'MODEL_PIECES_MANAGED_BY_ORDER',
+          'As peças deste modelo devem ser alteradas pela configuração da ordem na fila da Modelagem.',
+        );
+      }
+
+      const result = await saveModelPieces(manager, modelo.id, pecas, auditoria);
+
+      onCommit(async () => {
+        await cacheService.del(`pecas:modelo:${modelo.id}`);
+        await cacheService.delByPattern(`rota:${modelo.id}:*`);
+      });
+
+      return result;
+    });
+  }
+
+  public async listarCatalogoPecas(filtros: {
+    q?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ pecas: CatalogoPeca[]; total: number }> {
+    const q = filtros.q?.trim();
+    const page = filtros.page;
+    const limit = filtros.limit;
+    const cacheKey = `catalogo_pecas:lista:${q ? encodeURIComponent(q.toLowerCase()) : 'all'}:${page || 1}:${limit || 50}`;
+
+    return cacheService.remember(cacheKey, 3600, async () => {
+      const repo = AppDataSource.getRepository(CatalogoPeca);
+      let query = repo.createQueryBuilder('p').where('p.ativo = true');
+
+      if (q) {
+        query = query.andWhere(
+          "(COALESCE(p.nome, '') || ' ' || COALESCE(p.numero, '') || ' ' || COALESCE(p.codigo_original, '')) ILIKE :q",
+          { q: `%${q}%` },
+        );
+      }
+
+      query = query.orderBy('p.numero', 'ASC').addOrderBy('p.nome', 'ASC');
+
+      if (page !== undefined || limit !== undefined) {
+        const take = limit || 50;
+        const skip = ((page || 1) - 1) * take;
+        const [items, count] = await query.skip(skip).take(take).getManyAndCount();
+        return { pecas: items, total: count };
+      }
+
+      const items = await query.getMany();
+      return { pecas: items, total: items.length };
+    });
+  }
+
+  public async criarPecaCatalogo(
+    input: CriarCatalogoPecaInput,
+    auditoria: ContextoAuditoria,
+  ): Promise<CatalogoPeca> {
+    return runWithPostCommit(async (manager, onCommit) => {
+      const repo = manager.getRepository(CatalogoPeca);
+      const novaPeca = repo.create({
+        numero: input.numero.trim(),
+        nome: input.nome.trim().toUpperCase(),
+        codigoOriginal: input.codigoOriginal ? input.codigoOriginal.trim() : null,
+        descricao: input.descricao ? input.descricao.trim() : null,
+        ativo: true,
+      });
+
+      const pecaSalva = await repo.save(novaPeca);
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria.usuarioId ?? null,
+        plantaId: null,
+        ipAddress: auditoria.ipAddress ?? null,
+        acao: 'PECA_CATALOGO_CRIADA',
+        entidadeTipo: 'catalogo_pecas',
+        entidadeId: pecaSalva.id,
+        dadosAnteriores: null,
+        dadosNovos: {
+          numero: pecaSalva.numero,
+          nome: pecaSalva.nome,
+          codigoOriginal: pecaSalva.codigoOriginal,
+          descricao: pecaSalva.descricao,
+          ativo: pecaSalva.ativo,
+        },
+      });
+
+      onCommit(async () => {
+        await cacheService.delByPattern('catalogo_pecas:lista:*');
+      });
+
+      return pecaSalva;
+    });
+  }
+}
+
+export const pecasService = new PecasService();

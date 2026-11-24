@@ -415,6 +415,13 @@ onMounted(async () => {
             <tr v-for="ordem in ordens" :key="ordem.id" class="go-row">
               <td>
                 <span class="barcode-cell">{{ ordem.codigoBarras }}</span>
+                <span
+                  v-if="ordem.permitirAvancoParcial"
+                  class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
+                  title="Ordem com avanço parcial ativo (TASK-048)"
+                >
+                  Parcial
+                </span>
               </td>
               <td>
                 <div class="model-info-cell">

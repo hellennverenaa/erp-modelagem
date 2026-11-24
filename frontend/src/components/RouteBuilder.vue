@@ -76,11 +76,11 @@ const selectedPlantaId = ref('')
 const plantaEfetivaId = computed(() => props.plantaId || selectedPlantaId.value)
 const plantaSelecionadaNome = computed(() => plantas.value.find((planta) => planta.id === plantaEfetivaId.value)?.nome || 'planta pendente')
 
-async function carregarSetores() {
+async function carregarSetores(force = false) {
   try {
     const [setoresDataList, plantasDataList] = await Promise.all([
-      configStore.getSetores(),
-      configStore.getPlantas(),
+      configStore.getSetores(force),
+      configStore.getPlantas(force),
     ])
     setoresData.value = setoresDataList || []
     const podeAcessarTodas = authStore.hasPermission('ACESSAR_TODAS_PLANTAS')
@@ -88,15 +88,25 @@ async function carregarSetores() {
     plantas.value = (plantasDataList || []).filter((planta: any) =>
       planta.ativo && (podeAcessarTodas || planta.id === plantaUsuario)
     )
-    if (!selectedPlantaId.value && plantas.value.length > 0) selectedPlantaId.value = plantas.value[0].id
+    if (!selectedPlantaId.value && plantas.value.length > 0) {
+      selectedPlantaId.value = (props.plantaId && plantas.value.some(p => p.id === props.plantaId))
+        ? props.plantaId
+        : plantas.value[0].id
+    }
   } catch (err) {
     console.error('[RouteBuilder] Erro ao carregar setores:', err)
   }
 }
 
 function getId(nome: string): string {
-  const s = setoresData.value.find(s => s.plantaId === plantaEfetivaId.value && s.ativo !== false && s.nome.trim().toLowerCase() === nome.trim().toLowerCase())
-  if (!s) console.warn(`[RouteBuilder] Setor '${nome}' não encontrado no BD.`)
+  const targetPlantaId = plantaEfetivaId.value || selectedPlantaId.value
+  const normalizedNome = nome.trim().toLowerCase()
+  const s = setoresData.value.find(s =>
+    s.ativo !== false &&
+    s.nome.trim().toLowerCase() === normalizedNome &&
+    (!targetPlantaId || s.plantaId === targetPlantaId)
+  )
+  if (!s) console.warn(`[RouteBuilder] Setor '${nome}' não encontrado no BD para a planta '${targetPlantaId}'.`)
   return s ? s.id : ''
 }
 
@@ -495,6 +505,10 @@ async function salvarRota() {
     return
   }
 
+  if (setoresData.value.length === 0) {
+    await carregarSetores(true)
+  }
+
   const maquinas = maquinasAtivas.value
   if (!maquinas.lectra || !maquinas.ponte) {
     showToast('Vincule ao menos uma peça a Lectra e uma à Ponte antes de montar a rota.', 'error')
@@ -798,7 +812,7 @@ async function carregarRotaDoModelo(modeloId: string) {
 }
 
 onMounted(async () => {
-  await carregarSetores()
+  await carregarSetores(true)
   if (!props.isWizardMode) carregarModelos()
   if (props.modeloId) {
     carregarRotaDoModelo(props.modeloId)

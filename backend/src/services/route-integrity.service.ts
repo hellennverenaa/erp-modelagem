@@ -1,9 +1,12 @@
 import { EntityManager, In } from 'typeorm';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { OrdemTeste } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
+import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { RotaModelo } from '../entities/RotaModelo';
 import { Setor } from '../entities/Setor';
 import { Planta } from '../entities/Planta';
+import { getTipoSetorIdsCorteDaOrdem } from './ordem-pecas.service';
 
 export interface RotaEtapaInput {
   setorId: string;
@@ -12,6 +15,26 @@ export interface RotaEtapaInput {
 
 export interface PecaCorteInput {
   setorCorteOpcaoId: string;
+}
+
+export interface EffectiveRouteEtapa {
+  setorId: string;
+  nome?: string;
+  ordem: number;
+  obrigatorio: boolean;
+  tipoExecucao: string;
+  bipagemApenasSaida: boolean;
+}
+
+export interface EffectiveOrderRoute {
+  versao: number;
+  etapas: EffectiveRouteEtapa[];
+  fromSnapshot: boolean;
+}
+
+export interface PredecessorBloqueador {
+  setorBloqueadorId: string;
+  setorBloqueadorNome: string;
 }
 
 const REQUIRED_TYPES = [
@@ -136,4 +159,136 @@ export async function getPersistedModelRoute(
     versao: versaoEfetiva,
     etapas: rotas.filter((etapa) => (etapa.versao || 1) === versaoEfetiva && etapa.setor?.ativo),
   };
+}
+
+/**
+ * Resolve a rota efetiva da ordem priorizando o snapshot congelado na criação/configuração.
+ * Evita leituras duplicadas e protege ordens em andamento contra edições posteriores no modelo.
+ */
+export async function resolveEffectiveOrderRoute(
+  manager: EntityManager,
+  ordem: Pick<OrdemTeste, 'modeloId' | 'plantaId' | 'rotaVersao' | 'rotaSnapshot'>,
+): Promise<EffectiveOrderRoute> {
+  if (ordem.rotaSnapshot?.etapas && ordem.rotaSnapshot.etapas.length > 0) {
+    return {
+      versao: ordem.rotaSnapshot.versao,
+      etapas: [...ordem.rotaSnapshot.etapas]
+        .map((etapa) => ({
+          setorId: etapa.setorId,
+          nome: etapa.nome,
+          ordem: etapa.ordem,
+          obrigatorio: etapa.obrigatorio ?? true,
+          tipoExecucao: etapa.tipoExecucao,
+          bipagemApenasSaida: etapa.bipagemApenasSaida,
+        }))
+        .sort((a, b) => a.ordem - b.ordem),
+      fromSnapshot: true,
+    };
+  }
+
+  const { versao, etapas } = await getPersistedModelRoute(
+    manager,
+    ordem.modeloId,
+    ordem.plantaId,
+    ordem.rotaVersao,
+  );
+  const pecas = await manager.getRepository(Peca).find({ where: { modeloId: ordem.modeloId } });
+
+  await validateRouteIntegrity(manager, etapas, pecas, ordem.plantaId, {
+    allowLegacyConditionalSectors: ordem.rotaVersao !== undefined && ordem.rotaVersao !== null,
+  });
+
+  return {
+    versao,
+    etapas: [...etapas]
+      .map((etapa) => ({
+        setorId: etapa.setorId,
+        nome: etapa.setor?.nome,
+        ordem: etapa.ordem,
+        obrigatorio: etapa.obrigatorio ?? true,
+        tipoExecucao: etapa.tipoExecucao,
+        bipagemApenasSaida: etapa.bipagemApenasSaida,
+      }))
+      .sort((a, b) => a.ordem - b.ordem),
+    fromSnapshot: false,
+  };
+}
+
+/**
+ * Verifica a cadeia de predecessores obrigatórios antes do encerramento de um setor.
+ */
+export async function findBlockingPredecessor(
+  manager: EntityManager,
+  ordemTesteId: string,
+  tipoLote: TipoLote,
+  ordemAlvo: number,
+  etapas: EffectiveRouteEtapa[],
+): Promise<PredecessorBloqueador | null> {
+  const predecessores = etapas.filter((e) => e.ordem < ordemAlvo && e.obrigatorio !== false);
+  if (predecessores.length === 0) {
+    return null;
+  }
+
+  const rastreamentos = await manager.getRepository(Rastreamento).find({
+    where: { ordemTesteId, tipoLote },
+    select: { id: true, setorId: true, status: true, dataSaida: true },
+  });
+
+  for (const pred of predecessores) {
+    const concluido = rastreamentos.find(
+      (item) =>
+        item.setorId === pred.setorId &&
+        item.status === RastreamentoStatus.CONCLUIDO &&
+        Boolean(item.dataSaida),
+    );
+    if (!concluido) {
+      let setorNome = pred.nome;
+      if (!setorNome) {
+        const setorBloqueador = await manager.getRepository(Setor).findOne({
+          where: { id: pred.setorId },
+          select: { id: true, nome: true },
+        });
+        setorNome = setorBloqueador?.nome;
+      }
+      return {
+        setorBloqueadorId: pred.setorId,
+        setorBloqueadorNome: setorNome || pred.setorId,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Verifica se o setor pertence à rota efetiva da ordem ou é um subsetor de corte das suas peças.
+ */
+export async function setorPertenceARotaOuCorte(
+  manager: EntityManager,
+  ordem: Pick<OrdemTeste, 'modeloId' | 'plantaId' | 'pecasRemanejadas'>,
+  setorId: string,
+  etapas: EffectiveRouteEtapa[],
+  pecasCarregadas?: Peca[],
+): Promise<boolean> {
+  if (etapas.some((etapa) => etapa.setorId === setorId)) {
+    return true;
+  }
+
+  const setor = await manager.getRepository(Setor).findOne({
+    where: { id: setorId },
+    select: { id: true, plantaId: true, tipoOpcaoId: true },
+  });
+  if (!setor || setor.plantaId !== ordem.plantaId) {
+    return false;
+  }
+
+  const pecas = pecasCarregadas ?? await manager.getRepository(Peca).find({
+    where: { modeloId: ordem.modeloId },
+  });
+  if (pecas.length === 0) {
+    return false;
+  }
+
+  const tiposSetorCorteIds = await getTipoSetorIdsCorteDaOrdem(manager, ordem, pecas);
+  return tiposSetorCorteIds.includes(setor.tipoOpcaoId);
 }

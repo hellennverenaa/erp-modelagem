@@ -7,10 +7,13 @@ import { OcorrenciaProducao, TipoOcorrencia } from '../entities/OcorrenciaProduc
 import { Inspecao } from '../entities/Inspecao';
 import { DossieModelo, DossieStatus } from '../entities/DossieModelo';
 import { AuditLog } from '../entities/AuditLog';
+import { EventoTransferencia } from '../entities/EventoTransferencia';
 import { In } from 'typeorm';
 import { PuppeteerService } from './puppeteer.service';
 import path from 'path';
 import fs from 'fs';
+import { logger } from '../config/logger';
+import { documentosQueueService } from '../queues/documentos.queue';
 
 const tiposOcorrenciaLegiveis: Partial<Record<TipoOcorrencia, string>> = {
   [TipoOcorrencia.LIBERACAO_PARCIAL]: 'Liberação parcial',
@@ -37,13 +40,14 @@ function formatarSla(minutos: unknown): string {
 /**
  * Monta o HTML com os dados consolidados do teste para renderização no PDF
  */
-function generateDossieHtml(
+export function generateDossieHtml(
   testOrder: OrdemTeste,
   rastreamentos: Rastreamento[],
   checklists: Checklist[],
   ocorrencias: OcorrenciaProducao[],
   inspecoes: Inspecao[],
   auditoriaConfiguracao: AuditLog[],
+  eventosTransferencia: EventoTransferencia[] = [],
 ): string {
   // Capa e identificação
   const capHtml = `
@@ -237,9 +241,18 @@ function generateDossieHtml(
             return `<li><strong>${escaparHtml(nomeSetor)}</strong>: ${escaparHtml(slaAnterior)} → ${escaparHtml(slaNovo)}</li>`;
           }).join('')}</ul>`
         : 'Alteração de SLA';
+    } else if (log.acao === 'SETOR_REABERTO_FLUXO_PARCIAL') {
+      const nomeSetor = nomesSetores.get(String(novos.setorId || '')) || String(novos.setorNome || novos.setorId || 'Setor');
+      const justificativa = String(novos.justificativa || 'Sem justificativa');
+      detalhes = `Setor <strong>${escaparHtml(nomeSetor)}</strong> reaberto (${escaparHtml(novos.tipoLote || '')}): ${escaparHtml(justificativa)}`;
     }
 
-    const tipo = log.acao === 'PECA_REMANEJADA' ? 'Remanejamento' : 'SLA alterado';
+    const tipo =
+      log.acao === 'PECA_REMANEJADA'
+        ? 'Remanejamento'
+        : log.acao === 'SETOR_REABERTO_FLUXO_PARCIAL'
+          ? 'Reabertura controlada'
+          : 'SLA alterado';
     const operador = log.usuario?.nomeCompleto || log.usuario?.usuario || 'Sistema';
     return `
       <tr>
@@ -265,6 +278,46 @@ function generateDossieHtml(
         </thead>
         <tbody>
           ${auditoriaRows || '<tr><td colspan="4" style="text-align:center;">Nenhuma alteração de SLA ou remanejamento registrado.</td></tr>'}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  const transferenciasRows = eventosTransferencia.map((tx) => {
+    const origemNome = tx.setorOrigem?.nome || tx.setorOrigemId;
+    const destinoNome = tx.setorDestino?.nome || tx.setorDestinoId;
+    const trajeto = tx.setorOrigemId === tx.setorDestinoId
+      ? `${escaparHtml(destinoNome)} (Conclusão final)`
+      : `${escaparHtml(origemNome)} → ${escaparHtml(destinoNome)}`;
+    const operadorNome = tx.operador?.nomeCompleto || tx.operador?.usuario || 'Sistema';
+    return `
+      <tr>
+        <td>${tx.createdAt ? new Date(tx.createdAt).toLocaleString('pt-BR') : '-'}</td>
+        <td>${trajeto}</td>
+        <td>${escaparHtml(tx.tipoLote)}</td>
+        <td><strong>${escaparHtml(tx.declaracao)}</strong></td>
+        <td>${escaparHtml(operadorNome)}</td>
+        <td>${tx.observacao ? escaparHtml(tx.observacao) : '—'}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const transferenciasHtml = `
+    <div class="section">
+      <h3>6. Transferências de Fluxo (Parcial / Final)</h3>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Data</th>
+            <th>Origem → Destino</th>
+            <th>Lote</th>
+            <th>Declaração</th>
+            <th>Operador</th>
+            <th>Justificativa / Observação</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${transferenciasRows || '<tr><td colspan="6" style="text-align:center;">Nenhuma transferência de fluxo parcial/final registrada.</td></tr>'}
         </tbody>
       </table>
     </div>
@@ -390,6 +443,7 @@ function generateDossieHtml(
       ${ocorrenciasHtml}
       ${inspecoesHtml}
       ${auditoriaConfiguracaoHtml}
+      ${transferenciasHtml}
       <div class="footer-note">
         ERP Dass de Modelagem de Calçados — Relatório de Dossiê Técnico do Modelo.
       </div>
@@ -408,6 +462,7 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
   const inspecaoRepo = AppDataSource.getRepository(Inspecao);
   const trackingRepo = AppDataSource.getRepository(Rastreamento);
   const auditRepo = AppDataSource.getRepository(AuditLog);
+  const transferenciaRepo = AppDataSource.getRepository(EventoTransferencia);
 
   const startTime = Date.now();
 
@@ -421,7 +476,7 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
     });
 
     if (!dossie) {
-      console.error(`[DossieService] Dossiê com ID ${dossieId} não encontrado.`);
+      logger.error({ dossieId }, `[DossieService] Dossiê com ID ${dossieId} não encontrado.`);
       return;
     }
 
@@ -467,9 +522,15 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
       where: {
         entidadeTipo: 'ordens_teste',
         entidadeId: ordemTesteId,
-        acao: In(['SLA_ALTERADO', 'PECA_REMANEJADA']),
+        acao: In(['SLA_ALTERADO', 'PECA_REMANEJADA', 'SETOR_REABERTO_FLUXO_PARCIAL']),
       },
       relations: { usuario: true },
+      order: { createdAt: 'ASC' },
+    });
+
+    const eventosTransferencia = await transferenciaRepo.find({
+      where: { ordemTesteId },
+      relations: { setorOrigem: true, setorDestino: true, operador: true },
       order: { createdAt: 'ASC' },
     });
 
@@ -483,7 +544,15 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
     const fullPath = path.join(uploadDir, fileName);
 
     // 4. Cria HTML com Template Literals
-    const htmlContent = generateDossieHtml(testOrder, rastreamentos, checklists, ocorrencias, inspecoes, auditoriaConfiguracao);
+    const htmlContent = generateDossieHtml(
+      testOrder,
+      rastreamentos,
+      checklists,
+      ocorrencias,
+      inspecoes,
+      auditoriaConfiguracao,
+      eventosTransferencia,
+    );
 
     // 5. Executa Puppeteer para converter HTML -> PDF reutilizando a instância compartilhada
     const pdfBuffer = await PuppeteerService.renderPdf(
@@ -514,15 +583,15 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
     dossie.geradoEm = new Date();
     dossie.metadadosCompilacao = {
       durationMs: duration,
-      sectionsCount: 5,
-      sectionsIncluded: ['capa', 'rastreamentos', 'checklists', 'ocorrencias', 'inspecoes']
+      sectionsCount: 6,
+      sectionsIncluded: ['capa', 'rastreamentos', 'checklists', 'ocorrencias', 'inspecoes', 'transferencias']
     };
 
     await dossieRepo.save(dossie);
-    console.log(`[DossieService] Dossiê gerado e concluído com sucesso: ${fullPath} (${stats.size} bytes)`);
+    logger.info({ dossieId, fullPath, size: stats.size }, '[DossieService] Dossiê gerado e concluído com sucesso.');
 
   } catch (error: any) {
-    console.error(`[DossieService] Falha ao gerar dossiê para ID ${dossieId}:`, error);
+    logger.error({ err: error, dossieId }, `[DossieService] Falha ao gerar dossiê para ID ${dossieId}:`);
 
     // Atualiza status do Dossiê para ERRO
     try {
@@ -536,21 +605,18 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
         await dossieRepo.save(dossie);
       }
     } catch (dbErr) {
-      console.error('[DossieService] Erro ao salvar status de falha do dossiê no banco:', dbErr);
+      logger.error({ err: dbErr, dossieId }, '[DossieService] Erro ao salvar status de falha do dossiê no banco:');
     }
   }
 }
 
 /**
- * Wrapper assíncrono para acionar a geração de PDF em background (non-blocking)
+ * Wrapper assíncrono para acionar a geração de PDF em background via fila BullMQ / Worker
  */
-export function triggerGeracaoDossie(dossieId: string): void {
-  console.log(`[DossieService] Disparando geração do dossiê em background para ID: ${dossieId}`);
-  processarGeracaoDossie(dossieId)
-    .then(() => {
-      console.log(`[DossieService] Processamento em background finalizado para ID: ${dossieId}`);
-    })
-    .catch((err) => {
-      console.error(`[DossieService] Falha crítica em background para ID ${dossieId}:`, err);
-    });
+export async function triggerGeracaoDossie(
+  dossieId: string,
+  options?: { ordemTesteId?: string; userId?: string; requestId?: string }
+): Promise<string> {
+  logger.info({ dossieId, options }, '[DossieService] Disparando geração do dossiê na fila de documentos.');
+  return documentosQueueService.adicionarJobDossie(dossieId, options);
 }

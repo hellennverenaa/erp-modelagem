@@ -95,7 +95,68 @@ describe('buscarMovimentacoes', () => {
 
     const consultaPaginada = String(vi.mocked(AppDataSource.query).mock.calls[0][0]);
     expect(consultaPaginada).not.toContain('evento.planta_id = $1');
+    expect(consultaPaginada).toContain('FROM eventos_transferencia evento_tx');
+    expect(consultaPaginada).toContain('TRANSFERENCIA_PARCIAL');
+    expect(consultaPaginada).toContain('TRANSFERENCIA_FINAL');
     expect(consultaPaginada).toContain('ORDER BY evento.data_hora DESC, evento.id DESC');
     expect(vi.mocked(AppDataSource.query).mock.calls[0][1]).toEqual([25, 0]);
+  });
+
+  it('rotula corretamente ações de transferência parcial, final, conclusão e reabertura', async () => {
+    vi.mocked(AppDataSource.query)
+      .mockResolvedValueOnce([
+        {
+          id: 'transferencia:tx-1',
+          data_hora: '2026-10-20T12:00:00.000Z',
+          categoria: 'BIPAGEM',
+          acao: 'TRANSFERENCIA_PARCIAL',
+          descricao: 'Transferência parcial: Corte → Costura',
+          usuario_id: 'usr-1',
+          usuario_nome: 'Operador',
+          planta_id: 'planta-1',
+          planta_nome: 'Planta A',
+          setor_id: 'setor-b',
+          setor_nome: 'Costura',
+          ordem_id: 'ord-1',
+          codigo_ordem: 'OP-1',
+          entidade_tipo: 'eventos_transferencia',
+          entidade_id: 'tx-1',
+          dados_anteriores: null,
+          dados_novos: null,
+          detalhes: { declaracao: 'PARCIAL', setorOrigem: 'Corte', setorDestino: 'Costura' },
+          responsavel_nome: null,
+          total_linhas: '2',
+        },
+        {
+          id: 'auditoria:aud-1',
+          data_hora: '2026-10-20T12:05:00.000Z',
+          categoria: 'CONFIGURACAO',
+          acao: 'SETOR_REABERTO_FLUXO_PARCIAL',
+          descricao: 'Setor reaberto no fluxo parcial',
+          usuario_id: 'usr-2',
+          usuario_nome: 'Supervisor',
+          planta_id: 'planta-1',
+          planta_nome: 'Planta A',
+          setor_id: null,
+          setor_nome: null,
+          ordem_id: 'ord-1',
+          codigo_ordem: 'OP-1',
+          entidade_tipo: 'ordens_teste',
+          entidade_id: 'ord-1',
+          dados_anteriores: { status: 'CONCLUIDO' },
+          dados_novos: { status: 'EM_PROCESSO', justificativa: 'Ajuste de lote' },
+          detalhes: null,
+          responsavel_nome: null,
+          total_linhas: '2',
+        },
+      ]);
+
+    const resultado = await buscarMovimentacoes(
+      { acessoTodasPlantas: true, plantaId: null },
+      { pagina: 1, limite: 10 },
+    );
+
+    expect(resultado.itens[0].rotuloAcao).toBe('Transferência parcial');
+    expect(resultado.itens[1].rotuloAcao).toBe('Setor reaberto no fluxo parcial');
   });
 });

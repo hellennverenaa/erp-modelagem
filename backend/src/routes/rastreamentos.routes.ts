@@ -242,4 +242,40 @@ router.post(
  */
 router.get('/historico/:ordemTesteId', rastreamentosController.getHistorico);
 
+/**
+ * @swagger
+ * /api/rastreamentos/transferencias:
+ *   post:
+ *     summary: Registra transferência declaratória (Parcial ou Final) entre setores (TASK-048)
+ *     tags:
+ *       - rastreamentos
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post('/transferencias', exigirPermissao('EDITAR_TELA_BIPAGEM'), rastreamentosController.registrarTransferencia);
+
+router.post(
+  '/transferencias/concluir-ultimo-setor',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  rastreamentosController.concluirUltimoSetor,
+);
+
+router.post(
+  '/transferencias/reabrir-setor',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  rastreamentosController.reabrirSetorEncerrado,
+);
+
+/**
+ * @swagger
+ * /api/rastreamentos/estado-ordem/{ordemTesteId}:
+ *   get:
+ *     summary: Consulta o estado multissetorial da ordem (setores abertos simultaneamente e concluídos)
+ *     tags:
+ *       - rastreamentos
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get('/estado-ordem/:ordemTesteId', rastreamentosController.getEstadoFluxoOrdem);
+
 export default router;
