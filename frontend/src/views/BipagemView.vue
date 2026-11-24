@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch, reactive } from 'vue'
-import { Html5Qrcode } from 'html5-qrcode'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
+import { useKioskQueue } from '../composables/useKioskQueue'
+import { useBipagemCamera } from '../composables/useBipagemCamera'
+import BipagemCameraModal from '../components/bipagem/BipagemCameraModal.vue'
+import BipagemOcorrenciaModal from '../components/bipagem/BipagemOcorrenciaModal.vue'
+import BipagemRfidModal from '../components/bipagem/BipagemRfidModal.vue'
+import BipagemBloqueioModal, { type BloqueioInfo } from '../components/bipagem/BipagemBloqueioModal.vue'
 import {
   Barcode,
   ArrowRight,
@@ -16,10 +21,9 @@ import {
   Camera,
   Lock,
   AlertOctagon,
-  Upload,
-  X,
-  Check,
-  AlertCircle
+  AlertCircle,
+  WifiOff,
+  RefreshCw,
 } from '@lucide/vue'
 
 // ─── Interfaces ──────────────────────────────────────────────────────────
@@ -81,17 +85,12 @@ const acaoPendente = ref<'entrada' | 'saida' | 'ocorrencia' | 'transferencia_par
 
 // ─── ESTADO DO FLUXO PARCIAL E BLOQUEIO DE PREDECESSORES (TASK-048) ───
 const showBloqueioModal = ref(false)
-const bloqueioInfo = ref<{
-  setorBloqueadorId?: string
-  setorBloqueadorNome?: string
-  setorOrigemNome?: string
-  error?: string
-} | null>(null)
+const bloqueioInfo = ref<BloqueioInfo | null>(null)
 const ultimoPayloadTransferencia = ref<any>(null)
 
 // ─── ESTADO DO MODO QUIOSQUE RFID (PASSO 8.2) ───
 const showRfidModal = ref(false)
-const rfidInputRef = ref<HTMLInputElement | null>(null)
+const rfidModalRef = ref<InstanceType<typeof BipagemRfidModal> | null>(null)
 const rfidCode = ref('')
 const rfidError = ref('')
 let rfidErrorTimeout: any = null
@@ -100,10 +99,40 @@ const loadingSetores = ref(false)
 const loadingBip = ref(false)
 const inputFocusRef = ref<HTMLInputElement | null>(null)
 
-const showCameraModal = ref(false)
-const cameraError = ref('')
-const isCameraActive = ref(false)
-let html5QrcodeScanner: Html5Qrcode | null = null
+const {
+  readerId,
+  showCameraModal,
+  cameraError,
+  abrirCameraModal: iniciarCamera,
+  fecharCameraModal,
+} = useBipagemCamera({
+  readerElementId: 'camera-reader',
+  onScanSuccess: (decodedText) => {
+    codigoLeitura.value = decodedText
+  },
+})
+
+async function pararCamera() {
+  await fecharCameraModal()
+  forcarFocoInput()
+}
+
+const {
+  totalPendentes: filaPendenteCount,
+  isOnline: kioskOnline,
+  isSyncing: kioskSyncing,
+  gerarUuidV4,
+  enviarComResiliencia,
+  sincronizarFilaPendente,
+} = useKioskQueue({
+  onSyncedItem: () => {
+    triggerToast('Operação pendente da fila offline sincronizada com sucesso.', 'success')
+    void recarregarLotesAtivos()
+  },
+  onPermanentError: (_item, errorMessage) => {
+    triggerToast(`Item descartado da fila offline: ${errorMessage}`, 'error')
+  },
+})
 
 const toastMsg = ref('')
 const toastType = ref<'success' | 'error' | 'info'>('success')
@@ -122,9 +151,7 @@ const ocorrenciaForm = reactive({
   gravidade: 'MEDIA',
   interrompeSla: false
 })
-const isOutroTipoOcorrencia = computed(() => ocorrenciaForm.tipoOcorrencia === 'OUTRO')
 
-const fotoInputRef = ref<HTMLInputElement | null>(null)
 const fotoFile = ref<File | null>(null)
 const fotoPreview = ref<string | null>(null)
 
@@ -187,17 +214,11 @@ function forcarFocoInput() {
 }
 
 function forcarFocoRfidInput() {
-  // Limpeza absoluta da variável reativa antes mesmo do próximo tick
   rfidCode.value = ''
-  
+
   nextTick(() => {
-    // Limpeza secundária agressiva dentro do tick de renderização
-    // Isso garante que resíduos do buffer de teclado da OP não vazem pro crachá
     rfidCode.value = ''
-    if (rfidInputRef.value) {
-      rfidInputRef.value.value = ''
-      rfidInputRef.value.focus()
-    }
+    rfidModalRef.value?.focusInput()
   })
 }
 
@@ -218,43 +239,6 @@ function tocarSomSucesso() {
   }
 }
 
-async function iniciarCamera() {
-  showCameraModal.value = true
-  cameraError.value = ''
-  await nextTick()
-
-  try {
-    html5QrcodeScanner = new Html5Qrcode('camera-reader')
-    await html5QrcodeScanner.start(
-      { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 250, height: 250 } },
-      (decodedText) => {
-        codigoLeitura.value = decodedText
-        pararCamera()
-      },
-      () => {}
-    )
-    isCameraActive.value = true
-  } catch (err: any) {
-    console.error('Erro ao acessar camera:', err)
-    cameraError.value = 'Nao foi possivel acessar a camera do dispositivo. Verifique as permissoes.'
-  }
-}
-
-async function pararCamera() {
-  if (html5QrcodeScanner && isCameraActive.value) {
-    try {
-      await html5QrcodeScanner.stop()
-      html5QrcodeScanner.clear()
-    } catch (err) {
-      console.warn('Erro ao parar camera:', err)
-    }
-  }
-  isCameraActive.value = false
-  showCameraModal.value = false
-  forcarFocoInput()
-}
-
 function abrirModalOcorrencia() {
   if (!ordemAtiva.value || !selecionouSetorId.value) {
     triggerToast('Leia a ordem e identifique o setor pela rota ou pelo ticket antes de registrar uma ocorrência.', 'error')
@@ -262,7 +246,6 @@ function abrirModalOcorrencia() {
   }
 
   ocorrenciaForm.ordemTesteId = ordemAtiva.value.id
-  
   if (selecionouSetorId.value) {
     ocorrenciaForm.setorId = selecionouSetorId.value
   }
@@ -276,6 +259,7 @@ function abrirModalOcorrencia() {
   fotoPreview.value = null
   showOcorrenciaModal.value = true
 }
+
 function fecharModalOcorrencia() {
   showOcorrenciaModal.value = false
 }
@@ -292,9 +276,6 @@ function aoSelecionarFoto(event: Event) {
 function removerFoto() {
   fotoFile.value = null
   fotoPreview.value = null
-  if (fotoInputRef.value) {
-    fotoInputRef.value.value = ''
-  }
 }
 
 async function submeterOcorrencia() {
@@ -368,12 +349,11 @@ async function processarLeituraRfid() {
       codigoTicketAtivo.value = null
       fecharRfidModal()
       
-      const resLotes = await api.get('/lotes')
-      lotesDisponiveis.value = resLotes.data
+      await recarregarLotesAtivos()
 
     } else if (acao === 'transferencia_parcial' || acao === 'transferencia_final') {
       const declaracao = acao === 'transferencia_parcial' ? 'PARCIAL' : 'FINAL'
-      const chaveIdempotencia = `tfer-${ordemTesteId}-${setorId}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
+      const chaveIdempotencia = gerarUuidV4()
 
       const payload: any = {
         codigoTicket: codigoTicketAtivo.value,
@@ -385,15 +365,25 @@ async function processarLeituraRfid() {
       }
       ultimoPayloadTransferencia.value = { ...payload }
 
-      await api.post('/rastreamentos/transferencias', payload)
+      const envio = await enviarComResiliencia({
+        endpoint: '/rastreamentos/transferencias',
+        payload,
+        idempotencyKey: chaveIdempotencia,
+      })
 
       const declaracaoTexto = declaracao === 'PARCIAL' ? 'Parcial' : 'Final'
       const opNome = ordemAtiva.value?.codigoBarras || 'OP'
-      triggerToast(`Transferência ${declaracaoTexto} registrada com sucesso para ${opNome}.`, 'success')
-      tocarSomSucesso()
 
-      const resLotes = await api.get('/lotes')
-      lotesDisponiveis.value = resLotes.data
+      if (envio.status === 'queued') {
+        triggerToast(
+          `Conexão instável: Transferência ${declaracaoTexto} de ${opNome} salva na fila segura do quiosque.`,
+          'info'
+        )
+      } else {
+        triggerToast(`Transferência ${declaracaoTexto} registrada com sucesso para ${opNome}.`, 'success')
+        tocarSomSucesso()
+        await recarregarLotesAtivos()
+      }
 
       codigoLeitura.value = ''
       ordemAtiva.value = null
@@ -404,24 +394,36 @@ async function processarLeituraRfid() {
       const endpoint = acao === 'entrada'
         ? '/rastreamentos/bipar-entrada'
         : '/rastreamentos/bipar-saida'
+      const chaveIdempotencia = gerarUuidV4()
 
       const payload: any = {
         ordemTesteId,
         setorId,
         tipoLote: tipoLote.value,
         codigoCrachao: cracha,
+        chaveIdempotencia,
         ...(codigoTicketAtivo.value ? { codigoTicket: codigoTicketAtivo.value } : {}),
       }
 
-      await api.post(endpoint, payload)
-      
+      const envio = await enviarComResiliencia({
+        endpoint,
+        payload,
+        idempotencyKey: chaveIdempotencia,
+      })
+
       const acaoTexto = acao === 'entrada' ? 'Entrada' : 'Saída'
       const opNome = ordemAtiva.value?.codigoBarras || 'OP'
-      triggerToast(`Bipagem de ${acaoTexto} registrada com sucesso para ${opNome}.`, 'success')
-      tocarSomSucesso()
 
-      const resLotes = await api.get('/lotes')
-      lotesDisponiveis.value = resLotes.data
+      if (envio.status === 'queued') {
+        triggerToast(
+          `Conexão instável: Bipagem de ${acaoTexto} de ${opNome} salva na fila segura do quiosque.`,
+          'info'
+        )
+      } else {
+        triggerToast(`Bipagem de ${acaoTexto} registrada com sucesso para ${opNome}.`, 'success')
+        tocarSomSucesso()
+        await recarregarLotesAtivos()
+      }
 
       codigoLeitura.value = ''
       ordemAtiva.value = null
@@ -476,19 +478,26 @@ async function converterParaParcial() {
 
   loadingBip.value = true
   try {
+    const chaveIdempotencia = gerarUuidV4()
     const payload = {
       ...ultimoPayloadTransferencia.value,
       declaracao: 'PARCIAL',
-      chaveIdempotencia: `tfer-retry-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      chaveIdempotencia,
     }
 
-    await api.post('/rastreamentos/transferencias', payload)
+    const envio = await enviarComResiliencia({
+      endpoint: '/rastreamentos/transferencias',
+      payload,
+      idempotencyKey: chaveIdempotencia,
+    })
 
-    triggerToast('Transferência convertida e registrada como Recebimento Parcial com sucesso!', 'success')
-    tocarSomSucesso()
-
-    const resLotes = await api.get('/lotes')
-    lotesDisponiveis.value = resLotes.data
+    if (envio.status === 'queued') {
+      triggerToast('Sem conexão: conversão para Recebimento Parcial salva na fila do quiosque.', 'info')
+    } else {
+      triggerToast('Transferência convertida e registrada como Recebimento Parcial com sucesso!', 'success')
+      tocarSomSucesso()
+      await recarregarLotesAtivos()
+    }
 
     codigoLeitura.value = ''
     ordemAtiva.value = null
@@ -515,6 +524,48 @@ function fecharRfidModal() {
   rfidError.value = ''
   if (rfidErrorTimeout) clearTimeout(rfidErrorTimeout)
   forcarFocoInput()
+}
+
+async function carregarRotaDaOrdem(lote: OrdemTeste) {
+  if (rotaOrdemId.value === lote.id && rotaCongelada.value) return
+  try {
+    loadingSetores.value = true
+    const { data } = await api.get<TicketsOrdem>(`/lotes/${encodeURIComponent(lote.id)}/tickets-setor`)
+    rotaOrdemId.value = lote.id
+    rotaCongelada.value = Boolean(data.rotaCongelada)
+    ticketsDaOrdem.value = data.tickets || []
+
+    if (typeof data.permitirAvancoParcial === 'boolean') {
+      lote.permitirAvancoParcial = data.permitirAvancoParcial
+      if (ordemAtiva.value?.id === lote.id) {
+        ordemAtiva.value.permitirAvancoParcial = data.permitirAvancoParcial
+      }
+    }
+
+    if (data.rotaCongelada) {
+      const setoresPorId = new Map<string, Setor>()
+      for (const ticket of data.tickets) {
+        if (!setoresPorId.has(ticket.setorId)) {
+          setoresPorId.set(ticket.setorId, {
+            id: ticket.setorId,
+            nome: ticket.setorNomeSnapshot,
+          })
+        }
+      }
+      setores.value = [...setoresPorId.values()]
+      if (isAdmin.value && (!selecionouSetorId.value || !setores.value.some(s => s.id === selecionouSetorId.value))) {
+        if (setores.value.length > 0) {
+          selecionouSetorId.value = setores.value[0].id
+        }
+      }
+    } else {
+      setores.value = isAdmin.value ? setoresAdmin.value : []
+    }
+  } catch (err: any) {
+    console.error('[BipagemView] Erro ao carregar rota da ordem:', err)
+  } finally {
+    loadingSetores.value = false
+  }
 }
 
 async function processarBipagem(acao: 'entrada' | 'saida' | 'transferencia_parcial' | 'transferencia_final') {
@@ -564,39 +615,8 @@ async function processarBipagem(acao: 'entrada' | 'saida' | 'transferencia_parci
     return
   }
 
-  if (rotaOrdemId.value !== loteEncontrado.id) {
-    try {
-      loadingSetores.value = true
-      const { data } = await api.get<TicketsOrdem>(`/lotes/${encodeURIComponent(loteEncontrado.id)}/tickets-setor`)
-      rotaOrdemId.value = loteEncontrado.id
-      rotaCongelada.value = data.rotaCongelada
-      ticketsDaOrdem.value = data.tickets || []
-
-      if (typeof data.permitirAvancoParcial === 'boolean') {
-        loteEncontrado.permitirAvancoParcial = data.permitirAvancoParcial
-      }
-
-      if (data.rotaCongelada) {
-        const setoresPorId = new Map<string, Setor>()
-        for (const ticket of data.tickets) {
-          if (!setoresPorId.has(ticket.setorId)) {
-            setoresPorId.set(ticket.setorId, {
-              id: ticket.setorId,
-              nome: ticket.setorNomeSnapshot,
-            })
-          }
-        }
-        setores.value = [...setoresPorId.values()]
-      } else {
-        setores.value = []
-      }
-    } catch (err: any) {
-      triggerToast(err?.response?.data?.error || 'Não foi possível carregar a rota desta ordem.', 'error')
-      forcarFocoInput()
-      return
-    } finally {
-      loadingSetores.value = false
-    }
+  if (rotaOrdemId.value !== loteEncontrado.id || !rotaCongelada.value) {
+    await carregarRotaDaOrdem(loteEncontrado)
   }
 
   if (!rotaCongelada.value || setores.value.length === 0) {
@@ -656,7 +676,7 @@ async function processarBipagem(acao: 'entrada' | 'saida' | 'transferencia_parci
 }
 
 // ─── 4. Watchers & Lifecycle Hooks (DECLARADOS POR ÚLTIMO) ─────────────────
-watch(codigoLeitura, (novoCodigo) => {
+watch(codigoLeitura, async (novoCodigo) => {
   codigoTicketAtivo.value = null
   const codigo = novoCodigo.trim().toUpperCase()
   if (!codigo) {
@@ -670,11 +690,38 @@ watch(codigoLeitura, (novoCodigo) => {
     return
   }
 
-  const loteEncontrado = lotesDisponiveis.value.find(
+  let loteEncontrado = lotesDisponiveis.value.find(
     l => l.codigoBarras.toUpperCase() === codigo || l.id.toUpperCase() === codigo
   )
-  ordemAtiva.value = loteEncontrado ?? null
-  if (!loteEncontrado || rotaOrdemId.value !== loteEncontrado.id) {
+
+  if (loteEncontrado) {
+    ordemAtiva.value = loteEncontrado
+    await carregarRotaDaOrdem(loteEncontrado)
+  } else if (codigo.startsWith('TKT-') || codigo.length >= 8) {
+    try {
+      const { data } = await api.get<{ ticket: TicketSetorLookup }>(
+        `/lotes/tickets-setor/codigo/${encodeURIComponent(codigo)}`
+      )
+      const ticketLido = data.ticket
+      if (ticketLido) {
+        const lotePorTicket: OrdemTeste = {
+          id: ticketLido.ordemTesteId,
+          codigoBarras: ticketLido.ordemCodigoBarras,
+          status: ticketLido.ordemStatus,
+          possuiCaixaTeste: ticketLido.possuiCaixaTeste,
+          permitirAvancoParcial: ticketLido.permitirAvancoParcial ?? false,
+        }
+        ordemAtiva.value = lotePorTicket
+        tipoLote.value = ticketLido.tipoLote
+        selecionouSetorId.value = ticketLido.setorId
+        codigoTicketAtivo.value = ticketLido.codigoBarras
+        await carregarRotaDaOrdem(lotePorTicket)
+      }
+    } catch {
+      // Ignora silenciosamente enquanto o usuário digita
+    }
+  } else {
+    ordemAtiva.value = null
     rotaOrdemId.value = ''
     rotaCongelada.value = false
     ticketsDaOrdem.value = []
@@ -684,11 +731,15 @@ watch(codigoLeitura, (novoCodigo) => {
   }
 }, { immediate: true })
 
+async function recarregarLotesAtivos() {
+  const resLotes = await api.get('/lotes', { params: { ativosOnly: 'true', page: 1, limit: 100 } })
+  lotesDisponiveis.value = Array.isArray(resLotes.data) ? resLotes.data : (resLotes.data?.data || [])
+}
+
 onMounted(async () => {
   loadingSetores.value = true
   try {
-    const resLotes = await api.get('/lotes')
-    lotesDisponiveis.value = resLotes.data
+    await recarregarLotesAtivos()
 
     if (isAdmin.value) {
       const resSetores = await api.get('/admin/setores')
@@ -719,32 +770,35 @@ onMounted(async () => {
     </Transition>
 
     <!-- ══ MODAL DE CÂMERA SCANNER ═══════════════════════════════════════ -->
-    <Transition name="block-pop">
-      <div v-if="showCameraModal" class="camera-modal-overlay" role="dialog" aria-modal="true">
-        <div class="camera-modal-content">
-          <div class="camera-modal-header">
-            <span class="camera-modal-title">Leitor de Câmera</span>
-            <span class="camera-modal-desc">Aponte a câmera traseira do tablet para o código de barras da ordem</span>
-          </div>
-          
-          <div class="camera-scanner-area">
-            <div id="camera-reader" class="camera-canvas"></div>
-            <div v-if="cameraError" class="camera-error-banner">
-              <AlertTriangle :size="24" class="error-icon" aria-hidden="true" />
-              <span>{{ cameraError }}</span>
-            </div>
-          </div>
-          
-          <button
-            type="button"
-            class="btn-cancel-camera"
-            @click="pararCamera"
-          >
-            Cancelar
-          </button>
+    <BipagemCameraModal
+      :show="showCameraModal"
+      :reader-id="readerId"
+      :camera-error="cameraError"
+      @close="pararCamera"
+    />
+
+    <!-- ══ FAIXA DE FILA OFFLINE / RESILIÊNCIA DO QUIOSQUE ═══════════════ -->
+    <div v-if="!kioskOnline || filaPendenteCount > 0" class="kiosk-queue-banner" role="status" aria-live="polite">
+      <div class="kiosk-queue-info">
+        <WifiOff :size="18" class="kiosk-queue-icon" aria-hidden="true" />
+        <div>
+          <strong>{{ !kioskOnline ? 'Modo Offline Ativo no Quiosque' : 'Sincronização Pendente no Quiosque' }}</strong>
+          <span>
+            {{ filaPendenteCount }} {{ filaPendenteCount === 1 ? 'bipagem na fila segura' : 'bipagens na fila segura' }} com Idempotency-Key.
+          </span>
         </div>
       </div>
-    </Transition>
+      <button
+        v-if="filaPendenteCount > 0 && kioskOnline"
+        type="button"
+        class="kiosk-queue-btn"
+        :disabled="kioskSyncing"
+        @click="sincronizarFilaPendente"
+      >
+        <RefreshCw :size="15" :class="{ spinner: kioskSyncing }" aria-hidden="true" />
+        <span>{{ kioskSyncing ? 'Sincronizando...' : 'Sincronizar Agora' }}</span>
+      </button>
+    </div>
 
     <!-- ══ CARD CONTAINER (Tablet-focused layout) ════════════════════════ -->
     <!-- Modo Deus / Admin Override Panel -->
@@ -975,319 +1029,44 @@ onMounted(async () => {
       </form>
     </main>
 
-    <!-- ══ MODAL DE OCORRÊNCIA (Tablet-focused layout) ═══════════════════ -->
-    <Transition name="block-pop">
-      <div v-if="showOcorrenciaModal" class="ocorrencia-modal-overlay" role="dialog" aria-modal="true">
-        <div class="ocorrencia-modal-content">
-          <div class="ocorrencia-modal-header">
-            <span class="ocorrencia-modal-title">Apontar Gargalo / Ocorrencia</span>
-            <span class="ocorrencia-modal-desc">Relate problemas que afetam a fluidez do setor</span>
-          </div>
+    <!-- ══ MODAL DE OCORRÊNCIA ═══════════════════════════════════════════ -->
+    <BipagemOcorrenciaModal
+      :show="showOcorrenciaModal"
+      :loading-ocorrencia="loadingOcorrencia"
+      :form="ocorrenciaForm"
+      :ordem-codigo-barras="ordemAtiva?.codigoBarras"
+      :setor-nome="setores.find(s => s.id === selecionouSetorId)?.nome"
+      :pode-interromper-sla="podeInterromperSla"
+      :foto-preview="fotoPreview"
+      @close="fecharModalOcorrencia"
+      @submit="submeterOcorrencia"
+      @photo-selected="aoSelecionarFoto"
+      @remove-photo="removerFoto"
+    />
 
-          <form @submit.prevent="submeterOcorrencia" class="ocorrencia-modal-form">
-            <!-- Contexto Pré-preenchido e Bloqueado (Passo 8.3) -->
-              <div class="form-grid-2" style="margin-bottom: 1rem;">
-                <div class="field-group">
-                  <label class="field-label">Ordem de Produção (OP)</label>
-                  <input
-                    type="text"
-                    class="text-input"
-                    :value="ordemAtiva?.codigoBarras || '— Nenhuma OP ativa —'"
-                    readonly
-                    style="background-color: #f1f5f9; color: #64748b; cursor: not-allowed;"
-                  />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">Setor Atual</label>
-                  <input
-                    type="text"
-                    class="text-input"
-                    :value="setores.find(s => s.id === selecionouSetorId)?.nome || '— Setor não selecionado —'"
-                    readonly
-                    style="background-color: #f1f5f9; color: #64748b; cursor: not-allowed;"
-                  />
-                </div>
-              </div>
-
-            <!-- O tipo Outro usa o título como descrição curta do tipo informado. -->
-            <div v-if="!isOutroTipoOcorrencia" class="field-group">
-              <label for="modal-titulo" class="field-label">Titulo</label>
-              <input
-                id="modal-titulo"
-                v-model="ocorrenciaForm.titulo"
-                type="text"
-                class="text-input"
-                maxlength="200"
-                placeholder="Ex: Faca quebrada na Atom A1"
-                required
-              />
-            </div>
-            <div v-else class="field-group">
-              <label for="modal-titulo-outro" class="field-label">Qual ocorrência?</label>
-              <input
-                id="modal-titulo-outro"
-                v-model="ocorrenciaForm.titulo"
-                type="text"
-                class="text-input"
-                maxlength="200"
-                placeholder="Descreva resumidamente a ocorrência"
-                required
-              />
-            </div>
-
-            <!-- Descrição -->
-            <div class="field-group">
-              <label for="modal-descricao" class="field-label">Descricao Detalhada</label>
-              <textarea
-                id="modal-descricao"
-                v-model="ocorrenciaForm.descricao"
-                class="textarea-input"
-                placeholder="Descreva detalhadamente o gargalo..."
-                rows="3"
-                required
-              ></textarea>
-            </div>
-
-            <!-- Tipo e Gravidade Grid -->
-            <div class="form-grid-2">
-              <div class="field-group">
-                <label for="modal-tipo" class="field-label">Tipo de Ocorrencia</label>
-                <div class="select-wrapper">
-                  <select id="modal-tipo" v-model="ocorrenciaForm.tipoOcorrencia" class="select-input" required>
-                    <option value="GARGALO_MAQUINA">Gargalo de Maquina</option>
-                    <option value="FALTA_MATERIAL">Falta de Material</option>
-                    <option value="PROBLEMA_QUALIDADE">Problema de Qualidade</option>
-                    <option value="BLOQUEIO_PROCESSO">Bloqueio de Processo</option>
-                    <option value="ACIDENTE_TRABALHO">Acidente de Trabalho</option>
-                    <option value="LIBERACAO_PARCIAL">Liberação parcial</option>
-                    <option value="AGUARDANDO_RESPOSTA_SUL">Aguardando resposta do Sul</option>
-                    <option value="OUTRO">Outro</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="field-group">
-                <label for="modal-gravidade" class="field-label">Gravidade</label>
-                <div class="select-wrapper">
-                  <select id="modal-gravidade" v-model="ocorrenciaForm.gravidade" class="select-input" required>
-                    <option value="BAIXA">Baixa</option>
-                    <option value="MEDIA">Media</option>
-                    <option value="ALTA">Alta</option>
-                    <option value="CRITICA">Critica</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            <!-- Apenas contas autorizadas podem solicitar a interrupção do SLA. -->
-            <div v-if="podeInterromperSla" class="toggle-row">
-              <div class="toggle-info">
-                <span class="toggle-title">Interromper SLA (Pausar Relogio)</span>
-                <span class="toggle-desc">Pausa sistemicamente o SLA de permanencia neste setor</span>
-              </div>
-              <label class="switch" for="modal-sla-toggle">
-                <input
-                  id="modal-sla-toggle"
-                  type="checkbox"
-                  v-model="ocorrenciaForm.interrompeSla"
-                />
-                <span class="slider round"></span>
-              </label>
-            </div>
-
-            <!-- Upload de Imagem -->
-            <div class="field-group">
-              <span class="field-label">Evidências</span>
-              <div v-if="!fotoPreview" class="photo-upload-box" @click="fotoInputRef?.click()">
-                <Upload :size="24" class="upload-box-icon" aria-hidden="true" />
-                <span class="upload-box-text">Tirar foto do Tablet ou selecionar imagem</span>
-                <input
-                  type="file"
-                  ref="fotoInputRef"
-                  accept="image/*"
-                  capture="environment"
-                  class="hidden-file-input"
-                  style="display: none;"
-                  @change="aoSelecionarFoto"
-                />
-              </div>
-              <div v-else class="photo-preview-box">
-                <img :src="fotoPreview" class="photo-preview-image" alt="Visualizacao do anexo" />
-                <button type="button" class="btn-remove-photo" @click="removerFoto" aria-label="Remover foto">
-                  <X :size="16" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <!-- Botões de Ação -->
-            <div class="modal-action-row">
-              <button
-                type="button"
-                class="btn-modal-cancel"
-                @click="fecharModalOcorrencia"
-                :disabled="loadingOcorrencia"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                class="btn-modal-submit"
-                :disabled="loadingOcorrencia"
-              >
-                <Loader2 v-if="loadingOcorrencia" :size="18" class="spinner" aria-hidden="true" />
-                <Check v-else :size="18" aria-hidden="true" />
-                <span>{{ loadingOcorrencia ? 'Enviando...' : 'Confirmar Ocorrencia' }}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </Transition>
-
-    <!-- ── MODAL RFID QUIOSQUE - PASSO 8.2 (Tema Light) ── -->
-    <Transition name="modal-fade">
-      <div
-        v-if="showRfidModal"
-        class="bp-rfid-overlay"
-        @click="forcarFocoRfidInput"
-      >
-        <div class="bp-rfid-card" @click.stop>
-          <div class="bp-rfid-header">
-            <h3 class="bp-rfid-title">Autenticação de Operador</h3>
-            <p class="bp-rfid-subtitle">
-              OP: <strong>{{ ordemAtiva?.codigoBarras || '—' }}</strong>
-            </p>
-          </div>
-
-          <div class="bp-rfid-body">
-            <!-- Alerta discreto de erro (não invasivo, 3s auto-reset) -->
-            <Transition name="toast-slide">
-              <div v-if="rfidError" class="bp-rfid-error-inline">
-                <AlertOctagon :size="18" class="bp-rfid-error-inline-icon" aria-hidden="true" />
-                <div>
-                  <p class="bp-rfid-error-msg">{{ rfidError }}</p>
-                  <p class="bp-rfid-error-hint">Aguarde 3 segundos para tentar novamente...</p>
-                </div>
-              </div>
-            </Transition>
-
-            <div class="bp-rfid-icon-ring" :class="{ 'bp-rfid-icon-ring--loading': loadingBip }">
-              <Loader2 v-if="loadingBip" :size="36" class="bp-rfid-spinner" />
-              <Lock v-else :size="36" class="bp-rfid-lock-icon" />
-            </div>
-
-            <p class="bp-rfid-instruction">
-              Aproxime o crachá para confirmar
-              <strong>{{ getTextoAcaoPendente(acaoPendente) }}</strong>
-            </p>
-
-              <!-- Campo de código + botão câmera (alternativa ao RFID físico) -->
-              <div class="field-group" style="width: 100%; max-width: 360px;">
-                <label for="rfid-barcode-input" class="field-label">Ou bipe / digite o código do crachá:</label>
-                <div class="input-action-row">
-                  <div class="barcode-input-wrapper">
-                    <Barcode :size="20" class="barcode-input-icon" aria-hidden="true" />
-                    <input
-                      id="rfid-barcode-input"
-                      ref="rfidInputRef"
-                      type="text"
-                      v-model="rfidCode"
-                      class="barcode-input"
-                      placeholder="Crachá / RFID..."
-                      autocomplete="off"
-                      @keyup.enter="processarLeituraRfid"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    class="btn-camera"
-                    @click="iniciarCamera"
-                    :disabled="loadingBip"
-                    title="Ler código com a câmera"
-                    aria-label="Escanear com a câmera"
-                  >
-                    <Camera :size="20" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-          <div class="bp-rfid-footer">
-            <button
-              type="button"
-              class="btn-action btn-action--saida"
-              style="max-width: 200px;"
-              @click="fecharRfidModal"
-              :disabled="loadingBip"
-            >
-              <X :size="18" />
-              <span>Cancelar</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </Transition>
+    <!-- ══ MODAL RFID QUIOSQUE - PASSO 8.2 (Tema Light) ══════════════════ -->
+    <BipagemRfidModal
+      ref="rfidModalRef"
+      :show="showRfidModal"
+      :ordem-codigo-barras="ordemAtiva?.codigoBarras"
+      :acao-pendente="acaoPendente"
+      v-model:rfid-code="rfidCode"
+      :rfid-error="rfidError"
+      :loading-bip="loadingBip"
+      :texto-acao-pendente="getTextoAcaoPendente(acaoPendente)"
+      @confirmar="processarLeituraRfid"
+      @fechar="fecharRfidModal"
+      @abrir-camera="iniciarCamera"
+    />
 
     <!-- ══ MODAL DE BLOQUEIO DE PREDECESSORES (TASK-048) ═══════════════════ -->
-    <Transition name="block-pop">
-      <div v-if="showBloqueioModal" class="bloqueio-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-bloqueio-titulo">
-        <div class="bloqueio-modal-content">
-          <div class="bloqueio-modal-header">
-            <div class="bloqueio-modal-icon-wrapper">
-              <AlertTriangle :size="28" class="bloqueio-alert-icon" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 id="modal-bloqueio-titulo" class="bloqueio-modal-title">Bloqueio de Fechamento Encadeado</h2>
-              <span class="bloqueio-modal-desc">Dependência de esteira não concluída (TASK-048)</span>
-            </div>
-          </div>
-
-          <div class="bloqueio-modal-body">
-            <div class="bloqueio-alert-box">
-              <AlertCircle :size="20" class="bloqueio-info-icon" aria-hidden="true" />
-              <div class="bloqueio-alert-text">
-                <p>
-                  O setor anterior <strong>{{ bloqueioInfo?.setorBloqueadorNome || 'Predecessor' }}</strong> ainda possui trabalho em andamento e não foi finalizado.
-                </p>
-                <p class="bloqueio-alert-detail">
-                  Por regra de esteira, o setor de origem <strong>{{ bloqueioInfo?.setorOrigemNome || 'Origem' }}</strong> só pode ser encerrado definitivamente após a conclusão de todos os seus predecessores obrigatórios.
-                </p>
-              </div>
-            </div>
-
-            <p class="bloqueio-question">
-              Deseja confirmar este avanço como <strong>Recebimento Parcial</strong>?
-            </p>
-            <p class="bloqueio-subtext">
-              Isso abrirá o setor de destino mantendo a origem em processo, permitindo que a produção continue sem bloqueios.
-            </p>
-          </div>
-
-          <div class="bloqueio-modal-footer">
-            <button
-              type="button"
-              class="btn-action btn-action--parcial"
-              :disabled="loadingBip"
-              @click="converterParaParcial"
-            >
-              <Loader2 v-if="loadingBip" :size="20" class="spinner" aria-hidden="true" />
-              <Check :size="20" v-else aria-hidden="true" />
-              <span>Confirmar como Recebimento Parcial</span>
-            </button>
-
-            <button
-              type="button"
-              class="btn-cancelar"
-              :disabled="loadingBip"
-              @click="fecharBloqueioModal"
-            >
-              <X :size="18" aria-hidden="true" />
-              <span>Cancelar Operação</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </Transition>
+    <BipagemBloqueioModal
+      :show="showBloqueioModal"
+      :bloqueio-info="bloqueioInfo"
+      :loading-bip="loadingBip"
+      @close="fecharBloqueioModal"
+      @converter-parcial="converterParaParcial"
+    />
 
   </div>
 </template>
@@ -2673,4 +2452,59 @@ input:checked + .slider:before {
 }
 .pending-modeling-notice strong { display: block; font-size: 0.78rem; }
 .pending-modeling-notice p { margin: 0.2rem 0 0; color: #9a3412; font-size: 0.72rem; line-height: 1.45; }
+
+.kiosk-queue-banner {
+  width: 100%;
+  max-width: 36rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.875rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  margin-bottom: 0.75rem;
+}
+
+.kiosk-queue-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.kiosk-queue-info strong {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.kiosk-queue-icon {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+  color: #d97706;
+}
+
+.kiosk-queue-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid #f59e0b;
+  background: #ffffff;
+  color: #92400e;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.kiosk-queue-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 </style>

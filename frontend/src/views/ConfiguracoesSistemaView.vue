@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
 import {
   Settings,
   Sliders,
@@ -11,7 +10,6 @@ import {
   RefreshCw,
   Search,
   Plus,
-  Save,
   X,
   Check,
   AlertCircle,
@@ -22,369 +20,52 @@ import {
   ChevronRight,
   Loader2
 } from '@lucide/vue'
-import {
-  configuracoesSistemaService,
-  type ConfiguracaoSistemaItem,
-  type ConfiguracaoHistoricoItem,
-  type TransicaoFluxoItem,
-  type ConfigCategoriaItem,
-  type ConfigOpcaoItem,
-  type PlantaItem,
-  type SetorItem,
-} from '../api/configuracoes-sistema.service'
-import { authStore } from '../api/auth.store'
+import { useConfiguracoesSistema } from '../composables/useConfiguracoesSistema'
+import ConfigEditModal from '../components/configuracoes/ConfigEditModal.vue'
+import ConfigNovaOpcaoModal from '../components/configuracoes/ConfigNovaOpcaoModal.vue'
+import ConfigHistoricoTab from '../components/configuracoes/ConfigHistoricoTab.vue'
 
-// ─── Interfaces Locais ──────────────────────────────────────────────────
-type TabId = 'geral' | 'plantas_setores' | 'regras_fluxo' | 'catalogos' | 'slas_qualidade' | 'historico'
-
-interface Toast {
-  id: number
-  type: 'success' | 'error' | 'info'
-  message: string
-}
-
-// ─── Estados Reativos ───────────────────────────────────────────────────
-const activeTab = ref<TabId>('geral')
-const loading = ref(true)
-const saving = ref(false)
-const toasts = ref<Toast[]>([])
-let toastSeq = 0
-
-// Dados do Backend
-const configuracoes = ref<ConfiguracaoSistemaItem[]>([])
-const historico = ref<ConfiguracaoHistoricoItem[]>([])
-const transicoes = ref<TransicaoFluxoItem[]>([])
-const categorias = ref<ConfigCategoriaItem[]>([])
-const plantas = ref<PlantaItem[]>([])
-const setores = ref<SetorItem[]>([])
-
-// Filtros
-const searchFluxo = ref('')
-const searchHistorico = ref('')
-const selectedCategoriaSlug = ref<string>('subsetor_corte')
-
-// Modal de Edição de Configuração
-const showEditModal = ref(false)
-const editingConfig = ref<ConfiguracaoSistemaItem | null>(null)
-const editValor = ref<any>('')
-const editJustificativa = ref('')
-const editError = ref('')
-
-// Modal de Nova Opção de Catálogo
-const showNovaOpcaoModal = ref(false)
-const novaOpcaoValor = ref('')
-const novaOpcaoLabel = ref('')
-const novaOpcaoOrdem = ref<number | null>(null)
-const novaOpcaoError = ref('')
-
-// Permissões
-const podeEditar = computed(() => {
-  return (
-    authStore.isAdminAutomacao.value ||
-    authStore.hasPermission('ADMINISTRAR_CONFIGURACOES') ||
-    authStore.hasPermission('TELA_GESTAO_RBAC')
-  )
-})
-
-// ─── Toast Feedback ─────────────────────────────────────────────────────
-function addToast(type: 'success' | 'error' | 'info', message: string) {
-  const id = ++toastSeq
-  toasts.value.push({ id, type, message })
-  setTimeout(() => {
-    toasts.value = toasts.value.filter(t => t.id !== id)
-  }, 4000)
-}
-
-// ─── Carregamento Geral ─────────────────────────────────────────────────
-async function carregarTodosDados() {
-  loading.value = true
-  try {
-    const [configsRes, transicoesRes, categoriasRes, plantasRes, setoresRes, histRes] = await Promise.all([
-      configuracoesSistemaService.listarConfiguracoes(),
-      configuracoesSistemaService.listarTransicoes().catch(() => []),
-      configuracoesSistemaService.listarCategorias().catch(() => []),
-      configuracoesSistemaService.listarPlantas(true).catch(() => []),
-      configuracoesSistemaService.listarSetores(true).catch(() => []),
-      configuracoesSistemaService.obterHistoricoGeral(50).catch(() => []),
-    ])
-
-    configuracoes.value = configsRes
-    transicoes.value = transicoesRes
-    categorias.value = categoriasRes
-    plantas.value = plantasRes
-    setores.value = setoresRes
-    historico.value = histRes
-
-    if (categorias.value.length > 0 && !selectedCategoriaSlug.value) {
-      selectedCategoriaSlug.value = categorias.value[0].slug
-    }
-  } catch (err: any) {
-    addToast('error', 'Erro ao carregar dados das configurações do sistema.')
-  } finally {
-    loading.value = false
-  }
-}
-
-onMounted(() => {
-  carregarTodosDados()
-})
-
-// ─── Helpers de Formatação ──────────────────────────────────────────────
-function formatarData(dataStr?: string): string {
-  if (!dataStr) return '-'
-  try {
-    const d = new Date(dataStr)
-    return d.toLocaleString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return dataStr
-  }
-}
-
-function formatarValorVisual(valor: any): string {
-  if (valor === null || valor === undefined) return 'Não definido'
-  if (typeof valor === 'boolean') return valor ? 'SIM' : 'NÃO'
-  if (typeof valor === 'object') return JSON.stringify(valor)
-  return String(valor)
-}
-
-// ─── Filtros Computados ─────────────────────────────────────────────────
-const configsGerais = computed(() => {
-  return configuracoes.value.filter(c => ['geral', 'producao', 'etiquetas'].includes(c.categoria))
-})
-
-const configsSlasQualidade = computed(() => {
-  return configuracoes.value.filter(c => ['sla', 'qualidade'].includes(c.categoria))
-})
-
-const transicoesFiltradas = computed(() => {
-  const q = searchFluxo.value.trim().toLowerCase()
-  if (!q) return transicoes.value
-  return transicoes.value.filter(
-    t =>
-      t.statusOrigem.toLowerCase().includes(q) ||
-      t.statusDestino.toLowerCase().includes(q) ||
-      t.acaoNecessaria.toLowerCase().includes(q) ||
-      (t.descricao && t.descricao.toLowerCase().includes(q))
-  )
-})
-
-const categoriaAtiva = computed(() => {
-  return categorias.value.find(c => c.slug === selectedCategoriaSlug.value) || null
-})
-
-const historicoFiltrado = computed(() => {
-  const q = searchHistorico.value.trim().toLowerCase()
-  if (!q) return historico.value
-  return historico.value.filter(
-    h =>
-      (h.configuracao?.chave && h.configuracao.chave.toLowerCase().includes(q)) ||
-      (h.usuarioNome && h.usuarioNome.toLowerCase().includes(q)) ||
-      (h.justificativa && h.justificativa.toLowerCase().includes(q))
-  )
-})
-
-// ─── Edição de Configuração ─────────────────────────────────────────────
-function abrirModalEdicao(config: ConfiguracaoSistemaItem) {
-  editingConfig.value = config
-  editValor.value = config.valorJson
-  editJustificativa.value = ''
-  editError.value = ''
-  showEditModal.value = true
-}
-
-function fecharModalEdicao() {
-  showEditModal.value = false
-  editingConfig.value = null
-  editValor.value = ''
-  editJustificativa.value = ''
-  editError.value = ''
-}
-
-async function salvarEdicaoConfiguracao() {
-  if (!editingConfig.value) return
-  if (!editJustificativa.value.trim()) {
-    editError.value = 'A justificativa operacional é obrigatória para registrar a trilha de auditoria.'
-    return
-  }
-
-  saving.value = true
-  editError.value = ''
-
-  try {
-    let valorConvertido = editValor.value
-    if (editingConfig.value.tipo === 'number') {
-      valorConvertido = Number(editValor.value)
-      if (isNaN(valorConvertido)) {
-        editError.value = 'O valor informado deve ser um número válido.'
-        saving.value = false
-        return
-      }
-    } else if (editingConfig.value.tipo === 'boolean') {
-      valorConvertido = Boolean(editValor.value)
-    }
-
-    const res = await configuracoesSistemaService.atualizarConfiguracao(editingConfig.value.chave, {
-      valor: valorConvertido,
-      justificativa: editJustificativa.value.trim(),
-    })
-
-    // Atualiza estado local
-    const idx = configuracoes.value.findIndex(c => c.chave === res.configuracao.chave)
-    if (idx !== -1) {
-      configuracoes.value[idx] = res.configuracao
-    }
-
-    // Recarrega histórico recente
-    const histRes = await configuracoesSistemaService.obterHistoricoGeral(50)
-    historico.value = histRes
-
-    addToast('success', `Configuração ${res.configuracao.chave} atualizada com sucesso!`)
-    fecharModalEdicao()
-  } catch (err: any) {
-    editError.value = err.response?.data?.error || err.message || 'Erro ao atualizar configuração.'
-  } finally {
-    saving.value = false
-  }
-}
-
-// ─── Toggle Rápido de Configuração Booleana ──────────────────────────────
-async function toggleConfiguracaoBooleana(config: ConfiguracaoSistemaItem) {
-  if (!podeEditar.value || !config.editavel || config.tipo !== 'boolean') return
-
-  const novoValor = !config.valorJson
-  const justificativa = `Alteração rápida via toggle de interface para: ${novoValor ? 'ATIVADO' : 'DESATIVADO'}`
-
-  try {
-    const res = await configuracoesSistemaService.atualizarConfiguracao(config.chave, {
-      valor: novoValor,
-      justificativa,
-    })
-
-    const idx = configuracoes.value.findIndex(c => c.chave === res.configuracao.chave)
-    if (idx !== -1) {
-      configuracoes.value[idx] = res.configuracao
-    }
-
-    // Recarrega histórico recente
-    const histRes = await configuracoesSistemaService.obterHistoricoGeral(50)
-    historico.value = histRes
-
-    addToast('success', `${config.chave} agora está ${novoValor ? 'ATIVADA' : 'DESATIVADA'}`)
-  } catch (err: any) {
-    addToast('error', err.response?.data?.error || 'Erro ao alternar configuração.')
-  }
-}
-
-// ─── Ações de Plantas e Setores ─────────────────────────────────────────
-async function toggleStatusPlanta(planta: PlantaItem) {
-  if (!podeEditar.value) return
-  const novoStatus = !planta.ativo
-  try {
-    await configuracoesSistemaService.atualizarPlanta(planta.id, { ativo: novoStatus })
-    planta.ativo = novoStatus
-    addToast('success', `Planta "${planta.nome}" ${novoStatus ? 'ativada' : 'desativada'}.`)
-  } catch (err: any) {
-    addToast('error', 'Falha ao atualizar status da planta.')
-  }
-}
-
-async function toggleStatusSetor(setor: SetorItem) {
-  if (!podeEditar.value) return
-  const novoStatus = !setor.ativo
-  try {
-    await configuracoesSistemaService.atualizarSetor(setor.id, { ativo: novoStatus })
-    setor.ativo = novoStatus
-    addToast('success', `Setor "${setor.nome}" ${novoStatus ? 'ativado' : 'desativado'}.`)
-  } catch (err: any) {
-    addToast('error', 'Falha ao atualizar status do setor.')
-  }
-}
-
-// ─── Ações de Regras de Fluxo ───────────────────────────────────────────
-async function toggleFlagTransicao(
-  transicao: TransicaoFluxoItem,
-  campo: 'ativo' | 'exigeChecklist' | 'bloqueiaSeDivergencia'
-) {
-  if (!podeEditar.value) return
-  const novoValor = !transicao[campo]
-  try {
-    await configuracoesSistemaService.atualizarTransicao(transicao.id, { [campo]: novoValor })
-    transicao[campo] = novoValor as never
-    addToast('success', `Regra de transição "${transicao.acaoNecessaria}" atualizada.`)
-  } catch (err: any) {
-    addToast('error', 'Falha ao atualizar regra da esteira.')
-  }
-}
-
-// ─── Ações de Catálogos Auxiliares ──────────────────────────────────────
-async function toggleStatusOpcao(opcao: ConfigOpcaoItem) {
-  if (!podeEditar.value) return
-  const novoStatus = !opcao.ativo
-  try {
-    await configuracoesSistemaService.atualizarOpcao(opcao.id, { ativo: novoStatus })
-    opcao.ativo = novoStatus
-    addToast('success', `Opção "${opcao.label}" ${novoStatus ? 'ativada' : 'desativada'}.`)
-  } catch (err: any) {
-    addToast('error', 'Falha ao atualizar opção auxiliar.')
-  }
-}
-
-function abrirModalNovaOpcao() {
-  novaOpcaoValor.value = ''
-  novaOpcaoLabel.value = ''
-  novaOpcaoOrdem.value = null
-  novaOpcaoError.value = ''
-  showNovaOpcaoModal.value = true
-}
-
-function fecharModalNovaOpcao() {
-  showNovaOpcaoModal.value = false
-  novaOpcaoValor.value = ''
-  novaOpcaoLabel.value = ''
-  novaOpcaoOrdem.value = null
-  novaOpcaoError.value = ''
-}
-
-async function salvarNovaOpcao() {
-  if (!selectedCategoriaSlug.value) return
-  if (!novaOpcaoValor.value.trim() || !novaOpcaoLabel.value.trim()) {
-    novaOpcaoError.value = 'Código (valor) e Rótulo (label) são obrigatórios.'
-    return
-  }
-
-  saving.value = true
-  novaOpcaoError.value = ''
-
-  try {
-    const res = await configuracoesSistemaService.criarOpcao({
-      categoria: selectedCategoriaSlug.value,
-      valor: novaOpcaoValor.value.trim().toUpperCase(),
-      label: novaOpcaoLabel.value.trim(),
-      ordem: novaOpcaoOrdem.value !== null ? Number(novaOpcaoOrdem.value) : undefined,
-    })
-
-    // Adiciona ao estado local da categoria
-    const cat = categoriaAtiva.value
-    if (cat) {
-      if (!cat.opcoes) cat.opcoes = []
-      cat.opcoes.push(res.opcao)
-      cat.opcoes.sort((a, b) => a.ordem - b.ordem)
-    }
-
-    addToast('success', `Opção "${res.opcao.label}" adicionada ao catálogo!`)
-    fecharModalNovaOpcao()
-  } catch (err: any) {
-    novaOpcaoError.value = err.response?.data?.error || err.message || 'Erro ao criar opção.'
-  } finally {
-    saving.value = false
-  }
-}
+const {
+  activeTab,
+  loading,
+  saving,
+  toasts,
+  categorias,
+  plantas,
+  setores,
+  searchFluxo,
+  searchHistorico,
+  selectedCategoriaSlug,
+  showEditModal,
+  editingConfig,
+  editValor,
+  editJustificativa,
+  editError,
+  showNovaOpcaoModal,
+  novaOpcaoValor,
+  novaOpcaoLabel,
+  novaOpcaoOrdem,
+  novaOpcaoError,
+  podeEditar,
+  configsGerais,
+  configsSlasQualidade,
+  transicoesFiltradas,
+  categoriaAtiva,
+  historicoFiltrado,
+  carregarTodosDados,
+  formatarValorVisual,
+  abrirModalEdicao,
+  fecharModalEdicao,
+  salvarEdicaoConfiguracao,
+  toggleConfiguracaoBooleana,
+  toggleStatusPlanta,
+  toggleStatusSetor,
+  toggleFlagTransicao,
+  toggleStatusOpcao,
+  abrirModalNovaOpcao,
+  fecharModalNovaOpcao,
+  salvarNovaOpcao,
+} = useConfiguracoesSistema()
 </script>
 
 <template>
@@ -930,257 +611,37 @@ async function salvarNovaOpcao() {
       </section>
 
       <!-- ─── ABA 6: Histórico e Auditoria ────────────────────────────── -->
-      <section v-else-if="activeTab === 'historico'" class="tab-pane">
-        <div class="pane-header">
-          <div>
-            <h2 class="pane-title">Trilha de Auditoria e Versões</h2>
-            <p class="pane-subtitle">
-              Histórico rastreável de todas as mutações de configurações com justificativa operacional e usuário responsável.
-            </p>
-          </div>
-        </div>
-
-        <!-- Barra de Busca no Histórico -->
-        <div class="filter-bar">
-          <div class="search-box">
-            <Search :size="16" />
-            <input
-              v-model="searchHistorico"
-              type="text"
-              placeholder="Buscar por chave de configuração, operador ou justificativa..."
-              aria-label="Filtrar histórico de auditoria"
-            />
-          </div>
-          <span class="results-count">{{ historicoFiltrado.length }} alterações auditadas</span>
-        </div>
-
-        <div class="table-container">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width: 140px;">Data & Hora</th>
-                <th>Configuração</th>
-                <th>Valor Anterior</th>
-                <th>Novo Valor</th>
-                <th>Usuário Responsável</th>
-                <th>Justificativa Operacional</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="h in historicoFiltrado" :key="h.id">
-                <td class="font-mono text-xs text-slate-600 whitespace-nowrap">
-                  {{ formatarData(h.createdAt) }}
-                </td>
-                <td class="font-bold text-slate-800">
-                  {{ h.configuracao?.chave || 'Configuração' }}
-                </td>
-                <td>
-                  <span class="pill-diff-old">{{ formatarValorVisual(h.valorAnterior) }}</span>
-                </td>
-                <td>
-                  <span class="pill-diff-new">{{ formatarValorVisual(h.valorNovo) }}</span>
-                </td>
-                <td class="text-slate-700 font-medium">
-                  {{ h.usuarioNome || 'Administrador' }}
-                </td>
-                <td class="text-slate-600 text-sm">
-                  {{ h.justificativa || 'Sem justificativa registrada' }}
-                </td>
-              </tr>
-              <tr v-if="historicoFiltrado.length === 0">
-                <td colspan="6" class="empty-cell">Nenhum registro de auditoria encontrado.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <ConfigHistoricoTab
+        v-else-if="activeTab === 'historico'"
+        v-model:search-historico="searchHistorico"
+        :historico-filtrado="historicoFiltrado"
+      />
     </main>
 
     <!-- ─── Modal de Edição de Configuração ────────────────────────────── -->
-    <Teleport to="body">
-      <Transition name="fade">
-        <div
-          v-if="showEditModal && editingConfig"
-          class="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          @click.self="fecharModalEdicao"
-        >
-          <div class="modal-card">
-            <div class="modal-header">
-              <div class="modal-header-icon">
-                <Sliders :size="20" />
-              </div>
-              <div>
-                <h3 class="modal-title">Editar Parâmetro</h3>
-                <p class="modal-subtitle">{{ editingConfig.chave }}</p>
-              </div>
-              <button type="button" class="btn-close" @click="fecharModalEdicao" aria-label="Fechar modal">
-                <X :size="18" />
-              </button>
-            </div>
-
-            <div class="modal-body">
-              <p class="config-modal-desc">{{ editingConfig.descricao }}</p>
-
-              <!-- Alerta de Erro -->
-              <div v-if="editError" class="alert-box alert-error">
-                <AlertCircle :size="16" />
-                <span>{{ editError }}</span>
-              </div>
-
-              <!-- Input Dinâmico de Acordo com o Tipo -->
-              <div class="form-group">
-                <label class="form-label" for="input-edit-valor">Novo Valor</label>
-                <!-- Boolean -->
-                <div v-if="editingConfig.tipo === 'boolean'" class="radio-toggle-group">
-                  <label class="radio-chip" :class="{ selected: editValor === true }">
-                    <input type="radio" :value="true" v-model="editValor" />
-                    <span>ATIVADO / SIM</span>
-                  </label>
-                  <label class="radio-chip" :class="{ selected: editValor === false }">
-                    <input type="radio" :value="false" v-model="editValor" />
-                    <span>DESATIVADO / NÃO</span>
-                  </label>
-                </div>
-
-                <!-- Number -->
-                <input
-                  v-else-if="editingConfig.tipo === 'number'"
-                  id="input-edit-valor"
-                  v-model.number="editValor"
-                  type="number"
-                  class="form-input"
-                  placeholder="Informe o valor numérico"
-                />
-
-                <!-- String / JSON -->
-                <input
-                  v-else
-                  id="input-edit-valor"
-                  v-model="editValor"
-                  type="text"
-                  class="form-input"
-                  placeholder="Informe o novo valor"
-                />
-              </div>
-
-              <!-- Justificativa Operacional Obrigatória -->
-              <div class="form-group">
-                <label class="form-label" for="textarea-justificativa">
-                  Justificativa Operacional <span class="required-asterisk">*</span>
-                </label>
-                <textarea
-                  id="textarea-justificativa"
-                  v-model="editJustificativa"
-                  rows="3"
-                  class="form-textarea"
-                  placeholder="Explique o motivo operacional desta alteração para registro de auditoria..."
-                  required
-                ></textarea>
-                <span class="form-hint">Obrigatório para rastreabilidade de conformidade industrial e ISO 9001.</span>
-              </div>
-            </div>
-
-            <div class="modal-footer">
-              <button type="button" class="btn-cancel" @click="fecharModalEdicao">Cancelar</button>
-              <button
-                type="button"
-                class="btn-primary"
-                :disabled="saving"
-                @click="salvarEdicaoConfiguracao"
-              >
-                <Save :size="16" />
-                <span>{{ saving ? 'Salvando...' : 'Salvar Alteração' }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <ConfigEditModal
+      :show="showEditModal"
+      :editing-config="editingConfig"
+      v-model:edit-valor="editValor"
+      v-model:edit-justificativa="editJustificativa"
+      :edit-error="editError"
+      :saving="saving"
+      @close="fecharModalEdicao"
+      @save="salvarEdicaoConfiguracao"
+    />
 
     <!-- ─── Modal Nova Opção de Catálogo ───────────────────────────────── -->
-    <Teleport to="body">
-      <Transition name="fade">
-        <div
-          v-if="showNovaOpcaoModal && categoriaAtiva"
-          class="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          @click.self="fecharModalNovaOpcao"
-        >
-          <div class="modal-card">
-            <div class="modal-header">
-              <div class="modal-header-icon">
-                <Plus :size="20" />
-              </div>
-              <div>
-                <h3 class="modal-title">Nova Opção no Catálogo</h3>
-                <p class="modal-subtitle">Categoria: {{ categoriaAtiva.nomeExibicao }}</p>
-              </div>
-              <button type="button" class="btn-close" @click="fecharModalNovaOpcao" aria-label="Fechar modal">
-                <X :size="18" />
-              </button>
-            </div>
-
-            <div class="modal-body">
-              <div v-if="novaOpcaoError" class="alert-box alert-error">
-                <AlertCircle :size="16" />
-                <span>{{ novaOpcaoError }}</span>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label" for="nova-opcao-valor">Código / Valor Interno *</label>
-                <input
-                  id="nova-opcao-valor"
-                  v-model="novaOpcaoValor"
-                  type="text"
-                  class="form-input font-mono uppercase"
-                  placeholder="Ex: NOVO_SUBTIPO"
-                  required
-                />
-              </div>
-
-              <div class="form-group">
-                <label class="form-label" for="nova-opcao-label">Rótulo de Exibição (Label) *</label>
-                <input
-                  id="nova-opcao-label"
-                  v-model="novaOpcaoLabel"
-                  type="text"
-                  class="form-input"
-                  placeholder="Ex: Novo Subtipo Operacional"
-                  required
-                />
-              </div>
-
-              <div class="form-group">
-                <label class="form-label" for="nova-opcao-ordem">Ordem de Exibição</label>
-                <input
-                  id="nova-opcao-ordem"
-                  v-model.number="novaOpcaoOrdem"
-                  type="number"
-                  class="form-input"
-                  placeholder="Ex: 10 (opcional)"
-                />
-              </div>
-            </div>
-
-            <div class="modal-footer">
-              <button type="button" class="btn-cancel" @click="fecharModalNovaOpcao">Cancelar</button>
-              <button
-                type="button"
-                class="btn-primary"
-                :disabled="saving"
-                @click="salvarNovaOpcao"
-              >
-                <Plus :size="16" />
-                <span>{{ saving ? 'Cadastrando...' : 'Cadastrar Opção' }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <ConfigNovaOpcaoModal
+      :show="showNovaOpcaoModal"
+      :categoria-ativa="categoriaAtiva"
+      v-model:valor="novaOpcaoValor"
+      v-model:label="novaOpcaoLabel"
+      v-model:ordem="novaOpcaoOrdem"
+      :error="novaOpcaoError"
+      :saving="saving"
+      @close="fecharModalNovaOpcao"
+      @save="salvarNovaOpcao"
+    />
 
     <!-- ─── Toast Container Flutuante ──────────────────────────────────── -->
     <div class="toast-container" aria-live="polite">

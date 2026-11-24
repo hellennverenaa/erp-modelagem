@@ -1,0 +1,441 @@
+import { In } from 'typeorm';
+import { AppDataSource } from '../config/database';
+import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { RotaModelo } from '../entities/RotaModelo';
+import { Peca } from '../entities/Peca';
+import { AuditLog } from '../entities/AuditLog';
+import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { Setor } from '../entities/Setor';
+import {
+  getPersistedModelRoute,
+  lockModelConfiguration,
+  RouteIntegrityError,
+  validatePersistedModelRoute,
+} from './route-integrity.service';
+import { getSetorCorteOpcaoEfetiva, mapearSubsetoresParaTiposDeSetor } from './ordem-pecas.service';
+import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
+import { formatarAuditLogLote } from './lote-query.service';
+import { runWithPostCommit } from '../utils/post-commit';
+import { webSocketService } from './websocket.service';
+
+const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+export class LoteCommandError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly code: string,
+    message: string,
+    public readonly extra?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'LoteCommandError';
+  }
+}
+
+export class LoteCommandService {
+  public async criarLote(params: {
+    modeloId: string;
+    plantaId: string;
+    prioridadePcp: string;
+    possuiCaixaTeste: boolean;
+    permitirAvancoParcial: boolean;
+    observacoes?: string | null;
+    slasPorSetor?: Record<string, number> | null;
+    userId: string;
+    plantaUsuarioId?: string | null;
+    acessoTodasPlantas: boolean;
+  }): Promise<OrdemTeste> {
+    if (!params.acessoTodasPlantas && params.plantaId !== params.plantaUsuarioId) {
+      throw new LoteCommandError(403, 'PLANTA_FORBIDDEN', 'Não é permitido criar uma ordem em outra planta.');
+    }
+
+    return runWithPostCommit(async (manager, onCommit) => {
+      await lockModelConfiguration(manager, params.modeloId);
+      const loteRepo = manager.getRepository(OrdemTeste);
+      const ordemExistente = await loteRepo.findOne({ where: { modeloId: params.modeloId } });
+      if (ordemExistente) {
+        throw new LoteCommandError(
+          400,
+          'MODELO_TESTE_DUPLICADO',
+          'Este modelo já possui um teste de produção ativo. A relação Modelo → Ordem de Teste é 1:1.',
+          { ordemId: ordemExistente.id, codigoBarras: ordemExistente.codigoBarras },
+        );
+      }
+
+      const rotaRepo = manager.getRepository(RotaModelo);
+      const countRotas = await rotaRepo.count({ where: { modeloId: params.modeloId, plantaId: params.plantaId } });
+      if (countRotas === 0) {
+        throw new LoteCommandError(
+          400,
+          'ROTA_NOT_FOUND',
+          'Falha: O modelo não possui uma rota de produção definida. Acesse o Construtor de Rota para mapear o fluxo do modelo antes de gerar a Ordem.',
+        );
+      }
+
+      await validatePersistedModelRoute(manager, params.modeloId, params.plantaId);
+      const { versao, etapas } = await getPersistedModelRoute(manager, params.modeloId, params.plantaId);
+      const slasDaRota = Object.fromEntries(etapas.map((etapa) => [etapa.setorId, etapa.slaAlvoMin]));
+      const slasDaOrdem = { ...slasDaRota, ...(params.slasPorSetor || {}) };
+      const rotaSnapshot = {
+        versao,
+        plantaId: params.plantaId,
+        etapas: etapas.map((etapa) => ({
+          setorId: etapa.setorId,
+          nome: etapa.setor?.nome || 'Setor',
+          ordem: etapa.ordem,
+          obrigatorio: etapa.obrigatorio,
+          tipoExecucao: etapa.tipoExecucao,
+          bipagemApenasSaida: etapa.bipagemApenasSaida,
+        })),
+        slasPorSetor: slasDaOrdem,
+      };
+
+      const lote = loteRepo.create({
+        modeloId: params.modeloId,
+        plantaId: params.acessoTodasPlantas ? params.plantaId : params.plantaUsuarioId!,
+        criadoPorId: params.userId,
+        codigoBarras: `OT-${Date.now()}`,
+        dataInicio: new Date(),
+        prioridadePcp: params.prioridadePcp,
+        status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
+        liberadoProducao: false,
+        possuiCaixaTeste: params.possuiCaixaTeste,
+        permitirAvancoParcial: params.permitirAvancoParcial ?? false,
+        observacoes: params.observacoes || null,
+        slasPorSetor: slasDaOrdem,
+        rotaVersao: versao,
+        rotaSnapshot,
+      });
+
+      const ordemSalva = await loteRepo.save(lote);
+      await garantirTicketsSetorDaOrdem(manager, ordemSalva);
+
+      onCommit(() => {
+        webSocketService.emit('dashboard:update', { action: 'ordem:criada', ordemTesteId: ordemSalva.id });
+      });
+
+      return ordemSalva;
+    });
+  }
+
+  public async atualizarLote(params: {
+    id: string;
+    acessoTodasPlantas: boolean;
+    plantaUsuarioId?: string | null;
+    status?: OrdemTesteStatus;
+    liberadoProducao?: boolean;
+    permitirAvancoParcial?: boolean;
+    observacoes?: string | null;
+  }): Promise<OrdemTeste> {
+    if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
+      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+    }
+
+    const loteRepo = AppDataSource.getRepository(OrdemTeste);
+    let lote = await loteRepo.findOne({
+      where: params.acessoTodasPlantas ? { id: params.id } : { id: params.id, plantaId: params.plantaUsuarioId! },
+    });
+
+    if (!lote) {
+      throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+    }
+
+    const { status, liberadoProducao, permitirAvancoParcial, observacoes } = params;
+
+    if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
+      throw new LoteCommandError(
+        409,
+        'MODELAGEM_REQUIRED',
+        'A ordem só pode sair de Aguardando Modelagem após concluir a configuração de peças, Caixa Teste e rota.',
+      );
+    }
+    if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && liberadoProducao === true) {
+      throw new LoteCommandError(
+        409,
+        'MODELAGEM_REQUIRED',
+        'A liberação é concluída somente pelo fluxo de finalização da Modelagem.',
+      );
+    }
+    if (status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && lote.status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
+      throw new LoteCommandError(
+        409,
+        'MODELAGEM_STATUS_MANAGED',
+        'O estado Aguardando Modelagem é controlado pelo fluxo de configuração.',
+      );
+    }
+    if (liberadoProducao === true || (status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM)) {
+      if (lote.possuiCaixaTeste === null) {
+        throw new LoteCommandError(
+          409,
+          'CAIXA_TESTE_NOT_DEFINED',
+          'A Modelagem precisa definir Caixa Teste antes de avançar o estado da ordem.',
+        );
+      }
+      try {
+        await validatePersistedModelRoute(AppDataSource.manager, lote.modeloId, lote.plantaId, lote.rotaVersao);
+      } catch (error) {
+        if (error instanceof RouteIntegrityError) {
+          throw new LoteCommandError(409, 'ROTA_INVALIDA', `A ordem não pode avançar sem uma rota válida: ${error.message}`);
+        }
+        throw error;
+      }
+    }
+
+    if (status !== undefined) lote.status = status;
+    if (liberadoProducao !== undefined) lote.liberadoProducao = liberadoProducao;
+    if (permitirAvancoParcial !== undefined) lote.permitirAvancoParcial = permitirAvancoParcial;
+    if (observacoes !== undefined) lote.observacoes = observacoes;
+
+    lote = await loteRepo.save(lote);
+    return lote;
+  }
+
+  public async atualizarManutencaoLote(params: {
+    id: string;
+    acessoTodasPlantas: boolean;
+    podeEditarRota: boolean;
+    plantaUsuarioId?: string | null;
+    userId?: string | null;
+    ipAddress?: string | null;
+    slasPorSetor?: Record<string, number> | null;
+    permitirAvancoParcial?: boolean;
+    pecas?: Array<{ id: string; setorCorteOpcaoId: string }>;
+  }) {
+    if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
+      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+    }
+
+    const { loteAtualizado, auditLogs } = await runWithPostCommit(async (manager, onCommit) => {
+      const loteRepo = manager.getRepository(OrdemTeste);
+      const pecaRepo = manager.getRepository(Peca);
+      const auditRepo = manager.getRepository(AuditLog);
+      const configOpcaoRepo = manager.getRepository(ConfigOpcao);
+      const { pecas, slasPorSetor: novosSlas } = params;
+
+      const lote = await loteRepo.findOne({
+        where: params.acessoTodasPlantas ? { id: params.id } : { id: params.id, plantaId: params.plantaUsuarioId! },
+        relations: { modelo: { pecas: true, rotas: { setor: true } }, planta: true },
+      });
+
+      if (!lote) {
+        throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+      }
+
+      if (pecas && new Set(pecas.map(({ id: pecaId }) => pecaId)).size !== pecas.length) {
+        throw new LoteCommandError(400, 'PECA_DUPLICADA', 'A mesma peça foi informada mais de uma vez.');
+      }
+
+      const auditUsuarioId = params.userId && uuidRegex.test(params.userId) ? params.userId : null;
+      const ipAddress = params.ipAddress ?? null;
+      const logsParaSalvar: AuditLog[] = [];
+
+      const slasAnterioresEfetivos: Record<string, number> = {};
+      if (lote.slasPorSetor != null) {
+        Object.assign(slasAnterioresEfetivos, lote.slasPorSetor);
+      } else if (lote.rotaSnapshot?.slasPorSetor != null) {
+        Object.assign(slasAnterioresEfetivos, lote.rotaSnapshot.slasPorSetor);
+      } else {
+        const modeloSlaMap = (lote.modelo as any)?.slasPorSetor;
+        if (modeloSlaMap && typeof modeloSlaMap === 'object') {
+          Object.assign(slasAnterioresEfetivos, modeloSlaMap);
+        }
+        const rotasDaPlanta = (lote.modelo?.rotas || []).filter((rota) => rota.plantaId === lote.plantaId);
+        const versaoRota = lote.rotaVersao ?? rotasDaPlanta.reduce((maior, rota) => Math.max(maior, rota.versao || 1), 0);
+        for (const rota of rotasDaPlanta.filter((item) => (item.versao || 1) === versaoRota)) {
+          const chave = rota.setor?.id || rota.setorId || rota.setor?.nome;
+          const valor = Number((rota as any).slaAlvoMin ?? (rota as any).tempoSla ?? (rota as any).tempo_sla ?? 0);
+          if (chave && Number.isFinite(valor)) slasAnterioresEfetivos[chave] = valor;
+        }
+      }
+
+      const diffAnterior: Record<string, number> = {};
+      const diffNovo: Record<string, number> = {};
+      if (novosSlas !== undefined && novosSlas !== null) {
+        const todasChaves = Array.from(new Set([...Object.keys(slasAnterioresEfetivos), ...Object.keys(novosSlas)]));
+        for (const chave of todasChaves) {
+          if (chave === 'default') continue;
+          const valorAnterior = slasAnterioresEfetivos[chave] !== undefined ? Number(slasAnterioresEfetivos[chave]) : 0;
+          const valorNovo = novosSlas[chave] !== undefined ? Number(novosSlas[chave]) : 0;
+          if (valorAnterior !== valorNovo) {
+            diffAnterior[chave] = valorAnterior;
+            diffNovo[chave] = valorNovo;
+          }
+        }
+
+        if (Object.keys(diffNovo).length > 0 && !params.podeEditarRota) {
+          throw new LoteCommandError(
+            403,
+            'FORBIDDEN_SLA_EDIT',
+            'Apenas perfis com permissão para editar rotas podem alterar os prazos de produção.',
+          );
+        }
+
+        if (Object.keys(diffNovo).length > 0) {
+          lote.slasPorSetor = novosSlas;
+          logsParaSalvar.push(auditRepo.create({
+            usuarioId: auditUsuarioId,
+            plantaId: lote.plantaId,
+            acao: 'SLA_ALTERADO',
+            entidadeTipo: 'ordens_teste',
+            entidadeId: lote.id,
+            dadosAnteriores: diffAnterior,
+            dadosNovos: diffNovo,
+            ipAddress,
+          }));
+        }
+      }
+
+      if (pecas?.length) {
+        const pecasExistentes = await pecaRepo.find({
+          where: { id: In(pecas.map(({ id: pecaId }) => pecaId)), modeloId: lote.modeloId },
+          relations: { setorCorteOpcao: true },
+        });
+        const pecasPorId = new Map(pecasExistentes.map((peca) => [peca.id, peca]));
+        if (pecasExistentes.length !== pecas.length) {
+          throw new LoteCommandError(400, 'PECA_FORA_DO_MODELO', 'Uma das peças informadas não pertence ao modelo desta ordem.');
+        }
+
+        const pecasAlteradas: Array<{ item: typeof pecas[number]; peca: Peca; setorCorteOpcaoAnteriorId: string }> = [];
+        for (const item of pecas) {
+          const pecaExistente = pecasPorId.get(item.id);
+          if (!pecaExistente) {
+            throw new LoteCommandError(400, 'PECA_FORA_DO_MODELO', 'Uma das peças informadas não pertence ao modelo desta ordem.');
+          }
+          const setorCorteOpcaoAnteriorId = getSetorCorteOpcaoEfetiva(lote, pecaExistente);
+          if (setorCorteOpcaoAnteriorId !== item.setorCorteOpcaoId) {
+            pecasAlteradas.push({ item, peca: pecaExistente, setorCorteOpcaoAnteriorId });
+          }
+        }
+
+        const opcaoIds = [...new Set(pecasAlteradas.map(({ item }) => item.setorCorteOpcaoId))];
+        const opcoes = opcaoIds.length > 0
+          ? await configOpcaoRepo.createQueryBuilder('opcao')
+              .innerJoinAndSelect('opcao.categoria', 'categoria')
+              .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+              .andWhere('opcao.ativo = TRUE')
+              .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
+              .andWhere('categoria.ativo = TRUE')
+              .getMany()
+          : [];
+        const opcoesPorId = new Map(opcoes.map((opcao) => [opcao.id, opcao]));
+        if (opcoes.length !== opcaoIds.length) {
+          throw new LoteCommandError(400, 'OPCAO_CORTE_INVALIDA', 'Uma das máquinas informadas não é uma opção ativa de subsetor de corte.');
+        }
+
+        const tiposSetorPorOpcao = await mapearSubsetoresParaTiposDeSetor(manager, opcaoIds);
+        if (tiposSetorPorOpcao.size !== opcaoIds.length) {
+          throw new LoteCommandError(400, 'SETOR_CORTE_NAO_CONFIGURADO', 'Uma das máquinas informadas não possui setor correspondente configurado.');
+        }
+        const tiposSetorIds = [...new Set(tiposSetorPorOpcao.values())];
+        const setoresDisponiveis = await manager.getRepository(Setor).find({
+          where: { plantaId: lote.plantaId, tipoOpcaoId: In(tiposSetorIds), ativo: true },
+        });
+        const tiposDisponiveis = new Set(setoresDisponiveis.map((setor) => setor.tipoOpcaoId));
+        if (tiposSetorIds.some((tipoId) => !tiposDisponiveis.has(tipoId))) {
+          throw new LoteCommandError(400, 'SETOR_CORTE_NAO_DISPONIVEL', 'Uma das máquinas informadas não está disponível na planta desta ordem.');
+        }
+
+        const idsOpcaoAnterior = [...new Set(pecasAlteradas.map(({ setorCorteOpcaoAnteriorId }) => setorCorteOpcaoAnteriorId))];
+        const opcoesAnteriores = idsOpcaoAnterior.length > 0
+          ? await configOpcaoRepo.findBy({ id: In(idsOpcaoAnterior) })
+          : [];
+        const todasOpcoesPorId = new Map([...opcoesAnteriores, ...opcoes].map((opcao) => [opcao.id, opcao]));
+
+        for (const { item, peca: pecaExistente, setorCorteOpcaoAnteriorId } of pecasAlteradas) {
+          const novaOpcao = opcoesPorId.get(item.setorCorteOpcaoId);
+          if (!novaOpcao) {
+            throw new LoteCommandError(400, 'OPCAO_CORTE_INVALIDA', 'Uma das máquinas informadas não é uma opção ativa de subsetor de corte.');
+          }
+
+          const maquinaAnteriorId = setorCorteOpcaoAnteriorId;
+          const opcaoAnterior = todasOpcoesPorId.get(maquinaAnteriorId);
+          const maquinaAnterior = opcaoAnterior?.valor || opcaoAnterior?.label || 'Sem máquina';
+          const maquinaNova = novaOpcao.valor || novaOpcao.label;
+
+          const pecasRemanejadas = { ...(lote.pecasRemanejadas || {}) };
+          if (item.setorCorteOpcaoId === pecaExistente.setorCorteOpcaoId) {
+            delete pecasRemanejadas[pecaExistente.id];
+          } else {
+            pecasRemanejadas[pecaExistente.id] = item.setorCorteOpcaoId;
+          }
+          lote.pecasRemanejadas = Object.keys(pecasRemanejadas).length > 0 ? pecasRemanejadas : null;
+
+          logsParaSalvar.push(auditRepo.create({
+            usuarioId: auditUsuarioId,
+            plantaId: lote.plantaId,
+            acao: 'PECA_REMANEJADA',
+            entidadeTipo: 'ordens_teste',
+            entidadeId: lote.id,
+            dadosAnteriores: {
+              pecaId: pecaExistente.id,
+              pecaNome: pecaExistente.nome,
+              maquinaId: maquinaAnteriorId,
+              maquinaNome: maquinaAnterior,
+            },
+            dadosNovos: {
+              pecaId: pecaExistente.id,
+              pecaNome: pecaExistente.nome,
+              maquinaId: item.setorCorteOpcaoId,
+              maquinaNome: maquinaNova,
+            },
+            ipAddress,
+          }));
+        }
+      }
+
+      if (params.permitirAvancoParcial !== undefined && params.permitirAvancoParcial !== lote.permitirAvancoParcial) {
+        const valorAnterior = lote.permitirAvancoParcial;
+        lote.permitirAvancoParcial = params.permitirAvancoParcial;
+        logsParaSalvar.push(auditRepo.create({
+          usuarioId: auditUsuarioId,
+          plantaId: lote.plantaId,
+          acao: 'MODO_FLUXO_ALTERADO',
+          entidadeTipo: 'ordens_teste',
+          entidadeId: lote.id,
+          dadosAnteriores: { permitirAvancoParcial: valorAnterior },
+          dadosNovos: { permitirAvancoParcial: lote.permitirAvancoParcial },
+          ipAddress,
+        }));
+      }
+
+      await loteRepo.save(lote);
+      if (logsParaSalvar.length > 0) {
+        await auditRepo.save(logsParaSalvar);
+      }
+
+      const loteAtualizado = await loteRepo.findOne({
+        where: { id: params.id },
+        relations: {
+          modelo: { pecas: { setorCorteOpcao: true }, marca: true, rotas: { setor: true } },
+          planta: true,
+          criadoPor: true,
+        },
+      });
+      if (loteAtualizado?.modelo?.rotas) {
+        loteAtualizado.modelo.rotas = loteAtualizado.modelo.rotas.filter((rota) => rota.plantaId === loteAtualizado.plantaId);
+      }
+
+      const auditLogs = await auditRepo.find({
+        where: { entidadeId: params.id, entidadeTipo: 'ordens_teste' },
+        relations: { usuario: true },
+        order: { createdAt: 'DESC' },
+      });
+
+      onCommit(() => {
+        webSocketService.emit('dashboard:update', { action: 'ordem:configuracao', ordemTesteId: params.id });
+      });
+
+      return { loteAtualizado, auditLogs };
+    });
+
+    return loteAtualizado
+      ? {
+          ...loteAtualizado,
+          slasPorSetor: loteAtualizado.slasPorSetor || null,
+          auditLogs: auditLogs.map(formatarAuditLogLote),
+        }
+      : null;
+  }
+}
+
+export const loteCommandService = new LoteCommandService();

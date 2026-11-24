@@ -1,0 +1,400 @@
+import { computed, onMounted, ref } from 'vue'
+import api from '../api/axios'
+import { authStore } from '../api/auth.store'
+import { configStore } from '../api/config.store'
+import { toDateInputValue } from '../utils/date'
+
+export interface Marca {
+  id: string
+  nome: string
+  ativo: boolean
+}
+
+export interface PecaInfo {
+  id: string
+  nome: string
+  setorCorteOpcaoId?: string
+}
+
+export interface Modelo {
+  id: string
+  nome: string
+  codigoProduto: string
+  dataCorte: string | null
+  status: string
+  ativo: boolean
+  marca: Marca | null
+  marcaId: string
+  pecas?: PecaInfo[]
+  createdAt: string
+}
+
+export interface GestaoModeloToast {
+  id: number
+  type: 'success' | 'error'
+  message: string
+}
+
+export interface CatalogoItem {
+  id: string
+  numero: string
+  nome: string
+  codigoOriginal: string | null
+}
+
+export interface MaquinaOpcao {
+  id: string
+  label: string
+  valor: string
+}
+
+export interface PecaSelecionada {
+  catalogoPecaId: string
+  pecaModeloId?: string
+  numero: string
+  nome: string
+  codigoOriginal: string | null
+  setorCorteOpcaoId: string
+}
+
+export interface ModeloFormState {
+  marcaId: string
+  codigoProduto: string
+  nome: string
+  dataCorte: string
+}
+
+const statusConfig: Record<string, { label: string; cls: string }> = {
+  CADASTRADO: { label: 'Cadastrado', cls: 'badge--slate' },
+  EM_TESTE: { label: 'Em Teste', cls: 'badge--blue' },
+  LIBERADO: { label: 'Liberado', cls: 'badge--green' },
+  NAO_LIBERADO: { label: 'Não Liberado', cls: 'badge--red' },
+}
+
+export function getModeloStatusBadge(s: string) {
+  return statusConfig[s] ?? { label: s, cls: 'badge--slate' }
+}
+
+export function useGestaoModelos() {
+  const modelos = ref<Modelo[]>([])
+  const marcas = ref<Marca[]>([])
+
+  const loading = ref(true)
+  const loadingCreate = ref(false)
+  const showModal = ref(false)
+  const showBrandManager = ref(false)
+  const modalStep = ref(1)
+  const editingModeloId = ref('')
+  const searchQuery = ref('')
+  const toasts = ref<GestaoModeloToast[]>([])
+  let toastCounter = 0
+
+  const form = ref<ModeloFormState>({
+    marcaId: '',
+    codigoProduto: '',
+    nome: '',
+    dataCorte: '',
+  })
+  const formErrors = ref<Record<string, string>>({})
+
+  const pecasSelecionadas = ref<PecaSelecionada[]>([])
+  const catalogoPecas = ref<CatalogoItem[]>([])
+  const maquinasCorte = ref<MaquinaOpcao[]>([])
+  const searchPecaText = ref('')
+  const showAutocomplete = ref(false)
+
+  const filteredModelos = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase()
+    if (!q) return modelos.value
+    return modelos.value.filter(
+      (m) =>
+        m.nome.toLowerCase().includes(q) ||
+        m.codigoProduto.toLowerCase().includes(q) ||
+        (m.marca?.nome ?? '').toLowerCase().includes(q)
+    )
+  })
+
+  const podeEditarCatalogo = computed(() => authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS'))
+
+  const stats = computed(() => ({
+    total: modelos.value.length,
+    emTeste: modelos.value.filter((m) => m.status === 'EM_TESTE').length,
+    liberados: modelos.value.filter((m) => m.status === 'LIBERADO').length,
+    cadastrados: modelos.value.filter((m) => m.status === 'CADASTRADO').length,
+  }))
+
+  const filteredCatalogo = computed(() => {
+    const q = searchPecaText.value.trim().toLowerCase()
+    if (!q) return catalogoPecas.value.slice(0, 12)
+    return catalogoPecas.value
+      .filter(
+        (item) =>
+          item.numero.toLowerCase().includes(q) ||
+          item.nome.toLowerCase().includes(q) ||
+          (item.codigoOriginal && item.codigoOriginal.toLowerCase().includes(q))
+      )
+      .slice(0, 15)
+  })
+
+  function addToast(type: 'success' | 'error', message: string) {
+    const id = ++toastCounter
+    toasts.value.push({ id, type, message })
+    setTimeout(() => {
+      toasts.value = toasts.value.filter((t) => t.id !== id)
+    }, 4500)
+  }
+
+  function sanitizeCodigoProduto(event: Event) {
+    const input = event.target as HTMLInputElement
+    const codigo = input.value.replace(/\D/g, '').slice(0, 50)
+    form.value.codigoProduto = codigo
+    input.value = codigo
+  }
+
+  async function fetchModelos(force = false) {
+    loading.value = true
+    try {
+      const data = await configStore.getCatalogoModelos(force)
+      modelos.value = data as any
+    } catch {
+      addToast('error', 'Erro ao carregar catálogo de modelos.')
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchMarcas(force = false) {
+    try {
+      const data = await configStore.getMarcas(force)
+      marcas.value = data as any
+    } catch {
+      addToast('error', 'Erro ao carregar marcas.')
+    }
+  }
+
+  async function handleMarcaCreated(marca: Marca) {
+    configStore.invalidateMarcas()
+    await fetchMarcas(true)
+    form.value.marcaId = marca.id
+    addToast('success', `Marca "${marca.nome}" cadastrada e selecionada.`)
+  }
+
+  async function handleMarcaUpdated(marca: Marca) {
+    configStore.invalidateMarcas()
+    await fetchMarcas(true)
+    if (!marca.ativo && form.value.marcaId === marca.id) {
+      form.value.marcaId = ''
+    }
+  }
+
+  async function fetchStep2Options() {
+    try {
+      const [catRes, maqList] = await Promise.all([
+        api.get<CatalogoItem[]>('/catalogo-pecas'),
+        configStore.getMaquinasCorte(),
+      ])
+      catalogoPecas.value = catRes.data || []
+      maquinasCorte.value = maqList
+    } catch (err) {
+      console.error('[GestaoModelosView] Erro ao buscar catálogo/máquinas:', err)
+    }
+  }
+
+  function advanceToStep2() {
+    formErrors.value = {}
+
+    if (!form.value.marcaId.trim()) formErrors.value.marcaId = 'Selecione uma marca.'
+    if (!form.value.codigoProduto.trim()) formErrors.value.codigoProduto = 'Código do produto é obrigatório.'
+    else if (!/^[0-9]+$/.test(form.value.codigoProduto.trim()))
+      formErrors.value.codigoProduto = 'Use somente números no código do produto.'
+    if (!form.value.nome.trim()) formErrors.value.nome = 'Nome do modelo é obrigatório.'
+
+    if (Object.keys(formErrors.value).length > 0) return
+    modalStep.value = 2
+  }
+
+  function addPecaFromCatalogo(item: CatalogoItem) {
+    const jaExiste = pecasSelecionadas.value.some((p) => p.catalogoPecaId === item.id)
+    if (jaExiste) {
+      addToast('error', `A peça ${item.numero} - ${item.nome} já foi adicionada.`)
+      return
+    }
+
+    const defaultMaquinaId = maquinasCorte.value[0]?.id || ''
+
+    pecasSelecionadas.value.push({
+      catalogoPecaId: item.id,
+      numero: item.numero,
+      nome: item.nome,
+      codigoOriginal: item.codigoOriginal,
+      setorCorteOpcaoId: defaultMaquinaId,
+    })
+
+    searchPecaText.value = ''
+    showAutocomplete.value = false
+  }
+
+  function vincularPecaExistente(peca: PecaSelecionada, catalogoPecaId: string) {
+    const item = catalogoPecas.value.find((opcao) => opcao.id === catalogoPecaId)
+    if (!item) return
+    const duplicada = pecasSelecionadas.value.some(
+      (outra) => outra !== peca && outra.catalogoPecaId === item.id
+    )
+    if (duplicada) {
+      peca.catalogoPecaId = ''
+      addToast('error', `A peça ${item.numero} - ${item.nome} já está vinculada a este modelo.`)
+      return
+    }
+    peca.catalogoPecaId = item.id
+    peca.numero = item.numero
+    peca.nome = item.nome
+    peca.codigoOriginal = item.codigoOriginal
+  }
+
+  function removePeca(index: number) {
+    pecasSelecionadas.value.splice(index, 1)
+  }
+
+  async function handleCreateModelo() {
+    formErrors.value = {}
+
+    if (!form.value.marcaId.trim()) formErrors.value.marcaId = 'Selecione uma marca.'
+    if (!form.value.codigoProduto.trim()) formErrors.value.codigoProduto = 'Código do produto é obrigatório.'
+    if (!form.value.nome.trim()) formErrors.value.nome = 'Nome do modelo é obrigatório.'
+
+    if (Object.keys(formErrors.value).length > 0) {
+      modalStep.value = 1
+      return
+    }
+
+    loadingCreate.value = true
+    try {
+      if (pecasSelecionadas.value.some((peca) => !peca.catalogoPecaId || !peca.setorCorteOpcaoId)) {
+        addToast('error', 'Vincule cada peça do catálogo e selecione seu sub-setor de corte.')
+        return
+      }
+      if (editingModeloId.value) {
+        await api.put(`/admin/modelos/${editingModeloId.value}/pecas`, {
+          pecas: pecasSelecionadas.value.map((peca) => ({
+            id: peca.pecaModeloId,
+            catalogoPecaId: peca.catalogoPecaId,
+            setorCorteOpcaoId: peca.setorCorteOpcaoId,
+          })),
+        })
+        addToast('success', `Peças do modelo "${form.value.nome}" atualizadas.`)
+      } else {
+        await api.post('/admin/modelos', {
+          marcaId: form.value.marcaId,
+          codigoProduto: form.value.codigoProduto.trim(),
+          nome: form.value.nome.trim(),
+          dataCorte: form.value.dataCorte ? form.value.dataCorte : null,
+          pecas: pecasSelecionadas.value.map((peca) => ({
+            catalogoPecaId: peca.catalogoPecaId,
+            setorCorteOpcaoId: peca.setorCorteOpcaoId,
+          })),
+        })
+        addToast('success', `Modelo "${form.value.nome}" cadastrado com sucesso.`)
+      }
+      configStore.invalidateModelos()
+      await fetchModelos(true)
+      closeModal()
+    } catch (err: any) {
+      const code = err?.response?.data?.code
+      const serverMsg = err?.response?.data?.error
+
+      if (code === 'MODELO_DUPLICATE_CODE') {
+        modalStep.value = 1
+        formErrors.value.codigoProduto = 'Este código de produto já está em uso.'
+      } else {
+        addToast('error', typeof serverMsg === 'string' ? serverMsg : 'Erro ao cadastrar modelo.')
+      }
+    } finally {
+      loadingCreate.value = false
+    }
+  }
+
+  function openModal() {
+    editingModeloId.value = ''
+    modalStep.value = 1
+    form.value = { marcaId: '', codigoProduto: '', nome: '', dataCorte: '' }
+    pecasSelecionadas.value = []
+    formErrors.value = {}
+    showModal.value = true
+    void fetchStep2Options()
+  }
+
+  async function openEditPecas(modelo: Modelo) {
+    editingModeloId.value = modelo.id
+    modalStep.value = 2
+    formErrors.value = {}
+    searchPecaText.value = ''
+    showModal.value = true
+    await fetchStep2Options()
+    try {
+      const { data } = await api.get(`/admin/modelos/${modelo.id}`)
+      form.value = {
+        marcaId: data.marcaId,
+        codigoProduto: data.codigoProduto,
+        nome: data.nome,
+        dataCorte: toDateInputValue(data.dataCorte),
+      }
+      pecasSelecionadas.value = (data.pecas || []).map((peca: any) => ({
+        pecaModeloId: peca.id,
+        catalogoPecaId: peca.catalogoPecaId || peca.catalogoPeca?.id || '',
+        numero: peca.catalogoPeca?.numero || 'Vincular',
+        nome: peca.catalogoPeca?.nome || peca.nome,
+        codigoOriginal: peca.catalogoPeca?.codigoOriginal || null,
+        setorCorteOpcaoId: peca.setorCorteOpcaoId || '',
+      }))
+    } catch (err: any) {
+      closeModal()
+      addToast('error', err?.response?.data?.error || 'Não foi possível carregar as peças deste modelo.')
+    }
+  }
+
+  function closeModal() {
+    showModal.value = false
+    editingModeloId.value = ''
+  }
+
+  onMounted(async () => {
+    await Promise.all([fetchModelos(), fetchMarcas()])
+  })
+
+  return {
+    modelos,
+    marcas,
+    loading,
+    loadingCreate,
+    showModal,
+    showBrandManager,
+    modalStep,
+    editingModeloId,
+    searchQuery,
+    toasts,
+    form,
+    formErrors,
+    pecasSelecionadas,
+    catalogoPecas,
+    maquinasCorte,
+    searchPecaText,
+    showAutocomplete,
+    filteredModelos,
+    podeEditarCatalogo,
+    stats,
+    filteredCatalogo,
+    getStatusBadge: getModeloStatusBadge,
+    sanitizeCodigoProduto,
+    fetchModelos,
+    handleMarcaCreated,
+    handleMarcaUpdated,
+    advanceToStep2,
+    addPecaFromCatalogo,
+    vincularPecaExistente,
+    removePeca,
+    handleCreateModelo,
+    openModal,
+    openEditPecas,
+    closeModal,
+  }
+}
