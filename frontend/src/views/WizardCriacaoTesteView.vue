@@ -261,8 +261,11 @@ async function carregarModelosDisponiveis() {
 async function carregarOrdensPendentes() {
   if (!podeConfigurarModelagem.value) return
   try {
-    const { data } = await api.get<OrdemTeste[]>('/lotes')
-    ordensPendentes.value = (data || [])
+    const { data } = await api.get<OrdemTeste[] | { data?: OrdemTeste[] }>('/lotes', {
+      params: { status: 'AGUARDANDO_MODELAGEM', page: 1, limit: 100 },
+    })
+    const lista = Array.isArray(data) ? data : (data?.data || [])
+    ordensPendentes.value = lista
       .filter((ordem) => ordem.status === 'AGUARDANDO_MODELAGEM')
       .sort((a, b) => new Date(a.dataInicio || '').getTime() - new Date(b.dataInicio || '').getTime())
   } catch {

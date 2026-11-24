@@ -3,15 +3,17 @@ import type { Request, Response } from 'express';
 import { AppDataSource } from '../../config/database';
 import { perfilPossuiPermissao } from '../../services/rbac.service';
 import { DashboardController } from '../dashboard.controller';
-import { OrdemTeste } from '../../entities/OrdemTeste';
 import { OcorrenciaProducao } from '../../entities/OcorrenciaProducao';
 import { Inspecao } from '../../entities/Inspecao';
 import { Retrabalho } from '../../entities/Retrabalho';
 import { Anexo } from '../../entities/Anexo';
+import { Setor } from '../../entities/Setor';
+import { Planta } from '../../entities/Planta';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
     getRepository: vi.fn(),
+    query: vi.fn(),
   },
 }));
 
@@ -48,34 +50,30 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       code: 'PLANTA_FORA_DO_ESCOPO',
     });
     expect(AppDataSource.getRepository).not.toHaveBeenCalled();
+    expect(AppDataSource.query).not.toHaveBeenCalled();
   });
 
-  it('calcula KPIs A, B, C e D agregados com sucesso para usuário autorizado', async () => {
+  it('calcula KPIs A (SQL CTE), B, C e D agregados com sucesso para usuário autorizado', async () => {
     vi.mocked(perfilPossuiPermissao).mockResolvedValue(true);
     const controller = new DashboardController();
 
-    const mockOrdemQB: any = {
-      leftJoinAndSelect: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      andWhere: vi.fn().mockReturnThis(),
-      orderBy: vi.fn().mockReturnThis(),
-      getMany: vi.fn().mockResolvedValue([
-        {
-          id: 'ord-1',
-          codigoBarras: 'ORD-001',
-          dataInicio: new Date('2026-11-01T10:00:00Z'),
-          rastreamentos: [
-            {
-              tipoLote: 'LOTE_PRINCIPAL',
-              dataEntrada: new Date('2026-11-01T10:00:00Z'),
-              dataSaida: new Date('2026-11-01T12:00:00Z'),
-              tempoPermanenciaMin: 120,
-            },
-          ],
-          modelo: { id: 'mod-1', nome: 'Sneaker Pro', marca: { nome: 'Dass Footwear' } },
-        },
-      ]),
-    };
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([
+      {
+        total_ordens_ativas: 1,
+        media_caixa_teste: 0,
+        media_lote_principal: 2,
+        grafico: [
+          {
+            codigoBarras: 'ORD-001',
+            tipoLote: 'LOTE_PRINCIPAL',
+            leadTimeHoras: 2,
+            modelo: 'Sneaker Pro',
+            marca: 'Dass Footwear',
+            dataInicio: '2026-11-01T10:00:00.000Z',
+          },
+        ],
+      },
+    ]);
 
     const mockOcorrenciaQB: any = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
@@ -146,7 +144,6 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     };
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
-      if (entity === OrdemTeste) return { createQueryBuilder: () => mockOrdemQB } as any;
       if (entity === OcorrenciaProducao) return { createQueryBuilder: () => mockOcorrenciaQB } as any;
       if (entity === Inspecao) return { createQueryBuilder: () => mockInspecaoQB } as any;
       if (entity === Retrabalho) return { createQueryBuilder: () => mockRetrabalhoQB } as any;
@@ -165,6 +162,11 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     } as unknown as Response;
 
     await controller.getKpis(req, res);
+
+    const [sqlExecutado, paramsExecutados] = vi.mocked(AppDataSource.query).mock.calls[0];
+    expect(String(sqlExecutado)).toContain('COUNT(DISTINCT id)::int AS total_ordens_ativas');
+    expect(String(sqlExecutado)).toContain('WHEN o.permitir_avanco_parcial THEN');
+    expect(paramsExecutados).toEqual(['REPROVADO']);
 
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -211,7 +213,69 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
             }),
           ]),
         }),
-      })
+      }),
     );
+  });
+
+  it('aplica filtros parametrizados de planta, período e setor na CTE do KPI A', async () => {
+    vi.mocked(perfilPossuiPermissao).mockResolvedValue(true);
+    const controller = new DashboardController();
+    const plantaId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const setorId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([
+      { total_ordens_ativas: 3, media_caixa_teste: 1.5, media_lote_principal: 4.2, grafico: [] },
+    ]);
+
+    const emptyQb: any = {
+      leftJoin: vi.fn().mockReturnThis(),
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      groupBy: vi.fn().mockReturnThis(),
+      addGroupBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([]),
+      getRawMany: vi.fn().mockResolvedValue([]),
+    };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === Planta) return { findOneBy: vi.fn().mockResolvedValue({ id: plantaId }) } as any;
+      if (entity === Setor) {
+        return {
+          createQueryBuilder: () => ({
+            where: vi.fn().mockReturnThis(),
+            andWhere: vi.fn().mockReturnThis(),
+            getOne: vi.fn().mockResolvedValue({ id: setorId }),
+          }),
+        } as any;
+      }
+      return { createQueryBuilder: () => emptyQb, find: vi.fn().mockResolvedValue([]) } as any;
+    });
+
+    const req = {
+      user: { perfilId: 'perfil-admin', plantaId: null },
+      query: {
+        plantaId,
+        setorId,
+        dataInicio: '2026-11-01',
+        dataFim: '2026-11-15',
+      },
+    } as unknown as Request;
+    const res = {
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn().mockReturnThis(),
+    } as unknown as Response;
+
+    await controller.getKpis(req, res);
+
+    const [sqlExecutado, paramsExecutados] = vi.mocked(AppDataSource.query).mock.calls[0];
+    expect(String(sqlExecutado)).toContain('o.planta_id = $2');
+    expect(String(sqlExecutado)).toContain('o.data_inicio >= $3');
+    expect(String(sqlExecutado)).toContain('o.data_inicio < $4');
+    expect(String(sqlExecutado)).toContain("etapa->>'setorId' = $5");
+    expect(paramsExecutados).toEqual(['REPROVADO', plantaId, '2026-11-01', '2026-11-16', setorId]);
   });
 });

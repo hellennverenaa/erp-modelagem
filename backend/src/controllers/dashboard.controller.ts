@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { In, SelectQueryBuilder } from 'typeorm';
 import { z } from 'zod';
 import { AppDataSource } from '../config/database';
-import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { OrdemTesteStatus } from '../entities/OrdemTeste';
 import { OcorrenciaProducao, StatusOcorrencia } from '../entities/OcorrenciaProducao';
 import { Inspecao, TipoInspecao } from '../entities/Inspecao';
 import { Retrabalho } from '../entities/Retrabalho';
@@ -181,128 +181,155 @@ export class DashboardController {
       const filtros = parseResult.data;
       const escopo = await this.resolverEscopoPlantas(req, filtros.plantaId);
       await this.validarSetorNoEscopo(filtros.setorId, escopo);
-      const agora = new Date();
 
       // ==========================================
-      // KPI A: LEAD TIME + ORDENS EM ANDAMENTO
+      // KPI A: LEAD TIME + ORDENS EM ANDAMENTO (SQL Agregado via CTEs)
       // ==========================================
-      const queryOrdens = AppDataSource
-        .getRepository(OrdemTeste)
-        .createQueryBuilder('ordem')
-        .leftJoinAndSelect('ordem.rastreamentos', 'rastreamento')
-        .leftJoinAndSelect('ordem.modelo', 'modelo')
-        .leftJoinAndSelect('modelo.marca', 'marca')
-        .where('ordem.status IN (:...statuses)', {
-          statuses: Object.values(OrdemTesteStatus).filter(
-            (status) => status !== OrdemTesteStatus.REPROVADO,
-          ),
-        })
-        .orderBy('ordem.dataInicio', 'DESC');
+      const kpiAParams: unknown[] = [OrdemTesteStatus.REPROVADO];
+      const condicoesKpiA: string[] = ['o.status <> $1'];
 
       if (escopo.plantaId) {
-        queryOrdens.andWhere('ordem.plantaId = :plantaId', { plantaId: escopo.plantaId });
+        kpiAParams.push(escopo.plantaId);
+        condicoesKpiA.push(`o.planta_id = $${kpiAParams.length}`);
       }
-      aplicarFiltroPeriodo(queryOrdens, 'ordem.dataInicio', filtros);
-
-      const ordensCarregadas = await queryOrdens.getMany();
-      const ordensAtivas = filtros.setorId
-        ? ordensCarregadas.filter((ordem) => {
-            if (ordem.rotaSnapshot) {
-              return Array.isArray(ordem.rotaSnapshot.etapas) &&
-                ordem.rotaSnapshot.etapas.some((etapa) => etapa.setorId === filtros.setorId);
-            }
-            return (ordem.rastreamentos ?? []).some((rastreamento) => rastreamento.setorId === filtros.setorId);
-          })
-        : ordensCarregadas;
-      const leadTimeResultados: {
-        modeloId: string;
-        codigoBarras: string;
-        tipoLote: string;
-        leadTimeHoras: number;
-        modelo: string;
-        marca: string;
-        dataInicio: Date;
-      }[] = [];
-
-      for (const ordem of ordensAtivas) {
-        const rastreamentos = ordem.rastreamentos ?? [];
-
-        // Uma ordem sem bipagens conta no WIP, mas ainda não tem tipo de lote
-        // confirmado para compor os indicadores de Lead Time por lote.
-        if (rastreamentos.length === 0) continue;
-
-        const byLote: Record<string, typeof rastreamentos> = {
-          CAIXA_TESTE: [],
-          LOTE_PRINCIPAL: [],
-        };
-
-        for (const rastreamento of rastreamentos) {
-          if (rastreamento.tipoLote === 'CAIXA_TESTE') byLote.CAIXA_TESTE.push(rastreamento);
-          else byLote.LOTE_PRINCIPAL.push(rastreamento);
-        }
-
-        for (const [tipo, trackings] of Object.entries(byLote)) {
-          if (trackings.length === 0) continue;
-
-          let totalMinAbsoluto = 0;
-          for (const rastreamento of trackings) {
-            if (rastreamento.dataSaida) {
-              totalMinAbsoluto += rastreamento.tempoPermanenciaMin ?? 0;
-            } else {
-              const entrada = rastreamento.dataEntrada ?? rastreamento.createdAt;
-              totalMinAbsoluto += Math.max(0, Math.floor((agora.getTime() - entrada.getTime()) / 60000));
-            }
-          }
-
-          leadTimeResultados.push({
-            modeloId: ordem.modelo?.id ?? ordem.modeloId ?? ordem.codigoBarras,
-            codigoBarras: ordem.codigoBarras,
-            tipoLote: tipo,
-            leadTimeHoras: safeNum(totalMinAbsoluto / 60),
-            modelo: ordem.modelo?.nome ?? 'N/A',
-            marca: ordem.modelo?.marca?.nome ?? 'N/A',
-            dataInicio: ordem.dataInicio,
-          });
-        }
+      if (filtros.dataInicio) {
+        kpiAParams.push(filtros.dataInicio);
+        condicoesKpiA.push(`o.data_inicio >= $${kpiAParams.length}`);
+      }
+      if (filtros.dataFim) {
+        kpiAParams.push(proximoDia(filtros.dataFim));
+        condicoesKpiA.push(`o.data_inicio < $${kpiAParams.length}`);
+      }
+      if (filtros.setorId) {
+        kpiAParams.push(filtros.setorId);
+        const setorParam = `$${kpiAParams.length}`;
+        condicoesKpiA.push(`(
+          (o.rota_snapshot IS NOT NULL AND EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(COALESCE(o.rota_snapshot->'etapas', '[]'::jsonb)) etapa
+            WHERE etapa->>'setorId' = ${setorParam}
+          ))
+          OR (o.rota_snapshot IS NULL AND EXISTS (
+            SELECT 1 FROM rastreamentos r_f WHERE r_f.ordem_teste_id = o.id AND r_f.setor_id = ${setorParam}
+          ))
+        )`);
       }
 
-      leadTimeResultados.sort((a, b) => b.dataInicio.getTime() - a.dataInicio.getTime());
+      const kpiASql = `
+        WITH ordens_filtradas AS (
+          SELECT
+            o.id,
+            o.modelo_id,
+            o.codigo_barras,
+            o.data_inicio,
+            o.permitir_avanco_parcial,
+            m.nome AS modelo_nome,
+            ma.nome AS marca_nome
+          FROM ordens_teste o
+          LEFT JOIN modelos m ON m.id = o.modelo_id
+          LEFT JOIN marcas ma ON ma.id = m.marca_id
+          WHERE ${condicoesKpiA.join(' AND ')}
+        ),
+        lead_time_por_lote AS (
+          SELECT
+            o.id AS ordem_id,
+            COALESCE(o.modelo_id::text, o.codigo_barras) AS modelo_chave,
+            o.codigo_barras,
+            o.data_inicio,
+            COALESCE(o.modelo_nome, 'N/A') AS modelo,
+            COALESCE(o.marca_nome, 'N/A') AS marca,
+            CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END AS tipo_lote,
+            CASE
+              WHEN o.permitir_avanco_parcial THEN
+                GREATEST(
+                  0,
+                  FLOOR(EXTRACT(EPOCH FROM (MAX(COALESCE(r.data_saida, NOW())) - MIN(COALESCE(r.data_entrada, r.created_at)))) / 60)
+                  - COALESCE(SUM(COALESCE(r.tempo_pausado_min, 0)), 0)
+                )
+              ELSE
+                SUM(
+                  CASE
+                    WHEN r.data_saida IS NOT NULL THEN COALESCE(r.tempo_permanencia_min, 0)
+                    ELSE GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - COALESCE(r.data_entrada, r.created_at))) / 60))
+                  END
+                )
+            END AS total_min
+          FROM ordens_filtradas o
+          INNER JOIN rastreamentos r ON r.ordem_teste_id = o.id
+          GROUP BY
+            o.id,
+            o.modelo_id,
+            o.codigo_barras,
+            o.data_inicio,
+            o.permitir_avanco_parcial,
+            o.modelo_nome,
+            o.marca_nome,
+            CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END
+        ),
+        resumo_wip AS (
+          SELECT COUNT(DISTINCT id)::int AS total_ordens_ativas FROM ordens_filtradas
+        ),
+        top_ct AS (
+          SELECT total_min / 60.0 AS horas
+          FROM lead_time_por_lote
+          WHERE tipo_lote = 'CAIXA_TESTE'
+          ORDER BY data_inicio DESC
+          LIMIT 5
+        ),
+        top_lp AS (
+          SELECT total_min / 60.0 AS horas
+          FROM lead_time_por_lote
+          WHERE tipo_lote = 'LOTE_PRINCIPAL'
+          ORDER BY data_inicio DESC
+          LIMIT 5
+        ),
+        lp_mais_recente_por_modelo AS (
+          SELECT DISTINCT ON (modelo_chave)
+            codigo_barras,
+            tipo_lote,
+            ROUND((total_min / 60.0)::numeric, 2)::float AS lead_time_horas,
+            modelo,
+            marca,
+            data_inicio
+          FROM lead_time_por_lote
+          WHERE tipo_lote = 'LOTE_PRINCIPAL'
+          ORDER BY modelo_chave, data_inicio DESC
+        ),
+        grafico_top10 AS (
+          SELECT
+            codigo_barras AS "codigoBarras",
+            tipo_lote AS "tipoLote",
+            lead_time_horas AS "leadTimeHoras",
+            modelo,
+            marca,
+            data_inicio AS "dataInicio"
+          FROM lp_mais_recente_por_modelo
+          ORDER BY lead_time_horas DESC, data_inicio DESC
+          LIMIT 10
+        )
+        SELECT
+          (SELECT total_ordens_ativas FROM resumo_wip) AS total_ordens_ativas,
+          COALESCE((SELECT AVG(horas) FROM top_ct), 0)::float AS media_caixa_teste,
+          COALESCE((SELECT AVG(horas) FROM top_lp), 0)::float AS media_lote_principal,
+          COALESCE((SELECT json_agg(g) FROM grafico_top10 g), '[]'::json) AS grafico
+      `;
 
-      const lotePrincipalMaisRecentePorModelo = new Map<string, (typeof leadTimeResultados)[number]>();
-      for (const resultado of leadTimeResultados) {
-        if (resultado.tipoLote !== 'LOTE_PRINCIPAL') continue;
-        const atual = lotePrincipalMaisRecentePorModelo.get(resultado.modeloId);
-        if (!atual || resultado.dataInicio.getTime() > atual.dataInicio.getTime()) {
-          lotePrincipalMaisRecentePorModelo.set(resultado.modeloId, resultado);
-        }
-      }
-
-      const graficoPorModelo = Array.from(lotePrincipalMaisRecentePorModelo.values())
-        .sort((a, b) => b.leadTimeHoras - a.leadTimeHoras || b.dataInicio.getTime() - a.dataInicio.getTime())
-        .slice(0, 10)
-        .map(({ codigoBarras, tipoLote, leadTimeHoras, modelo, marca, dataInicio }) => ({
-          codigoBarras,
-          tipoLote,
-          leadTimeHoras,
-          modelo,
-          marca,
-          dataInicio,
-        }));
-
-      const ctList = leadTimeResultados.filter((resultado) => resultado.tipoLote === 'CAIXA_TESTE');
-      const lpList = leadTimeResultados.filter((resultado) => resultado.tipoLote === 'LOTE_PRINCIPAL');
-      const avgCT = ctList.length > 0
-        ? ctList.slice(0, 5).reduce((soma, item) => soma + item.leadTimeHoras, 0) / Math.min(5, ctList.length)
-        : 0;
-      const avgLP = lpList.length > 0
-        ? lpList.slice(0, 5).reduce((soma, item) => soma + item.leadTimeHoras, 0) / Math.min(5, lpList.length)
-        : 0;
+      const kpiARows = (await AppDataSource.query(kpiASql, kpiAParams)) as Array<{
+        total_ordens_ativas: number | string;
+        media_caixa_teste: number | string;
+        media_lote_principal: number | string;
+        grafico: unknown;
+      }>;
+      const kpiARow = kpiARows[0];
+      const graficoBruto = typeof kpiARow?.grafico === 'string'
+        ? JSON.parse(kpiARow.grafico)
+        : (kpiARow?.grafico ?? []);
 
       const kpiA = {
-        totalOrdensAtivas: ordensAtivas.length,
-        mediaCaixaTeste: safeNum(avgCT),
-        mediaLotePrincipal: safeNum(avgLP),
-        grafico: graficoPorModelo,
+        totalOrdensAtivas: Number(kpiARow?.total_ordens_ativas ?? 0),
+        mediaCaixaTeste: safeNum(Number(kpiARow?.media_caixa_teste ?? 0)),
+        mediaLotePrincipal: safeNum(Number(kpiARow?.media_lote_principal ?? 0)),
+        grafico: Array.isArray(graficoBruto) ? graficoBruto : [],
       };
 
       // ==========================================

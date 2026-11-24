@@ -34,7 +34,7 @@ interface RastreamentoItem {
   id: string
   setorId: string
   setor?: { id: string; nome: string; tipoSetor?: string; bipagemApenasSaida?: boolean }
-  estacao?: { id: string; nome: string; codigo?: string }
+  estacao?: { id: string; nome?: string; descricao?: string | null; codigo?: string }
   operadorEntrada?: { id: string; nomeCompleto?: string; usuario?: string; email?: string }
   operadorSaida?: { id: string; nomeCompleto?: string; usuario?: string; email?: string }
   tipoLote: 'CAIXA_TESTE' | 'LOTE_PRINCIPAL'
@@ -120,6 +120,8 @@ const selectedAuditNode = ref<{
 let socket: Socket | null = null
 let timerInterval: any = null
 let socketRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let wsDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let fetchAbortController: AbortController | null = null
 let socketRefreshInProgress = false
 
 const nodeRefs = ref<Record<string, HTMLElement>>({})
@@ -252,12 +254,29 @@ function getElapsedTimeInfo(node: NodeTrackItem) {
 }
 
 // --------------------------------------------------
-// Fetch Único Unificado (Payload Síncrono)
+// Fetch Único Unificado (Projeção Enxuta para TV)
 // --------------------------------------------------
+function scheduleOrdensRefresh() {
+  if (wsDebounceTimer) {
+    clearTimeout(wsDebounceTimer)
+  }
+  wsDebounceTimer = setTimeout(() => {
+    wsDebounceTimer = null
+    void fetchOrdensEPosicoes()
+  }, 350)
+}
+
 async function fetchOrdensEPosicoes() {
+  fetchAbortController?.abort()
+  const controller = new AbortController()
+  fetchAbortController = controller
+
   try {
-    const res = await api.get('/lotes')
-    const lotesBrutos: any[] = res.data || []
+    const res = await api.get('/lotes/rastreamento-tv', {
+      params: { limit: 50 },
+      signal: controller.signal,
+    })
+    const lotesBrutos: any[] = Array.isArray(res.data) ? res.data : (res.data?.data || [])
 
     const statusFinais = ['APROVADO', 'REPROVADO', 'LIBERADO_PRODUCAO', 'CANCELADO']
     const ordensAtivas = lotesBrutos.filter(o => !statusFinais.includes(o.status))
@@ -329,7 +348,7 @@ async function fetchOrdensEPosicoes() {
         bipagemApenasSaida: h.setor?.bipagemApenasSaida || false,
         operadorEntradaNome: h.operadorEntrada?.nomeCompleto || h.operadorEntrada?.usuario || null,
         operadorSaidaNome: h.operadorSaida?.nomeCompleto || h.operadorSaida?.usuario || null,
-        estacaoNome: h.estacao?.nome || (h.estacao as any)?.codigo || null,
+        estacaoNome: h.estacao?.descricao || h.estacao?.nome || (h.estacao as any)?.codigo || null,
         ocorrencias: h.ocorrencias || []
       }))
 
@@ -346,7 +365,7 @@ async function fetchOrdensEPosicoes() {
         bipagemApenasSaida: h.setor?.bipagemApenasSaida || false,
         operadorEntradaNome: h.operadorEntrada?.nomeCompleto || h.operadorEntrada?.usuario || null,
         operadorSaidaNome: h.operadorSaida?.nomeCompleto || h.operadorSaida?.usuario || null,
-        estacaoNome: h.estacao?.nome || (h.estacao as any)?.codigo || null,
+        estacaoNome: h.estacao?.descricao || h.estacao?.nome || (h.estacao as any)?.codigo || null,
         ocorrencias: h.ocorrencias || []
       }))
 
@@ -416,7 +435,8 @@ async function fetchOrdensEPosicoes() {
     if (!selectedOrdemId.value && ordens.value.length > 0) {
       selectedOrdemId.value = ordens.value[0].id
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return
     console.error('[RastreamentoOrdemView] Erro ao carregar ordens:', err)
   } finally {
     loading.value = false
@@ -587,11 +607,19 @@ function initWebSocket() {
   })
 
   socket.on('peca:avanco', () => {
-    fetchOrdensEPosicoes()
+    scheduleOrdensRefresh()
   })
 
   socket.on('rastreamento:atualizado', () => {
-    fetchOrdensEPosicoes()
+    scheduleOrdensRefresh()
+  })
+
+  socket.on('transferencia:realizada', () => {
+    scheduleOrdensRefresh()
+  })
+
+  socket.on('transferencia:reaberta', () => {
+    scheduleOrdensRefresh()
   })
 }
 
@@ -615,6 +643,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (wsDebounceTimer) {
+    clearTimeout(wsDebounceTimer)
+    wsDebounceTimer = null
+  }
+  fetchAbortController?.abort()
+  fetchAbortController = null
   if (socketRefreshTimer) {
     clearTimeout(socketRefreshTimer)
     socketRefreshTimer = null

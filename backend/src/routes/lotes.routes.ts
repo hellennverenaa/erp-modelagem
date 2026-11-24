@@ -101,6 +101,7 @@ router.post(
  *         description: Erro interno do servidor
  */
 router.get('/', lotesController.getLotes);
+router.get('/rastreamento-tv', lotesController.getLotesRastreamentoTv);
 
 /**
  * @swagger

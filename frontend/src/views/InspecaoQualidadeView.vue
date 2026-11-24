@@ -273,11 +273,11 @@ async function carregarDadosIniciais() {
   try {
     const [resSetores, resLotes, resPendentes] = await Promise.all([
       api.get('/admin/setores'),
-      api.get('/lotes'),
+      api.get('/lotes', { params: { ativosOnly: 'true', page: 1, limit: 100 } }),
       api.get('/inspecoes/pendentes')
     ])
     setoresList.value = resSetores.data || []
-    lotesDisponiveis.value = resLotes.data || []
+    lotesDisponiveis.value = Array.isArray(resLotes.data) ? resLotes.data : (resLotes.data?.data || [])
     lotesPendentesInspecao.value = resPendentes.data || []
   } catch (err: any) {
     console.error('[InspecaoQualidadeView] Erro ao carregar dados iniciais:', err)

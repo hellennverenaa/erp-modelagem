@@ -90,7 +90,7 @@ async function refreshCurrentUser(): Promise<void> {
 }
 
 function login(newToken: string, userData: UsuarioLogado) {
-  retrySessionEndpointAfter = 0
+  retrySessionEndpointAfter = Date.now() + sessionValidationIntervalMs
   token.value = newToken
   user.value = userData
   storeAccessToken(newToken)

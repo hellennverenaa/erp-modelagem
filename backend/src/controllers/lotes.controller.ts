@@ -5,6 +5,7 @@ import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { RotaModelo } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
+import { Rastreamento } from '../entities/Rastreamento';
 import { AuditLog } from '../entities/AuditLog';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Setor } from '../entities/Setor';
@@ -63,6 +64,11 @@ const updateLoteSchema = z.object({
 });
 
 const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const STATUS_FINAIS_ORDEM = [
+  OrdemTesteStatus.APROVADO,
+  OrdemTesteStatus.REPROVADO,
+  OrdemTesteStatus.LIBERADO_PRODUCAO,
+];
 function isUuid(val: any): boolean {
   return typeof val === 'string' && uuidRegex.test(val);
 }
@@ -171,7 +177,7 @@ export class LotesController {
 
   /**
    * GET /api/lotes ou /api/ordens-teste
-   * Lista todas as ordens de teste cadastradas no sistema.
+   * Lista ordens de teste sem produto cartesiano (carrega relações 1:N em lote via IN).
    */
   public getLotes = async (req: Request, res: Response): Promise<Response> => {
     try {
@@ -183,23 +189,15 @@ export class LotesController {
       const page = req.query.page ? Math.max(1, Number(req.query.page) || 1) : undefined;
       const limit = req.query.limit ? Math.max(1, Math.min(100, Number(req.query.limit) || 20)) : undefined;
       const statusFiltro = req.query.status as OrdemTesteStatus | undefined;
+      const ativosOnly = req.query.ativosOnly === 'true';
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
 
       const loteRepo = AppDataSource.getRepository(OrdemTeste);
       const queryBuilder = loteRepo.createQueryBuilder('ordem')
         .leftJoinAndSelect('ordem.modelo', 'modelo')
-        .leftJoinAndSelect('modelo.pecas', 'pecas')
-        .leftJoinAndSelect('pecas.setorCorteOpcao', 'setorCorteOpcao')
         .leftJoinAndSelect('modelo.marca', 'marca')
-        .leftJoinAndSelect('modelo.rotas', 'rotas')
-        .leftJoinAndSelect('rotas.setor', 'rotaSetor')
         .leftJoinAndSelect('ordem.planta', 'planta')
-        .leftJoinAndSelect('ordem.criadoPor', 'criadoPor')
-        .leftJoinAndSelect('ordem.rastreamentos', 'rastreamentos')
-        .leftJoinAndSelect('rastreamentos.setor', 'rastrSetor')
-        .leftJoinAndSelect('rastreamentos.estacao', 'rastrEstacao')
-        .leftJoinAndSelect('rastreamentos.operadorEntrada', 'operadorEntrada')
-        .leftJoinAndSelect('rastreamentos.operadorSaida', 'operadorSaida');
+        .leftJoinAndSelect('ordem.criadoPor', 'criadoPor');
 
       if (!acessoTodasPlantas && req.user?.plantaId) {
         queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: req.user.plantaId });
@@ -207,6 +205,8 @@ export class LotesController {
 
       if (statusFiltro && Object.values(OrdemTesteStatus).includes(statusFiltro)) {
         queryBuilder.andWhere('ordem.status = :status', { status: statusFiltro });
+      } else if (ativosOnly) {
+        queryBuilder.andWhere('ordem.status NOT IN (:...statusFinais)', { statusFinais: STATUS_FINAIS_ORDEM });
       }
 
       if (q) {
@@ -228,18 +228,72 @@ export class LotesController {
         lotes = items;
         total = count;
       } else {
-        lotes = await queryBuilder.getMany();
+        lotes = await queryBuilder.take(200).getMany();
         total = lotes.length;
       }
 
-      const lotesComSla = lotes.map(l => {
-        if (l.modelo?.rotas) {
-          const rotasDaPlanta = l.modelo.rotas.filter((rota) => rota.plantaId === l.plantaId);
-          const versao = l.rotaVersao ?? rotasDaPlanta.reduce((maior, rota) => Math.max(maior, rota.versao || 1), 0);
-          l.modelo.rotas = rotasDaPlanta.filter((rota) => (rota.versao || 1) === versao);
+      if (lotes.length > 0) {
+        const ordemIds = lotes.map((l) => l.id);
+        const modeloIds = [...new Set(lotes.map((l) => l.modeloId).filter(Boolean))];
+
+        const [pecas, rotas, rastreamentos] = await Promise.all([
+          modeloIds.length > 0
+            ? AppDataSource.getRepository(Peca).find({
+                where: { modeloId: In(modeloIds) },
+                relations: { setorCorteOpcao: true },
+              })
+            : Promise.resolve([]),
+          modeloIds.length > 0
+            ? AppDataSource.getRepository(RotaModelo).find({
+                where: { modeloId: In(modeloIds) },
+                relations: { setor: true },
+                order: { ordem: 'ASC' },
+              })
+            : Promise.resolve([]),
+          AppDataSource.getRepository(Rastreamento).find({
+            where: { ordemTesteId: In(ordemIds) },
+            relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
+            order: { dataEntrada: 'ASC' },
+          }),
+        ]);
+
+        const pecasPorModelo = new Map<string, Peca[]>();
+        for (const peca of pecas) {
+          const lista = pecasPorModelo.get(peca.modeloId) ?? [];
+          lista.push(peca);
+          pecasPorModelo.set(peca.modeloId, lista);
         }
-        return { ...l, slasPorSetor: l.slasPorSetor || null };
-      });
+
+        const rotasPorModelo = new Map<string, RotaModelo[]>();
+        for (const rota of rotas) {
+          const lista = rotasPorModelo.get(rota.modeloId) ?? [];
+          lista.push(rota);
+          rotasPorModelo.set(rota.modeloId, lista);
+        }
+
+        const rastPorOrdem = new Map<string, Rastreamento[]>();
+        for (const rast of rastreamentos) {
+          const lista = rastPorOrdem.get(rast.ordemTesteId) ?? [];
+          lista.push(rast);
+          rastPorOrdem.set(rast.ordemTesteId, lista);
+        }
+
+        for (const lote of lotes) {
+          lote.rastreamentos = rastPorOrdem.get(lote.id) ?? [];
+          if (lote.modelo) {
+            lote.modelo.pecas = pecasPorModelo.get(lote.modeloId) ?? [];
+            const rotasDaPlanta = (rotasPorModelo.get(lote.modeloId) ?? []).filter(
+              (rota) => rota.plantaId === lote.plantaId,
+            );
+            const versao =
+              lote.rotaVersao ??
+              rotasDaPlanta.reduce((maior, rota) => Math.max(maior, rota.versao || 1), 0);
+            lote.modelo.rotas = rotasDaPlanta.filter((rota) => (rota.versao || 1) === versao);
+          }
+        }
+      }
+
+      const lotesComSla = lotes.map((l) => ({ ...l, slasPorSetor: l.slasPorSetor || null }));
 
       res.setHeader('X-Total-Count', total);
 
@@ -258,6 +312,171 @@ export class LotesController {
     } catch (error) {
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar ordens de teste:');
       return res.status(500).json({ error: 'Erro ao listar ordens de teste' });
+    }
+  };
+
+  /**
+   * GET /api/lotes/rastreamento-tv
+   * Endpoint enxuto e paginado para TV de Rastreamento (apenas ordens ativas e projeção estrita).
+   */
+  public getLotesRastreamentoTv = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
+      if (!acessoTodasPlantas && !req.user?.plantaId) {
+        return res.status(403).json({ error: 'Usuário sem planta associada.', code: 'PLANTA_REQUIRED' });
+      }
+
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const take = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
+      const skip = (page - 1) * take;
+      const ordemTesteId = typeof req.query.ordemTesteId === 'string' && isUuid(req.query.ordemTesteId)
+        ? req.query.ordemTesteId
+        : undefined;
+
+      const queryBuilder = AppDataSource.getRepository(OrdemTeste)
+        .createQueryBuilder('ordem')
+        .leftJoin('ordem.modelo', 'modelo')
+        .leftJoin('ordem.planta', 'planta')
+        .select([
+          'ordem.id',
+          'ordem.codigoBarras',
+          'ordem.status',
+          'ordem.possuiCaixaTeste',
+          'ordem.permitirAvancoParcial',
+          'ordem.slasPorSetor',
+          'ordem.rotaSnapshot',
+          'ordem.rotaVersao',
+          'ordem.plantaId',
+          'ordem.modeloId',
+          'ordem.createdAt',
+          'modelo.id',
+          'modelo.nome',
+          'modelo.codigoProduto',
+          'modelo.dataCorte',
+          'planta.id',
+          'planta.nome',
+        ])
+        .where('ordem.status NOT IN (:...statusFinais)', { statusFinais: STATUS_FINAIS_ORDEM });
+
+      if (!acessoTodasPlantas && req.user?.plantaId) {
+        queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: req.user.plantaId });
+      }
+      if (ordemTesteId) {
+        queryBuilder.andWhere('ordem.id = :ordemTesteId', { ordemTesteId });
+      }
+
+      const [ordens, total] = await queryBuilder
+        .orderBy('ordem.createdAt', 'DESC')
+        .skip(skip)
+        .take(take)
+        .getManyAndCount();
+
+      if (ordens.length > 0) {
+        const ordemIds = ordens.map((o) => o.id);
+        const modeloIdsSemSnapshot = [
+          ...new Set(
+            ordens
+              .filter((o) => !o.rotaSnapshot?.etapas?.length)
+              .map((o) => o.modeloId)
+              .filter(Boolean),
+          ),
+        ];
+
+        const [rastreamentos, rotas] = await Promise.all([
+          AppDataSource.getRepository(Rastreamento)
+            .createQueryBuilder('r')
+            .leftJoin('r.setor', 'setor')
+            .leftJoin('r.estacao', 'estacao')
+            .leftJoin('r.operadorEntrada', 'operadorEntrada')
+            .leftJoin('r.operadorSaida', 'operadorSaida')
+            .select([
+              'r.id',
+              'r.ordemTesteId',
+              'r.setorId',
+              'r.tipoLote',
+              'r.status',
+              'r.dataEntrada',
+              'r.dataSaida',
+              'r.tempoPermanenciaMin',
+              'setor.id',
+              'setor.nome',
+              'estacao.id',
+              'estacao.codigo',
+              'estacao.descricao',
+              'operadorEntrada.id',
+              'operadorEntrada.nomeCompleto',
+              'operadorEntrada.usuario',
+              'operadorSaida.id',
+              'operadorSaida.nomeCompleto',
+              'operadorSaida.usuario',
+            ])
+            .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
+            .orderBy('r.dataEntrada', 'ASC')
+            .getMany(),
+          modeloIdsSemSnapshot.length > 0
+            ? AppDataSource.getRepository(RotaModelo).find({
+                where: { modeloId: In(modeloIdsSemSnapshot) },
+                relations: { setor: true },
+                order: { ordem: 'ASC' },
+              })
+            : Promise.resolve([]),
+        ]);
+
+        const rastPorOrdem = new Map<string, Rastreamento[]>();
+        for (const r of rastreamentos) {
+          const lista = rastPorOrdem.get(r.ordemTesteId) ?? [];
+          lista.push(r);
+          rastPorOrdem.set(r.ordemTesteId, lista);
+        }
+
+        const rotasPorModelo = new Map<string, RotaModelo[]>();
+        for (const rota of rotas) {
+          const lista = rotasPorModelo.get(rota.modeloId) ?? [];
+          lista.push(rota);
+          rotasPorModelo.set(rota.modeloId, lista);
+        }
+
+        for (const ordem of ordens) {
+          ordem.rastreamentos = rastPorOrdem.get(ordem.id) ?? [];
+          if (!ordem.modelo) continue;
+
+          if (ordem.rotaSnapshot?.etapas?.length) {
+            const slasSnap = ordem.rotaSnapshot.slasPorSetor || {};
+            (ordem.modelo as any).rotas = ordem.rotaSnapshot.etapas.map((etapa) => ({
+              setorId: etapa.setorId,
+              ordem: etapa.ordem,
+              bipagemApenasSaida: etapa.bipagemApenasSaida,
+              slaAlvoMin: slasSnap[etapa.setorId] ?? null,
+              setor: { id: etapa.setorId, nome: etapa.nome },
+            }));
+          } else {
+            const rotasDaPlanta = (rotasPorModelo.get(ordem.modeloId) ?? []).filter(
+              (rota) => rota.plantaId === ordem.plantaId,
+            );
+            const versao =
+              ordem.rotaVersao ??
+              rotasDaPlanta.reduce((maior, rota) => Math.max(maior, rota.versao || 1), 0);
+            ordem.modelo.rotas = rotasDaPlanta.filter((rota) => (rota.versao || 1) === versao);
+          }
+        }
+      }
+
+      const data = ordens.map((o) => ({
+        ...o,
+        slasPorSetor: o.slasPorSetor || null,
+      }));
+
+      res.setHeader('X-Total-Count', total);
+      return res.json({
+        data,
+        total,
+        page,
+        limit: take,
+        totalPages: Math.ceil(total / take),
+      });
+    } catch (error) {
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController.getLotesRastreamentoTv] Erro:');
+      return res.status(500).json({ error: 'Erro ao carregar ordens para rastreamento' });
     }
   };
 
