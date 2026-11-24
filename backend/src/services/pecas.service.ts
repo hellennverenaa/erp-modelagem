@@ -99,8 +99,8 @@ export class PecasService {
 
       if (q) {
         query = query.andWhere(
-          '(LOWER(p.nome) LIKE :q OR LOWER(p.numero) LIKE :q OR LOWER(p.codigo_original) LIKE :q)',
-          { q: `%${q.toLowerCase()}%` },
+          "(COALESCE(p.nome, '') || ' ' || COALESCE(p.numero, '') || ' ' || COALESCE(p.codigo_original, '')) ILIKE :q",
+          { q: `%${q}%` },
         );
       }
 
