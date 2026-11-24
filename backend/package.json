@@ -11,6 +11,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "vitest run",
+    "test:integration": "vitest run -c vitest.integration.config.mts",
     "test:watch": "vitest",
     "typeorm": "typeorm-ts-node-commonjs",
     "migration:generate": "typeorm-ts-node-commonjs migration:generate -d src/config/database.ts",
