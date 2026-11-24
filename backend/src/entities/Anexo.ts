@@ -1,18 +1,27 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { Usuario } from './Usuario';
 
 @Entity({ name: 'anexos' })
 export class Anexo {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Nome do tipo da entidade associada (ex: 'ocorrencias_producao', 'etapas_corte', 'dossies_modelo')
   @Column({ name: 'entidade_tipo', type: 'varchar', length: 100 })

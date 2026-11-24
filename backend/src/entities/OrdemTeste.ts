@@ -1,6 +1,7 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
@@ -10,6 +11,7 @@ import {
   JoinColumn,
   Index,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { Modelo } from './Modelo';
 import { Planta } from './Planta';
 import { Usuario } from './Usuario';
@@ -59,8 +61,15 @@ export interface OrdemRotaSnapshot {
 @Index('idx_ordem_teste_planta_status_created', ['plantaId', 'status', 'createdAt'])
 @Index('idx_ordem_teste_status_data_inicio', ['status', 'dataInicio'])
 export class OrdemTeste {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Modelo a ser testado nesta Ordem de Teste
   @ManyToOne(() => Modelo, (modelo) => modelo.ordensTeste, { nullable: false, onDelete: 'RESTRICT' })

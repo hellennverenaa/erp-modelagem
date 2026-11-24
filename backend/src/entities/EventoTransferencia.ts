@@ -51,7 +51,7 @@ export class EventoTransferencia {
   @Column({ name: 'planta_id', type: 'uuid' })
   plantaId: string;
 
-  @Column({ type: 'enum', enum: TipoLote, default: TipoLote.LOTE_PRINCIPAL })
+  @Column({ name: 'tipo_lote', type: 'enum', enum: TipoLote, default: TipoLote.LOTE_PRINCIPAL })
   tipoLote: TipoLote;
 
   @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })

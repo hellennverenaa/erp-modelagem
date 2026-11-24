@@ -1,12 +1,14 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { Divergencia } from './Divergencia';
 import { OrdemTeste } from './OrdemTeste';
 import { Peca } from './Peca';
@@ -15,8 +17,15 @@ import { Usuario } from './Usuario';
 
 @Entity({ name: 'retrabalhos' })
 export class Retrabalho {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Divergência que originou o retrabalho
   @ManyToOne(() => Divergencia, (divergencia) => divergencia.retrabalhos, { nullable: false, onDelete: 'CASCADE' })

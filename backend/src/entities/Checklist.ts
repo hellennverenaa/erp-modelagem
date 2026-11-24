@@ -1,6 +1,7 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
@@ -8,6 +9,7 @@ import {
   OneToMany,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { OrdemTeste } from './OrdemTeste';
 import { ChecklistTemplate } from './ChecklistTemplate';
 import { Setor } from './Setor';
@@ -22,8 +24,15 @@ export enum ChecklistStatus {
 
 @Entity({ name: 'checklists' })
 export class Checklist {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Ordem de teste que está sendo checada
   @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })

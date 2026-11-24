@@ -1,19 +1,28 @@
 import {
   Entity,
-  PrimaryGeneratedColumn,
+  PrimaryColumn,
+  BeforeInsert,
   Column,
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
 } from 'typeorm';
+import { uuidv7 } from 'uuidv7';
 import { Checklist } from './Checklist';
 import { ChecklistTemplateItem } from './ChecklistTemplateItem';
 
 @Entity({ name: 'checklist_itens' })
 export class ChecklistItem {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
+
+  @BeforeInsert()
+  gerarId() {
+    if (!this.id) {
+      this.id = uuidv7();
+    }
+  }
 
   // Checklist pai deste item respondido
   @ManyToOne(() => Checklist, (checklist) => checklist.itens, { nullable: false, onDelete: 'CASCADE' })
