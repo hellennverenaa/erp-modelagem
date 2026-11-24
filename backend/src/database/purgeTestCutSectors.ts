@@ -1,6 +1,7 @@
 import { unlink } from 'node:fs/promises';
 import * as path from 'node:path';
 import { AppDataSource } from '../config/database';
+import { logger } from '../config/logger';
 
 const schema = '"erp_modelagem"';
 const removedTypes = ['CORTE_RECEBIMENTO', 'CORTE_SEPARACAO', 'SEPARACAO_CORTE'];
@@ -310,15 +311,21 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log(JSON.stringify({
-    schema: 'erp_modelagem',
-    resultados,
-    arquivosRemovidos,
-    arquivosPendentes,
-  }, null, 2));
+  logger.info(
+    {
+      schema: 'erp_modelagem',
+      resultados,
+      arquivosRemovidos,
+      arquivosPendentes,
+    },
+    'Limpeza de setores de teste concluída',
+  );
 }
 
-main().catch(() => {
-  console.error('Limpeza abortada. Verifique a confirmação do banco de testes, o schema e o estado da conexão.');
+main().catch((error) => {
+  logger.error(
+    { err: error instanceof Error ? error.message : String(error) },
+    'Limpeza abortada. Verifique a confirmação do banco de testes, o schema e o estado da conexão.',
+  );
   process.exitCode = 1;
 });

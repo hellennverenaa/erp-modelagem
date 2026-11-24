@@ -1,4 +1,5 @@
 import { AppDataSource } from '../config/database';
+import { logger } from '../config/logger';
 import { Planta } from '../entities/Planta';
 import { Marca } from '../entities/Marca';
 import { Setor } from '../entities/Setor';
@@ -46,18 +47,16 @@ const SETORES_CONFIG = [
 ];
 
 async function runSeed() {
-  console.log('==================================================');
-  console.log('       INICIANDO DATABASE SEEDING COMPLETO        ');
-  console.log('==================================================');
+  logger.info('Iniciando database seeding completo');
 
   await AppDataSource.initialize();
-  console.log('[OK] Conexão com o banco de dados estabelecida.\n');
+  logger.info('Conexão com o banco de dados estabelecida');
 
   try {
     // ------------------------------------------------------------------
     // PASSO 1: Configuração de Categorias e Opções
     // ------------------------------------------------------------------
-    console.log('--- [PASSO 1/11] Configurações de Categorias e Opções ---');
+    logger.info('[PASSO 1/11] Configurações de Categorias e Opções');
     const categoriaRepo = AppDataSource.getRepository(ConfigCategoria);
     const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
 
@@ -125,12 +124,12 @@ async function runSeed() {
       }
       opcoesCorteMap.set(valor.toLowerCase(), opc);
     }
-    console.log('[OK] Categorias e opções de configuração sincronizadas.');
+    logger.info('[OK] Categorias e opções de configuração sincronizadas.');
 
     // ------------------------------------------------------------------
     // PASSO 2: Plantas e Setores
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 2/11] Plantas e Setores Operacionais ---');
+    logger.info('[PASSO 2/11] Plantas e Setores Operacionais');
     const plantaRepo = AppDataSource.getRepository(Planta);
     const setorRepo = AppDataSource.getRepository(Setor);
 
@@ -195,12 +194,12 @@ async function runSeed() {
         }
       }
     }
-    console.log(`[OK] 19 setores provisionados para cada planta (${plantas.length} plantas).`);
+    logger.info({ plantas: plantas.length }, `[OK] 19 setores provisionados para cada planta (${plantas.length} plantas).`);
 
     // ------------------------------------------------------------------
     // PASSO 3: Marcas
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 3/11] Marcas ---');
+    logger.info('[PASSO 3/11] Marcas');
     const marcaRepo = AppDataSource.getRepository(Marca);
     const marcasNomes = ['Nike', 'Fila', 'Osklen', 'Olympikus', 'Mizuno', 'Adidas'];
     const marcasMap = new Map<string, Marca>();
@@ -209,7 +208,7 @@ async function runSeed() {
       let marca = await marcaRepo.findOne({ where: { nome } });
       if (!marca) {
         marca = await marcaRepo.save(marcaRepo.create({ nome, ativo: true }));
-        console.log(`  └─ [OK] Marca '${nome}' criada.`);
+        logger.info({ marca: nome }, `Marca '${nome}' criada`);
       }
       marcasMap.set(nome, marca);
     }
@@ -217,14 +216,14 @@ async function runSeed() {
     // ------------------------------------------------------------------
     // PASSO 4: Catálogo de Peças (Dados.csv)
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 4/11] Catálogo de Peças Técnicas (Dados.csv) ---');
+    logger.info('[PASSO 4/11] Catálogo de Peças Técnicas (Dados.csv)');
     const totalPecas = await seedCatalogoPecas(AppDataSource);
-    console.log(`[OK] Catálogo de peças disponível (${totalPecas} peças).`);
+    logger.info({ totalPecas }, `[OK] Catálogo de peças disponível (${totalPecas} peças).`);
 
     // ------------------------------------------------------------------
     // PASSO 5: Estações de Trabalho
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 5/11] Estações de Trabalho e Máquinas ---');
+    logger.info('[PASSO 5/11] Estações de Trabalho e Máquinas');
     const estacaoRepo = AppDataSource.getRepository(EstacaoTrabalho);
     const estacoesData = [
       { codigo: 'LEC-01', tipo: 'CORTE_LECTRA', desc: 'Lectra Vector Fashion iX', equipamento: 'Mesa de Corte Automático' },
@@ -259,12 +258,12 @@ async function runSeed() {
       }
       estacoesMap.set(est.codigo, estacao);
     }
-    console.log(`[OK] ${estacoesMap.size} estações de trabalho sincronizadas.`);
+    logger.info({ estacoes: estacoesMap.size }, `[OK] ${estacoesMap.size} estações de trabalho sincronizadas.`);
 
     // ------------------------------------------------------------------
     // PASSO 6: Perfis e Usuários / Crachás
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 6/11] Perfis e Usuários para Bipagem ---');
+    logger.info('[PASSO 6/11] Perfis e Usuários para Bipagem');
     const perfilRepo = AppDataSource.getRepository(Perfil);
     const usuarioRepo = AppDataSource.getRepository(Usuario);
 
@@ -361,12 +360,12 @@ async function runSeed() {
       }
       usuariosMap.set(u.usuario, user);
     }
-    console.log(`[OK] Usuários operacionais e crachás cadastrados com sucesso.`);
+    logger.info('[OK] Usuários operacionais e crachás cadastrados com sucesso.');
 
     // ------------------------------------------------------------------
     // PASSO 7: Catálogo de Itens de Checklist e Templates de Inspeção
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 7/11] Itens de Checklist de Qualidade ---');
+    logger.info('[PASSO 7/11] Itens de Checklist de Qualidade');
     const checklistCatRepo = AppDataSource.getRepository(CatalogoItemChecklist);
     const templateRepo = AppDataSource.getRepository(ChecklistTemplate);
     const templateItemRepo = AppDataSource.getRepository(ChecklistTemplateItem);
@@ -443,12 +442,12 @@ async function runSeed() {
         ]);
       }
     }
-    console.log('[OK] Itens de checklist e templates de inspeção configurados.');
+    logger.info('[OK] Itens de checklist e templates de inspeção configurados.');
 
     // ------------------------------------------------------------------
     // PASSO 8: Modelos (códigos 100% numéricos)
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 8/11] Modelos de Calçados ---');
+    logger.info('[PASSO 8/11] Modelos de Calçados');
     const modeloRepo = AppDataSource.getRepository(Modelo);
 
     const modelosData = [
@@ -528,7 +527,7 @@ async function runSeed() {
             ativo: true,
           }),
         );
-        console.log(`  └─ [OK] Modelo '${m.nome}' (${m.codigoProduto}) inserido.`);
+        logger.info({ modelo: m.nome, codigoProduto: m.codigoProduto }, `Modelo '${m.nome}' (${m.codigoProduto}) inserido`);
       } else {
         mod.nome = m.nome;
         mod.status = m.status;
@@ -541,7 +540,7 @@ async function runSeed() {
     // ------------------------------------------------------------------
     // PASSO 9: Peças e Rotas dos Modelos
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 9/11] Peças Técnicas e Rotas dos Modelos ---');
+    logger.info('[PASSO 9/11] Peças Técnicas e Rotas dos Modelos');
     const pecaRepo = AppDataSource.getRepository(Peca);
     const rotaRepo = AppDataSource.getRepository(RotaModelo);
     const catalogoRepo = AppDataSource.getRepository(CatalogoPeca);
@@ -629,12 +628,12 @@ async function runSeed() {
         await rotaRepo.save(rotasSalvas);
       }
     }
-    console.log('[OK] Peças e rotas vinculadas a todos os modelos com integridade de fluxo.');
+    logger.info('[OK] Peças e rotas vinculadas a todos os modelos com integridade de fluxo.');
 
     // ------------------------------------------------------------------
     // PASSO 10: Ordens de Teste, Tickets de Setor e Rastreamentos
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 10/11] Ordens de Teste, Tickets e Rastreamento Operacional ---');
+    logger.info('[PASSO 10/11] Ordens de Teste, Tickets e Rastreamento Operacional');
     const ordemRepo = AppDataSource.getRepository(OrdemTeste);
     const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
 
@@ -875,12 +874,12 @@ async function runSeed() {
         }
       }
     }
-    console.log('[OK] Ordens de teste, tickets de lote e rastreamentos históricos gravados.');
+    logger.info('[OK] Ordens de teste, tickets de lote e rastreamentos históricos gravados.');
 
     // ------------------------------------------------------------------
     // PASSO 11: Ocorrências de Produção, Inspeções e Retrabalhos
     // ------------------------------------------------------------------
-    console.log('\n--- [PASSO 11/11] Ocorrências de Produção, Inspeções e Retrabalhos ---');
+    logger.info('[PASSO 11/11] Ocorrências de Produção, Inspeções e Retrabalhos');
     const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
     const inspecaoRepo = AppDataSource.getRepository(Inspecao);
     const divergenciaRepo = AppDataSource.getRepository(Divergencia);
@@ -997,17 +996,14 @@ async function runSeed() {
         );
       }
     }
-    console.log('[OK] Ocorrências de chão de fábrica, inspeções e retrabalhos gravados.');
-
-    console.log('\n==================================================');
-    console.log('    DATABASE SEEDING CONCLUÍDO COM SUCESSO!       ');
-    console.log('==================================================');
+    logger.info('[OK] Ocorrências de chão de fábrica, inspeções e retrabalhos gravados.');
+    logger.info('Database seeding concluído com sucesso');
   } catch (error) {
-    console.error('ERRO CRÍTICO DURANTE O SEEDING:', error);
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, 'ERRO CRÍTICO DURANTE O SEEDING');
     process.exitCode = 1;
   } finally {
     await AppDataSource.destroy();
-    console.log('[OK] Conexão com o banco encerrada.');
+    logger.info('Conexão com o banco encerrada.');
   }
 }
 

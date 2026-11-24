@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as dotenv from 'dotenv';
 import { Client } from 'pg';
+import { logger } from '../config/logger';
 
 dotenv.config({
   path: process.env.DOTENV_CONFIG_PATH || path.resolve(__dirname, '../../.env'),
@@ -25,13 +26,13 @@ async function prepareDatabase() {
     await client.query(
       `CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA "${safeSchema}"`,
     );
-    console.log(`Banco preparado: schema ${schema}`);
+    logger.info({ schema }, `Banco preparado: schema ${schema}`);
   } finally {
     await client.end();
   }
 }
 
 prepareDatabase().catch((error) => {
-  console.error('Não foi possível preparar o banco local.', error.message);
+  logger.error({ err: error?.message || error }, 'Não foi possível preparar o banco local.');
   process.exitCode = 1;
 });
