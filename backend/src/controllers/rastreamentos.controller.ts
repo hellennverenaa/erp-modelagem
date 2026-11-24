@@ -78,9 +78,59 @@ const registrarTransferenciaSchema = z.object({
   tipoLote: z.nativeEnum(TipoLote).optional().default(TipoLote.LOTE_PRINCIPAL),
   declaracao: z.nativeEnum(DeclaracaoTransferencia),
   chaveIdempotencia: z.string().trim().optional(),
-  codigoCrachao: z.string().optional().nullable(),
-  observacao: z.string().trim().optional(),
+  codigoCrachao: z.string().trim().min(1, 'codigoCrachao é obrigatório'),
+  observacao: z.string().trim().optional().nullable(),
+}).superRefine((data, ctx) => {
+  if (
+    data.declaracao === DeclaracaoTransferencia.PARCIAL &&
+    (!data.observacao || data.observacao.trim().length === 0)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Uma justificativa/observação é obrigatória para transferências parciais.',
+      path: ['observacao'],
+    });
+  }
 });
+
+const concluirUltimoSetorSchema = z.object({
+  codigoTicket: z.string().trim().min(1, 'codigoTicket é obrigatório'),
+  tipoLote: z.nativeEnum(TipoLote).optional(),
+  chaveIdempotencia: z.string().trim().optional(),
+  codigoCrachao: z.string().trim().min(1, 'codigoCrachao é obrigatório'),
+  observacao: z.string().trim().optional().nullable(),
+});
+
+const reabrirSetorSchema = z.object({
+  ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
+  setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
+  tipoLote: z.nativeEnum(TipoLote).optional().default(TipoLote.LOTE_PRINCIPAL),
+  codigoCrachao: z.string().trim().min(1, 'codigoCrachao é obrigatório'),
+  justificativa: z.string().trim().min(5, 'A justificativa deve conter pelo menos 5 caracteres.'),
+});
+
+async function resolverOperadorPorCrachaObrigatorio(codigoCrachao: string): Promise<string> {
+  const crachaoNormalizado = Usuario.normalizarCodigoCrachao(codigoCrachao);
+  if (!crachaoNormalizado) {
+    throw new TrackingDomainError('O código do crachá é obrigatório.', 'CRACHA_OBRIGATORIO', 400);
+  }
+
+  const usuarioRepo = AppDataSource.getRepository(Usuario);
+  const operadorReal = await usuarioRepo.findOne({
+    where: [
+      { codigoCracha: crachaoNormalizado },
+      { rfid: crachaoNormalizado },
+      { codigoCrachao: crachaoNormalizado },
+      { codigoBarrasCracha: crachaoNormalizado },
+    ],
+  });
+
+  if (!operadorReal) {
+    throw new TrackingDomainError('Crachá não cadastrado no sistema.', 'CRACHA_NAO_ENCONTRADO', 404);
+  }
+
+  return operadorReal.id;
+}
 
 export class RastreamentosController {
   // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -499,38 +549,12 @@ export class RastreamentosController {
       observacao,
     } = parseResult.data;
 
-    let operadorId = req.user?.userId;
-    if (!operadorId) {
+    if (!req.user?.userId) {
       return res.status(401).json({ error: 'Usuário não autenticado.', code: 'UNAUTHENTICATED' });
     }
 
-    const localOperadorId = await resolveLocalOperadorId(req.user);
-    if (localOperadorId) {
-      operadorId = localOperadorId;
-    }
-
     try {
-      if (codigoCrachao) {
-        const usuarioRepo = AppDataSource.getRepository(Usuario);
-        const crachaoNormalizado = Usuario.normalizarCodigoCrachao(codigoCrachao);
-        const operadorReal = await usuarioRepo.findOne({
-          where: [
-            { codigoCracha: crachaoNormalizado },
-            { rfid: crachaoNormalizado },
-            { codigoCrachao: crachaoNormalizado },
-            { codigoBarrasCracha: crachaoNormalizado },
-          ],
-        });
-
-        if (!operadorReal) {
-          return res.status(404).json({
-            error: 'Crachá não cadastrado no sistema.',
-            code: 'CRACHA_NAO_ENCONTRADO',
-          });
-        }
-        operadorId = operadorReal.id;
-      }
-      const idOperadorTransferencia = operadorId;
+      const idOperadorTransferencia = await resolverOperadorPorCrachaObrigatorio(codigoCrachao);
 
       // Execução transacional com lock pessimista para proteção contra concorrência
       const resultado = await AppDataSource.transaction(async (manager) => {
@@ -543,15 +567,24 @@ export class RastreamentosController {
             declaracao,
             chaveIdempotencia,
             operadorId: idOperadorTransferencia,
-            observacao,
+            observacao: observacao ?? undefined,
           },
           manager
         );
       });
 
+      transferenciaFluxoService.emitirEventosPosCommit(resultado);
+
       return res.status(200).json({
         message: 'Transferência registrada com sucesso.',
-        resultado,
+        resultado: {
+          evento: resultado.evento,
+          origemEncerrada: resultado.origemEncerrada,
+          setorDestinoAberto: resultado.setorDestinoAberto,
+          setoresAbertos: resultado.setoresAbertos,
+          setoresConcluidos: resultado.setoresConcluidos,
+          idempotente: Boolean(resultado.idempotente),
+        },
       });
     } catch (error) {
       if (error instanceof FechamentoEncadeadoBloqueadoError) {
@@ -574,6 +607,149 @@ export class RastreamentosController {
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[RastreamentosController.registrarTransferencia] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao processar transferência de fluxo.',
+        code: 'INTERNAL_ERROR',
+      });
+    }
+  };
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // POST /api/rastreamentos/transferencias/concluir-ultimo-setor
+  // Declara a conclusão final da última etapa da rota no fluxo parcial
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  public concluirUltimoSetor = async (req: Request, res: Response): Promise<Response> => {
+    const parseResult = concluirUltimoSetorSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        error: 'Dados inválidos para conclusão do último setor.',
+        code: 'VALIDATION_ERROR',
+        details: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    if (!req.user?.userId) {
+      return res.status(401).json({ error: 'Usuário não autenticado.', code: 'UNAUTHENTICATED' });
+    }
+
+    const { codigoTicket, tipoLote, chaveIdempotencia, codigoCrachao, observacao } = parseResult.data;
+
+    try {
+      const operadorId = await resolverOperadorPorCrachaObrigatorio(codigoCrachao);
+
+      const resultado = await AppDataSource.transaction(async (manager) => {
+        return await transferenciaFluxoService.concluirUltimoSetor(
+          {
+            codigoTicket,
+            tipoLote,
+            chaveIdempotencia,
+            operadorId,
+            observacao: observacao ?? undefined,
+          },
+          manager,
+        );
+      });
+
+      transferenciaFluxoService.emitirEventosPosCommit(resultado);
+
+      return res.status(200).json({
+        message: 'Conclusão final do último setor registrada com sucesso.',
+        resultado: {
+          evento: resultado.evento,
+          origemEncerrada: resultado.origemEncerrada,
+          setorDestinoAberto: resultado.setorDestinoAberto,
+          setoresAbertos: resultado.setoresAbertos,
+          setoresConcluidos: resultado.setoresConcluidos,
+          idempotente: Boolean(resultado.idempotente),
+        },
+      });
+    } catch (error) {
+      if (error instanceof FechamentoEncadeadoBloqueadoError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+          setorBloqueadorId: error.setorBloqueadorId,
+          setorBloqueadorNome: error.setorBloqueadorNome,
+          setorOrigemNome: error.setorOrigemNome,
+        });
+      }
+
+      if (error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
+
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[RastreamentosController.concluirUltimoSetor] Erro:');
+      return res.status(500).json({
+        error: 'Erro interno ao concluir o último setor da rota.',
+        code: 'INTERNAL_ERROR',
+      });
+    }
+  };
+
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  // POST /api/rastreamentos/transferencias/reabrir-setor
+  // Reabre um setor encerrado de forma controlada com justificativa e auditoria
+  // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  public reabrirSetorEncerrado = async (req: Request, res: Response): Promise<Response> => {
+    const parseResult = reabrirSetorSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      return res.status(400).json({
+        error: 'Dados inválidos para reabertura do setor.',
+        code: 'VALIDATION_ERROR',
+        details: parseResult.error.flatten().fieldErrors,
+      });
+    }
+
+    if (!req.user?.userId) {
+      return res.status(401).json({ error: 'Usuário não autenticado.', code: 'UNAUTHENTICATED' });
+    }
+
+    const { ordemTesteId, setorId, tipoLote, codigoCrachao, justificativa } = parseResult.data;
+
+    try {
+      const operadorId = await resolverOperadorPorCrachaObrigatorio(codigoCrachao);
+
+      const resultado = await AppDataSource.transaction(async (manager) => {
+        return await transferenciaFluxoService.reabrirSetorEncerrado(
+          {
+            ordemTesteId,
+            setorId,
+            tipoLote,
+            operadorId,
+            justificativa,
+            ipAddress: req.ip || null,
+          },
+          manager,
+        );
+      });
+
+      webSocketService.emit('transferencia:reaberta', {
+        ordemTesteId: resultado.ordemTesteId,
+        setorId: resultado.setorId,
+        tipoLote: resultado.tipoLote,
+        setoresAbertos: resultado.setoresAbertos,
+        setoresConcluidos: resultado.setoresConcluidos,
+      });
+      webSocketService.emit('rastreamento:atualizado', { action: 'reabertura', data: resultado.rastreamento });
+
+      return res.status(200).json({
+        message: 'Setor reaberto com sucesso no fluxo parcial.',
+        resultado,
+      });
+    } catch (error) {
+      if (error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
+
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[RastreamentosController.reabrirSetorEncerrado] Erro:');
+      return res.status(500).json({
+        error: 'Erro interno ao reabrir setor encerrado.',
         code: 'INTERNAL_ERROR',
       });
     }

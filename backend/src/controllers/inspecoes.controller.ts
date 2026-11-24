@@ -11,7 +11,12 @@ import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastream
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { In, IsNull } from 'typeorm';
-import { RouteIntegrityError, validatePersistedModelRoute } from '../services/route-integrity.service';
+import {
+  RouteIntegrityError,
+  resolveEffectiveOrderRoute,
+  setorPertenceARotaOuCorte,
+} from '../services/route-integrity.service';
+import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { Setor } from '../entities/Setor';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
@@ -123,14 +128,18 @@ export class InspecoesController {
       const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
       const inspecaoRepo = AppDataSource.getRepository(Inspecao);
 
-      // Busca os rastreamentos cuja saída foi concluída pelo operador (dataSaida IS NOT NULL)
+      // Busca os rastreamentos concluídos ou abertos em ordens de fluxo parcial
       const qb = rastreamentoRepo.createQueryBuilder('r')
         .leftJoinAndSelect('r.ordemTeste', 'ordemTeste')
         .leftJoinAndSelect('ordemTeste.modelo', 'modelo')
         .leftJoinAndSelect('r.setor', 'setor')
         .leftJoinAndSelect('r.peca', 'peca')
-        .where('r.dataSaida IS NOT NULL')
-        .orderBy('r.dataSaida', 'DESC');
+        .where(
+          '(r.dataSaida IS NOT NULL OR (ordemTeste.permitirAvancoParcial = TRUE AND r.dataEntrada IS NOT NULL AND r.status = :statusEmProcesso))',
+          { statusEmProcesso: RastreamentoStatus.EM_PROCESSO },
+        )
+        .orderBy('r.dataSaida', 'DESC')
+        .addOrderBy('r.dataEntrada', 'DESC');
 
       const rastreamentos = await qb.getMany();
 
@@ -203,18 +212,6 @@ export class InspecoesController {
         descricaoDefeito
       } = parseResult.data;
 
-      const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({ where: { id: ordemTesteId } });
-      if (!ordem) return res.status(404).json({ error: 'Ordem de teste não encontrada.', code: 'ORDEM_NOT_FOUND' });
-      if (ordem.status === 'AGUARDANDO_MODELAGEM') {
-        return res.status(409).json({ error: 'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.', code: 'MODELAGEM_REQUIRED' });
-      }
-      try {
-        await validatePersistedModelRoute(AppDataSource.manager, ordem.modeloId, ordem.plantaId, ordem.rotaVersao);
-      } catch (error) {
-        if (error instanceof RouteIntegrityError) return res.status(409).json({ error: `A ordem não está liberada para inspeção: ${error.message}`, code: 'ROTA_INVALIDA' });
-        throw error;
-      }
-
       const setorIds = [setorId, ...(setorDestinoId ? [setorDestinoId] : [])];
       const setoresAtivos = await AppDataSource.getRepository(Setor).find({
         where: { id: In(setorIds), ativo: true },
@@ -224,8 +221,72 @@ export class InspecoesController {
         return res.status(409).json({ error: 'O setor não está ativo para inspeção ou retrabalho.', code: 'SETOR_INATIVO' });
       }
 
-      // Executa lógica transacional
+      // Executa lógica transacional com lock pessimista na OrdemTeste
       const inspecaoSalva = await AppDataSource.transaction(async (transactionalEntityManager) => {
+        const ordem = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
+          where: { id: ordemTesteId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!ordem) {
+          throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+        }
+        if (ordem.status === 'AGUARDANDO_MODELAGEM') {
+          throw new TrackingDomainError(
+            'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
+            'MODELAGEM_REQUIRED',
+            409,
+          );
+        }
+
+        let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
+        try {
+          const rotaEfetiva = await resolveEffectiveOrderRoute(transactionalEntityManager, ordem);
+          etapasRota = rotaEfetiva.etapas;
+        } catch (error) {
+          if (error instanceof RouteIntegrityError) {
+            throw new TrackingDomainError(`A ordem não está liberada para inspeção: ${error.message}`, 'ROTA_INVALIDA', 409);
+          }
+          throw error;
+        }
+
+        if (!await setorPertenceARotaOuCorte(transactionalEntityManager, ordem, setorId, etapasRota)) {
+          throw new TrackingDomainError(
+            'O setor inspecionado não pertence à rota efetiva desta ordem.',
+            'ROTA_INVALIDA',
+            403,
+          );
+        }
+
+        if (
+          resultado === ResultadoInspecao.REPROVADO &&
+          setorDestinoId &&
+          !await setorPertenceARotaOuCorte(transactionalEntityManager, ordem, setorDestinoId, etapasRota)
+        ) {
+          throw new TrackingDomainError(
+            'O setor de destino do retrabalho não pertence à rota efetiva desta ordem.',
+            'ROTA_INVALIDA',
+            403,
+          );
+        }
+
+        if (ordem.permitirAvancoParcial) {
+          const rastreamentoSetor = await transactionalEntityManager.getRepository(Rastreamento)
+            .createQueryBuilder('r')
+            .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId })
+            .andWhere('r.setorId = :setorId', { setorId })
+            .andWhere('r.tipoLote = :tipoLote', { tipoLote })
+            .andWhere('r.dataEntrada IS NOT NULL')
+            .getOne();
+
+          if (!rastreamentoSetor) {
+            throw new TrackingDomainError(
+              'Em ordens de fluxo parcial, o setor precisa ter entrada registrada antes da inspeção.',
+              'SETOR_NAO_INICIADO',
+              409,
+            );
+          }
+        }
+
         // 1. Cria e salva a Inspeção
         const inspecao = new Inspecao();
         inspecao.ordemTesteId = ordemTesteId;
@@ -343,6 +404,12 @@ export class InspecoesController {
       });
 
     } catch (error: any) {
+      if (error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[InspecoesController] Erro ao registrar inspeção:');
       return res.status(400).json({
         error: error.message || 'Erro ao registrar inspeção.',

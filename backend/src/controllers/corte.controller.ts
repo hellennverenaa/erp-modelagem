@@ -2,9 +2,11 @@ import { Request, Response } from 'express';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { Peca } from '../entities/Peca';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { Setor } from '../entities/Setor';
-import { RouteIntegrityError, validatePersistedModelRoute } from '../services/route-integrity.service';
+import { RouteIntegrityError, resolveEffectiveOrderRoute } from '../services/route-integrity.service';
+import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { getSetorCorteOpcaoIdsDaOrdem, mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
 import { logger } from '../config/logger';
 
@@ -23,90 +25,117 @@ export class CorteController {
         return res.status(400).json({ error: 'ordemTesteId é obrigatório.' });
       }
 
-      const ordemRepo = AppDataSource.getRepository(OrdemTeste);
-      const setorRepo = AppDataSource.getRepository(Setor);
-      const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
+      const resultado = await AppDataSource.transaction(async (manager) => {
+        const ordemRepo = manager.getRepository(OrdemTeste);
+        const pecaRepo = manager.getRepository(Peca);
+        const setorRepo = manager.getRepository(Setor);
+        const rastreamentoRepo = manager.getRepository(Rastreamento);
 
-      const ordem = await ordemRepo.findOne({
-        where: { id: ordemTesteId },
-        relations: { modelo: { pecas: true } }
-      });
-
-      if (!ordem) {
-        return res.status(404).json({ error: 'Ordem de Teste não encontrada.' });
-      }
-
-      if (ordem.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
-        return res.status(409).json({ error: 'A ordem está aguardando a Modelagem configurar peças, Caixa Teste e rota.', code: 'MODELAGEM_REQUIRED' });
-      }
-      try {
-        await validatePersistedModelRoute(AppDataSource.manager, ordem.modeloId, ordem.plantaId, ordem.rotaVersao);
-      } catch (error) {
-        if (error instanceof RouteIntegrityError) {
-          return res.status(409).json({ error: `A ordem ainda não pode ser distribuída ao corte: ${error.message}`, code: 'ROTA_INVALIDA' });
-        }
-        throw error;
-      }
-
-      const pecas = ordem.modelo?.pecas || [];
-      if (pecas.length === 0) {
-        return res.status(400).json({ error: 'O modelo desta Ordem de Teste não possui peças configuradas.' });
-      }
-
-      // Usa as opções efetivas da ordem; um remanejamento não altera o modelo.
-      const setorCorteOpcaoIds = getSetorCorteOpcaoIdsDaOrdem(ordem, pecas);
-
-      if (setorCorteOpcaoIds.length === 0) {
-        return res.status(400).json({ error: 'Nenhuma peça possui subsetor de corte configurado para esta ordem.' });
-      }
-
-      const tiposSetorPorOpcao = await mapearSubsetoresParaTiposDeSetor(AppDataSource.manager, setorCorteOpcaoIds);
-      if (tiposSetorPorOpcao.size !== setorCorteOpcaoIds.length) {
-        return res.status(409).json({ error: 'Uma das opções de corte da ordem não possui setor correspondente configurado.', code: 'SETOR_CORTE_NAO_CONFIGURADO' });
-      }
-
-      const tiposSetorIds = [...new Set(tiposSetorPorOpcao.values())];
-      const setoresDestino: Setor[] = await setorRepo.find({
-        where: { plantaId: ordem.plantaId, tipoOpcaoId: In(tiposSetorIds), ativo: true },
-      });
-
-      if (setoresDestino.length === 0) {
-        return res.status(409).json({ error: 'A planta desta ordem não possui setores ativos para as máquinas selecionadas.', code: 'SETOR_CORTE_NAO_DISPONIVEL' });
-      }
-
-      const rastreamentosCriados: Rastreamento[] = [];
-
-      for (const setor of setoresDestino) {
-        const jaExiste = await rastreamentoRepo.findOne({
-          where: {
-            ordemTesteId: ordem.id,
-            setorId: setor.id,
-            tipoLote: TipoLote.LOTE_PRINCIPAL
-          }
+        const ordem = await ordemRepo.findOne({
+          where: { id: ordemTesteId },
+          lock: { mode: 'pessimistic_write' },
         });
 
-        if (!jaExiste) {
-          // Nascem estritamente com dataEntrada = null e dataSaida = null
-          const novoRast = rastreamentoRepo.create({
-            ordemTesteId: ordem.id,
-            setorId: setor.id,
-            tipoLote: TipoLote.LOTE_PRINCIPAL,
-            status: RastreamentoStatus.EM_PROCESSO,
-            dataEntrada: null,
-            dataSaida: null,
-          });
-          const salvo = await rastreamentoRepo.save(novoRast);
-          rastreamentosCriados.push(salvo);
+        if (!ordem) {
+          throw new TrackingDomainError('Ordem de Teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
         }
-      }
+
+        if (ordem.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
+          throw new TrackingDomainError(
+            'A ordem está aguardando a Modelagem configurar peças, Caixa Teste e rota.',
+            'MODELAGEM_REQUIRED',
+            409,
+          );
+        }
+
+        try {
+          await resolveEffectiveOrderRoute(manager, ordem);
+        } catch (error) {
+          if (error instanceof RouteIntegrityError) {
+            throw new TrackingDomainError(
+              `A ordem ainda não pode ser distribuída ao corte: ${error.message}`,
+              'ROTA_INVALIDA',
+              409,
+            );
+          }
+          throw error;
+        }
+
+        const pecas = await pecaRepo.find({ where: { modeloId: ordem.modeloId } });
+        if (pecas.length === 0) {
+          throw new TrackingDomainError('O modelo desta Ordem de Teste não possui peças configuradas.', 'PECAS_REQUIRED', 400);
+        }
+
+        // Usa as opções efetivas da ordem; um remanejamento não altera o modelo.
+        const setorCorteOpcaoIds = getSetorCorteOpcaoIdsDaOrdem(ordem, pecas);
+
+        if (setorCorteOpcaoIds.length === 0) {
+          throw new TrackingDomainError('Nenhuma peça possui subsetor de corte configurado para esta ordem.', 'SUBSETOR_CORTE_REQUIRED', 400);
+        }
+
+        const tiposSetorPorOpcao = await mapearSubsetoresParaTiposDeSetor(manager, setorCorteOpcaoIds);
+        if (tiposSetorPorOpcao.size !== setorCorteOpcaoIds.length) {
+          throw new TrackingDomainError(
+            'Uma das opções de corte da ordem não possui setor correspondente configurado.',
+            'SETOR_CORTE_NAO_CONFIGURADO',
+            409,
+          );
+        }
+
+        const tiposSetorIds = [...new Set(tiposSetorPorOpcao.values())];
+        const setoresDestino: Setor[] = await setorRepo.find({
+          where: { plantaId: ordem.plantaId, tipoOpcaoId: In(tiposSetorIds), ativo: true },
+        });
+
+        if (setoresDestino.length === 0) {
+          throw new TrackingDomainError(
+            'A planta desta ordem não possui setores ativos para as máquinas selecionadas.',
+            'SETOR_CORTE_NAO_DISPONIVEL',
+            409,
+          );
+        }
+
+        const rastreamentosCriados: Rastreamento[] = [];
+
+        for (const setor of setoresDestino) {
+          const jaExiste = await rastreamentoRepo.findOne({
+            where: {
+              ordemTesteId: ordem.id,
+              setorId: setor.id,
+              tipoLote: TipoLote.LOTE_PRINCIPAL,
+            },
+          });
+
+          if (!jaExiste) {
+            // Nascem estritamente com dataEntrada = null e dataSaida = null
+            const novoRast = rastreamentoRepo.create({
+              ordemTesteId: ordem.id,
+              setorId: setor.id,
+              tipoLote: TipoLote.LOTE_PRINCIPAL,
+              status: RastreamentoStatus.EM_PROCESSO,
+              dataEntrada: null,
+              dataSaida: null,
+            });
+            const salvo = await rastreamentoRepo.save(novoRast);
+            rastreamentosCriados.push(salvo);
+          }
+        }
+
+        return {
+          distribuidos: rastreamentosCriados.length,
+          setores: setoresDestino.map((s) => s.nome),
+          rastreamentos: rastreamentosCriados,
+        };
+      });
 
       return res.status(201).json({
         message: 'Distribuição de corte efetuada com sucesso.',
-        distribuidos: rastreamentosCriados.length,
-        setores: setoresDestino.map(s => s.nome),
-        rastreamentos: rastreamentosCriados
+        ...resultado,
       });
     } catch (error: any) {
+      if (error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[CorteController.distribuirCorte] Erro:');
       return res.status(500).json({ error: error.message || 'Erro ao distribuir corte' });
     }

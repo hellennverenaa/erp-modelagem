@@ -7,7 +7,11 @@ import { OrdemTeste } from '../entities/OrdemTeste';
 import { Setor } from '../entities/Setor';
 import { Usuario } from '../entities/Usuario';
 import { webSocketService } from '../services/websocket.service';
-import { RouteIntegrityError, validatePersistedModelRoute } from '../services/route-integrity.service';
+import {
+  RouteIntegrityError,
+  resolveEffectiveOrderRoute,
+  setorPertenceARotaOuCorte,
+} from '../services/route-integrity.service';
 import { usuarioPodeInterromperSla } from '../services/rbac.service';
 import { logger } from '../config/logger';
 
@@ -86,8 +90,10 @@ export class OcorrenciasController {
       if (ot.status === 'AGUARDANDO_MODELAGEM') {
         return res.status(409).json({ error: 'A ordem aguarda a configuração da Modelagem e não pode receber eventos de produção.', code: 'MODELAGEM_REQUIRED' });
       }
+      let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
       try {
-        await validatePersistedModelRoute(AppDataSource.manager, ot.modeloId, ot.plantaId, ot.rotaVersao);
+        const rotaEfetiva = await resolveEffectiveOrderRoute(AppDataSource.manager, ot);
+        etapasRota = rotaEfetiva.etapas;
       } catch (error) {
         if (error instanceof RouteIntegrityError) return res.status(409).json({ error: `A ordem ainda não pode entrar na produção: ${error.message}`, code: 'ROTA_INVALIDA' });
         throw error;
@@ -100,6 +106,12 @@ export class OcorrenciasController {
       }
       if (!setor.ativo) {
         return res.status(409).json({ error: 'O setor não está ativo para novos eventos.', code: 'SETOR_INATIVO' });
+      }
+      if (!await setorPertenceARotaOuCorte(AppDataSource.manager, ot, data.setorId, etapasRota)) {
+        return res.status(403).json({
+          error: 'O setor informado não pertence à rota efetiva desta ordem.',
+          code: 'ROTA_INVALIDA',
+        });
       }
 
       const ocorrencia = new OcorrenciaProducao();

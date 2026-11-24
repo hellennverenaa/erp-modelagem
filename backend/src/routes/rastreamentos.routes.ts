@@ -252,7 +252,19 @@ router.get('/historico/:ordemTesteId', rastreamentosController.getHistorico);
  *     security:
  *       - bearerAuth: []
  */
-router.post('/transferencias', rastreamentosController.registrarTransferencia);
+router.post('/transferencias', exigirPermissao('EDITAR_TELA_BIPAGEM'), rastreamentosController.registrarTransferencia);
+
+router.post(
+  '/transferencias/concluir-ultimo-setor',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  rastreamentosController.concluirUltimoSetor,
+);
+
+router.post(
+  '/transferencias/reabrir-setor',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  rastreamentosController.reabrirSetorEncerrado,
+);
 
 /**
  * @swagger

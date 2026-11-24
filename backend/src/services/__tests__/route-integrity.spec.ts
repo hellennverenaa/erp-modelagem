@@ -1,9 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getPersistedModelRoute, validateRouteIntegrity, RouteIntegrityError, RotaEtapaInput, PecaCorteInput } from '../route-integrity.service';
+import {
+  getPersistedModelRoute,
+  validateRouteIntegrity,
+  resolveEffectiveOrderRoute,
+  findBlockingPredecessor,
+  setorPertenceARotaOuCorte,
+  RouteIntegrityError,
+  RotaEtapaInput,
+  PecaCorteInput,
+} from '../route-integrity.service';
 import { EntityManager } from 'typeorm';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
 import { Setor } from '../../entities/Setor';
 import { Planta } from '../../entities/Planta';
+import { Peca } from '../../entities/Peca';
+import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
+import { RotaModelo, TipoExecucao } from '../../entities/RotaModelo';
 
 describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Corte', () => {
   let mockManager: EntityManager;
@@ -254,5 +266,148 @@ describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Cor
     await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
       .rejects
       .toThrow(new RouteIntegrityError('O sub-setor CORTE_LASER deve constar na rota somente quando tiver peças vinculadas.'));
+  });
+});
+
+describe('Helpers de rota efetiva, predecessores e pertencimento (TASK-048)', () => {
+  it('resolveEffectiveOrderRoute prioriza rotaSnapshot sem consultar RotaModelo ou Peca', async () => {
+    const getRepository = vi.fn();
+    const manager = { getRepository } as unknown as EntityManager;
+
+    const resultado = await resolveEffectiveOrderRoute(manager, {
+      modeloId: 'mod-1',
+      plantaId: 'planta-1',
+      rotaVersao: 2,
+      rotaSnapshot: {
+        versao: 2,
+        plantaId: 'planta-1',
+        etapas: [
+          { setorId: 's-2', nome: 'Costura', ordem: 2, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+          { setorId: 's-1', nome: 'Corte', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+        ],
+        slasPorSetor: {},
+      },
+    });
+
+    expect(resultado.fromSnapshot).toBe(true);
+    expect(resultado.versao).toBe(2);
+    expect(resultado.etapas.map((e) => e.setorId)).toEqual(['s-1', 's-2']);
+    expect(getRepository).not.toHaveBeenCalled();
+  });
+
+  it('resolveEffectiveOrderRoute faz fallback para RotaModelo quando rotaSnapshot for nulo', async () => {
+    const opcoes = [
+      { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      { id: 'opt-ponte', valor: 'PONTE', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+    ];
+    const tipos = [
+      { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+      { id: 't-navalha', valor: 'NAVALHA' },
+      { id: 't-dub', valor: 'CORTE_DUBLAGEM' },
+      { id: 't-ponte', valor: 'CORTE_PONTE' },
+      { id: 't-lectra', valor: 'CORTE_LECTRA' },
+      { id: 't-apoio', valor: 'APOIO' },
+      { id: 't-costura', valor: 'COSTURA' },
+      { id: 't-montagem', valor: 'MONTAGEM' },
+      { id: 't-lab', valor: 'LABORATORIO' },
+    ];
+    const setores = tipos.map((t, idx) => ({
+      id: `s-${idx + 1}`,
+      plantaId: 'planta-1',
+      tipoOpcaoId: t.id,
+      ativo: true,
+      nome: t.valor,
+    }));
+    const rotas = setores.map((s, idx) => ({
+      id: `r-${idx + 1}`,
+      setorId: s.id,
+      ordem: idx + 1,
+      versao: 1,
+      obrigatorio: true,
+      tipoExecucao: TipoExecucao.SEQUENCIAL,
+      bipagemApenasSaida: false,
+      setor: s,
+    }));
+
+    const configOpcaoRepo = {
+      find: vi.fn()
+        .mockResolvedValueOnce(opcoes)
+        .mockResolvedValueOnce(tipos),
+    };
+    const manager = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === RotaModelo) return { find: vi.fn().mockResolvedValue(rotas) };
+        if (entity === Peca) {
+          return {
+            find: vi.fn().mockResolvedValue([
+              { id: 'p-1', setorCorteOpcaoId: 'opt-lectra' },
+              { id: 'p-2', setorCorteOpcaoId: 'opt-ponte' },
+            ]),
+          };
+        }
+        if (entity === ConfigOpcao) return configOpcaoRepo;
+        if (entity === Planta) return { findOne: vi.fn().mockResolvedValue({ id: 'planta-1', ativo: true }) };
+        if (entity === Setor) return { find: vi.fn().mockResolvedValue(setores) };
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    } as unknown as EntityManager;
+
+    const resultado = await resolveEffectiveOrderRoute(manager, {
+      modeloId: 'mod-1',
+      plantaId: 'planta-1',
+      rotaVersao: 1,
+      rotaSnapshot: null,
+    });
+
+    expect(resultado.fromSnapshot).toBe(false);
+    expect(resultado.versao).toBe(1);
+    expect(resultado.etapas).toHaveLength(9);
+  });
+
+  it('findBlockingPredecessor retorna null quando predecessores obrigatórios estão concluídos e identifica bloqueador em aberto', async () => {
+    const etapas = [
+      { setorId: 's-1', nome: 'Corte', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+      { setorId: 's-2', nome: 'Apoio', ordem: 2, obrigatorio: false, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+      { setorId: 's-3', nome: 'Costura', ordem: 3, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+    ];
+
+    const rastRepo = {
+      find: vi.fn()
+        .mockResolvedValueOnce([{ id: 'r-1', setorId: 's-1', status: RastreamentoStatus.CONCLUIDO, dataSaida: new Date() }])
+        .mockResolvedValueOnce([{ id: 'r-1', setorId: 's-1', status: RastreamentoStatus.EM_PROCESSO, dataSaida: null }]),
+    };
+    const manager = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === Rastreamento) return rastRepo;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    } as unknown as EntityManager;
+
+    const semBloqueio = await findBlockingPredecessor(manager, 'ord-1', TipoLote.LOTE_PRINCIPAL, 3, etapas);
+    expect(semBloqueio).toBeNull();
+
+    const bloqueado = await findBlockingPredecessor(manager, 'ord-1', TipoLote.LOTE_PRINCIPAL, 3, etapas);
+    expect(bloqueado).toEqual({ setorBloqueadorId: 's-1', setorBloqueadorNome: 'Corte' });
+  });
+
+  it('setorPertenceARotaOuCorte valida pertencimento na rota ou rejeita setor de outra planta', async () => {
+    const etapas = [
+      { setorId: 's-1', nome: 'Costura', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+    ];
+
+    const setorRepo = {
+      findOne: vi.fn().mockResolvedValue({ id: 's-outro', plantaId: 'planta-2', tipoOpcaoId: 't-1' }),
+    };
+    const manager = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === Setor) return setorRepo;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    } as unknown as EntityManager;
+
+    const ordem = { modeloId: 'mod-1', plantaId: 'planta-1', pecasRemanejadas: null };
+
+    expect(await setorPertenceARotaOuCorte(manager, ordem, 's-1', etapas)).toBe(true);
+    expect(await setorPertenceARotaOuCorte(manager, ordem, 's-outro', etapas)).toBe(false);
   });
 });
