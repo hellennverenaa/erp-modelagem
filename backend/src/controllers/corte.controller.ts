@@ -110,6 +110,7 @@ export class CorteController {
             // Nascem estritamente com dataEntrada = null e dataSaida = null
             const novoRast = rastreamentoRepo.create({
               ordemTesteId: ordem.id,
+              plantaId: ordem.plantaId,
               setorId: setor.id,
               tipoLote: TipoLote.LOTE_PRINCIPAL,
               status: RastreamentoStatus.EM_PROCESSO,

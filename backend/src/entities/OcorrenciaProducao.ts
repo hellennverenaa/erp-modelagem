@@ -67,6 +67,9 @@ export class OcorrenciaProducao {
   @Column({ name: 'rastreamento_id', type: 'uuid', nullable: true })
   rastreamentoId: string | null;
 
+  @Column({ name: 'rastreamento_created_at', type: 'timestamp', nullable: true })
+  rastreamentoCreatedAt?: Date | null;
+
   // Setor produtivo onde ocorreu o gargalo
   @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'setor_id' })

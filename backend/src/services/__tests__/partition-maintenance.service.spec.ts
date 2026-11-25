@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PartitionMaintenanceService } from '../partition-maintenance.service';
 import { AppDataSource } from '../../config/database';
+import { logger } from '../../config/logger';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -67,5 +68,115 @@ describe('PartitionMaintenanceService - Manutenção Preventiva de Partições',
     expect(status.totalParticoes).toBe(0);
     expect(status.particoes).toEqual([]);
     expect(AppDataSource.query).not.toHaveBeenCalled();
+  });
+
+  describe('garantirParticoesRastreamentos', () => {
+    it('deve classificar partições criadas, existentes e alertas e registrar logs apropriados', async () => {
+      const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => undefined as any);
+      const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined as any);
+
+      (AppDataSource.query as any).mockResolvedValueOnce([
+        { particao: 'rastreamentos_y2026m11', resultado: 'Partição rastreamentos_y2026m11 já existe.' },
+        { particao: 'rastreamentos_y2026m12', resultado: 'Partição rastreamentos_y2026m12 criada com sucesso.' },
+        {
+          particao: 'rastreamentos_y2027m01',
+          resultado: 'ALERTA: BLOQUEADO_REGISTROS_NA_DEFAULT para intervalo 2027-01.',
+        },
+        { particao: 'rastreamentos_y2027m02', resultado: 'Partição rastreamentos_y2027m02 criada com sucesso.' },
+      ]);
+
+      const resultado = await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
+
+      expect(AppDataSource.query).toHaveBeenCalledTimes(1);
+      expect(AppDataSource.query).toHaveBeenCalledWith(
+        'SELECT particao, resultado FROM erp_modelagem.garantir_particoes_rastreamentos_futuras($1)',
+        [6]
+      );
+      expect(resultado.existentes).toEqual(['rastreamentos_y2026m11']);
+      expect(resultado.criadas).toEqual(['rastreamentos_y2026m12', 'rastreamentos_y2027m02']);
+      expect(resultado.alertas).toEqual([
+        'rastreamentos_y2027m01: ALERTA: BLOQUEADO_REGISTROS_NA_DEFAULT para intervalo 2027-01.',
+      ]);
+      expect(infoSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+    });
+
+    it('deve usar 6 meses adicionais como padrão quando omitido', async () => {
+      (AppDataSource.query as any).mockResolvedValueOnce([]);
+
+      const resultado = await PartitionMaintenanceService.garantirParticoesRastreamentos();
+
+      expect(AppDataSource.query).toHaveBeenCalledWith(
+        'SELECT particao, resultado FROM erp_modelagem.garantir_particoes_rastreamentos_futuras($1)',
+        [6]
+      );
+      expect(resultado).toEqual({ criadas: [], existentes: [], alertas: [] });
+    });
+
+    it('deve ser resiliente a erro na query, logar erro e não lançar exceção', async () => {
+      const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => undefined as any);
+      (AppDataSource.query as any).mockRejectedValueOnce(new Error('lock timeout'));
+
+      const resultado = await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
+
+      expect(resultado).toEqual({ criadas: [], existentes: [], alertas: [] });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+
+      errorSpy.mockRestore();
+    });
+
+    it('deve retornar arrays vazios sem consultar o banco quando não inicializado', async () => {
+      (AppDataSource as any).isInitialized = false;
+
+      const resultado = await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
+
+      expect(resultado).toEqual({ criadas: [], existentes: [], alertas: [] });
+      expect(AppDataSource.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('obterStatusParticionamentoRastreamentos', () => {
+    it('deve retornar partições ativas formatadas para erp_modelagem.rastreamentos', async () => {
+      (AppDataSource.query as any).mockResolvedValueOnce([
+        { partition_name: 'rastreamentos_default', reltuples: '0', size_pretty: '8192 bytes' },
+        { partition_name: 'rastreamentos_hist_pre2026', reltuples: '120', size_pretty: '64 kB' },
+        { partition_name: 'rastreamentos_y2026m11', reltuples: '4500', size_pretty: '512 kB' },
+      ]);
+
+      const status = await PartitionMaintenanceService.obterStatusParticionamentoRastreamentos();
+
+      expect(AppDataSource.query).toHaveBeenCalledTimes(1);
+      const [sqlExecutado] = (AppDataSource.query as any).mock.calls[0];
+      expect(sqlExecutado).toContain("n.nspname = 'erp_modelagem'");
+      expect(sqlExecutado).toContain("i.inhparent = 'erp_modelagem.rastreamentos'::regclass");
+
+      expect(status).toEqual({
+        tabelaPrincipal: 'erp_modelagem.rastreamentos',
+        estrategia: 'PARTITION BY RANGE (created_at)',
+        totalParticoes: 3,
+        particoes: [
+          { nome: 'rastreamentos_default', linhasEstimadas: 0, tamanhoFormatado: '8192 bytes' },
+          { nome: 'rastreamentos_hist_pre2026', linhasEstimadas: 120, tamanhoFormatado: '64 kB' },
+          { nome: 'rastreamentos_y2026m11', linhasEstimadas: 4500, tamanhoFormatado: '512 kB' },
+        ],
+      });
+    });
+
+    it('deve retornar estrutura vazia caso o banco não esteja inicializado', async () => {
+      (AppDataSource as any).isInitialized = false;
+
+      const status = await PartitionMaintenanceService.obterStatusParticionamentoRastreamentos();
+
+      expect(status).toEqual({
+        tabelaPrincipal: 'erp_modelagem.rastreamentos',
+        estrategia: 'PARTITION BY RANGE (created_at)',
+        totalParticoes: 0,
+        particoes: [],
+      });
+      expect(AppDataSource.query).not.toHaveBeenCalled();
+    });
   });
 });

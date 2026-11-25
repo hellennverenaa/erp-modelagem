@@ -43,17 +43,40 @@ import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastr
 import { TicketSetor } from '../../entities/TicketSetor';
 import { EventoTransferencia, DeclaracaoTransferencia } from '../../entities/EventoTransferencia';
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
+import { EstacaoTrabalho } from '../../entities/EstacaoTrabalho';
+import { EtapaCorte, EtapaCorteTipo } from '../../entities/EtapaCorte';
+import { EtapaApoio, EtapaApoioStatus, EtapaApoioTipo } from '../../entities/EtapaApoio';
+import {
+  GravidadeOcorrencia,
+  OcorrenciaProducao,
+  StatusOcorrencia,
+  TipoOcorrencia,
+} from '../../entities/OcorrenciaProducao';
+import { PartitionMaintenanceService } from '../partition-maintenance.service';
+import { DashboardKpiService } from '../dashboard-kpi.service';
 import type { TransferenciaFluxoService } from '../transferencia-fluxo.service';
 
 const SCHEMA = 'erp_modelagem';
 const UUIDV7_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function collectPlanNodeTypes(node: any, out: Array<{ nodeType: string; indexName?: string }> = []) {
+function collectPlanNodeTypes(
+  node: any,
+  out: Array<{
+    nodeType: string;
+    indexName?: string;
+    relationName?: string;
+    sharedHitBlocks?: number;
+    sharedReadBlocks?: number;
+  }> = [],
+) {
   if (!node || typeof node !== 'object') return out;
   if (typeof node['Node Type'] === 'string') {
     out.push({
       nodeType: node['Node Type'],
       indexName: typeof node['Index Name'] === 'string' ? node['Index Name'] : undefined,
+      relationName: typeof node['Relation Name'] === 'string' ? node['Relation Name'] : undefined,
+      sharedHitBlocks: typeof node['Shared Hit Blocks'] === 'number' ? node['Shared Hit Blocks'] : undefined,
+      sharedReadBlocks: typeof node['Shared Read Blocks'] === 'number' ? node['Shared Read Blocks'] : undefined,
     });
   }
   if (Array.isArray(node.Plans)) {
@@ -312,7 +335,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
         }),
       );
 
-      return { ordem, setor1, setor2, usuario, ticketDestino };
+      return { planta, perfil, modelo, ordem, setor1, setor2, usuario, ticketDestino };
     });
   }
 
@@ -413,5 +436,423 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       where: { ordemTesteId: cenario.ordem.id },
     });
     expect(eventosCount).toBe(1);
+  });
+
+  it('valida Partition Pruning mensal em rastreamentos com EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)', async () => {
+    const cenario = await seedCenarioTransferencia('PRUNING');
+    const datasMensais = [
+      '2025-11-10 10:00:00',
+      '2026-09-15 10:00:00',
+      '2026-10-15 10:00:00',
+      '2026-11-15 10:00:00',
+      '2026-12-15 10:00:00',
+    ];
+
+    for (const createdAtStr of datasMensais) {
+      await AppDataSource.query(
+        `INSERT INTO "${SCHEMA}"."rastreamentos" (
+          "id", "ordem_teste_id", "planta_id", "setor_id", "tipoLote", "status", "created_at", "updated_at"
+        ) VALUES (
+          "${SCHEMA}".uuid_generate_v7(), $1, $2, $3, 'LOTE_PRINCIPAL', 'EM_PROCESSO', $4::timestamp, $4::timestamp
+        )`,
+        [cenario.ordem.id, cenario.planta.id, cenario.setor1.id, createdAtStr],
+      );
+    }
+
+    await AppDataSource.query(`ANALYZE "${SCHEMA}"."rastreamentos"`);
+
+    const explainRows: Array<{ 'QUERY PLAN': Array<{ Plan: any }> }> = await AppDataSource.query(
+      `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+       SELECT r.id, r.planta_id, r.created_at
+       FROM "${SCHEMA}"."rastreamentos" r
+       WHERE r.planta_id = $1
+         AND r.created_at >= '2026-11-01 00:00:00'
+         AND r.created_at < '2026-12-01 00:00:00'`,
+      [cenario.planta.id],
+    );
+
+    const planRoot = explainRows[0]['QUERY PLAN'][0];
+    const nodes = collectPlanNodeTypes(planRoot.Plan);
+    const relationNames = nodes.map((n) => n.relationName).filter((name): name is string => Boolean(name));
+
+    expect(relationNames).toContain('rastreamentos_y2026m11');
+    expect(relationNames).not.toContain('rastreamentos_hist_pre2026');
+    expect(relationNames).not.toContain('rastreamentos_y2026m09');
+    expect(relationNames).not.toContain('rastreamentos_y2026m10');
+    expect(relationNames).not.toContain('rastreamentos_y2026m12');
+    expect(relationNames).not.toContain('rastreamentos_default');
+    expect(
+      nodes.some((n) => typeof n.sharedHitBlocks === 'number' && typeof n.sharedReadBlocks === 'number'),
+    ).toBe(true);
+  });
+
+  it('valida provisionamento automático (+6 meses) via pg_inherits e PartitionMaintenanceService', async () => {
+    const mesesEsperadosRows: Array<{ particao: string }> = await AppDataSource.query(`
+      SELECT format(
+        'rastreamentos_y%sm%s',
+        to_char((date_trunc('month', CURRENT_DATE) + make_interval(months => g))::date, 'YYYY'),
+        to_char((date_trunc('month', CURRENT_DATE) + make_interval(months => g))::date, 'MM')
+      ) AS particao
+      FROM generate_series(0, 6) AS g
+    `);
+    const particoesMensaisEsperadas = mesesEsperadosRows.map((r) => r.particao);
+
+    const pgInheritsRows: Array<{ relname: string }> = await AppDataSource.query(`
+      SELECT c.relname
+      FROM pg_inherits i
+      JOIN pg_class c ON c.oid = i.inhrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '${SCHEMA}'
+        AND i.inhparent = '"${SCHEMA}"."rastreamentos"'::regclass
+    `);
+    const nomesPgInherits = pgInheritsRows.map((r) => r.relname);
+
+    expect(nomesPgInherits).toContain('rastreamentos_hist_pre2026');
+    expect(nomesPgInherits).toContain('rastreamentos_default');
+    for (const particaoMensal of particoesMensaisEsperadas) {
+      expect(nomesPgInherits).toContain(particaoMensal);
+    }
+
+    const resultadoGarantia = await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
+    expect(resultadoGarantia.alertas).toEqual([]);
+    const todasVerificadas = [...resultadoGarantia.criadas, ...resultadoGarantia.existentes];
+    for (const particaoMensal of particoesMensaisEsperadas) {
+      expect(todasVerificadas).toContain(particaoMensal);
+    }
+
+    const status = await PartitionMaintenanceService.obterStatusParticionamentoRastreamentos();
+    expect(status.tabelaPrincipal).toBe('erp_modelagem.rastreamentos');
+    expect(status.estrategia).toBe('PARTITION BY RANGE (created_at)');
+    expect(status.totalParticoes).toBeGreaterThanOrEqual(9);
+    const nomesStatus = status.particoes.map((p) => p.nome);
+    expect(nomesStatus).toContain('rastreamentos_hist_pre2026');
+    expect(nomesStatus).toContain('rastreamentos_default');
+    for (const particaoMensal of particoesMensaisEsperadas) {
+      expect(nomesStatus).toContain(particaoMensal);
+    }
+  });
+
+  it('valida UUIDv7 monotônico, triggers de retrocompatibilidade, FKs compostas e DashboardKpiService', async () => {
+    const cenario = await seedCenarioTransferencia('FK_COMP');
+
+    const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
+      AppDataSource.getRepository(EstacaoTrabalho).create({
+        setorId: cenario.setor1.id,
+        codigo: `EST-INT-${Date.now()}`,
+        descricao: 'Estação Teste Integração',
+        ativo: true,
+      }),
+    );
+
+    const [rast1] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."rastreamentos" (
+        "ordem_teste_id", "setor_id", "tipoLote", "status"
+      ) VALUES ($1, $2, 'LOTE_PRINCIPAL', 'EM_PROCESSO')
+      RETURNING "id"::text AS id, "planta_id"::text AS planta_id, "created_at"::text AS created_at`,
+      [cenario.ordem.id, cenario.setor1.id],
+    )) as Array<{ id: string; planta_id: string; created_at: string }>;
+
+    await new Promise((r) => setTimeout(r, 5));
+
+    const [rast2] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."rastreamentos" (
+        "ordem_teste_id", "setor_id", "tipoLote", "status"
+      ) VALUES ($1, $2, 'CAIXA_TESTE', 'EM_PROCESSO')
+      RETURNING "id"::text AS id, "planta_id"::text AS planta_id, "created_at"::text AS created_at`,
+      [cenario.ordem.id, cenario.setor2.id],
+    )) as Array<{ id: string; planta_id: string; created_at: string }>;
+
+    expect(rast1.id).toMatch(UUIDV7_REGEX);
+    expect(rast2.id).toMatch(UUIDV7_REGEX);
+    expect(rast1.id < rast2.id).toBe(true);
+    expect(rast1.planta_id).toBe(cenario.planta.id);
+    expect(rast2.planta_id).toBe(cenario.planta.id);
+
+    const [etapaCorteRow] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."etapas_corte" (
+        "rastreamento_id", "estacao_id", "etapa", "operador_id", "data_bip"
+      ) VALUES ($1, $2, $3, $4, NOW())
+      RETURNING "id"::text AS id, "rastreamento_created_at"::text AS rastreamento_created_at`,
+      [rast1.id, estacao.id, EtapaCorteTipo.REVISAO_MAQUINA, cenario.usuario.id],
+    )) as Array<{ id: string; rastreamento_created_at: string }>;
+
+    const [etapaApoioRow] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."etapas_apoio" (
+        "rastreamento_id", "etapa", "status"
+      ) VALUES ($1, $2, $3)
+      RETURNING "id"::text AS id, "rastreamento_created_at"::text AS rastreamento_created_at`,
+      [rast1.id, EtapaApoioTipo.CORTE_APOIO, EtapaApoioStatus.PENDENTE],
+    )) as Array<{ id: string; rastreamento_created_at: string }>;
+
+    const [ocorrenciaRow] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."ocorrencias_producao" (
+        "ordem_teste_id", "rastreamento_id", "setor_id", "reportado_por_id",
+        "titulo", "descricao", "tipo_ocorrencia", "gravidade", "status", "data_ocorrencia"
+      ) VALUES ($1, $2, $3, $4, 'Ocorrência FK Composta', 'Teste de sincronização e ON DELETE SET NULL', $5, $6, $7, NOW())
+      RETURNING "id"::text AS id, "rastreamento_created_at"::text AS rastreamento_created_at`,
+      [
+        cenario.ordem.id,
+        rast2.id,
+        cenario.setor2.id,
+        cenario.usuario.id,
+        TipoOcorrencia.OUTRO,
+        GravidadeOcorrencia.MEDIA,
+        StatusOcorrencia.ABERTA,
+      ],
+    )) as Array<{ id: string; rastreamento_created_at: string }>;
+
+    expect(etapaCorteRow.rastreamento_created_at).toBe(rast1.created_at);
+    expect(etapaApoioRow.rastreamento_created_at).toBe(rast1.created_at);
+    expect(ocorrenciaRow.rastreamento_created_at).toBe(rast2.created_at);
+
+    const rastInexistenteId = uuidv7();
+    await expect(
+      AppDataSource.query(
+        `INSERT INTO "${SCHEMA}"."etapas_apoio" (
+          "rastreamento_id", "etapa", "status"
+        ) VALUES ($1, $2, $3)`,
+        [rastInexistenteId, EtapaApoioTipo.CORTE_APOIO, EtapaApoioStatus.PENDENTE],
+      ),
+    ).rejects.toThrow();
+
+    await expect(
+      AppDataSource.query(
+        `INSERT INTO "${SCHEMA}"."etapas_apoio" (
+          "rastreamento_id", "rastreamento_created_at", "etapa", "status"
+        ) VALUES ($1, NOW(), $2, $3)`,
+        [rastInexistenteId, EtapaApoioTipo.CORTE_APOIO, EtapaApoioStatus.PENDENTE],
+      ),
+    ).rejects.toMatchObject({ code: '23503' });
+
+    await AppDataSource.query(
+      `DELETE FROM "${SCHEMA}"."rastreamentos" WHERE "id" = $1 AND "created_at" = $2::timestamp`,
+      [rast1.id, rast1.created_at],
+    );
+
+    const etapasCorteRestantes = await AppDataSource.getRepository(EtapaCorte).count({
+      where: { id: etapaCorteRow.id },
+    });
+    const etapasApoioRestantes = await AppDataSource.getRepository(EtapaApoio).count({
+      where: { id: etapaApoioRow.id },
+    });
+    expect(etapasCorteRestantes).toBe(0);
+    expect(etapasApoioRestantes).toBe(0);
+
+    await AppDataSource.query(
+      `DELETE FROM "${SCHEMA}"."rastreamentos" WHERE "id" = $1 AND "created_at" = $2::timestamp`,
+      [rast2.id, rast2.created_at],
+    );
+
+    const ocorrenciaPosDelete = await AppDataSource.getRepository(OcorrenciaProducao).findOneOrFail({
+      where: { id: ocorrenciaRow.id },
+    });
+    expect(ocorrenciaPosDelete.rastreamentoId).toBeNull();
+    expect(ocorrenciaPosDelete.rastreamentoCreatedAt).toBeNull();
+
+    const modeloSemSnapshot = await AppDataSource.getRepository(Modelo).save(
+      AppDataSource.getRepository(Modelo).create({
+        marcaId: cenario.modelo.marcaId,
+        codigoProduto: `${Math.floor(100000 + Math.random() * 899999)}`,
+        nome: `Modelo KPI Sem Snapshot ${Date.now()}`,
+        status: ModeloStatus.EM_TESTE,
+        ativo: true,
+      }),
+    );
+
+    const ordemSemSnapshot = await AppDataSource.getRepository(OrdemTeste).save(
+      AppDataSource.getRepository(OrdemTeste).create({
+        modeloId: modeloSemSnapshot.id,
+        plantaId: cenario.planta.id,
+        criadoPorId: cenario.usuario.id,
+        codigoBarras: `OP-KPI-${Date.now()}`,
+        dataInicio: new Date(),
+        prioridadePcp: 'NORMAL',
+        status: OrdemTesteStatus.EM_CORTE,
+        permitirAvancoParcial: false,
+        possuiCaixaTeste: false,
+        rotaVersao: 1,
+        rotaSnapshot: null,
+      }),
+    );
+
+    await AppDataSource.getRepository(Rastreamento).save(
+      AppDataSource.getRepository(Rastreamento).create({
+        ordemTesteId: ordemSemSnapshot.id,
+        plantaId: cenario.planta.id,
+        setorId: cenario.setor1.id,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        operadorEntradaId: cenario.usuario.id,
+        dataEntrada: new Date(Date.now() - 10 * 60_000),
+        status: RastreamentoStatus.EM_PROCESSO,
+      }),
+    );
+
+    const dashboardService = new DashboardKpiService();
+    const kpis = await dashboardService.carregarKpis(
+      { perfilId: cenario.perfil.id, plantaId: cenario.planta.id },
+      { plantaId: cenario.planta.id, setorId: cenario.setor1.id },
+    );
+
+    expect(kpis.kpiA.totalOrdensAtivas).toBeGreaterThanOrEqual(2);
+    expect(Array.isArray(kpis.kpiA.grafico)).toBe(true);
+    expect(Array.isArray(kpis.kpiB)).toBe(true);
+    expect(kpis.kpiC).toBeDefined();
+    expect(kpis.kpiD).toBeDefined();
+  });
+
+  it('valida reloptions de armazenamento em catalogo_pecas e idx_catalogo_pecas_trgm_busca', async () => {
+    const rows: Array<{ relname: string; reloptions: string[] | null }> = await AppDataSource.query(`
+      SELECT c.relname, c.reloptions
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '${SCHEMA}'
+        AND c.relname IN ('catalogo_pecas', 'idx_catalogo_pecas_trgm_busca')
+    `);
+
+    const porNome = new Map(rows.map((r) => [r.relname, r.reloptions ?? []]));
+
+    expect(porNome.get('idx_catalogo_pecas_trgm_busca')).toEqual(
+      expect.arrayContaining(['fastupdate=on', 'gin_pending_list_limit=1024']),
+    );
+    expect(porNome.get('catalogo_pecas')).toEqual(
+      expect.arrayContaining([
+        'autovacuum_vacuum_scale_factor=0.01',
+        'autovacuum_vacuum_threshold=50',
+        'autovacuum_analyze_scale_factor=0.02',
+        'autovacuum_analyze_threshold=50',
+        'autovacuum_vacuum_cost_delay=2',
+        'autovacuum_vacuum_cost_limit=1000',
+        'fillfactor=90',
+      ]),
+    );
+  });
+
+  it('valida reversibilidade da migration 1792605800000 (undoLastMigration -> runMigrations) preservando registros', async () => {
+    const cenario = await seedCenarioTransferencia('REVERT');
+
+    const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
+      AppDataSource.getRepository(EstacaoTrabalho).create({
+        setorId: cenario.setor1.id,
+        codigo: `EST-REV-${Date.now()}`,
+        descricao: 'Estação Reversibilidade',
+        ativo: true,
+      }),
+    );
+
+    const rastReversivel = await AppDataSource.getRepository(Rastreamento).save(
+      AppDataSource.getRepository(Rastreamento).create({
+        ordemTesteId: cenario.ordem.id,
+        plantaId: cenario.planta.id,
+        setorId: cenario.setor2.id,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        operadorEntradaId: cenario.usuario.id,
+        dataEntrada: new Date(),
+        status: RastreamentoStatus.EM_PROCESSO,
+      }),
+    );
+
+    const [etapaCorte] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."etapas_corte" (
+        "rastreamento_id", "estacao_id", "etapa", "operador_id", "data_bip"
+      ) VALUES ($1, $2, $3, $4, NOW())
+      RETURNING "id"::text AS id`,
+      [rastReversivel.id, estacao.id, EtapaCorteTipo.REVISAO_MAQUINA, cenario.usuario.id],
+    )) as Array<{ id: string }>;
+
+    const [etapaApoio] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."etapas_apoio" (
+        "rastreamento_id", "etapa", "status"
+      ) VALUES ($1, $2, $3)
+      RETURNING "id"::text AS id`,
+      [rastReversivel.id, EtapaApoioTipo.CORTE_APOIO, EtapaApoioStatus.PENDENTE],
+    )) as Array<{ id: string }>;
+
+    const [ocorrenciaComRast] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."ocorrencias_producao" (
+        "ordem_teste_id", "rastreamento_id", "setor_id", "reportado_por_id",
+        "titulo", "descricao", "tipo_ocorrencia", "gravidade", "status", "data_ocorrencia"
+      ) VALUES ($1, $2, $3, $4, 'Ocorrência Reversível', 'Teste undo/redo migration', $5, $6, $7, NOW())
+      RETURNING "id"::text AS id`,
+      [
+        cenario.ordem.id,
+        rastReversivel.id,
+        cenario.setor2.id,
+        cenario.usuario.id,
+        TipoOcorrencia.OUTRO,
+        GravidadeOcorrencia.BAIXA,
+        StatusOcorrencia.ABERTA,
+      ],
+    )) as Array<{ id: string }>;
+
+    const [contagemAntes] = (await AppDataSource.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."rastreamentos") AS rast_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."etapas_corte") AS ec_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."etapas_apoio") AS ea_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."ocorrencias_producao") AS oc_count
+    `)) as Array<{ rast_count: number; ec_count: number; ea_count: number; oc_count: number }>;
+
+    await AppDataSource.undoLastMigration();
+
+    const [relkindPosUndo] = (await AppDataSource.query(`
+      SELECT c.relkind::text AS relkind
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '${SCHEMA}' AND c.relname = 'rastreamentos'
+    `)) as Array<{ relkind: string }>;
+    expect(relkindPosUndo.relkind).toBe('r');
+
+    const [contagemPosUndo] = (await AppDataSource.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."rastreamentos") AS rast_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."etapas_corte") AS ec_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."etapas_apoio") AS ea_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."ocorrencias_producao") AS oc_count
+    `)) as Array<{ rast_count: number; ec_count: number; ea_count: number; oc_count: number }>;
+    expect(contagemPosUndo).toEqual(contagemAntes);
+
+    await AppDataSource.runMigrations();
+
+    const [relkindPosRedo] = (await AppDataSource.query(`
+      SELECT c.relkind::text AS relkind
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '${SCHEMA}' AND c.relname = 'rastreamentos'
+    `)) as Array<{ relkind: string }>;
+    expect(relkindPosRedo.relkind).toBe('p');
+
+    const [contagemPosRedo] = (await AppDataSource.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."rastreamentos") AS rast_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."etapas_corte") AS ec_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."etapas_apoio") AS ea_count,
+        (SELECT COUNT(*)::int FROM "${SCHEMA}"."ocorrencias_producao") AS oc_count
+    `)) as Array<{ rast_count: number; ec_count: number; ea_count: number; oc_count: number }>;
+    expect(contagemPosRedo).toEqual(contagemAntes);
+
+    const [rastPreservado] = (await AppDataSource.query(
+      `SELECT "id"::text AS id, "planta_id"::text AS planta_id, "created_at"
+       FROM "${SCHEMA}"."rastreamentos" WHERE "id" = $1`,
+      [rastReversivel.id],
+    )) as Array<{ id: string; planta_id: string; created_at: Date }>;
+    expect(rastPreservado.id).toBe(rastReversivel.id);
+    expect(rastPreservado.planta_id).toBe(cenario.planta.id);
+
+    const [ecPreservado] = (await AppDataSource.query(
+      `SELECT "id"::text AS id, "rastreamento_created_at" FROM "${SCHEMA}"."etapas_corte" WHERE "id" = $1`,
+      [etapaCorte.id],
+    )) as Array<{ id: string; rastreamento_created_at: Date }>;
+    const [eaPreservado] = (await AppDataSource.query(
+      `SELECT "id"::text AS id, "rastreamento_created_at" FROM "${SCHEMA}"."etapas_apoio" WHERE "id" = $1`,
+      [etapaApoio.id],
+    )) as Array<{ id: string; rastreamento_created_at: Date }>;
+    const [ocPreservado] = (await AppDataSource.query(
+      `SELECT "id"::text AS id, "rastreamento_created_at" FROM "${SCHEMA}"."ocorrencias_producao" WHERE "id" = $1`,
+      [ocorrenciaComRast.id],
+    )) as Array<{ id: string; rastreamento_created_at: Date }>;
+
+    expect(new Date(ecPreservado.rastreamento_created_at).getTime()).toBe(new Date(rastPreservado.created_at).getTime());
+    expect(new Date(eaPreservado.rastreamento_created_at).getTime()).toBe(new Date(rastPreservado.created_at).getTime());
+    expect(new Date(ocPreservado.rastreamento_created_at).getTime()).toBe(new Date(rastPreservado.created_at).getTime());
   });
 });

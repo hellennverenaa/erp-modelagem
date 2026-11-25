@@ -184,7 +184,7 @@ export class DashboardKpiService {
           WHERE etapa->>'setorId' = ${setorParam}
         ))
         OR (o.rota_snapshot IS NULL AND EXISTS (
-          SELECT 1 FROM rastreamentos r_f WHERE r_f.ordem_teste_id = o.id AND r_f.setor_id = ${setorParam}
+          SELECT 1 FROM rastreamentos r_f WHERE r_f.planta_id = o.planta_id AND r_f.ordem_teste_id = o.id AND r_f.setor_id = ${setorParam}::uuid
         ))
       )`);
     }
@@ -193,6 +193,7 @@ export class DashboardKpiService {
       WITH ordens_filtradas AS (
         SELECT
           o.id,
+          o.planta_id,
           o.modelo_id,
           o.codigo_barras,
           o.data_inicio,
@@ -229,7 +230,7 @@ export class DashboardKpiService {
               )
           END AS total_min
         FROM ordens_filtradas o
-        INNER JOIN rastreamentos r ON r.ordem_teste_id = o.id
+        INNER JOIN rastreamentos r ON r.planta_id = o.planta_id AND r.ordem_teste_id = o.id
         GROUP BY
           o.id,
           o.modelo_id,

@@ -14,6 +14,7 @@ import { Peca } from './Peca';
 import { Setor } from './Setor';
 import { EstacaoTrabalho } from './EstacaoTrabalho';
 import { Usuario } from './Usuario';
+import { Planta } from './Planta';
 import { TipoLote } from './TipoLote';
 import { uuidv7 } from 'uuidv7';
 
@@ -46,6 +47,14 @@ export class Rastreamento {
 
   @Column({ name: 'ordem_teste_id', type: 'uuid' })
   ordemTesteId: string;
+
+  // Planta associada (preenchida automaticamente no banco via trigger quando omitida)
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid', nullable: true })
+  plantaId?: string | null;
 
   // Peça específica (nula se for rastreamento/bipagem do lote completo pós-corte)
   @ManyToOne(() => Peca, (peca) => peca.rastreamentos, { nullable: true, onDelete: 'SET NULL' })

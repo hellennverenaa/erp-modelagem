@@ -524,7 +524,8 @@ export class TrackingStateMachine {
     pecaId: string | null | undefined,
     operadorId: string,
     etapasRotaAtiva: Awaited<ReturnType<typeof getPersistedModelRoute>>['etapas'],
-    manager: EntityManager = this.defaultManager
+    manager: EntityManager = this.defaultManager,
+    plantaId?: string
   ): Promise<HandoffResult> {
     const rotaAtual = etapasRotaAtiva.find((etapa) => etapa.setorId === setorId);
     if (!rotaAtual) {
@@ -591,6 +592,7 @@ export class TrackingStateMachine {
       if (!jaExiste) {
         const proximo = rastreamentoRepo.create({
           ordemTesteId,
+          ...(plantaId ? { plantaId } : {}),
           setorId: proxima.setorId,
           tipoLote,
           pecaId: pecaId ?? null,

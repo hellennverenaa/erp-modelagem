@@ -50,6 +50,9 @@ export class EtapaApoio {
   @Column({ name: 'rastreamento_id', type: 'uuid' })
   rastreamentoId: string;
 
+  @Column({ name: 'rastreamento_created_at', type: 'timestamp', nullable: true })
+  rastreamentoCreatedAt?: Date | null;
+
   @Column({ type: 'enum', enum: EtapaApoioTipo })
   etapa: EtapaApoioTipo;
 

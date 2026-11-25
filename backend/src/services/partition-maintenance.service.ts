@@ -51,18 +51,59 @@ export class PartitionMaintenanceService {
   }
 
   /**
-   * Retorna o status das partições ativas de audit_log para monitoramento operacional.
+   * Garante que as partições mensais de rastreamentos para os próximos meses existam antecipadamente.
    */
-  public static async obterStatusParticionamentoAuditLog(): Promise<StatusParticionamentoResponse> {
+  public static async garantirParticoesRastreamentos(
+    mesesAdicionais = 6
+  ): Promise<{ criadas: string[]; existentes: string[]; alertas: string[] }> {
     if (!AppDataSource.isInitialized) {
-      return {
-        tabelaPrincipal: 'audit_log',
-        estrategia: 'RANGE (created_at)',
-        totalParticoes: 0,
-        particoes: [],
-      };
+      return { criadas: [], existentes: [], alertas: [] };
     }
 
+    const criadas: string[] = [];
+    const existentes: string[] = [];
+    const alertas: string[] = [];
+
+    try {
+      const linhas: Array<{ particao: string; resultado: string }> = await AppDataSource.query(
+        'SELECT particao, resultado FROM erp_modelagem.garantir_particoes_rastreamentos_futuras($1)',
+        [mesesAdicionais]
+      );
+
+      for (const linha of linhas || []) {
+        const particao = linha.particao;
+        const resultado = linha.resultado || '';
+
+        if (resultado.includes('criada com sucesso')) {
+          criadas.push(particao);
+          logger.info(
+            { particao, resultado },
+            '[PartitionMaintenance] Nova partição mensal de rastreamentos criada antecipadamente.'
+          );
+        } else if (resultado.includes('ALERTA')) {
+          const alerta = `${particao}: ${resultado}`;
+          alertas.push(alerta);
+          logger.warn(
+            { particao, resultado },
+            '[PartitionMaintenance] Alerta ao verificar/criar partição mensal de rastreamentos.'
+          );
+        } else {
+          existentes.push(particao);
+        }
+      }
+    } catch (err: any) {
+      logger.error(
+        { err: err?.message ?? String(err), mesesAdicionais },
+        '[PartitionMaintenance] Falha ao verificar/criar partições mensais de rastreamentos:'
+      );
+    }
+
+    return { criadas, existentes, alertas };
+  }
+
+  private static async consultarParticoesPorTabela(
+    tabelaRegclass: 'erp_modelagem.audit_log' | 'erp_modelagem.rastreamentos'
+  ): Promise<ParticaoInfo[]> {
     const partitionsRaw: Array<{
       partition_name: string;
       reltuples: number;
@@ -76,19 +117,60 @@ export class PartitionMaintenanceService {
       JOIN pg_class c ON c.oid = i.inhrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'erp_modelagem' 
-        AND i.inhparent = 'erp_modelagem.audit_log'::regclass
+        AND i.inhparent = '${tabelaRegclass}'::regclass
       ORDER BY c.relname ASC;
     `);
+
+    return partitionsRaw.map((p) => ({
+      nome: p.partition_name,
+      linhasEstimadas: Number(p.reltuples),
+      tamanhoFormatado: p.size_pretty,
+    }));
+  }
+
+  /**
+   * Retorna o status das partições ativas de audit_log para monitoramento operacional.
+   */
+  public static async obterStatusParticionamentoAuditLog(): Promise<StatusParticionamentoResponse> {
+    if (!AppDataSource.isInitialized) {
+      return {
+        tabelaPrincipal: 'audit_log',
+        estrategia: 'RANGE (created_at)',
+        totalParticoes: 0,
+        particoes: [],
+      };
+    }
+
+    const particoes = await PartitionMaintenanceService.consultarParticoesPorTabela('erp_modelagem.audit_log');
 
     return {
       tabelaPrincipal: 'erp_modelagem.audit_log',
       estrategia: 'PARTITION BY RANGE (created_at)',
-      totalParticoes: partitionsRaw.length,
-      particoes: partitionsRaw.map((p) => ({
-        nome: p.partition_name,
-        linhasEstimadas: Number(p.reltuples),
-        tamanhoFormatado: p.size_pretty,
-      })),
+      totalParticoes: particoes.length,
+      particoes,
+    };
+  }
+
+  /**
+   * Retorna o status das partições ativas de rastreamentos para monitoramento operacional.
+   */
+  public static async obterStatusParticionamentoRastreamentos(): Promise<StatusParticionamentoResponse> {
+    if (!AppDataSource.isInitialized) {
+      return {
+        tabelaPrincipal: 'erp_modelagem.rastreamentos',
+        estrategia: 'PARTITION BY RANGE (created_at)',
+        totalParticoes: 0,
+        particoes: [],
+      };
+    }
+
+    const particoes = await PartitionMaintenanceService.consultarParticoesPorTabela('erp_modelagem.rastreamentos');
+
+    return {
+      tabelaPrincipal: 'erp_modelagem.rastreamentos',
+      estrategia: 'PARTITION BY RANGE (created_at)',
+      totalParticoes: particoes.length,
+      particoes,
     };
   }
 }

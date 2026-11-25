@@ -384,6 +384,7 @@ export class InspecoesController {
           // 5. Cria o novo Rastreamento no setorDestino com status = EM_RETRABALHO
           const newRast = new Rastreamento();
           newRast.ordemTesteId = ordemTesteId;
+          newRast.plantaId = ordem.plantaId;
           newRast.setorId = setorDestinoId;
           newRast.pecaId = pecaId;
           newRast.status = RastreamentoStatus.EM_RETRABALHO;

@@ -16,6 +16,7 @@ import { webSocketService } from './services/websocket.service';
 import { initRedis, closeRedis } from './config/redis';
 import { initDocumentosWorker, closeDocumentosWorker } from './workers/documentos.worker';
 import { documentosQueueService } from './queues/documentos.queue';
+import { PartitionMaintenanceService } from './services/partition-maintenance.service';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ERP Chão de Fábrica v4.0 — Servidor Principal
@@ -112,6 +113,9 @@ async function startServer(): Promise<void> {
       throw new Error('Há migrações pendentes. Execute npm run migration:run antes de iniciar o backend.');
     }
     logger.info('📦 Banco de dados conectado com sucesso via TypeORM!');
+
+    await PartitionMaintenanceService.garantirParticoesAtivas(1);
+    await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
 
     await initRedis();
     initDocumentosWorker();
