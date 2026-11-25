@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PartitionMaintenanceService } from '../partition-maintenance.service';
 import { AppDataSource } from '../../config/database';
 import { logger } from '../../config/logger';
@@ -13,7 +13,14 @@ vi.mock('../../config/database', () => ({
 describe('PartitionMaintenanceService - Manutenção Preventiva de Partições', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    PartitionMaintenanceService.pararAgendadorManutencao();
     (AppDataSource as any).isInitialized = true;
+  });
+
+  afterEach(() => {
+    PartitionMaintenanceService.pararAgendadorManutencao();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('deve chamar garantir_particao_audit_log para ano atual e anos adicionais', async () => {
@@ -177,6 +184,122 @@ describe('PartitionMaintenanceService - Manutenção Preventiva de Partições',
         particoes: [],
       });
       expect(AppDataSource.query).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('executarCicloManutencao e agendador periódico', () => {
+    it('executarCicloManutencao invoca garantirParticoesAtivas e garantirParticoesRastreamentos e retorna true', async () => {
+      const ativasSpy = vi
+        .spyOn(PartitionMaintenanceService, 'garantirParticoesAtivas')
+        .mockResolvedValueOnce({ criadas: [], existentes: ['audit_log_y2026'] });
+      const rastSpy = vi
+        .spyOn(PartitionMaintenanceService, 'garantirParticoesRastreamentos')
+        .mockResolvedValueOnce({ criadas: [], existentes: ['rastreamentos_y2026m11'], alertas: [] });
+
+      const resultado = await PartitionMaintenanceService.executarCicloManutencao(1, 6);
+
+      expect(resultado).toBe(true);
+      expect(ativasSpy).toHaveBeenCalledWith(1);
+      expect(rastSpy).toHaveBeenCalledWith(6);
+    });
+
+    it('ignora chamada concorrente enquanto ciclo anterior está em execução e libera trava ao concluir', async () => {
+      let resolverPrimeiro!: (value: { criadas: string[]; existentes: string[] }) => void;
+      const promessaPendente = new Promise<{ criadas: string[]; existentes: string[] }>((resolve) => {
+        resolverPrimeiro = resolve;
+      });
+
+      const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined as any);
+      const ativasSpy = vi
+        .spyOn(PartitionMaintenanceService, 'garantirParticoesAtivas')
+        .mockReturnValueOnce(promessaPendente)
+        .mockResolvedValueOnce({ criadas: [], existentes: [] });
+      const rastSpy = vi
+        .spyOn(PartitionMaintenanceService, 'garantirParticoesRastreamentos')
+        .mockResolvedValue({ criadas: [], existentes: [], alertas: [] });
+
+      const ciclo1 = PartitionMaintenanceService.executarCicloManutencao(1, 6);
+      const ciclo2 = await PartitionMaintenanceService.executarCicloManutencao(1, 6);
+
+      expect(ciclo2).toBe(false);
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[PartitionMaintenance] Ciclo periódico anterior ainda em execução; disparo sobreposto ignorado.'
+      );
+      expect(ativasSpy).toHaveBeenCalledTimes(1);
+
+      resolverPrimeiro({ criadas: [], existentes: [] });
+      expect(await ciclo1).toBe(true);
+      expect(rastSpy).toHaveBeenCalledTimes(1);
+
+      // Após conclusão do primeiro ciclo, a trava deve estar liberada
+      const ciclo3 = await PartitionMaintenanceService.executarCicloManutencao(1, 6);
+      expect(ciclo3).toBe(true);
+      expect(ativasSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('captura erro inesperado no ciclo, registra no logger.error, retorna false e libera trava no finally', async () => {
+      const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => undefined as any);
+      const ativasSpy = vi
+        .spyOn(PartitionMaintenanceService, 'garantirParticoesAtivas')
+        .mockRejectedValueOnce(new Error('Falha transitória de conexão'))
+        .mockResolvedValueOnce({ criadas: [], existentes: [] });
+      vi.spyOn(PartitionMaintenanceService, 'garantirParticoesRastreamentos').mockResolvedValueOnce({
+        criadas: [],
+        existentes: [],
+        alertas: [],
+      });
+
+      const resultadoFalha = await PartitionMaintenanceService.executarCicloManutencao(1, 6);
+
+      expect(resultadoFalha).toBe(false);
+      expect(errorSpy).toHaveBeenCalledWith(
+        { err: 'Falha transitória de conexão' },
+        '[PartitionMaintenance] Falha no ciclo periódico de manutenção de partições:'
+      );
+
+      const resultadoRecuperado = await PartitionMaintenanceService.executarCicloManutencao(1, 6);
+      expect(resultadoRecuperado).toBe(true);
+      expect(ativasSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('iniciarAgendadorManutencao é idempotente, dispara com fake timers e pararAgendadorManutencao interrompe', async () => {
+      vi.useFakeTimers();
+
+      const cicloSpy = vi
+        .spyOn(PartitionMaintenanceService, 'executarCicloManutencao')
+        .mockResolvedValue(true);
+
+      const t1 = PartitionMaintenanceService.iniciarAgendadorManutencao(60_000);
+      const t2 = PartitionMaintenanceService.iniciarAgendadorManutencao(60_000);
+
+      expect(t1).toBe(t2);
+      expect(typeof t1.unref).toBe('function');
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(cicloSpy).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(cicloSpy).toHaveBeenCalledTimes(2);
+
+      PartitionMaintenanceService.pararAgendadorManutencao();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(cicloSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('chama .unref() no handle retornado por setInterval ao iniciar o agendador', () => {
+      const unrefSpy = vi.fn();
+      const fakeHandle = { unref: unrefSpy } as unknown as ReturnType<typeof setInterval>;
+      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval').mockReturnValueOnce(fakeHandle);
+      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+
+      const handle = PartitionMaintenanceService.iniciarAgendadorManutencao(1000);
+
+      expect(handle).toBe(fakeHandle);
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+      expect(unrefSpy).toHaveBeenCalledTimes(1);
+
+      PartitionMaintenanceService.pararAgendadorManutencao();
+      expect(clearIntervalSpy).toHaveBeenCalledWith(fakeHandle);
     });
   });
 });

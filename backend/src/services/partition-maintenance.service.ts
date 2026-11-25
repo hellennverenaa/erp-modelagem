@@ -15,6 +15,73 @@ export interface StatusParticionamentoResponse {
 }
 
 export class PartitionMaintenanceService {
+  private static agendadorTimer: ReturnType<typeof setInterval> | null = null;
+  private static cicloEmExecucao = false;
+
+  /**
+   * Executa um ciclo completo de manutenção preventiva de partições (audit_log e rastreamentos).
+   */
+  public static async executarCicloManutencao(
+    anosAdicionaisAuditLog = 1,
+    mesesAdicionaisRastreamentos = 6
+  ): Promise<boolean> {
+    if (PartitionMaintenanceService.cicloEmExecucao) {
+      logger.warn('[PartitionMaintenance] Ciclo periódico anterior ainda em execução; disparo sobreposto ignorado.');
+      return false;
+    }
+
+    PartitionMaintenanceService.cicloEmExecucao = true;
+    try {
+      await PartitionMaintenanceService.garantirParticoesAtivas(anosAdicionaisAuditLog);
+      await PartitionMaintenanceService.garantirParticoesRastreamentos(mesesAdicionaisRastreamentos);
+      return true;
+    } catch (err: any) {
+      logger.error(
+        { err: err?.message ?? String(err) },
+        '[PartitionMaintenance] Falha no ciclo periódico de manutenção de partições:'
+      );
+      return false;
+    } finally {
+      PartitionMaintenanceService.cicloEmExecucao = false;
+    }
+  }
+
+  /**
+   * Inicia o agendador periódico de manutenção de partições (padrão: a cada 24 horas).
+   */
+  public static iniciarAgendadorManutencao(
+    intervaloMs = 24 * 60 * 60 * 1000
+  ): ReturnType<typeof setInterval> {
+    if (PartitionMaintenanceService.agendadorTimer) {
+      return PartitionMaintenanceService.agendadorTimer;
+    }
+
+    const timer = setInterval(async () => {
+      try {
+        await PartitionMaintenanceService.executarCicloManutencao();
+      } catch (err: any) {
+        logger.error(
+          { err: err?.message ?? String(err) },
+          '[PartitionMaintenance] Erro não esperado no agendador periódico:'
+        );
+      }
+    }, intervaloMs);
+
+    timer.unref?.();
+    PartitionMaintenanceService.agendadorTimer = timer;
+    return timer;
+  }
+
+  /**
+   * Encerra o agendador periódico de manutenção de partições, se ativo.
+   */
+  public static pararAgendadorManutencao(): void {
+    if (PartitionMaintenanceService.agendadorTimer) {
+      clearInterval(PartitionMaintenanceService.agendadorTimer);
+      PartitionMaintenanceService.agendadorTimer = null;
+    }
+  }
+
   /**
    * Garante que as partições para o ano corrente e próximos anos existam antecipadamente.
    */

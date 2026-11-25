@@ -245,6 +245,184 @@ API REST para rastreamento de testes de produção calçadista.
             updatedAt: { type: 'string', format: 'date-time' },
           },
         },
+        DashboardKpisQuery: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            plantaId: { type: 'string', format: 'uuid', nullable: true },
+            setorId: { type: 'string', format: 'uuid', nullable: true },
+            dataInicio: { type: 'string', format: 'date', nullable: true },
+            dataFim: { type: 'string', format: 'date', nullable: true },
+          },
+        },
+        AdminCreatePerfilInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['nome'],
+          properties: {
+            nome: { type: 'string', minLength: 2, maxLength: 50, example: 'OPERACAO_CORTE' },
+            descricao: { type: 'string', maxLength: 500, nullable: true },
+          },
+        },
+        AdminUpdatePerfilInput: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            nome: { type: 'string', minLength: 2, maxLength: 50 },
+            descricao: { type: 'string', maxLength: 500, nullable: true },
+            ativo: { type: 'boolean' },
+          },
+        },
+        AdminCreateMarcaInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['nome'],
+          properties: {
+            nome: { type: 'string', minLength: 1, maxLength: 100, example: 'Fila' },
+          },
+        },
+        AdminUpdateMarcaInput: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            nome: { type: 'string', minLength: 1, maxLength: 100 },
+            ativo: { type: 'boolean' },
+          },
+        },
+        AdminCreateModeloInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['marcaId', 'codigoProduto', 'nome', 'pecas'],
+          properties: {
+            marcaId: { type: 'string', format: 'uuid' },
+            codigoProduto: { type: 'string', pattern: '^[0-9]+$', maxLength: 50, example: '2056985' },
+            nome: { type: 'string', minLength: 1, maxLength: 150, example: 'KR LITE' },
+            dataCorte: { type: 'string', nullable: true },
+            mfmReferenciaUrl: { type: 'string', format: 'uri', nullable: true },
+            fichaTecnicaUrl: { type: 'string', format: 'uri', nullable: true },
+            pecas: {
+              type: 'array',
+              minItems: 2,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['catalogoPecaId', 'setorCorteOpcaoId'],
+                properties: {
+                  catalogoPecaId: { type: 'string', format: 'uuid' },
+                  setorCorteOpcaoId: { type: 'string', format: 'uuid' },
+                },
+              },
+            },
+          },
+        },
+        AdminCreateModeloRascunhoInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['marcaId', 'codigoProduto', 'nome'],
+          properties: {
+            marcaId: { type: 'string', format: 'uuid' },
+            codigoProduto: { type: 'string', pattern: '^[0-9]+$', maxLength: 50, example: '2056985' },
+            nome: { type: 'string', minLength: 1, maxLength: 150, example: 'KR LITE' },
+            dataCorte: { type: 'string', format: 'date', nullable: true },
+          },
+        },
+        AdminUpdatePrevisaoCorteInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['dataCorte'],
+          properties: {
+            dataCorte: { type: 'string', format: 'date', example: '2026-12-01' },
+          },
+        },
+        AdminAtualizarPecasModeloInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['pecas'],
+          properties: {
+            pecas: {
+              type: 'array',
+              minItems: 2,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['catalogoPecaId', 'setorCorteOpcaoId'],
+                properties: {
+                  id: { type: 'string', format: 'uuid' },
+                  catalogoPecaId: { type: 'string', format: 'uuid' },
+                  setorCorteOpcaoId: { type: 'string', format: 'uuid' },
+                },
+              },
+            },
+          },
+        },
+        AdminPatchSetorInput: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ativo: { type: 'boolean' },
+            nome: { type: 'string', minLength: 1, maxLength: 100 },
+            ordemFluxo: { type: 'integer', minimum: 0, maximum: 10000 },
+            isCondicional: { type: 'boolean' },
+          },
+        },
+        AdminPatchPlantaInput: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ativo: { type: 'boolean' },
+            nome: { type: 'string', minLength: 1, maxLength: 150 },
+            endereco: { type: 'string', maxLength: 255, nullable: true },
+            cidade: { type: 'string', maxLength: 100, nullable: true },
+            estado: { type: 'string', maxLength: 2, nullable: true },
+          },
+        },
+        AdminAtualizarTransicaoInput: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ativo: { type: 'boolean' },
+            exigeChecklist: { type: 'boolean' },
+            bloqueiaSeDivergencia: { type: 'boolean' },
+            descricao: { type: 'string', maxLength: 500, nullable: true },
+            ordem: { type: 'integer', minimum: 0, maximum: 10000 },
+          },
+        },
+        AdminUpdatePermissaoItemInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['perfilId', 'acao', 'permitido'],
+          properties: {
+            perfilId: { type: 'string', format: 'uuid', example: '550e8400-e29b-41d4-a716-446655440000' },
+            setorId: { type: 'string', format: 'uuid', nullable: true, example: null },
+            acao: { type: 'string', minLength: 1, example: 'BIPAR_ENTRADA' },
+            permitido: { type: 'boolean', example: true },
+          },
+        },
+        AdminUpdateUsuarioPerfilInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['perfilId'],
+          properties: {
+            perfilId: { type: 'string', format: 'uuid', example: '550e8400-e29b-41d4-a716-446655440000' },
+            setorId: { type: 'string', format: 'uuid', nullable: true },
+          },
+        },
+        AdminUpdatePausaSlaInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['permitido'],
+          properties: {
+            permitido: { type: 'boolean', example: true },
+          },
+        },
+        DossieGerarInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['ordemTesteId'],
+          properties: {
+            ordemTesteId: { type: 'string', format: 'uuid', example: '550e8400-e29b-41d4-a716-446655440000' },
+          },
+        },
       },
       responses: {
         ValidationError: {

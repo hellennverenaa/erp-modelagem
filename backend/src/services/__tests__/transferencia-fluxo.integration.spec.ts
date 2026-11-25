@@ -792,6 +792,24 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
         (SELECT COUNT(*)::int FROM "${SCHEMA}"."ocorrencias_producao") AS oc_count
     `)) as Array<{ rast_count: number; ec_count: number; ea_count: number; oc_count: number }>;
 
+    const [rbacCatalogoAntes] = (await AppDataSource.query(
+      `SELECT "chave" FROM "${SCHEMA}"."rbac_catalogo" WHERE "chave" = 'REABRIR_SETOR_FLUXO'`,
+    )) as Array<{ chave: string }>;
+    expect(rbacCatalogoAntes?.chave).toBe('REABRIR_SETOR_FLUXO');
+
+    // Reverte 1792605900000-AdicionaPermissaoReabrirSetorFluxo primeiro
+    await AppDataSource.undoLastMigration();
+
+    const [rbacCatalogoPosUndo] = (await AppDataSource.query(
+      `SELECT "chave" FROM "${SCHEMA}"."rbac_catalogo" WHERE "chave" = 'REABRIR_SETOR_FLUXO'`,
+    )) as Array<{ chave: string }>;
+    const [perfilPermissaoPosUndo] = (await AppDataSource.query(
+      `SELECT COUNT(*)::int AS total FROM "${SCHEMA}"."perfil_permissoes" WHERE "acao" = 'REABRIR_SETOR_FLUXO'`,
+    )) as Array<{ total: number }>;
+    expect(rbacCatalogoPosUndo).toBeUndefined();
+    expect(perfilPermissaoPosUndo.total).toBe(0);
+
+    // Reverte 1792605800000-ParticionaRastreamentosMensal
     await AppDataSource.undoLastMigration();
 
     const [relkindPosUndo] = (await AppDataSource.query(`
@@ -854,5 +872,10 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     expect(new Date(ecPreservado.rastreamento_created_at).getTime()).toBe(new Date(rastPreservado.created_at).getTime());
     expect(new Date(eaPreservado.rastreamento_created_at).getTime()).toBe(new Date(rastPreservado.created_at).getTime());
     expect(new Date(ocPreservado.rastreamento_created_at).getTime()).toBe(new Date(rastPreservado.created_at).getTime());
+
+    const [rbacCatalogoPosRedo] = (await AppDataSource.query(
+      `SELECT "chave" FROM "${SCHEMA}"."rbac_catalogo" WHERE "chave" = 'REABRIR_SETOR_FLUXO'`,
+    )) as Array<{ chave: string }>;
+    expect(rbacCatalogoPosRedo?.chave).toBe('REABRIR_SETOR_FLUXO');
   });
 });

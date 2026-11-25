@@ -2,6 +2,29 @@ import { Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
 import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao, exigirAdminAutomacao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  adminIdParamSchema,
+  adminPerfilIdParamSchema,
+  atualizarPecasModeloBodySchema,
+  atualizarTransicaoBodySchema,
+  auditoriaRbacQuerySchema,
+  configOpcoesQuerySchema,
+  createMarcaBodySchema,
+  createModeloBodySchema,
+  createModeloRascunhoBodySchema,
+  createPerfilBodySchema,
+  listarPlantasQuerySchema,
+  listarSetoresQuerySchema,
+  patchPlantaBodySchema,
+  patchSetorBodySchema,
+  updateMarcaBodySchema,
+  updatePerfilBodySchema,
+  updatePermissoesBodySchema,
+  updatePrevisaoCorteBodySchema,
+  updateUsuarioPerfilBodySchema,
+  updateUsuarioPermissaoPausaSlaBodySchema,
+} from '../schemas/admin.schema';
 
 const router = Router();
 const adminController = new AdminController();
@@ -64,18 +87,20 @@ router.get('/perfis', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required: [nome]
- *             properties:
- *               nome: { type: string, example: "OPERACAO_CORTE" }
- *               descricao: { type: string, nullable: true }
+ *             $ref: '#/components/schemas/AdminCreatePerfilInput'
  *     responses:
  *       201: { description: Perfil criado }
- *       400: { description: Dados inválidos }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       403: { description: Acesso restrito a administradores }
  *       409: { description: Nome duplicado ou reservado }
  */
-router.post('/perfis', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.createPerfil);
+router.post(
+  '/perfis',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ body: createPerfilBodySchema }),
+  adminController.createPerfil,
+);
 
 /**
  * @swagger
@@ -95,19 +120,21 @@ router.post('/perfis', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC'
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             properties:
- *               nome: { type: string }
- *               descricao: { type: string, nullable: true }
- *               ativo: { type: boolean }
+ *             $ref: '#/components/schemas/AdminUpdatePerfilInput'
  *     responses:
  *       200: { description: Perfil atualizado }
- *       400: { description: Dados inválidos }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       403: { description: Acesso restrito a administradores }
  *       404: { description: Perfil não encontrado }
  *       409: { description: Perfil protegido, nome duplicado ou usuários vinculados }
  */
-router.patch('/perfis/:id', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.updatePerfil);
+router.patch(
+  '/perfis/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ params: adminIdParamSchema, body: updatePerfilBodySchema }),
+  adminController.updatePerfil,
+);
 
 /**
  * @swagger
@@ -118,19 +145,61 @@ router.patch('/perfis/:id', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_
  *       - Admin
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: incluirInativos
+ *         schema: { type: boolean }
+ *         description: Quando true, inclui setores inativos.
  *     responses:
  *       200:
  *         description: Lista de setores
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Não autorizado
  */
-router.get('/setores', exigirAlgumaPermissaoOuAdminAutomacao([
-  'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
-]), adminController.getSetores);
+router.get(
+  '/setores',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ query: listarSetoresQuerySchema }),
+  adminController.getSetores,
+);
 
-router.patch('/setores/:id', exigirAlgumaPermissaoOuAdminAutomacao([
-  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
-]), adminController.patchSetor);
+/**
+ * @swagger
+ * /api/admin/setores/{id}:
+ *   patch:
+ *     summary: Atualiza propriedades de um setor
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminPatchSetorInput'
+ *     responses:
+ *       200: { description: Setor atualizado }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Setor não encontrado }
+ */
+router.patch(
+  '/setores/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ params: adminIdParamSchema, body: patchSetorBodySchema }),
+  adminController.patchSetor,
+);
 
 /**
  * @swagger
@@ -148,12 +217,19 @@ router.patch('/setores/:id', exigirAlgumaPermissaoOuAdminAutomacao([
  *     responses:
  *       200:
  *         description: Lista de opções
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Não autorizado
  */
-router.get('/config-opcoes', exigirAlgumaPermissao([
-  'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
-]), adminController.getConfigOpcoes);
+router.get(
+  '/config-opcoes',
+  exigirAlgumaPermissao([
+    'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+  ]),
+  validateRequest({ query: configOpcoesQuerySchema }),
+  adminController.getConfigOpcoes,
+);
 
 /**
  * @swagger
@@ -183,17 +259,59 @@ router.get('/modelos', exigirAlgumaPermissao([
  *       - Admin
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: incluirInativas
+ *         schema: { type: boolean }
+ *         description: Quando true, inclui plantas inativas.
  *     responses:
  *       200:
  *         description: Lista de plantas ativas
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Não autorizado
  */
-router.get('/plantas', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']), adminController.getPlantas);
+router.get(
+  '/plantas',
+  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']),
+  validateRequest({ query: listarPlantasQuerySchema }),
+  adminController.getPlantas,
+);
 
-router.patch('/plantas/:id', exigirAlgumaPermissaoOuAdminAutomacao([
-  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
-]), adminController.patchPlanta);
+/**
+ * @swagger
+ * /api/admin/plantas/{id}:
+ *   patch:
+ *     summary: Atualiza dados cadastrais ou status de uma planta industrial
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminPatchPlantaInput'
+ *     responses:
+ *       200: { description: Planta atualizada }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Planta não encontrada }
+ */
+router.patch(
+  '/plantas/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ params: adminIdParamSchema, body: patchPlantaBodySchema }),
+  adminController.patchPlanta,
+);
 
 /**
  * @swagger
@@ -212,10 +330,33 @@ router.get('/transicoes-fluxo', exigirAlgumaPermissaoOuAdminAutomacao([
  *   patch:
  *     summary: Atualiza regras de uma transição de fluxo
  *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminAtualizarTransicaoInput'
+ *     responses:
+ *       200: { description: Transição atualizada com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Transição de fluxo não encontrada }
  */
-router.patch('/transicoes-fluxo/:id', exigirAlgumaPermissaoOuAdminAutomacao([
-  'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
-]), transicoesFluxoController.atualizarTransicao);
+router.patch(
+  '/transicoes-fluxo/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ params: adminIdParamSchema, body: atualizarTransicaoBodySchema }),
+  transicoesFluxoController.atualizarTransicao,
+);
 
 /**
  * @swagger
@@ -240,12 +381,70 @@ router.get('/marcas', exigirAlgumaPermissao(['TELA_CATALOGO_MODELOS', 'TELA_NOVA
 router.get('/marcas/gerenciamento', exigirAlgumaPermissao([
   'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE',
 ]), adminController.getTodasMarcas);
-router.post('/marcas', exigirAlgumaPermissao([
-  'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
-]), adminController.createMarca);
-router.patch('/marcas/:id', exigirAlgumaPermissao([
-  'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
-]), adminController.updateMarca);
+
+/**
+ * @swagger
+ * /api/admin/marcas:
+ *   post:
+ *     summary: Cria uma nova marca no catálogo
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminCreateMarcaInput'
+ *     responses:
+ *       201: { description: Marca criada com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       409: { description: Marca duplicada }
+ */
+router.post(
+  '/marcas',
+  exigirAlgumaPermissao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  ]),
+  validateRequest({ body: createMarcaBodySchema }),
+  adminController.createMarca,
+);
+
+/**
+ * @swagger
+ * /api/admin/marcas/{id}:
+ *   patch:
+ *     summary: Atualiza nome ou status de uma marca
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminUpdateMarcaInput'
+ *     responses:
+ *       200: { description: Marca atualizada com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Marca não encontrada }
+ *       409: { description: Marca duplicada }
+ */
+router.patch(
+  '/marcas/:id',
+  exigirAlgumaPermissao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  ]),
+  validateRequest({ params: adminIdParamSchema, body: updateMarcaBodySchema }),
+  adminController.updateMarca,
+);
 
 /**
  * @swagger
@@ -264,14 +463,127 @@ router.patch('/marcas/:id', exigirAlgumaPermissao([
 router.get('/modelos/catalogo', exigirAlgumaPermissao([
   'TELA_CATALOGO_MODELOS', 'TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE',
 ]), adminController.getAllModelos);
-router.post('/modelos/rascunho', exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'), (req, res) => adminController.createModeloRascunho(req, res));
-router.patch('/modelos/:id/previsao-corte', exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'), (req, res) => adminController.updatePrevisaoCorteModelo(req, res));
-router.get('/modelos/:id', exigirAlgumaPermissao([
-  'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CATALOGO_MODELOS',
-]), adminController.getModeloPorId);
-router.put('/modelos/:id/pecas', exigirAlgumaPermissao([
-  'EDITAR_TELA_CATALOGO_MODELOS', 'CONFIGURAR_MODELO_ORDEM',
-]), adminController.atualizarPecasModelo);
+
+/**
+ * @swagger
+ * /api/admin/modelos/rascunho:
+ *   post:
+ *     summary: Cadastra um modelo em modo rascunho para o PCP
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminCreateModeloRascunhoInput'
+ *     responses:
+ *       201: { description: Modelo rascunho criado }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       409: { description: Código de produto duplicado }
+ */
+router.post(
+  '/modelos/rascunho',
+  exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'),
+  validateRequest({ body: createModeloRascunhoBodySchema }),
+  (req, res) => adminController.createModeloRascunho(req, res),
+);
+
+/**
+ * @swagger
+ * /api/admin/modelos/{id}/previsao-corte:
+ *   patch:
+ *     summary: Atualiza a previsão de corte de um modelo sem ordem criada
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminUpdatePrevisaoCorteInput'
+ *     responses:
+ *       200: { description: Previsão de corte atualizada }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Modelo não encontrado }
+ */
+router.patch(
+  '/modelos/:id/previsao-corte',
+  exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'),
+  validateRequest({ params: adminIdParamSchema, body: updatePrevisaoCorteBodySchema }),
+  (req, res) => adminController.updatePrevisaoCorteModelo(req, res),
+);
+
+/**
+ * @swagger
+ * /api/admin/modelos/{id}:
+ *   get:
+ *     summary: Obtém detalhes de um modelo pelo identificador
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Modelo encontrado }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Modelo não encontrado }
+ */
+router.get(
+  '/modelos/:id',
+  exigirAlgumaPermissao([
+    'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CATALOGO_MODELOS',
+  ]),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.getModeloPorId,
+);
+
+/**
+ * @swagger
+ * /api/admin/modelos/{id}/pecas:
+ *   put:
+ *     summary: Atualiza a lista de peças e setores de corte de um modelo
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminAtualizarPecasModeloInput'
+ *     responses:
+ *       200: { description: Peças atualizadas com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Modelo não encontrado }
+ */
+router.put(
+  '/modelos/:id/pecas',
+  exigirAlgumaPermissao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'CONFIGURAR_MODELO_ORDEM',
+  ]),
+  validateRequest({ params: adminIdParamSchema, body: atualizarPecasModeloBodySchema }),
+  adminController.atualizarPecasModelo,
+);
 
 /**
  * @swagger
@@ -286,24 +598,52 @@ router.put('/modelos/:id/pecas', exigirAlgumaPermissao([
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required: [marcaId, codigoProduto, nome]
- *             properties:
- *               marcaId: { type: string, format: uuid }
- *               codigoProduto: { type: string, example: "2056985" }
- *               nome: { type: string, example: "KR LITE" }
+ *             $ref: '#/components/schemas/AdminCreateModeloInput'
  *     responses:
  *       201:
  *         description: Modelo criado com sucesso
  *       400:
- *         description: Dados inválidos
+ *         $ref: '#/components/responses/ValidationError'
  *       409:
  *         description: Código de produto já existe
  */
-router.post('/modelos', exigirAlgumaPermissao([
-  'EDITAR_TELA_CATALOGO_MODELOS',
-]), adminController.createModelo);
+router.post(
+  '/modelos',
+  exigirAlgumaPermissao([
+    'EDITAR_TELA_CATALOGO_MODELOS',
+  ]),
+  validateRequest({ body: createModeloBodySchema }),
+  adminController.createModelo,
+);
 
+router.get('/permissoes/catalogo', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.getCatalogoPermissoes);
+
+/**
+ * @swagger
+ * /api/admin/auditoria/rbac:
+ *   get:
+ *     summary: Lista registros de auditoria RBAC paginados
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: offset
+ *         schema: { type: integer, minimum: 0, maximum: 100000, default: 0 }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+ *     responses:
+ *       200: { description: Auditoria RBAC retornada com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ */
+router.get(
+  '/auditoria/rbac',
+  exigirAdminAutomacao,
+  validateRequest({ query: auditoriaRbacQuerySchema }),
+  adminController.getAuditoriaRbac,
+);
 
 /**
  * @swagger
@@ -340,6 +680,8 @@ router.post('/modelos', exigirAlgumaPermissao([
  *                   permitido: { type: boolean }
  *                   createdAt: { type: string, format: date-time }
  *                   updatedAt: { type: string, format: date-time }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       403:
@@ -347,9 +689,12 @@ router.post('/modelos', exigirAlgumaPermissao([
  *       500:
  *         description: Erro interno do servidor
  */
-router.get('/permissoes/catalogo', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.getCatalogoPermissoes);
-router.get('/auditoria/rbac', exigirAdminAutomacao, adminController.getAuditoriaRbac);
-router.get('/permissoes/:perfilId', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.getPermissoes);
+router.get(
+  '/permissoes/:perfilId',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ params: adminPerfilIdParamSchema }),
+  adminController.getPermissoes,
+);
 
 /**
  * @swagger
@@ -366,29 +711,13 @@ router.get('/permissoes/:perfilId', exigirAlgumaPermissaoOuAdminAutomacao(['TELA
  *       content:
  *         application/json:
  *           schema:
- *             type: array
- *             items:
- *               type: object
- *               required:
- *                 - perfilId
- *                 - acao
- *                 - permitido
- *               properties:
- *                 perfilId:
- *                   type: string
- *                   format: uuid
- *                   example: "550e8400-e29b-41d4-a716-446655440000"
- *                 setorId:
- *                   type: string
- *                   format: uuid
- *                   nullable: true
- *                   example: null
- *                 acao:
- *                   type: string
- *                   example: "BIPAR_ENTRADA"
- *                 permitido:
- *                   type: boolean
- *                   example: true
+ *             oneOf:
+ *               - type: array
+ *                 minItems: 1
+ *                 maxItems: 500
+ *                 items:
+ *                   $ref: '#/components/schemas/AdminUpdatePermissaoItemInput'
+ *               - $ref: '#/components/schemas/AdminUpdatePermissaoItemInput'
  *     responses:
  *       200:
  *         description: Permissões atualizadas com sucesso
@@ -405,7 +734,7 @@ router.get('/permissoes/:perfilId', exigirAlgumaPermissaoOuAdminAutomacao(['TELA
  *                   acao: { type: string }
  *                   permitido: { type: boolean }
  *       400:
- *         description: Erro de validação ou dados incompletos
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       403:
@@ -413,7 +742,12 @@ router.get('/permissoes/:perfilId', exigirAlgumaPermissaoOuAdminAutomacao(['TELA
  *       500:
  *         description: Erro interno do servidor
  */
-router.put('/permissoes', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.updatePermissoes);
+router.put(
+  '/permissoes',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ body: updatePermissoesBodySchema }),
+  adminController.updatePermissoes,
+);
 
 /**
  * @swagger
@@ -438,19 +772,12 @@ router.put('/permissoes', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RB
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - perfilId
- *             properties:
- *               perfilId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
+ *             $ref: '#/components/schemas/AdminUpdateUsuarioPerfilInput'
  *     responses:
  *       200:
  *         description: Perfil do usuário atualizado com sucesso
  *       400:
- *         description: Dados incompletos
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       403:
@@ -460,7 +787,44 @@ router.put('/permissoes', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RB
  *       500:
  *         description: Erro interno do servidor
  */
-router.put('/usuarios/:id/perfil', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.updateUsuarioPerfil);
-router.patch('/usuarios/:id/permissao-pausa-sla', exigirAdminAutomacao, adminController.updateUsuarioPermissaoPausaSla);
+router.put(
+  '/usuarios/:id/perfil',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ params: adminIdParamSchema, body: updateUsuarioPerfilBodySchema }),
+  adminController.updateUsuarioPerfil,
+);
+
+/**
+ * @swagger
+ * /api/admin/usuarios/{id}/permissao-pausa-sla:
+ *   patch:
+ *     summary: Atualiza permissão individual do usuário para pausar SLA
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminUpdatePausaSlaInput'
+ *     responses:
+ *       200: { description: Permissão de pausa de SLA atualizada }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403: { description: Acesso restrito à equipe de automação }
+ *       404: { description: Usuário não encontrado }
+ */
+router.patch(
+  '/usuarios/:id/permissao-pausa-sla',
+  exigirAdminAutomacao,
+  validateRequest({ params: adminIdParamSchema, body: updateUsuarioPermissaoPausaSlaBodySchema }),
+  adminController.updateUsuarioPermissaoPausaSla,
+);
 
 export default router;

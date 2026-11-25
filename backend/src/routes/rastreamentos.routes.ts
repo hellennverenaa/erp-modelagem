@@ -254,15 +254,174 @@ router.get('/historico/:ordemTesteId', rastreamentosController.getHistorico);
  */
 router.post('/transferencias', exigirPermissao('EDITAR_TELA_BIPAGEM'), rastreamentosController.registrarTransferencia);
 
+/**
+ * @swagger
+ * /api/rastreamentos/transferencias/concluir-ultimo-setor:
+ *   post:
+ *     summary: Conclui o último setor da rota de uma ordem no fluxo parcial
+ *     description: |
+ *       Registra a conclusão final do último setor da rota para o ticket informado.
+ *       Exige a permissão global `EDITAR_TELA_BIPAGEM` (ou `ADMINISTRAR_BIPAGEM` por retrocompatibilidade).
+ *     tags:
+ *       - rastreamentos
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - codigoTicket
+ *               - codigoCrachao
+ *             properties:
+ *               codigoTicket:
+ *                 type: string
+ *                 example: "TK-20261001-001"
+ *                 description: Código do ticket do setor em andamento
+ *               tipoLote:
+ *                 type: string
+ *                 enum: [LOTE_PRINCIPAL, CAIXA_TESTE]
+ *                 example: "LOTE_PRINCIPAL"
+ *               chaveIdempotencia:
+ *                 type: string
+ *                 example: "concluir-550e8400-1700000000"
+ *               codigoCrachao:
+ *                 type: string
+ *                 example: "4819289288001"
+ *                 description: Crachá ou RFID do operador responsável pela conclusão
+ *               observacao:
+ *                 type: string
+ *                 nullable: true
+ *                 example: "Último setor concluído após conferência final."
+ *     responses:
+ *       200:
+ *         description: Conclusão final do último setor registrada com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                   example: "Conclusão final do último setor registrada com sucesso."
+ *                 resultado:
+ *                   type: object
+ *                   properties:
+ *                     evento:
+ *                       type: object
+ *                     origemEncerrada:
+ *                       type: boolean
+ *                     setorDestinoAberto:
+ *                       type: boolean
+ *                     setoresAbertos:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                     setoresConcluidos:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                     idempotente:
+ *                       type: boolean
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         description: Token JWT ausente ou inválido
+ *       403:
+ *         description: Permissão EDITAR_TELA_BIPAGEM negada ou bloqueio de fluxo/fechamento encadeado
+ *       404:
+ *         description: Ticket, ordem de teste ou operador não encontrado
+ *       409:
+ *         description: Conflito de estado ou concorrência na conclusão do último setor
+ *       500:
+ *         description: Erro interno do servidor
+ */
 router.post(
   '/transferencias/concluir-ultimo-setor',
   exigirPermissao('EDITAR_TELA_BIPAGEM'),
   rastreamentosController.concluirUltimoSetor,
 );
 
+/**
+ * @swagger
+ * /api/rastreamentos/transferencias/reabrir-setor:
+ *   post:
+ *     summary: Reabre um setor previamente encerrado no fluxo parcial
+ *     description: |
+ *       Reabre um setor encerrado de uma ordem de teste mediante justificativa auditável.
+ *       Exige a permissão global granular `REABRIR_SETOR_FLUXO` (com retrocompatibilidade para
+ *       perfis que possuam `ADMINISTRAR_BIPAGEM` ou ator autorizado de `ADMIN_AUTOMACAO`).
+ *     tags:
+ *       - rastreamentos
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - ordemTesteId
+ *               - setorId
+ *               - codigoCrachao
+ *               - justificativa
+ *             properties:
+ *               ordemTesteId:
+ *                 type: string
+ *                 format: uuid
+ *                 example: "550e8400-e29b-41d4-a716-446655440000"
+ *                 description: UUID da Ordem de Teste
+ *               setorId:
+ *                 type: string
+ *                 format: uuid
+ *                 example: "550e8400-e29b-41d4-a716-446655440001"
+ *                 description: UUID do Setor encerrado que será reaberto
+ *               tipoLote:
+ *                 type: string
+ *                 enum: [LOTE_PRINCIPAL, CAIXA_TESTE]
+ *                 default: LOTE_PRINCIPAL
+ *                 example: "LOTE_PRINCIPAL"
+ *               codigoCrachao:
+ *                 type: string
+ *                 example: "4819289288001"
+ *                 description: Crachá ou RFID do responsável pela reabertura
+ *               justificativa:
+ *                 type: string
+ *                 minLength: 5
+ *                 example: "Necessário retrabalho complementar no setor antes da expedição."
+ *                 description: Justificativa obrigatória com no mínimo 5 caracteres
+ *     responses:
+ *       200:
+ *         description: Setor reaberto com sucesso no fluxo parcial
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                   example: "Setor reaberto com sucesso no fluxo parcial."
+ *                 resultado:
+ *                   type: object
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         description: Token JWT ausente ou inválido
+ *       403:
+ *         description: Permissão REABRIR_SETOR_FLUXO negada (RBAC_PERMISSION_DENIED)
+ *       404:
+ *         description: Ordem de teste, setor ou operador não encontrado
+ *       409:
+ *         description: Conflito de estado ou concorrência ao reabrir o setor
+ *       500:
+ *         description: Erro interno do servidor
+ */
 router.post(
   '/transferencias/reabrir-setor',
-  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  exigirPermissao('REABRIR_SETOR_FLUXO'),
   rastreamentosController.reabrirSetorEncerrado,
 );
 

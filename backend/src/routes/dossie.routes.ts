@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { DossieController } from '../controllers/dossie.controller';
 import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import { dossieIdParamSchema, gerarDossieBodySchema } from '../schemas/dossie.schema';
 
 const router = Router();
 const dossieController = new DossieController();
@@ -20,14 +22,7 @@ const dossieController = new DossieController();
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - ordemTesteId
- *             properties:
- *               ordemTesteId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
+ *             $ref: '#/components/schemas/DossieGerarInput'
  *     responses:
  *       201:
  *         description: Geração do dossiê iniciada/concluída com sucesso
@@ -40,14 +35,54 @@ const dossieController = new DossieController();
  *                 urlDocumento: { type: string }
  *                 status: { type: string }
  *       400:
- *         description: Lote ou ordem de teste inválido
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/gerar', exigirPermissao('EDITAR_TELA_GESTAO_ORDENS'), dossieController.gerarDossie);
-router.get('/download/:id', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']), dossieController.downloadDossie);
+router.post(
+  '/gerar',
+  exigirPermissao('EDITAR_TELA_GESTAO_ORDENS'),
+  validateRequest({ body: gerarDossieBodySchema }),
+  dossieController.gerarDossie,
+);
+
+/**
+ * @swagger
+ * /api/dossies/download/{id}:
+ *   get:
+ *     summary: Faz o download do arquivo PDF do dossiê de testes
+ *     tags:
+ *       - dossie
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: ID do dossiê de testes
+ *     responses:
+ *       200:
+ *         description: Arquivo PDF retornado com sucesso
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       401:
+ *         description: Token JWT inválido ou ausente
+ *       404:
+ *         description: Dossiê ou arquivo PDF não encontrado
+ *       500:
+ *         description: Erro interno do servidor
+ */
+router.get(
+  '/download/:id',
+  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']),
+  validateRequest({ params: dossieIdParamSchema }),
+  dossieController.downloadDossie,
+);
 
 /**
  * @swagger
@@ -78,6 +113,8 @@ router.get('/download/:id', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_R
  *                 id: { type: string, format: uuid }
  *                 urlDocumento: { type: string }
  *                 status: { type: string }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       404:
@@ -85,6 +122,11 @@ router.get('/download/:id', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_R
  *       500:
  *         description: Erro interno do servidor
  */
-router.get('/:id', exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']), dossieController.getDossieById);
+router.get(
+  '/:id',
+  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']),
+  validateRequest({ params: dossieIdParamSchema }),
+  dossieController.getDossieById,
+);
 
 export default router;

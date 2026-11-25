@@ -1,15 +1,24 @@
 import { Request, Response } from 'express';
+import { ZodError } from 'zod';
+import fs from 'fs';
 import { AppDataSource } from '../config/database';
 import { DossieModelo, DossieStatus } from '../entities/DossieModelo';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { triggerGeracaoDossie } from '../services/dossie.service';
-import { z } from 'zod';
-import fs from 'fs';
 import { logger } from '../config/logger';
+import {
+  DossieIdParam,
+  dossieIdParamSchema,
+  GerarDossieBody,
+  gerarDossieBodySchema,
+} from '../schemas/dossie.schema';
 
-const gerarDossieSchema = z.object({
-  ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' })
-});
+function formatZodIssues(error: ZodError, fallbackField: string) {
+  return error.issues.map((issue) => ({
+    campo: issue.path.join('.') || fallbackField,
+    mensagem: issue.message,
+  }));
+}
 
 export class DossieController {
   /**
@@ -22,16 +31,9 @@ export class DossieController {
         return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       }
 
-      const parseResult = gerarDossieSchema.safeParse(req.body);
-      if (!parseResult.success) {
-        return res.status(400).json({
-          error: 'Dados de entrada inválidos.',
-          code: 'VALIDATION_ERROR',
-          details: parseResult.error.flatten().fieldErrors
-        });
-      }
-
-      const { ordemTesteId } = parseResult.data;
+      const { ordemTesteId } =
+        (res.locals?.validated?.body as GerarDossieBody | undefined) ??
+        gerarDossieBodySchema.parse(req.body ?? {});
 
       // Busca a Ordem de Teste para obter o modeloId
       const otRepo = AppDataSource.getRepository(OrdemTeste);
@@ -56,7 +58,7 @@ export class DossieController {
           ordemTesteId,
           modeloId: testOrder.modeloId,
           geradoPorId: req.user.userId,
-          status: DossieStatus.GERANDO
+          status: DossieStatus.GERANDO,
         });
         dossie = await dossieRepo.save(dossie);
       }
@@ -75,10 +77,16 @@ export class DossieController {
         status: dossie.status,
         urlDocumento: `/api/dossies/download/${dossie.id}`,
         createdAt: dossie.createdAt,
-        updatedAt: dossie.updatedAt
+        updatedAt: dossie.updatedAt,
       });
-
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: formatZodIssues(error, 'body'),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[DossieController] Erro ao registrar dossiê:');
       return res.status(500).json({ error: 'Erro interno ao iniciar a geração do dossiê' });
     }
@@ -90,9 +98,11 @@ export class DossieController {
    */
   public getDossieById = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const { id } = req.params;
+      const { id } =
+        (res.locals?.validated?.params as DossieIdParam | undefined) ??
+        dossieIdParamSchema.parse(req.params ?? {});
       const dossieRepo = AppDataSource.getRepository(DossieModelo);
-      const dossie = await dossieRepo.findOne({ where: { id: id as string } });
+      const dossie = await dossieRepo.findOne({ where: { id } });
 
       if (!dossie) {
         return res.status(404).json({ error: 'Dossiê não encontrado.', code: 'DOSSIE_NOT_FOUND' });
@@ -106,9 +116,16 @@ export class DossieController {
         tamanhoBytes: dossie.tamanhoBytes,
         geradoEm: dossie.geradoEm,
         createdAt: dossie.createdAt,
-        updatedAt: dossie.updatedAt
+        updatedAt: dossie.updatedAt,
       });
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: formatZodIssues(error, 'params'),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[DossieController] Erro ao buscar dossiê:');
       return res.status(500).json({ error: 'Erro ao buscar dossiê' });
     }
@@ -120,9 +137,11 @@ export class DossieController {
    */
   public downloadDossie = async (req: Request, res: Response): Promise<Response | void> => {
     try {
-      const { id } = req.params;
+      const { id } =
+        (res.locals?.validated?.params as DossieIdParam | undefined) ??
+        dossieIdParamSchema.parse(req.params ?? {});
       const dossieRepo = AppDataSource.getRepository(DossieModelo);
-      const dossie = await dossieRepo.findOne({ where: { id: id as string } });
+      const dossie = await dossieRepo.findOne({ where: { id } });
 
       if (!dossie || !dossie.caminhoPdf) {
         return res.status(404).json({ error: 'Dossiê ou arquivo PDF ainda não disponível.', code: 'PDF_NOT_FOUND' });
@@ -136,6 +155,13 @@ export class DossieController {
       res.setHeader('Content-Disposition', `attachment; filename=dossie_${dossie.ordemTesteId}.pdf`);
       return res.sendFile(dossie.caminhoPdf);
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: formatZodIssues(error, 'params'),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[DossieController] Erro ao efetuar download do PDF:');
       return res.status(500).json({ error: 'Erro ao efetuar download do PDF' });
     }

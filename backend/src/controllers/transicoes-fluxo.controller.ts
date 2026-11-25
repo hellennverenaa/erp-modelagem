@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { TransicaoFluxo } from '../entities/TransicaoFluxo';
@@ -11,6 +11,12 @@ import {
   PermissaoInsuficienteTransicaoError,
 } from '../services/order-state-machine.service';
 import { logger } from '../config/logger';
+import {
+  AdminIdParam,
+  adminIdParamSchema,
+  AtualizarTransicaoBody,
+  atualizarTransicaoBodySchema,
+} from '../schemas/admin.schema';
 
 const transicionarOrdemSchema = z.object({
   statusDestino: z.string().trim().min(1, 'statusDestino é obrigatório'),
@@ -137,25 +143,39 @@ export class TransicoesFluxoController {
    */
   public atualizarTransicao = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const { id } = req.params;
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const { ativo, exigeChecklist, bloqueiaSeDivergencia, descricao, ordem } =
+        (res.locals?.validated?.body as AtualizarTransicaoBody | undefined) ??
+        atualizarTransicaoBodySchema.parse(req.body ?? {});
+
       const transicaoRepo = AppDataSource.getRepository(TransicaoFluxo);
-      const transicao = await transicaoRepo.findOne({ where: { id: String(id) } });
+      const transicao = await transicaoRepo.findOne({ where: { id } });
 
       if (!transicao) {
         return res.status(404).json({ error: 'Transição de fluxo não encontrada.' });
       }
 
-      const { ativo, exigeChecklist, bloqueiaSeDivergencia, descricao, ordem } = req.body;
-
-      if (ativo !== undefined) transicao.ativo = Boolean(ativo);
-      if (exigeChecklist !== undefined) transicao.exigeChecklist = Boolean(exigeChecklist);
-      if (bloqueiaSeDivergencia !== undefined) transicao.bloqueiaSeDivergencia = Boolean(bloqueiaSeDivergencia);
-      if (descricao !== undefined) transicao.descricao = String(descricao);
-      if (ordem !== undefined && Number.isInteger(Number(ordem))) transicao.ordem = Number(ordem);
+      if (ativo !== undefined) transicao.ativo = ativo;
+      if (exigeChecklist !== undefined) transicao.exigeChecklist = exigeChecklist;
+      if (bloqueiaSeDivergencia !== undefined) transicao.bloqueiaSeDivergencia = bloqueiaSeDivergencia;
+      if (descricao !== undefined) transicao.descricao = descricao;
+      if (ordem !== undefined) transicao.ordem = ordem;
 
       const atualizado = await transicaoRepo.save(transicao);
       return res.json({ mensagem: 'Transição atualizada com sucesso.', transicao: atualizado });
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[TransicoesFluxoController.atualizarTransicao] Erro:');
       return res.status(500).json({ error: 'Erro ao atualizar transição de fluxo.' });
     }

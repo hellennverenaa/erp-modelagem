@@ -88,16 +88,30 @@ export function verificarPermissaoSetor(
   };
 }
 
+function ehAtorAdminAutomacaoAutorizado(user?: Request['user']): boolean {
+  return Boolean(
+    user &&
+      user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
+      ehUsuarioAdminAutomacao(user.usuario),
+  );
+}
+
+async function possuiRetrocompatibilidadeBipagem(perfilId: string, acoes: string[]): Promise<boolean> {
+  const aceitaAdministrarBipagem =
+    acoes.includes('EDITAR_TELA_BIPAGEM') || acoes.includes('REABRIR_SETOR_FLUXO');
+  if (!aceitaAdministrarBipagem) {
+    return false;
+  }
+  return perfilPossuiPermissao(perfilId, 'ADMINISTRAR_BIPAGEM');
+}
+
 export function exigirAdminAutomacao(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
     res.status(401).json({ error: 'Usuário não autenticado.', code: 'RBAC_UNAUTHENTICATED' });
     return;
   }
 
-  if (
-    req.user.perfilNome?.trim().toUpperCase() !== PERFIL_ADMIN_AUTOMACAO ||
-    !ehUsuarioAdminAutomacao(req.user.usuario)
-  ) {
+  if (!ehAtorAdminAutomacaoAutorizado(req.user)) {
     res.status(403).json({
       error: 'Acesso restrito à equipe autorizada de automação.',
       code: 'RBAC_AUTOMACAO_REQUIRED',
@@ -116,9 +130,15 @@ export function exigirPermissao(acao: string) {
       return;
     }
 
+    if (acao === 'REABRIR_SETOR_FLUXO' && ehAtorAdminAutomacaoAutorizado(req.user)) {
+      next();
+      return;
+    }
+
     try {
-      const permitido = await perfilPossuiPermissao(req.user.perfilId, acao) ||
-        (acao === 'EDITAR_TELA_BIPAGEM' && await perfilPossuiPermissao(req.user.perfilId, 'ADMINISTRAR_BIPAGEM'));
+      const permitido =
+        (await perfilPossuiPermissao(req.user.perfilId, acao)) ||
+        (await possuiRetrocompatibilidadeBipagem(req.user.perfilId, [acao]));
       if (!permitido) {
         res.status(403).json({
           error: `Acesso negado à permissão '${acao}'.`,
@@ -143,9 +163,15 @@ export function exigirAlgumaPermissao(acoes: string[]) {
       return;
     }
 
+    if (acoes.includes('REABRIR_SETOR_FLUXO') && ehAtorAdminAutomacaoAutorizado(req.user)) {
+      next();
+      return;
+    }
+
     try {
-      const permitido = await perfilPossuiAlgumaPermissao(req.user.perfilId, acoes) ||
-        (acoes.includes('EDITAR_TELA_BIPAGEM') && await perfilPossuiPermissao(req.user.perfilId, 'ADMINISTRAR_BIPAGEM'));
+      const permitido =
+        (await perfilPossuiAlgumaPermissao(req.user.perfilId, acoes)) ||
+        (await possuiRetrocompatibilidadeBipagem(req.user.perfilId, acoes));
       if (!permitido) {
         res.status(403).json({
           error: 'Seu perfil não possui acesso a este recurso.',
@@ -170,17 +196,15 @@ export function exigirAlgumaPermissaoOuAdminAutomacao(acoes: string[]) {
       return;
     }
 
-    if (
-      req.user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
-      ehUsuarioAdminAutomacao(req.user.usuario)
-    ) {
+    if (ehAtorAdminAutomacaoAutorizado(req.user)) {
       next();
       return;
     }
 
     try {
-      const permitido = await perfilPossuiAlgumaPermissao(req.user.perfilId, acoes) ||
-        (acoes.includes('EDITAR_TELA_BIPAGEM') && await perfilPossuiPermissao(req.user.perfilId, 'ADMINISTRAR_BIPAGEM'));
+      const permitido =
+        (await perfilPossuiAlgumaPermissao(req.user.perfilId, acoes)) ||
+        (await possuiRetrocompatibilidadeBipagem(req.user.perfilId, acoes));
       if (!permitido) {
         res.status(403).json({
           error: 'Seu perfil não possui acesso a este recurso.',

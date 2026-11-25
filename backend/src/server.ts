@@ -116,6 +116,7 @@ async function startServer(): Promise<void> {
 
     await PartitionMaintenanceService.garantirParticoesAtivas(1);
     await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
+    PartitionMaintenanceService.iniciarAgendadorManutencao();
 
     await initRedis();
     initDocumentosWorker();
@@ -129,6 +130,7 @@ async function startServer(): Promise<void> {
 
     const shutdown = async () => {
       logger.info('🛑 Encerrando servidor ERP...');
+      PartitionMaintenanceService.pararAgendadorManutencao();
       await closeDocumentosWorker();
       await documentosQueueService.close();
       await webSocketService.close();

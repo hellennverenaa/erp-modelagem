@@ -1,5 +1,10 @@
 import { Router } from 'express';
 import { HistoricoController } from '../controllers/historico.controller';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  filtrosMovimentacoesHistoricoQuerySchema,
+  filtrosOpcoesHistoricoQuerySchema,
+} from '../schemas/historico.schema';
 
 const router = Router();
 const historicoController = new HistoricoController();
@@ -12,13 +17,23 @@ const historicoController = new HistoricoController();
  *     tags: [historico]
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: plantaId
+ *         schema: { type: string, format: uuid }
  *     responses:
  *       200:
  *         description: Plantas, setores e categorias disponíveis
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       403:
  *         description: Acesso ou escopo de planta negado
  */
-router.get('/filtros', historicoController.getOpcoes);
+router.get(
+  '/filtros',
+  validateRequest({ query: filtrosOpcoesHistoricoQuerySchema }),
+  historicoController.getOpcoes,
+);
 
 /**
  * @swagger
@@ -59,10 +74,14 @@ router.get('/filtros', historicoController.getOpcoes);
  *       200:
  *         description: Página de eventos ordenados por data decrescente
  *       400:
- *         description: Filtros inválidos
+ *         $ref: '#/components/responses/ValidationError'
  *       403:
  *         description: Acesso ou escopo de planta negado
  */
-router.get('/movimentacoes', historicoController.getMovimentacoes);
+router.get(
+  '/movimentacoes',
+  validateRequest({ query: filtrosMovimentacoesHistoricoQuerySchema }),
+  historicoController.getMovimentacoes,
+);
 
 export default router;

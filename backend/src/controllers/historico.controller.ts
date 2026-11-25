@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
+import { ZodError } from 'zod';
 import { logger } from '../config/logger';
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import {
@@ -11,47 +11,12 @@ import {
   EscopoHistorico,
   FiltrosHistorico,
 } from '../services/historico.service';
-
-const dataIsoSchema = z.string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe uma data no formato AAAA-MM-DD.')
-  .refine((valor) => {
-    const data = new Date(`${valor}T00:00:00.000Z`);
-    return !Number.isNaN(data.getTime()) && data.toISOString().slice(0, 10) === valor;
-  }, 'A data informada não existe.');
-
-const categoriaSchema = z.enum([
-  'CONFIGURACAO',
-  'ORDEM',
-  'BIPAGEM',
-  'QUALIDADE',
-  'OCORRENCIA',
-  'RETRABALHO',
-  'CHECKLIST',
-  'CORTE_APOIO',
-]);
-
-const filtrosSchema = z.object({
-  pagina: z.coerce.number().int().min(1).default(1),
-  limite: z.coerce.number().int().min(1).max(100).default(25),
-  dataInicio: dataIsoSchema.optional(),
-  dataFim: dataIsoSchema.optional(),
-  plantaId: z.string().uuid().optional(),
-  setorId: z.string().uuid().optional(),
-  categoria: categoriaSchema.optional(),
-  busca: z.string().trim().min(1).max(100).optional(),
-}).superRefine((filtros, contexto) => {
-  if (filtros.dataInicio && filtros.dataFim && filtros.dataInicio > filtros.dataFim) {
-    contexto.addIssue({
-      code: 'custom',
-      message: 'A data inicial deve ser anterior ou igual à data final.',
-      path: ['dataInicio'],
-    });
-  }
-});
-
-const filtrosOpcoesSchema = z.object({
-  plantaId: z.string().uuid().optional(),
-});
+import {
+  FiltrosMovimentacoesHistoricoQuery,
+  filtrosMovimentacoesHistoricoQuerySchema,
+  FiltrosOpcoesHistoricoQuery,
+  filtrosOpcoesHistoricoQuerySchema,
+} from '../schemas/historico.schema';
 
 class HistoricoRequestError extends Error {
   constructor(
@@ -88,6 +53,16 @@ export class HistoricoController {
   }
 
   private responderErro(error: unknown, res: Response, contexto: string): Response {
+    if (error instanceof ZodError) {
+      return res.status(400).json({
+        error: 'Dados de entrada inválidos.',
+        code: 'VALIDATION_ERROR',
+        detalhes: error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'query',
+          mensagem: issue.message,
+        })),
+      });
+    }
     if (error instanceof HistoricoRequestError) {
       return res.status(error.statusCode).json({ error: error.message, code: error.code });
     }
@@ -99,13 +74,11 @@ export class HistoricoController {
   }
 
   public getOpcoes = async (req: Request, res: Response): Promise<Response> => {
-    const resultado = filtrosOpcoesSchema.safeParse(req.query);
-    if (!resultado.success) {
-      return res.status(400).json({ error: 'Filtros inválidos.', code: 'HISTORICO_FILTERS_INVALID' });
-    }
-
     try {
-      const escopo = await this.resolverEscopo(req, resultado.data.plantaId);
+      const query =
+        (res.locals?.validated?.query as FiltrosOpcoesHistoricoQuery | undefined) ??
+        filtrosOpcoesHistoricoQuerySchema.parse(req.query ?? {});
+      const escopo = await this.resolverEscopo(req, query.plantaId);
       return res.json(await buscarOpcoesHistorico(escopo));
     } catch (error) {
       return this.responderErro(error, res, 'Erro ao carregar filtros');
@@ -113,19 +86,13 @@ export class HistoricoController {
   };
 
   public getMovimentacoes = async (req: Request, res: Response): Promise<Response> => {
-    const resultado = filtrosSchema.safeParse(req.query);
-    if (!resultado.success) {
-      return res.status(400).json({
-        error: 'Filtros inválidos.',
-        code: 'HISTORICO_FILTERS_INVALID',
-        details: resultado.error.flatten().fieldErrors,
-      });
-    }
-
     try {
+      const query =
+        (res.locals?.validated?.query as FiltrosMovimentacoesHistoricoQuery | undefined) ??
+        filtrosMovimentacoesHistoricoQuerySchema.parse(req.query ?? {});
       const filtros: FiltrosHistorico = {
-        ...resultado.data,
-        categoria: resultado.data.categoria as CategoriaHistorico | undefined,
+        ...query,
+        categoria: query.categoria as CategoriaHistorico | undefined,
       };
       const escopo = await this.resolverEscopo(req, filtros.plantaId);
 
