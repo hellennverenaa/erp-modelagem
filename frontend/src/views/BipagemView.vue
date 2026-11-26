@@ -1441,10 +1441,6 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.625rem;
   border: none;
   border-radius: 0.75rem;
@@ -1480,14 +1476,6 @@ onMounted(async () => {
 
 .btn-action--saida:hover:not(:disabled) {
   box-shadow: 0 6px 20px rgba(71, 85, 105, 0.25);
-}
-
-.btn-action--conferencia {
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
-}
-
-.btn-action--conferencia:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(124, 58, 237, 0.25);
 }
 
 .btn-action--parcial {
@@ -1708,38 +1696,6 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
-.active-op-badge {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.875rem 1rem;
-  background: #f8fafc;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.5rem;
-  color: #475569;
-}
-
-.active-op-text {
-  font-size: 0.8125rem;
-  font-weight: 700;
-}
-
-/* Custom Scrollbar */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
-  border-radius: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(51, 65, 85, 0.8);
-  border-radius: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(71, 85, 105, 1);
-}
 .pending-modeling-notice {
   display: flex;
   align-items: flex-start;
