@@ -507,6 +507,7 @@ export class TransferenciaFluxoService {
     if (!rastreamentoDestino) {
       rastreamentoDestino = rastreamentoRepo.create({
         ordemTesteId,
+        plantaId: ordem.plantaId,
         setorId: setorDestinoId,
         tipoLote,
         operadorEntradaId: dto.operadorId,

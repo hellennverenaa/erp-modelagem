@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import {
   Layers,
   Plus,
@@ -42,12 +42,52 @@ const searchQuery = ref('')
 const toasts = ref<Toast[]>([])
 let toastCounter = 0
 
-// ─── Paginação e Busca ──────────────────────────────────────────
+// ─── Paginação, Busca e Virtualização ───────────────────────────
 const currentPage = ref(1)
 const pageSize = ref(25)
 const totalItems = ref(0)
 const totalPages = ref(1)
-let searchDebounceTimeout: any = null
+let searchDebounceTimeout: ReturnType<typeof setTimeout> | undefined
+let searchAbortController: AbortController | null = null
+
+const ROW_HEIGHT = 48
+const OVERSCAN = 8
+const tableOuterRef = ref<HTMLElement | null>(null)
+const scrollTop = ref(0)
+const viewportHeight = ref(600)
+
+const startIndex = computed(() =>
+  Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN)
+)
+const visibleCount = computed(() =>
+  Math.ceil(viewportHeight.value / ROW_HEIGHT) + OVERSCAN * 2
+)
+const endIndex = computed(() =>
+  Math.min(pecas.value.length, startIndex.value + visibleCount.value)
+)
+const visiblePecas = computed(() =>
+  pecas.value.slice(startIndex.value, endIndex.value)
+)
+const topSpacerHeight = computed(() => startIndex.value * ROW_HEIGHT)
+const bottomSpacerHeight = computed(() =>
+  Math.max(0, (pecas.value.length - endIndex.value) * ROW_HEIGHT)
+)
+
+function resetScroll() {
+  scrollTop.value = 0
+  if (tableOuterRef.value) {
+    tableOuterRef.value.scrollTop = 0
+  }
+}
+
+function onTableScroll(e: Event) {
+  const el = e.target as HTMLElement | null
+  if (!el) return
+  scrollTop.value = el.scrollTop
+  if (el.clientHeight > 0) {
+    viewportHeight.value = el.clientHeight
+  }
+}
 
 const form = ref({
   numero: '',
@@ -66,6 +106,10 @@ function addToast(type: 'success' | 'error', message: string) {
 }
 
 async function fetchPecas() {
+  searchAbortController?.abort()
+  const controller = new AbortController()
+  searchAbortController = controller
+
   loading.value = true
   try {
     const q = searchQuery.value.trim()
@@ -74,7 +118,8 @@ async function fetchPecas() {
         page: currentPage.value,
         limit: pageSize.value,
         ...(q ? { q } : {})
-      }
+      },
+      signal: controller.signal
     })
 
     if (data && typeof data === 'object' && Array.isArray(data.data)) {
@@ -88,38 +133,61 @@ async function fetchPecas() {
       totalItems.value = headerTotal ? Number(headerTotal) : pecas.value.length
       totalPages.value = Math.max(1, Math.ceil(totalItems.value / pageSize.value))
     }
-  } catch (err) {
+    resetScroll()
+  } catch (err: any) {
+    if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+      return
+    }
     console.error('[CatalogoPecasView] Erro ao carregar peças:', err)
     addToast('error', 'Erro ao carregar catálogo de peças.')
   } finally {
-    loading.value = false
+    if (searchAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
 function onSearchInput() {
   clearTimeout(searchDebounceTimeout)
+  const q = searchQuery.value.trim()
+  if (q.length > 0 && q.length < 3 && !/^\d+$/.test(q)) {
+    return
+  }
   searchDebounceTimeout = setTimeout(() => {
     currentPage.value = 1
+    resetScroll()
     void fetchPecas()
-  }, 300)
+  }, 400)
+}
+
+function onSearchImmediate() {
+  clearTimeout(searchDebounceTimeout)
+  currentPage.value = 1
+  resetScroll()
+  void fetchPecas()
 }
 
 function clearSearch() {
+  clearTimeout(searchDebounceTimeout)
   searchQuery.value = ''
   currentPage.value = 1
+  resetScroll()
   void fetchPecas()
 }
 
 function goToPage(p: number) {
   if (p < 1 || p > totalPages.value || p === currentPage.value) return
   currentPage.value = p
+  resetScroll()
   void fetchPecas()
 }
 
 function onPageSizeChange(e: Event) {
   const target = e.target as HTMLSelectElement
-  pageSize.value = Number(target.value) || 25
+  const parsed = Number(target.value) || 25
+  pageSize.value = Math.min(200, Math.max(1, parsed))
   currentPage.value = 1
+  resetScroll()
   void fetchPecas()
 }
 
@@ -170,6 +238,11 @@ async function handleSavePeca() {
 
 onMounted(() => {
   fetchPecas()
+})
+
+onUnmounted(() => {
+  clearTimeout(searchDebounceTimeout)
+  searchAbortController?.abort()
 })
 </script>
 
@@ -234,6 +307,7 @@ onMounted(() => {
         <input
           v-model="searchQuery"
           @input="onSearchInput"
+          @keydown.enter.prevent="onSearchImmediate"
           type="search"
           class="search-input"
           placeholder="Buscar por número (ex: 026), nome (ex: GÁSPEA) ou código..."
@@ -269,7 +343,7 @@ onMounted(() => {
         </p>
       </div>
 
-      <div v-else class="table-outer">
+      <div v-else ref="tableOuterRef" class="table-outer" @scroll="onTableScroll">
         <table class="cat-table">
           <thead>
             <tr>
@@ -280,7 +354,10 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="peca in pecas" :key="peca.id" class="cat-row">
+            <tr v-if="topSpacerHeight > 0" class="virtual-spacer" aria-hidden="true">
+              <td colspan="4" :style="{ height: `${topSpacerHeight}px`, padding: 0, border: 0 }"></td>
+            </tr>
+            <tr v-for="peca in visiblePecas" :key="peca.id" class="cat-row">
               <td style="text-align: center;">
                 <span class="badge-number">{{ peca.numero }}</span>
               </td>
@@ -293,6 +370,9 @@ onMounted(() => {
               <td class="desc-cell">
                 {{ peca.descricao || '—' }}
               </td>
+            </tr>
+            <tr v-if="bottomSpacerHeight > 0" class="virtual-spacer" aria-hidden="true">
+              <td colspan="4" :style="{ height: `${bottomSpacerHeight}px`, padding: 0, border: 0 }"></td>
             </tr>
           </tbody>
         </table>
@@ -308,6 +388,7 @@ onMounted(() => {
               <option :value="25">25</option>
               <option :value="50">50</option>
               <option :value="100">100</option>
+              <option :value="200">200</option>
             </select>
           </div>
         </div>
@@ -568,11 +649,20 @@ onMounted(() => {
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
+.table-outer {
+  max-height: 600px;
+  overflow-y: auto;
+}
 .cat-table {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
   font-size: 0.875rem;
+}
+.cat-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 .cat-table th {
   background: #f8fafc;
@@ -583,10 +673,14 @@ onMounted(() => {
   color: #475569;
   border-bottom: 1px solid #e2e8f0;
 }
+.cat-row {
+  height: 48px;
+}
 .cat-row td {
-  padding: 0.75rem 1rem;
+  padding: 0.5rem 1rem;
   border-bottom: 1px solid #f1f5f9;
   color: #0f172a;
+  vertical-align: middle;
 }
 .cat-row:hover {
   background: #f8fafc;

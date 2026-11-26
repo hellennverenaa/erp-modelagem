@@ -7,6 +7,8 @@ import { ConfigCategoria } from '../entities/ConfigCategoria';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { EstacaoTrabalho } from '../entities/EstacaoTrabalho';
 import { Perfil } from '../entities/Perfil';
+import { PerfilPermissao } from '../entities/PerfilPermissao';
+import { RbacCatalogItem } from '../entities/RbacCatalogItem';
 import { Usuario } from '../entities/Usuario';
 import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { Peca } from '../entities/Peca';
@@ -266,6 +268,56 @@ async function runSeed() {
     logger.info('[PASSO 6/11] Perfis e Usuários para Bipagem');
     const perfilRepo = AppDataSource.getRepository(Perfil);
     const usuarioRepo = AppDataSource.getRepository(Usuario);
+    const rbacCatalogoRepo = AppDataSource.getRepository(RbacCatalogItem);
+    const perfilPermissaoRepo = AppDataSource.getRepository(PerfilPermissao);
+
+    const schema = String(
+      (AppDataSource.options as { schema?: string }).schema || 'erp_modelagem',
+    ).replace(/"/g, '""');
+    const qualifiedTable = (tableName: string) => `"${schema}"."${tableName.replace(/"/g, '""')}"`;
+    const rbacCatalogoTable = qualifiedTable(rbacCatalogoRepo.metadata.tableName);
+    const perfilPermissaoTable = qualifiedTable(perfilPermissaoRepo.metadata.tableName);
+    const perfilTable = qualifiedTable(perfilRepo.metadata.tableName);
+
+    const definicaoReabrirSetor = {
+      acao: 'REABRIR_SETOR_FLUXO',
+      label: 'Reabrir setor encerrado no fluxo parcial',
+    };
+
+    await AppDataSource.query(
+      `INSERT INTO ${rbacCatalogoTable} (chave, tipo, definicao, ordem, ativo)
+       VALUES (
+         'REABRIR_SETOR_FLUXO',
+         'acao_global',
+         $1::jsonb,
+         COALESCE((SELECT MAX(ordem) + 1 FROM ${rbacCatalogoTable} WHERE tipo = 'acao_global'), 1),
+         TRUE
+       )
+       ON CONFLICT (chave) DO UPDATE
+       SET tipo = EXCLUDED.tipo,
+           definicao = EXCLUDED.definicao,
+           ativo = TRUE`,
+      [JSON.stringify(definicaoReabrirSetor)],
+    );
+
+    await AppDataSource.query(
+      `INSERT INTO ${perfilPermissaoTable} (perfil_id, setor_id, acao, permitido)
+       SELECT DISTINCT perfil_id, NULL::uuid, 'REABRIR_SETOR_FLUXO', TRUE
+       FROM (
+         SELECT id AS perfil_id
+         FROM ${perfilTable}
+         WHERE ativo = TRUE AND nome IN ('ADMIN', 'ADMIN_AUTOMACAO')
+         UNION
+         SELECT perfil_id
+         FROM ${perfilPermissaoTable}
+         WHERE acao = 'ADMINISTRAR_BIPAGEM'
+           AND setor_id IS NULL
+           AND permitido = TRUE
+       ) perfis_elegiveis
+       ON CONFLICT (perfil_id, acao) WHERE setor_id IS NULL
+       DO UPDATE SET permitido = TRUE, updated_at = now()`,
+    );
+    logger.info({ acao: 'REABRIR_SETOR_FLUXO' }, '[OK] Permissão REABRIR_SETOR_FLUXO garantida no catálogo RBAC e perfis.');
 
     const perfilAdmin = await perfilRepo.findOne({ where: { nome: 'ADMIN_AUTOMACAO' } });
     let perfilVisualizador = await perfilRepo.findOne({ where: { nome: 'VISUALIZADOR' } });

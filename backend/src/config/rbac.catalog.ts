@@ -26,6 +26,7 @@ export const RBAC_GLOBAL_ACTIONS: Array<{ acao: string; label: string }> = [
   { acao: 'CONFIGURAR_ORDEM_TESTE', label: 'Configurar SLAs e remanejamento de peças da ordem' },
   { acao: 'ACESSAR_TODAS_PLANTAS', label: 'Acessar dados de todas as plantas' },
   { acao: 'ADMINISTRAR_BIPAGEM', label: 'Administrar dados operacionais da bipagem' },
+  { acao: 'REABRIR_SETOR_FLUXO', label: 'Reabrir setor encerrado no fluxo parcial' },
   { acao: 'ADMINISTRAR_CONFIGURACOES', label: 'Administrar configurações do sistema' },
 ];
 

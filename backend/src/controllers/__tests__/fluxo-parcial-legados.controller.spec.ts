@@ -142,6 +142,48 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'ROTA_INVALIDA' }));
   });
 
+  it('OcorrenciasController.createOcorrencia rejeita 400 RASTREAMENTO_CONTEXTO_INVALIDO quando rastreamentoId não pertence à ordem/planta', async () => {
+    const ordemId = '11111111-1111-4111-8111-111111111111';
+    const setorId = '22222222-2222-4222-8222-222222222222';
+    const rastreamentoId = '33333333-3333-4333-8333-333333333333';
+    const plantaId = '44444444-4444-4444-8444-444444444444';
+
+    const mockFindRast = vi.fn().mockResolvedValue(null);
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === OrdemTeste) {
+        return { findOneBy: vi.fn().mockResolvedValue({ id: ordemId, plantaId, status: OrdemTesteStatus.COSTURA }) } as any;
+      }
+      if (entity === Rastreamento) {
+        return { findOne: mockFindRast } as any;
+      }
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const controller = new OcorrenciasController();
+    const req = {
+      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin' },
+      body: {
+        ordemTesteId: ordemId,
+        rastreamentoId,
+        setorId,
+        titulo: 'Falha de costura',
+        descricao: 'Rastreamento de outra ordem/planta',
+        tipoOcorrencia: 'GARGALO_MAQUINA',
+        gravidade: 'MEDIA',
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.createOcorrencia(req, res);
+
+    expect(mockFindRast).toHaveBeenCalledWith({
+      where: { id: rastreamentoId, ordemTesteId: ordemId, plantaId },
+      select: { id: true, createdAt: true },
+    });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'RASTREAMENTO_CONTEXTO_INVALIDO' }));
+  });
+
   it('InspecoesController.getPendentes inclui rastreamentos abertos em fluxo parcial na query', async () => {
     const qbMock = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),

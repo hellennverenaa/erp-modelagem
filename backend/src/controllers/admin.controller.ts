@@ -1,14 +1,53 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
+import { ZodError } from 'zod';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { carregarCatalogoRbac } from '../services/rbac-catalog.service';
-import { modeloIdentificacaoSchema } from '../schemas/modelo.schema';
 import { ModelPiecesError, ModelPieceInput } from '../services/model-pieces.service';
 import { AdminRbacService, AdminRbacError } from '../services/admin-rbac.service';
 import { MarcaService, MarcaServiceError } from '../services/marca.service';
 import { adminModelosService, AdminModeloError } from '../services/admin-modelos.service';
 import { adminEstruturaService, AdminEstruturaError } from '../services/admin-estrutura.service';
 import { logger } from '../config/logger';
+import {
+  AdminIdParam,
+  adminIdParamSchema,
+  AdminPerfilIdParam,
+  adminPerfilIdParamSchema,
+  AtualizarPecasModeloBody,
+  atualizarPecasModeloBodySchema,
+  AuditoriaRbacQuery,
+  auditoriaRbacQuerySchema,
+  ConfigOpcoesQuery,
+  configOpcoesQuerySchema,
+  CreateMarcaBody,
+  createMarcaBodySchema,
+  CreateModeloBody,
+  createModeloBodySchema,
+  CreateModeloRascunhoBody,
+  createModeloRascunhoBodySchema,
+  CreatePerfilBody,
+  createPerfilBodySchema,
+  ListarPlantasQuery,
+  listarPlantasQuerySchema,
+  ListarSetoresQuery,
+  listarSetoresQuerySchema,
+  PatchPlantaBody,
+  patchPlantaBodySchema,
+  PatchSetorBody,
+  patchSetorBodySchema,
+  UpdateMarcaBody,
+  updateMarcaBodySchema,
+  UpdatePerfilBody,
+  updatePerfilBodySchema,
+  UpdatePermissoesBody,
+  updatePermissoesBodySchema,
+  UpdatePrevisaoCorteBody,
+  updatePrevisaoCorteBodySchema,
+  UpdateUsuarioPerfilBody,
+  updateUsuarioPerfilBodySchema,
+  UpdateUsuarioPermissaoPausaSlaBody,
+  updateUsuarioPermissaoPausaSlaBodySchema,
+} from '../schemas/admin.schema';
 
 function isAutomationActor(req: Request): boolean {
   const user = req.user;
@@ -19,70 +58,32 @@ function isAutomationActor(req: Request): boolean {
   );
 }
 
-const createModeloSchema = z.object({
-  ...modeloIdentificacaoSchema.shape,
-  dataCorte: z.string().optional().nullable(),
-  mfmReferenciaUrl: z.string().url().optional().nullable(),
-  fichaTecnicaUrl: z.string().url().optional().nullable(),
-  pecas: z.array(
-    z.object({
-      catalogoPecaId: z.string().uuid(),
-      setorCorteOpcaoId: z.string().uuid(),
-    }),
-  ).min(2),
-});
-
-const createMarcaSchema = z.object({
-  nome: z.string().trim().min(1, 'O nome da marca é obrigatório.').max(100, 'O nome da marca deve ter no máximo 100 caracteres.'),
-});
-
-const createModeloRascunhoSchema = z.object({
-  ...modeloIdentificacaoSchema.shape,
-  dataCorte: z.string().nullable().optional().refine(
-    (value) => value == null || Number.isFinite(new Date(value).getTime()),
-    'Informe uma previsão de corte válida.',
-  ),
-});
-
-const createPerfilSchema = z.object({
-  nome: z.string().trim().min(2, 'Informe um nome com pelo menos 2 caracteres.').max(50),
-  descricao: z.string().trim().max(500).optional().nullable(),
-});
-
-const updatePerfilSchema = z.object({
-  nome: z.string().trim().min(2, 'Informe um nome com pelo menos 2 caracteres.').max(50).optional(),
-  descricao: z.string().trim().max(500).optional().nullable(),
-  ativo: z.boolean().optional(),
-}).refine((data) => data.nome !== undefined || data.descricao !== undefined || data.ativo !== undefined, {
-  message: 'Informe ao menos um campo para atualizar.',
-});
-
-const updateMarcaSchema = z.object({
-  nome: z.string().trim().min(1, 'O nome da marca é obrigatório.').max(100, 'O nome da marca deve ter no máximo 100 caracteres.').optional(),
-  ativo: z.boolean().optional(),
-}).refine((data) => data.nome !== undefined || data.ativo !== undefined, {
-  message: 'Informe o nome ou o status da marca para atualizar.',
-});
+function responderErroValidacao(res: Response, error: ZodError, fallbackField: string): Response {
+  return res.status(400).json({
+    error: 'Dados de entrada inválidos.',
+    code: 'VALIDATION_ERROR',
+    detalhes: error.issues.map((issue) => ({
+      campo: issue.path.join('.') || fallbackField,
+      mensagem: issue.message,
+    })),
+  });
+}
 
 export class AdminController {
   public async createModeloRascunho(req: Request, res: Response): Promise<Response> {
-    const parsed = createModeloRascunhoSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Dados inválidos para criar o modelo.',
-        code: 'VALIDATION_ERROR',
-        details: parsed.error.flatten().fieldErrors,
-      });
-    }
-
     try {
-      const modelo = await adminModelosService.criarModeloRascunho(parsed.data, {
+      const body =
+        (res.locals?.validated?.body as CreateModeloRascunhoBody | undefined) ??
+        createModeloRascunhoBodySchema.parse(req.body ?? {});
+
+      const modelo = await adminModelosService.criarModeloRascunho(body, {
         usuarioId: req.user?.userId ?? null,
         plantaId: null,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.status(201).json({ message: 'Modelo cadastrado. A ordem pode ser criada pelo PCP.', modelo });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminModeloError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -95,20 +96,22 @@ export class AdminController {
   }
 
   public async updatePrevisaoCorteModelo(req: Request, res: Response): Promise<Response> {
-    const id = z.string().uuid().safeParse(req.params.id);
-    const data = z.string().refine((value) => Number.isFinite(new Date(value).getTime()), 'Informe uma previsão de corte válida.').safeParse(req.body.dataCorte);
-    if (!id.success || !data.success) {
-      return res.status(400).json({ error: 'Informe uma previsão de corte válida.', code: 'VALIDATION_ERROR' });
-    }
-
     try {
-      const modelo = await adminModelosService.atualizarPrevisaoCorteModelo(id.data, data.data, {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const { dataCorte } =
+        (res.locals?.validated?.body as UpdatePrevisaoCorteBody | undefined) ??
+        updatePrevisaoCorteBodySchema.parse(req.body ?? {});
+
+      const modelo = await adminModelosService.atualizarPrevisaoCorteModelo(id, dataCorte, {
         usuarioId: req.user?.userId ?? null,
         plantaId: null,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.json({ message: 'Previsão de corte atualizada.', modelo });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminModeloError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -127,23 +130,19 @@ export class AdminController {
   }
 
   public async createPerfil(req: Request, res: Response): Promise<Response> {
-    const parsed = createPerfilSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Dados inválidos para o perfil.',
-        code: 'PERFIL_VALIDATION_ERROR',
-        details: parsed.error.flatten().fieldErrors,
-      });
-    }
-
     try {
-      const salvo = await AdminRbacService.criarPerfil(parsed.data, {
+      const body =
+        (res.locals?.validated?.body as CreatePerfilBody | undefined) ??
+        createPerfilBodySchema.parse(req.body ?? {});
+
+      const salvo = await AdminRbacService.criarPerfil(body, {
         usuarioId: req.user?.userId,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
       return res.status(201).json(salvo);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar perfil:');
       return res.status(500).json({ error: 'Erro ao criar perfil.' });
@@ -151,28 +150,22 @@ export class AdminController {
   }
 
   public async updatePerfil(req: Request, res: Response): Promise<Response> {
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) {
-      return res.status(400).json({ error: 'Identificador de perfil inválido.', code: 'PERFIL_ID_INVALID' });
-    }
-
-    const parsed = updatePerfilSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Dados inválidos para o perfil.',
-        code: 'PERFIL_VALIDATION_ERROR',
-        details: parsed.error.flatten().fieldErrors,
-      });
-    }
-
     try {
-      const salvo = await AdminRbacService.atualizarPerfil(id.data, parsed.data, {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const body =
+        (res.locals?.validated?.body as UpdatePerfilBody | undefined) ??
+        updatePerfilBodySchema.parse(req.body ?? {});
+
+      const salvo = await AdminRbacService.atualizarPerfil(id, body, {
         usuarioId: req.user?.userId,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
       return res.json(salvo);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil:');
       return res.status(500).json({ error: 'Erro ao atualizar perfil.' });
@@ -181,9 +174,12 @@ export class AdminController {
 
   public async getSetores(req: Request, res: Response): Promise<Response> {
     try {
-      const incluirInativos = req.query.incluirInativos === 'true';
-      return res.json(await adminEstruturaService.listarSetores(incluirInativos));
+      const { incluirInativos } =
+        (res.locals?.validated?.query as ListarSetoresQuery | undefined) ??
+        listarSetoresQuerySchema.parse(req.query ?? {});
+      return res.json(await adminEstruturaService.listarSetores(Boolean(incluirInativos)));
     } catch (error) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar setores:');
       return res.status(500).json({ error: 'Erro ao listar setores' });
     }
@@ -191,9 +187,17 @@ export class AdminController {
 
   public async patchSetor(req: Request, res: Response): Promise<Response> {
     try {
-      const atualizado = await adminEstruturaService.atualizarSetor(String(req.params.id), req.body);
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const body =
+        (res.locals?.validated?.body as PatchSetorBody | undefined) ??
+        patchSetorBodySchema.parse(req.body ?? {});
+
+      const atualizado = await adminEstruturaService.atualizarSetor(id, body);
       return res.json({ mensagem: 'Setor atualizado com sucesso', setor: atualizado });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminEstruturaError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[AdminController] Erro ao atualizar setor:');
       return res.status(500).json({ error: 'Erro ao atualizar setor' });
@@ -202,9 +206,12 @@ export class AdminController {
 
   public async getConfigOpcoes(req: Request, res: Response): Promise<Response> {
     try {
-      const { categoria } = req.query as { categoria?: string };
+      const { categoria } =
+        (res.locals?.validated?.query as ConfigOpcoesQuery | undefined) ??
+        configOpcoesQuerySchema.parse(req.query ?? {});
       return res.json(await adminEstruturaService.listarConfigOpcoes(categoria));
     } catch (error) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar config_opcoes:');
       return res.status(500).json({ error: 'Erro ao listar opções de configuração' });
     }
@@ -229,14 +236,13 @@ export class AdminController {
   }
 
   public async getModeloPorId(req: Request, res: Response): Promise<Response> {
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) {
-      return res.status(400).json({ error: 'Identificador de modelo inválido.', code: 'MODELO_ID_INVALID' });
-    }
-
     try {
-      return res.json(await adminModelosService.buscarModeloPorId(id.data));
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      return res.json(await adminModelosService.buscarModeloPorId(id));
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao buscar modelo por identificador:');
       return res.status(500).json({ error: 'Erro ao buscar modelo.' });
@@ -244,20 +250,15 @@ export class AdminController {
   }
 
   public async createModelo(req: Request, res: Response): Promise<Response> {
-    const parse = createModeloSchema.safeParse(req.body);
-    if (!parse.success) {
-      return res.status(400).json({
-        error: 'Dados inválidos.',
-        code: 'VALIDATION_ERROR',
-        details: parse.error.flatten().fieldErrors,
-      });
-    }
-
     try {
+      const body =
+        (res.locals?.validated?.body as CreateModeloBody | undefined) ??
+        createModeloBodySchema.parse(req.body ?? {});
+
       const saved = await adminModelosService.criarModelo(
         {
-          ...parse.data,
-          pecas: parse.data.pecas as ModelPieceInput[],
+          ...body,
+          pecas: body.pecas as ModelPieceInput[],
         },
         {
           usuarioId: req.user?.userId ?? null,
@@ -267,6 +268,7 @@ export class AdminController {
       );
       return res.status(201).json({ message: 'Modelo criado com sucesso.', modelo: saved });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar modelo:');
@@ -275,27 +277,22 @@ export class AdminController {
   }
 
   public async atualizarPecasModelo(req: Request, res: Response): Promise<Response> {
-    const modeloId = z.string().uuid().safeParse(req.params.id);
-    const parsed = z.object({
-      pecas: z.array(z.object({
-        id: z.string().uuid().optional(),
-        catalogoPecaId: z.string().uuid(),
-        setorCorteOpcaoId: z.string().uuid(),
-      })).min(2),
-    }).safeParse(req.body);
-
-    if (!modeloId.success || !parsed.success) {
-      return res.status(400).json({ error: 'Informe peças e sub-setores válidos para o modelo.', code: 'VALIDATION_ERROR' });
-    }
-
     try {
-      const pecas = await adminModelosService.atualizarPecasModelo(modeloId.data, parsed.data.pecas, {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const body =
+        (res.locals?.validated?.body as AtualizarPecasModeloBody | undefined) ??
+        atualizarPecasModeloBodySchema.parse(req.body ?? {});
+
+      const pecas = await adminModelosService.atualizarPecasModelo(id, body.pecas, {
         usuarioId: req.user?.userId ?? null,
         plantaId: null,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.json({ message: 'Peças do modelo atualizadas com sucesso.', pecas });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar peças do modelo:');
@@ -322,18 +319,14 @@ export class AdminController {
   }
 
   public async createMarca(req: Request, res: Response): Promise<Response> {
-    const parsed = createMarcaSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Dados inválidos.',
-        code: 'MARCA_VALIDATION_ERROR',
-        details: parsed.error.flatten().fieldErrors,
-      });
-    }
-
     try {
-      return res.status(201).json(await MarcaService.criarMarca(parsed.data.nome));
+      const body =
+        (res.locals?.validated?.body as CreateMarcaBody | undefined) ??
+        createMarcaBodySchema.parse(req.body ?? {});
+
+      return res.status(201).json(await MarcaService.criarMarca(body.nome));
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar marca:');
       return res.status(500).json({ error: 'Erro ao cadastrar marca.' });
@@ -341,23 +334,17 @@ export class AdminController {
   }
 
   public async updateMarca(req: Request, res: Response): Promise<Response> {
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) {
-      return res.status(400).json({ error: 'Identificador de marca inválido.', code: 'MARCA_ID_INVALID' });
-    }
-
-    const parsed = updateMarcaSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Dados inválidos.',
-        code: 'MARCA_VALIDATION_ERROR',
-        details: parsed.error.flatten().fieldErrors,
-      });
-    }
-
     try {
-      return res.json(await MarcaService.atualizarMarca(id.data, parsed.data));
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const body =
+        (res.locals?.validated?.body as UpdateMarcaBody | undefined) ??
+        updateMarcaBodySchema.parse(req.body ?? {});
+
+      return res.json(await MarcaService.atualizarMarca(id, body));
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar marca:');
       return res.status(500).json({ error: 'Erro ao atualizar marca.' });
@@ -366,8 +353,12 @@ export class AdminController {
 
   public async getPlantas(req: Request, res: Response): Promise<Response> {
     try {
-      return res.json(await adminEstruturaService.listarPlantas(req.query.incluirInativas === 'true'));
+      const { incluirInativas } =
+        (res.locals?.validated?.query as ListarPlantasQuery | undefined) ??
+        listarPlantasQuerySchema.parse(req.query ?? {});
+      return res.json(await adminEstruturaService.listarPlantas(Boolean(incluirInativas)));
     } catch (error) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar plantas:');
       return res.status(500).json({ error: 'Erro ao listar plantas' });
     }
@@ -375,9 +366,17 @@ export class AdminController {
 
   public async patchPlanta(req: Request, res: Response): Promise<Response> {
     try {
-      const atualizado = await adminEstruturaService.atualizarPlanta(String(req.params.id), req.body);
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const body =
+        (res.locals?.validated?.body as PatchPlantaBody | undefined) ??
+        patchPlantaBodySchema.parse(req.body ?? {});
+
+      const atualizado = await adminEstruturaService.atualizarPlanta(id, body);
       return res.json({ mensagem: 'Planta atualizada com sucesso', planta: atualizado });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminEstruturaError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[AdminController] Erro ao atualizar planta:');
       return res.status(500).json({ error: 'Erro ao atualizar planta' });
@@ -395,12 +394,12 @@ export class AdminController {
 
   public async getPermissoes(req: Request, res: Response): Promise<Response> {
     try {
-      const parsedPerfilId = z.string().uuid().safeParse(req.params.perfilId);
-      if (!parsedPerfilId.success) {
-        return res.status(400).json({ error: 'Identificador de perfil inválido.', code: 'PERFIL_ID_INVALID' });
-      }
-      return res.json(await adminEstruturaService.listarPermissoesDoPerfil(parsedPerfilId.data, isAutomationActor(req)));
+      const { perfilId } =
+        (res.locals?.validated?.params as AdminPerfilIdParam | undefined) ??
+        adminPerfilIdParamSchema.parse(req.params ?? {});
+      return res.json(await adminEstruturaService.listarPermissoesDoPerfil(perfilId, isAutomationActor(req)));
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof AdminEstruturaError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao buscar permissões:');
       return res.status(500).json({ error: 'Erro ao buscar permissões' });
@@ -418,20 +417,29 @@ export class AdminController {
 
   public async getAuditoriaRbac(req: Request, res: Response): Promise<Response> {
     try {
-      const offset = Math.max(0, Math.min(Number(req.query.offset) || 0, 100000));
-      const limit = Math.max(1, Math.min(Number(req.query.limit) || 30, 100));
+      const { offset, limit } =
+        (res.locals?.validated?.query as AuditoriaRbacQuery | undefined) ??
+        auditoriaRbacQuerySchema.parse(req.query ?? {});
       return res.json(await adminEstruturaService.listarAuditoriaRbac(offset, limit));
     } catch (error) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao carregar auditoria RBAC:');
       return res.status(500).json({ error: 'Erro ao carregar auditoria de acessos.' });
     }
   }
 
   public async updatePermissoes(req: Request, res: Response): Promise<Response> {
-    const rawItems = Array.isArray(req.body) ? req.body : [req.body];
-    if (rawItems.length === 0 || rawItems.length > 500) {
-      return res.status(400).json({ error: 'Envie entre 1 e 500 permissões por atualização.', code: 'RBAC_BATCH_SIZE_INVALID' });
+    let rawBody: UpdatePermissoesBody;
+    try {
+      rawBody =
+        (res.locals?.validated?.body as UpdatePermissoesBody | undefined) ??
+        updatePermissoesBodySchema.parse(req.body);
+    } catch (error) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
+      throw error;
     }
+
+    const rawItems = Array.isArray(rawBody) ? rawBody : [rawBody];
 
     let catalogo;
     try {
@@ -440,26 +448,18 @@ export class AdminController {
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao carregar catálogo RBAC:');
       return res.status(500).json({ error: 'Erro ao validar catálogo de permissões.' });
     }
+
     const screenKeys = new Set(catalogo.screens.flatMap(({ viewPermission, editPermission }) => [viewPermission, editPermission].filter(Boolean) as string[]));
     const globalKeys = new Set(catalogo.globalActions.map(({ acao }) => acao));
     const sectorKeys = new Set(catalogo.sectorActions.map(({ acao }) => acao));
+    const allowedActions = new Set([...screenKeys, ...globalKeys, ...sectorKeys]);
     const normalizedItems = new Map<string, { perfilId: string; setorId: string | null; acao: string; permitido: boolean }>();
 
     for (const item of rawItems) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        return res.status(400).json({ error: 'Cada permissão deve ser um objeto válido.', code: 'RBAC_PERMISSION_INVALID' });
-      }
+      const acao = item.acao.trim();
+      const setorId = item.setorId ?? null;
 
-      const perfilId = z.string().uuid().safeParse(item.perfilId);
-      const acao = typeof item.acao === 'string' ? item.acao.trim() : '';
-      const permitido = item.permitido;
-      const setorRaw = item.setorId;
-      const setorId =
-        setorRaw === null || setorRaw === undefined || setorRaw === '' || setorRaw === 'null' || setorRaw === 'undefined'
-          ? null
-          : z.string().uuid().safeParse(setorRaw);
-
-      if (!perfilId.success || ![...screenKeys, ...globalKeys, ...sectorKeys].includes(acao) || typeof permitido !== 'boolean' || (setorId !== null && !setorId.success)) {
+      if (!allowedActions.has(acao)) {
         return res.status(400).json({ error: 'Dados inválidos para a permissão.', code: 'RBAC_PERMISSION_INVALID' });
       }
       if (((screenKeys.has(acao) || globalKeys.has(acao)) && setorId !== null) || (sectorKeys.has(acao) && setorId === null)) {
@@ -467,10 +467,10 @@ export class AdminController {
       }
 
       const normalized = {
-        perfilId: perfilId.data,
-        setorId: setorId === null ? null : setorId.data,
+        perfilId: item.perfilId,
+        setorId,
         acao,
-        permitido,
+        permitido: item.permitido,
       };
       normalizedItems.set(`${normalized.perfilId}|${normalized.setorId || ''}|${normalized.acao}`, normalized);
     }
@@ -499,29 +499,14 @@ export class AdminController {
 
   public async updateUsuarioPerfil(req: Request, res: Response): Promise<Response> {
     try {
-      const id = String(req.params.id);
-      const { perfilId, setorId } = req.body;
-      if (!perfilId) return res.status(400).json({ error: 'perfilId é obrigatório.' });
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const { perfilId, setorId } =
+        (res.locals?.validated?.body as UpdateUsuarioPerfilBody | undefined) ??
+        updateUsuarioPerfilBodySchema.parse(req.body ?? {});
 
-      const perfilIdValidado = z.string().uuid().safeParse(perfilId);
-      if (!perfilIdValidado.success) {
-        return res.status(400).json({ error: 'Identificador de perfil inválido.', code: 'PERFIL_ID_INVALID' });
-      }
-
-      let setorIdFinal: string | null | undefined = undefined;
-      if (setorId !== undefined) {
-        if (setorId === null || setorId === '') {
-          setorIdFinal = null;
-        } else {
-          const setorIdValidado = z.string().uuid().safeParse(setorId);
-          if (!setorIdValidado.success) {
-            return res.status(400).json({ error: 'Identificador de setor inválido.', code: 'SETOR_ID_INVALID' });
-          }
-          setorIdFinal = setorIdValidado.data;
-        }
-      }
-
-      const atualizado = await AdminRbacService.atualizarPerfilUsuario(id, perfilIdValidado.data, setorIdFinal, {
+      const atualizado = await AdminRbacService.atualizarPerfilUsuario(id, perfilId, setorId, {
         usuarioId: req.user?.userId,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
@@ -538,6 +523,7 @@ export class AdminController {
         },
       });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil do usuário:');
       return res.status(500).json({ error: 'Erro ao atualizar perfil do usuário.' });
@@ -545,23 +531,22 @@ export class AdminController {
   }
 
   public async updateUsuarioPermissaoPausaSla(req: Request, res: Response): Promise<Response> {
-    const id = z.string().uuid().safeParse(req.params.id);
-    const payload = z.object({ permitido: z.boolean() }).safeParse(req.body);
-    if (!id.success) {
-      return res.status(400).json({ error: 'Identificador de usuário inválido.', code: 'USUARIO_ID_INVALID' });
-    }
-    if (!payload.success) {
-      return res.status(400).json({ error: 'Informe se a pausa do SLA deve ser permitida.', code: 'RBAC_PERMISSION_INVALID' });
-    }
-
     try {
-      const resultado = await AdminRbacService.atualizarPermissaoPausaSla(id.data, payload.data.permitido, {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const { permitido } =
+        (res.locals?.validated?.body as UpdateUsuarioPermissaoPausaSlaBody | undefined) ??
+        updateUsuarioPermissaoPausaSlaBodySchema.parse(req.body ?? {});
+
+      const resultado = await AdminRbacService.atualizarPermissaoPausaSla(id, permitido, {
         usuarioId: req.user?.userId,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
       return res.json(resultado);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar permissão individual de pausa do SLA:');
       return res.status(500).json({ error: 'Erro ao atualizar permissão para interromper o SLA.' });

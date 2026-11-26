@@ -4,6 +4,7 @@ import { AppDataSource } from '../config/database';
 import { OcorrenciaProducao, TipoOcorrencia, GravidadeOcorrencia, StatusOcorrencia } from '../entities/OcorrenciaProducao';
 import { Anexo } from '../entities/Anexo';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { Rastreamento } from '../entities/Rastreamento';
 import { Setor } from '../entities/Setor';
 import { Usuario } from '../entities/Usuario';
 import { webSocketService } from '../services/websocket.service';
@@ -12,7 +13,7 @@ import {
   resolveEffectiveOrderRoute,
   setorPertenceARotaOuCorte,
 } from '../services/route-integrity.service';
-import { usuarioPodeInterromperSla } from '../services/rbac.service';
+import { perfilPossuiPermissao, usuarioPodeInterromperSla } from '../services/rbac.service';
 import { logger } from '../config/logger';
 
 const criarOcorrenciaSchema = z.object({
@@ -90,6 +91,36 @@ export class OcorrenciasController {
       if (ot.status === 'AGUARDANDO_MODELAGEM') {
         return res.status(409).json({ error: 'A ordem aguarda a configuração da Modelagem e não pode receber eventos de produção.', code: 'MODELAGEM_REQUIRED' });
       }
+      if (req.user?.perfilId && req.user?.plantaId && ot.plantaId !== req.user.plantaId) {
+        const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
+        if (!acessoTodasPlantas) {
+          return res.status(403).json({
+            error: 'O usuário não tem acesso à planta desta ordem de teste.',
+            code: 'PLANTA_FORA_DO_ESCOPO',
+          });
+        }
+      }
+
+      let rastreamentoCreatedAt: Date | null = null;
+      if (data.rastreamentoId) {
+        const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
+        const rastreamentoVinculado = await rastreamentoRepo.findOne({
+          where: {
+            id: data.rastreamentoId,
+            ordemTesteId: ot.id,
+            plantaId: ot.plantaId,
+          },
+          select: { id: true, createdAt: true },
+        });
+        if (!rastreamentoVinculado) {
+          return res.status(400).json({
+            error: 'O rastreamento informado não pertence à ordem de teste e planta desta ocorrência.',
+            code: 'RASTREAMENTO_CONTEXTO_INVALIDO',
+          });
+        }
+        rastreamentoCreatedAt = rastreamentoVinculado.createdAt;
+      }
+
       let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
       try {
         const rotaEfetiva = await resolveEffectiveOrderRoute(AppDataSource.manager, ot);
@@ -117,6 +148,7 @@ export class OcorrenciasController {
       const ocorrencia = new OcorrenciaProducao();
       ocorrencia.ordemTesteId = data.ordemTesteId;
       ocorrencia.rastreamentoId = data.rastreamentoId || null;
+      ocorrencia.rastreamentoCreatedAt = rastreamentoCreatedAt;
       ocorrencia.setorId = data.setorId;
       ocorrencia.reportadoPorId = operadorId;
       ocorrencia.titulo = data.titulo;

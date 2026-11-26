@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { DashboardController } from '../controllers/dashboard.controller';
 import { exigirPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  filtrosKpisDashboardQuerySchema,
+  filtrosOpcoesDashboardQuerySchema,
+} from '../schemas/dashboard.schema';
 
 const router = Router();
 const dashboardController = new DashboardController();
@@ -14,6 +19,13 @@ const dashboardController = new DashboardController();
  *       - dashboard
  *     security:
  *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: plantaId
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: Planta específica opcional para filtrar opções disponíveis.
  *     responses:
  *       200:
  *         description: Filtros limitados às plantas autorizadas para o usuário
@@ -53,6 +65,8 @@ const dashboardController = new DashboardController();
  *                         type: string
  *                       ativo:
  *                         type: boolean
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       403:
@@ -60,7 +74,12 @@ const dashboardController = new DashboardController();
  *       500:
  *         description: Erro interno do servidor
  */
-router.get('/filters', exigirPermissao('TELA_TORRE_CONTROLE'), dashboardController.getFilters);
+router.get(
+  '/filters',
+  exigirPermissao('TELA_TORRE_CONTROLE'),
+  validateRequest({ query: filtrosOpcoesDashboardQuerySchema }),
+  dashboardController.getFilters,
+);
 
 /**
  * @swagger
@@ -144,7 +163,7 @@ router.get('/filters', exigirPermissao('TELA_TORRE_CONTROLE'), dashboardControll
  *                       items:
  *                         type: object
  *       400:
- *         description: Filtros inválidos
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       403:
@@ -152,6 +171,11 @@ router.get('/filters', exigirPermissao('TELA_TORRE_CONTROLE'), dashboardControll
  *       500:
  *         description: Erro interno do servidor
  */
-router.get('/kpis', exigirPermissao('TELA_TORRE_CONTROLE'), dashboardController.getKpis);
+router.get(
+  '/kpis',
+  exigirPermissao('TELA_TORRE_CONTROLE'),
+  validateRequest({ query: filtrosKpisDashboardQuerySchema }),
+  dashboardController.getKpis,
+);
 
 export default router;

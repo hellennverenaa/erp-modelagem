@@ -129,6 +129,7 @@ export class RastreamentoOperacaoService {
       } else {
         const novoRastreamento = rastreamentoRepo.create({
           ordemTesteId: input.ordemTesteId,
+          plantaId: ordem.plantaId,
           setorId: input.setorId,
           tipoLote: input.tipoLote,
           pecaId: input.pecaId ?? null,
@@ -234,6 +235,7 @@ export class RastreamentoOperacaoService {
           input.operadorId,
           validacao.etapasRotaAtiva,
           manager,
+          ordem.plantaId,
         );
       }
 

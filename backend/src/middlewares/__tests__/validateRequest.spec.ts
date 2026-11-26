@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { validateRequest } from '../validateRequest';
+import { filtrosKpisDashboardQuerySchema } from '../../schemas/dashboard.schema';
+import { filtrosMovimentacoesHistoricoQuerySchema } from '../../schemas/historico.schema';
+import { dossieIdParamSchema, gerarDossieBodySchema } from '../../schemas/dossie.schema';
+import {
+  auditoriaRbacQuerySchema,
+  createPerfilBodySchema,
+  updatePermissoesBodySchema,
+} from '../../schemas/admin.schema';
 
 function createMockRes() {
   const res = {
@@ -100,6 +108,204 @@ describe('validateRequest middleware', () => {
       error: 'Dados de entrada inválidos.',
       code: 'VALIDATION_ERROR',
       detalhes: [{ campo: 'modeloId', mensagem: 'modeloId inválido' }],
+    });
+  });
+
+  describe('Schemas estritos (.strict()) e normalização de strings vazias (Bloco B)', () => {
+    it('normaliza strings vazias em query de dashboard e histórico para undefined e aplica defaults', async () => {
+      const dashMiddleware = validateRequest({ query: filtrosKpisDashboardQuerySchema });
+      const dashReq = {
+        method: 'GET',
+        path: '/api/dashboard/kpis',
+        params: {},
+        query: { plantaId: '', setorId: '   ', dataInicio: '', dataFim: '' },
+        body: {},
+      } as unknown as Request;
+      const dashRes = createMockRes();
+      const dashNext = vi.fn() as unknown as NextFunction;
+
+      await dashMiddleware(dashReq, dashRes, dashNext);
+
+      expect(dashNext).toHaveBeenCalledTimes(1);
+      expect(dashRes.locals.validated).toEqual({
+        query: { plantaId: undefined, setorId: undefined, dataInicio: undefined, dataFim: undefined },
+      });
+
+      const histMiddleware = validateRequest({ query: filtrosMovimentacoesHistoricoQuerySchema });
+      const histReq = {
+        method: 'GET',
+        path: '/api/historico/movimentacoes',
+        params: {},
+        query: { pagina: '', limite: '  ', plantaId: '', setorId: '', categoria: '', busca: '   ' },
+        body: {},
+      } as unknown as Request;
+      const histRes = createMockRes();
+      const histNext = vi.fn() as unknown as NextFunction;
+
+      await histMiddleware(histReq, histRes, histNext);
+
+      expect(histNext).toHaveBeenCalledTimes(1);
+      expect(histRes.locals.validated).toEqual({
+        query: {
+          pagina: 1,
+          limite: 25,
+          dataInicio: undefined,
+          dataFim: undefined,
+          plantaId: undefined,
+          setorId: undefined,
+          categoria: undefined,
+          busca: undefined,
+        },
+      });
+    });
+
+    it('rejeita propriedades desconhecidas em query (.strict()) e intervalo de datas invertido com HTTP 400', async () => {
+      const middleware = validateRequest({ query: filtrosKpisDashboardQuerySchema });
+
+      const reqExtra = {
+        method: 'GET',
+        path: '/api/dashboard/kpis',
+        params: {},
+        query: { plantaId: '', extraField: '123' },
+        body: {},
+      } as unknown as Request;
+      const resExtra = createMockRes();
+      const nextExtra = vi.fn() as unknown as NextFunction;
+
+      await middleware(reqExtra, resExtra, nextExtra);
+
+      expect(nextExtra).not.toHaveBeenCalled();
+      expect(resExtra.statusCode).toBe(400);
+      expect(resExtra.payload.code).toBe('VALIDATION_ERROR');
+
+      const reqDatas = {
+        method: 'GET',
+        path: '/api/dashboard/kpis',
+        params: {},
+        query: { dataInicio: '2026-11-20', dataFim: '2026-11-10' },
+        body: {},
+      } as unknown as Request;
+      const resDatas = createMockRes();
+      const nextDatas = vi.fn() as unknown as NextFunction;
+
+      await middleware(reqDatas, resDatas, nextDatas);
+
+      expect(nextDatas).not.toHaveBeenCalled();
+      expect(resDatas.statusCode).toBe(400);
+      expect(resDatas.payload.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('rejeita chaves extras em gerarDossieBodySchema e dossieIdParamSchema (.strict())', async () => {
+      const bodyMiddleware = validateRequest({ body: gerarDossieBodySchema });
+      const reqBody = {
+        method: 'POST',
+        path: '/api/dossies/gerar',
+        params: {},
+        query: {},
+        body: { ordemTesteId: '550e8400-e29b-41d4-a716-446655440000', hack: true },
+      } as unknown as Request;
+      const resBody = createMockRes();
+      const nextBody = vi.fn() as unknown as NextFunction;
+
+      await bodyMiddleware(reqBody, resBody, nextBody);
+
+      expect(nextBody).not.toHaveBeenCalled();
+      expect(resBody.statusCode).toBe(400);
+      expect(resBody.payload.code).toBe('VALIDATION_ERROR');
+
+      const paramMiddleware = validateRequest({ params: dossieIdParamSchema });
+      const reqParam = {
+        method: 'GET',
+        path: '/api/dossies/550e8400-e29b-41d4-a716-446655440000',
+        params: { id: '550e8400-e29b-41d4-a716-446655440000', extra: 'x' },
+        query: {},
+        body: {},
+      } as unknown as Request;
+      const resParam = createMockRes();
+      const nextParam = vi.fn() as unknown as NextFunction;
+
+      await paramMiddleware(reqParam, resParam, nextParam);
+
+      expect(nextParam).not.toHaveBeenCalled();
+      expect(resParam.statusCode).toBe(400);
+      expect(resParam.payload.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('valida admin.schema.ts: normaliza auditoriaRbacQuerySchema e rejeita campos extras em createPerfil e updatePermissoes', async () => {
+      const auditMiddleware = validateRequest({ query: auditoriaRbacQuerySchema });
+      const reqAudit = {
+        method: 'GET',
+        path: '/api/admin/auditoria/rbac',
+        params: {},
+        query: { offset: '', limit: '' },
+        body: {},
+      } as unknown as Request;
+      const resAudit = createMockRes();
+      const nextAudit = vi.fn() as unknown as NextFunction;
+
+      await auditMiddleware(reqAudit, resAudit, nextAudit);
+
+      expect(nextAudit).toHaveBeenCalledTimes(1);
+      expect(resAudit.locals.validated).toEqual({ query: { offset: 0, limit: 30 } });
+
+      const perfilMiddleware = validateRequest({ body: createPerfilBodySchema });
+      const reqPerfil = {
+        method: 'POST',
+        path: '/api/admin/perfis',
+        params: {},
+        query: {},
+        body: { nome: 'SUPERVISOR', campoExtra: 'nao-permitido' },
+      } as unknown as Request;
+      const resPerfil = createMockRes();
+      const nextPerfil = vi.fn() as unknown as NextFunction;
+
+      await perfilMiddleware(reqPerfil, resPerfil, nextPerfil);
+      expect(nextPerfil).not.toHaveBeenCalled();
+      expect(resPerfil.statusCode).toBe(400);
+      expect(resPerfil.payload.code).toBe('VALIDATION_ERROR');
+
+      const permMiddleware = validateRequest({ body: updatePermissoesBodySchema });
+      const reqPermOk = {
+        method: 'PUT',
+        path: '/api/admin/permissoes',
+        params: {},
+        query: {},
+        body: {
+          perfilId: '550e8400-e29b-41d4-a716-446655440000',
+          setorId: '',
+          acao: 'REABRIR_SETOR_FLUXO',
+          permitido: true,
+        },
+      } as unknown as Request;
+      const resPermOk = createMockRes();
+      const nextPermOk = vi.fn() as unknown as NextFunction;
+
+      await permMiddleware(reqPermOk, resPermOk, nextPermOk);
+      expect(nextPermOk).toHaveBeenCalledTimes(1);
+      expect(reqPermOk.body.setorId).toBeNull();
+
+      const reqPermExtra = {
+        method: 'PUT',
+        path: '/api/admin/permissoes',
+        params: {},
+        query: {},
+        body: [
+          {
+            perfilId: '550e8400-e29b-41d4-a716-446655440000',
+            setorId: null,
+            acao: 'REABRIR_SETOR_FLUXO',
+            permitido: true,
+            extra: 1,
+          },
+        ],
+      } as unknown as Request;
+      const resPermExtra = createMockRes();
+      const nextPermExtra = vi.fn() as unknown as NextFunction;
+
+      await permMiddleware(reqPermExtra, resPermExtra, nextPermExtra);
+      expect(nextPermExtra).not.toHaveBeenCalled();
+      expect(resPermExtra.statusCode).toBe(400);
+      expect(resPermExtra.payload.code).toBe('VALIDATION_ERROR');
     });
   });
 });

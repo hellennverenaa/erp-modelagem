@@ -1,0 +1,281 @@
+import { z } from 'zod';
+import { modeloIdentificacaoSchema } from './modelo.schema';
+
+/**
+ * Converte strings vazias ou apenas espaços em `undefined` antes da validação de query params.
+ */
+export function emptyStringToUndefined(val: unknown): unknown {
+  return typeof val === 'string' && val.trim() === '' ? undefined : val;
+}
+
+function parseOptionalBooleanQuery(val: unknown): unknown {
+  const normalized = emptyStringToUndefined(val);
+  if (normalized === undefined) return undefined;
+  if (typeof normalized === 'boolean') return normalized;
+  if (normalized === 'true') return true;
+  if (normalized === 'false') return false;
+  return normalized;
+}
+
+export const adminIdParamSchema = z
+  .object({
+    id: z.string().uuid({ message: 'Identificador inválido.' }),
+  })
+  .strict();
+
+export const adminPerfilIdParamSchema = z
+  .object({
+    perfilId: z.string().uuid({ message: 'Identificador de perfil inválido.' }),
+  })
+  .strict();
+
+export const createPerfilBodySchema = z
+  .object({
+    nome: z.string().trim().min(2, 'Informe um nome com pelo menos 2 caracteres.').max(50),
+    descricao: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+export const updatePerfilBodySchema = z
+  .object({
+    nome: z.string().trim().min(2, 'Informe um nome com pelo menos 2 caracteres.').max(50).optional(),
+    descricao: z.string().trim().max(500).optional().nullable(),
+    ativo: z.boolean().optional(),
+  })
+  .strict()
+  .refine((data) => data.nome !== undefined || data.descricao !== undefined || data.ativo !== undefined, {
+    message: 'Informe ao menos um campo para atualizar.',
+  });
+
+export const listarSetoresQuerySchema = z
+  .object({
+    incluirInativos: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+  })
+  .strict();
+
+export const patchSetorBodySchema = z
+  .object({
+    ativo: z.boolean().optional(),
+    nome: z.string().trim().min(1, 'O nome do setor é obrigatório.').max(100).optional(),
+    ordemFluxo: z.number().int().min(0).max(10000).optional(),
+    isCondicional: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.ativo !== undefined ||
+      data.nome !== undefined ||
+      data.ordemFluxo !== undefined ||
+      data.isCondicional !== undefined,
+    { message: 'Informe ao menos um campo do setor para atualizar.' },
+  );
+
+export const configOpcoesQuerySchema = z
+  .object({
+    categoria: z.preprocess(emptyStringToUndefined, z.string().trim().min(1).max(100).optional()),
+  })
+  .strict();
+
+export const listarPlantasQuerySchema = z
+  .object({
+    incluirInativas: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+  })
+  .strict();
+
+export const patchPlantaBodySchema = z
+  .object({
+    ativo: z.boolean().optional(),
+    nome: z.string().trim().min(1, 'O nome da planta é obrigatório.').max(150).optional(),
+    endereco: z.preprocess((val) => (val === null ? '' : val), z.string().trim().max(255).optional()),
+    cidade: z.preprocess((val) => (val === null ? '' : val), z.string().trim().max(100).optional()),
+    estado: z.preprocess((val) => (val === null ? '' : val), z.string().trim().max(2).optional()),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.ativo !== undefined ||
+      data.nome !== undefined ||
+      data.endereco !== undefined ||
+      data.cidade !== undefined ||
+      data.estado !== undefined,
+    { message: 'Informe ao menos um campo da planta para atualizar.' },
+  );
+
+export const atualizarTransicaoBodySchema = z
+  .object({
+    ativo: z.boolean().optional(),
+    exigeChecklist: z.boolean().optional(),
+    bloqueiaSeDivergencia: z.boolean().optional(),
+    descricao: z.string().trim().max(500).nullable().optional(),
+    ordem: z.number().int().min(0).max(10000).optional(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.ativo !== undefined ||
+      data.exigeChecklist !== undefined ||
+      data.bloqueiaSeDivergencia !== undefined ||
+      data.descricao !== undefined ||
+      data.ordem !== undefined,
+    { message: 'Informe ao menos um campo da transição para atualizar.' },
+  );
+
+export const createMarcaBodySchema = z
+  .object({
+    nome: z
+      .string()
+      .trim()
+      .min(1, 'O nome da marca é obrigatório.')
+      .max(100, 'O nome da marca deve ter no máximo 100 caracteres.'),
+  })
+  .strict();
+
+export const updateMarcaBodySchema = z
+  .object({
+    nome: z
+      .string()
+      .trim()
+      .min(1, 'O nome da marca é obrigatório.')
+      .max(100, 'O nome da marca deve ter no máximo 100 caracteres.')
+      .optional(),
+    ativo: z.boolean().optional(),
+  })
+  .strict()
+  .refine((data) => data.nome !== undefined || data.ativo !== undefined, {
+    message: 'Informe o nome ou o status da marca para atualizar.',
+  });
+
+export const createModeloRascunhoBodySchema = z
+  .object({
+    ...modeloIdentificacaoSchema.shape,
+    dataCorte: z
+      .string()
+      .nullable()
+      .optional()
+      .refine(
+        (value) => value == null || Number.isFinite(new Date(value).getTime()),
+        'Informe uma previsão de corte válida.',
+      ),
+  })
+  .strict();
+
+export const updatePrevisaoCorteBodySchema = z
+  .object({
+    dataCorte: z
+      .string()
+      .trim()
+      .min(1, 'Informe uma previsão de corte válida.')
+      .refine((value) => Number.isFinite(new Date(value).getTime()), 'Informe uma previsão de corte válida.'),
+  })
+  .strict();
+
+export const createModeloBodySchema = z
+  .object({
+    ...modeloIdentificacaoSchema.shape,
+    dataCorte: z.string().optional().nullable(),
+    mfmReferenciaUrl: z.string().url().optional().nullable(),
+    fichaTecnicaUrl: z.string().url().optional().nullable(),
+    pecas: z
+      .array(
+        z
+          .object({
+            catalogoPecaId: z.string().uuid(),
+            setorCorteOpcaoId: z.string().uuid(),
+          })
+          .strict(),
+      )
+      .min(2),
+  })
+  .strict();
+
+export const atualizarPecasModeloBodySchema = z
+  .object({
+    pecas: z
+      .array(
+        z
+          .object({
+            id: z.string().uuid().optional(),
+            catalogoPecaId: z.string().uuid(),
+            setorCorteOpcaoId: z.string().uuid(),
+          })
+          .strict(),
+      )
+      .min(2, 'Informe peças e sub-setores válidos para o modelo.'),
+  })
+  .strict();
+
+export const auditoriaRbacQuerySchema = z
+  .object({
+    offset: z.preprocess(
+      emptyStringToUndefined,
+      z.coerce.number().int().min(0).max(100000).default(0),
+    ),
+    limit: z.preprocess(
+      emptyStringToUndefined,
+      z.coerce.number().int().min(1).max(100).default(30),
+    ),
+  })
+  .strict();
+
+export const permissaoItemBodySchema = z
+  .object({
+    perfilId: z.string().uuid({ message: 'Identificador de perfil inválido.' }),
+    setorId: z.preprocess(
+      (val) => {
+        if (val === undefined || val === null || val === '' || val === 'null' || val === 'undefined') {
+          return null;
+        }
+        return val;
+      },
+      z.string().uuid({ message: 'Identificador de setor inválido.' }).nullable().optional(),
+    ),
+    acao: z.string().trim().min(1, 'Ação da permissão é obrigatória.'),
+    permitido: z.boolean(),
+  })
+  .strict();
+
+export const updatePermissoesBodySchema = z.union([
+  z
+    .array(permissaoItemBodySchema)
+    .min(1, 'Envie entre 1 e 500 permissões por atualização.')
+    .max(500, 'Envie entre 1 e 500 permissões por atualização.'),
+  permissaoItemBodySchema,
+]);
+
+export const updateUsuarioPerfilBodySchema = z
+  .object({
+    perfilId: z.string().uuid({ message: 'Identificador de perfil inválido.' }),
+    setorId: z.preprocess(
+      (val) => (val === '' ? null : val),
+      z.string().uuid({ message: 'Identificador de setor inválido.' }).nullable().optional(),
+    ),
+  })
+  .strict();
+
+export const updateUsuarioPermissaoPausaSlaBodySchema = z
+  .object({
+    permitido: z.boolean(),
+  })
+  .strict();
+
+export type AdminIdParam = z.infer<typeof adminIdParamSchema>;
+export type AdminPerfilIdParam = z.infer<typeof adminPerfilIdParamSchema>;
+export type CreatePerfilBody = z.infer<typeof createPerfilBodySchema>;
+export type UpdatePerfilBody = z.infer<typeof updatePerfilBodySchema>;
+export type ListarSetoresQuery = z.infer<typeof listarSetoresQuerySchema>;
+export type PatchSetorBody = z.infer<typeof patchSetorBodySchema>;
+export type ConfigOpcoesQuery = z.infer<typeof configOpcoesQuerySchema>;
+export type ListarPlantasQuery = z.infer<typeof listarPlantasQuerySchema>;
+export type PatchPlantaBody = z.infer<typeof patchPlantaBodySchema>;
+export type AtualizarTransicaoBody = z.infer<typeof atualizarTransicaoBodySchema>;
+export type CreateMarcaBody = z.infer<typeof createMarcaBodySchema>;
+export type UpdateMarcaBody = z.infer<typeof updateMarcaBodySchema>;
+export type CreateModeloRascunhoBody = z.infer<typeof createModeloRascunhoBodySchema>;
+export type UpdatePrevisaoCorteBody = z.infer<typeof updatePrevisaoCorteBodySchema>;
+export type CreateModeloBody = z.infer<typeof createModeloBodySchema>;
+export type AtualizarPecasModeloBody = z.infer<typeof atualizarPecasModeloBodySchema>;
+export type AuditoriaRbacQuery = z.infer<typeof auditoriaRbacQuerySchema>;
+export type PermissaoItemBody = z.infer<typeof permissaoItemBodySchema>;
+export type UpdatePermissoesBody = z.infer<typeof updatePermissoesBodySchema>;
+export type UpdateUsuarioPerfilBody = z.infer<typeof updateUsuarioPerfilBodySchema>;
+export type UpdateUsuarioPermissaoPausaSlaBody = z.infer<typeof updateUsuarioPermissaoPausaSlaBodySchema>;

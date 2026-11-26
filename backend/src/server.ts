@@ -16,6 +16,7 @@ import { webSocketService } from './services/websocket.service';
 import { initRedis, closeRedis } from './config/redis';
 import { initDocumentosWorker, closeDocumentosWorker } from './workers/documentos.worker';
 import { documentosQueueService } from './queues/documentos.queue';
+import { PartitionMaintenanceService } from './services/partition-maintenance.service';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ERP Chão de Fábrica v4.0 — Servidor Principal
@@ -113,6 +114,10 @@ async function startServer(): Promise<void> {
     }
     logger.info('📦 Banco de dados conectado com sucesso via TypeORM!');
 
+    await PartitionMaintenanceService.garantirParticoesAtivas(1);
+    await PartitionMaintenanceService.garantirParticoesRastreamentos(6);
+    PartitionMaintenanceService.iniciarAgendadorManutencao();
+
     await initRedis();
     initDocumentosWorker();
 
@@ -125,6 +130,7 @@ async function startServer(): Promise<void> {
 
     const shutdown = async () => {
       logger.info('🛑 Encerrando servidor ERP...');
+      PartitionMaintenanceService.pararAgendadorManutencao();
       await closeDocumentosWorker();
       await documentosQueueService.close();
       await webSocketService.close();
