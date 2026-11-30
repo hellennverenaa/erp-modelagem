@@ -71,6 +71,7 @@ export function validateRequest(schemas: RequestValidationSchemas): RequestHandl
       }
     }
 
+    res.locals = res.locals || {};
     res.locals.validated = {
       ...(res.locals.validated || {}),
       ...validated,

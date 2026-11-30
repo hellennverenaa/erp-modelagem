@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { z, ZodError } from 'zod';
+import { ZodError } from 'zod';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { TransicaoFluxo } from '../entities/TransicaoFluxo';
@@ -17,12 +17,12 @@ import {
   AtualizarTransicaoBody,
   atualizarTransicaoBodySchema,
 } from '../schemas/admin.schema';
-
-const transicionarOrdemSchema = z.object({
-  statusDestino: z.string().trim().min(1, 'statusDestino é obrigatório'),
-  acao: z.string().trim().min(1, 'acao é obrigatória'),
-  justificativa: z.string().trim().optional(),
-});
+import {
+  LoteIdParam,
+  loteIdParamSchema,
+  TransicionarOrdemBody,
+  transicionarOrdemBodySchema,
+} from '../schemas/lotes.schema';
 
 export class TransicoesFluxoController {
   /**
@@ -31,10 +31,12 @@ export class TransicoesFluxoController {
    */
   public getTransicoesOrdem = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const { id } = req.params;
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
       const ordemRepo = AppDataSource.getRepository(OrdemTeste);
       const ordem = await ordemRepo.findOne({
-        where: { id: String(id) },
+        where: { id },
         select: { id: true, status: true, codigoBarras: true, plantaId: true },
       });
 
@@ -53,6 +55,16 @@ export class TransicoesFluxoController {
         transicoesPermitidas: transicoes,
       });
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'params',
+            mensagem: issue.message,
+          })),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[TransicoesFluxoController.getTransicoesOrdem] Erro:');
       return res.status(500).json({
         error: 'Erro interno ao consultar transições de fluxo.',
@@ -67,13 +79,23 @@ export class TransicoesFluxoController {
    */
   public transicionarOrdem = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const { id } = req.params;
-      const parseResult = transicionarOrdemSchema.safeParse(req.body);
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
+
+      const validatedBody = res.locals?.validated?.body as TransicionarOrdemBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : transicionarOrdemBodySchema.safeParse(req.body ?? {});
 
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Payload de transição inválido.',
-          detalhes: parseResult.error.issues.map((i) => i.message),
+          code: 'VALIDATION_ERROR',
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
 
@@ -88,10 +110,10 @@ export class TransicoesFluxoController {
       };
 
       const ordemAtualizada = await orderStateMachine.executarTransicao(
-        String(id),
+        id,
         statusDestino,
         acao,
-        contexto
+        contexto,
       );
 
       return res.json({
@@ -99,6 +121,16 @@ export class TransicoesFluxoController {
         ordem: ordemAtualizada,
       });
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'params',
+            mensagem: issue.message,
+          })),
+        });
+      }
       if (error instanceof TransicaoInvalidaError) {
         return res.status(400).json({ error: error.message, code: 'TRANSICAO_INVALIDA' });
       }

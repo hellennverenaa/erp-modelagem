@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
 import { AppDataSource } from '../config/database';
-import { RotaModelo, TipoExecucao } from '../entities/RotaModelo';
+import { RotaModelo } from '../entities/RotaModelo';
 import { Modelo } from '../entities/Modelo';
 import { Setor } from '../entities/Setor';
 import { In } from 'typeorm';
@@ -11,21 +10,14 @@ import { perfilPossuiPermissao } from '../services/rbac.service';
 import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
 import { cacheService } from '../services/cache.service';
-
-const itemRotaSchema = z.object({
-  setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
-  ordem: z.number().int().min(1),
-  obrigatorio: z.boolean().optional().default(true),
-  tipoExecucao: z.nativeEnum(TipoExecucao).optional().default(TipoExecucao.SEQUENCIAL),
-  bipagemApenasSaida: z.boolean().optional().default(false)
-});
-
-const salvarRotaSchema = z.object({
-  plantaId: z.string().uuid(),
-  // Uma rota vazia apagaria a configuração existente na transação abaixo.
-  rota: z.array(itemRotaSchema).min(1, { message: 'A rota deve conter ao menos um setor.' }),
-  slasPorSetor: z.record(z.string(), z.number().int().nonnegative()).optional().nullable(),
-});
+import {
+  GetRotaQuery,
+  getRotaQuerySchema,
+  RotaModeloIdParam,
+  rotaModeloIdParamSchema,
+  SalvarRotaBody,
+  salvarRotaBodySchema,
+} from '../schemas/rotas.schema';
 
 export class RotasController {
   /** Lista modelos ativos para configuração de rotas, mesmo que já tenham ordem. */
@@ -53,22 +45,33 @@ export class RotasController {
    * Salva (sobrescreve) a rota de produção de um modelo.
    */
   public salvarRota = async (req: Request, res: Response): Promise<Response> => {
-    const modeloId = req.params.modeloId as string;
+    const validatedParams = res.locals?.validated?.params as RotaModeloIdParam | undefined;
+    const paramsParsed = validatedParams
+      ? { success: true as const, data: validatedParams }
+      : rotaModeloIdParamSchema.safeParse(req.params ?? {});
 
-    if (!modeloId || !/^[0-9a-f-]{36}$/i.test(String(modeloId))) {
+    if (!paramsParsed.success) {
       return res.status(400).json({ error: 'modeloId inválido.', code: 'VALIDATION_ERROR' });
     }
+    const { modeloId } = paramsParsed.data;
 
-    const parseResult = salvarRotaSchema.safeParse(req.body);
+    const validatedBody = res.locals?.validated?.body as SalvarRotaBody | undefined;
+    const parseResult = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : salvarRotaBodySchema.safeParse(req.body ?? {});
     if (!parseResult.success) {
       return res.status(400).json({
         error: 'Estrutura da rota inválida.',
         code: 'VALIDATION_ERROR',
-        details: parseResult.error.flatten().fieldErrors
+        details: parseResult.error.flatten().fieldErrors,
+        detalhes: parseResult.error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'body',
+          mensagem: issue.message,
+        })),
       });
     }
 
-      const { rota, plantaId, slasPorSetor } = parseResult.data;
+    const { rota, plantaId, slasPorSetor } = parseResult.data;
 
     try {
       if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
@@ -186,15 +189,24 @@ export class RotasController {
    * Obtém a rota de produção de um modelo.
    */
   public getRota = async (req: Request, res: Response): Promise<Response> => {
-    const modeloId = req.params.modeloId as string;
-    const plantaId = String(req.query.plantaId || '');
-
-    if (!modeloId || !/^[0-9a-f-]{36}$/i.test(String(modeloId))) {
+    const validatedParams = res.locals?.validated?.params as RotaModeloIdParam | undefined;
+    const paramsParsed = validatedParams
+      ? { success: true as const, data: validatedParams }
+      : rotaModeloIdParamSchema.safeParse(req.params ?? {});
+    if (!paramsParsed.success) {
       return res.status(400).json({ error: 'modeloId inválido.', code: 'VALIDATION_ERROR' });
     }
-    if (!z.string().uuid().safeParse(plantaId).success) {
+
+    const validatedQuery = res.locals?.validated?.query as GetRotaQuery | undefined;
+    const queryParsed = validatedQuery
+      ? { success: true as const, data: validatedQuery }
+      : getRotaQuerySchema.safeParse(req.query ?? {});
+    if (!queryParsed.success) {
       return res.status(400).json({ error: 'plantaId é obrigatório.', code: 'VALIDATION_ERROR' });
     }
+
+    const { modeloId } = paramsParsed.data;
+    const { plantaId } = queryParsed.data;
 
     try {
       if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });

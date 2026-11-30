@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { upload } from '../middlewares/upload.middleware';
 import { InspecoesController } from '../controllers/inspecoes.controller';
 import { exigirPermissao, verificarPermissaoSetor } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  createInspecaoBodySchema,
+  createRetrabalhoBodySchema,
+  inspecaoIdParamSchema,
+} from '../schemas/inspecoes.schema';
 
 const router = Router();
 const inspecoesController = new InspecoesController();
@@ -21,60 +27,7 @@ const inspecoesController = new InspecoesController();
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - ordemTesteId
- *               - setorId
- *               - tipoInspecao
- *               - tipoLote
- *               - resultado
- *             properties:
- *               ordemTesteId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               setorId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440001"
- *               tipoInspecao:
- *                 type: string
- *                 enum: [SAIDA_SETOR, FORMAL, LABORATORIO, LABORATORIO_APOIO]
- *                 example: "SAIDA_SETOR"
- *               tipoLote:
- *                 type: string
- *                 enum: [LOTE_PRINCIPAL, CAIXA_TESTE]
- *                 example: "LOTE_PRINCIPAL"
- *               resultado:
- *                 type: string
- *                 enum: [APROVADO, REPROVADO, APROVADO_PARCIAL, APROVADO_CONCESSAO]
- *                 example: "APROVADO"
- *               observacoes:
- *                 type: string
- *                 nullable: true
- *                 example: "Inspeção visual realizada no lote."
- *               setorDestinoId:
- *                 type: string
- *                 format: uuid
- *                 nullable: true
- *                 example: null
- *                 description: Setor de destino para o retrabalho. Obrigatório se o resultado for REPROVADO.
- *               pecaId:
- *                 type: string
- *                 format: uuid
- *                 nullable: true
- *                 example: null
- *                 description: ID da peça avaliada.
- *               tipoDivergencia:
- *                 type: string
- *                 example: "QUALIDADE"
- *               gravidade:
- *                 type: string
- *                 example: "ALTA"
- *               descricaoDefeito:
- *                 type: string
- *                 nullable: true
- *                 example: "Costura torta no calcanhar"
+ *             $ref: '#/components/schemas/InspecaoCreateInput'
  *     responses:
  *       201:
  *         description: Inspeção de qualidade registrada com sucesso
@@ -99,7 +52,7 @@ const inspecoesController = new InspecoesController();
  *                     inspetorId: { type: string, format: uuid }
  *                     dataInspecao: { type: string, format: date-time }
  *       400:
- *         description: Dados de inspeção inválidos
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
@@ -108,8 +61,9 @@ const inspecoesController = new InspecoesController();
 router.post(
   '/',
   exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'),
+  validateRequest({ body: createInspecaoBodySchema }),
   verificarPermissaoSetor('INSPECIONAR_SETOR', 'body'),
-  inspecoesController.createInspecao
+  inspecoesController.createInspecao,
 );
 
 /**
@@ -183,28 +137,7 @@ router.get('/divergencias', inspecoesController.getDivergencias);
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - inspecaoId
- *               - setorDestinoId
- *               - descricaoDefeito
- *             properties:
- *               inspecaoId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               setorDestinoId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               descricaoDefeito:
- *                 type: string
- *                 example: "Costura torta no calcanhar"
- *               responsavelRetrabalhoId:
- *                 type: string
- *                 format: uuid
- *                 nullable: true
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
+ *             $ref: '#/components/schemas/InspecaoRetrabalhoInput'
  *     responses:
  *       201:
  *         description: Ordem de retrabalho aberta com sucesso
@@ -216,18 +149,83 @@ router.get('/divergencias', inspecoesController.getDivergencias);
  *                 id: { type: string, format: uuid }
  *                 resolvido: { type: boolean, example: false }
  *       400:
- *         description: Dados de entrada inconsistentes
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/retrabalho', exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'), inspecoesController.createRetrabalho);
-
-/** Fotos de inspeção: mesmo contrato multipart `file`, imagens até 10 MB. */
-router.get('/:id/anexos', inspecoesController.validarAcessoAnexos, inspecoesController.getAnexos);
-router.post('/:id/anexos',
+router.post(
+  '/retrabalho',
   exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'),
+  validateRequest({ body: createRetrabalhoBodySchema }),
+  inspecoesController.createRetrabalho,
+);
+
+/**
+ * @swagger
+ * /api/inspecoes/{id}/anexos:
+ *   get:
+ *     summary: Lista as fotos anexadas a uma inspeção
+ *     tags:
+ *       - inspecoes
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Lista de anexos da inspeção
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404:
+ *         description: Inspeção não encontrada
+ *   post:
+ *     summary: Faz o upload de uma foto de evidência para a inspeção
+ *     tags:
+ *       - inspecoes
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               file:
+ *                 type: string
+ *                 format: binary
+ *     responses:
+ *       201:
+ *         description: Anexo salvo com sucesso
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404:
+ *         description: Inspeção não encontrada
+ */
+router.get(
+  '/:id/anexos',
+  validateRequest({ params: inspecaoIdParamSchema }),
+  inspecoesController.validarAcessoAnexos,
+  inspecoesController.getAnexos,
+);
+router.post(
+  '/:id/anexos',
+  exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'),
+  validateRequest({ params: inspecaoIdParamSchema }),
   inspecoesController.validarAcessoAnexos,
   (req, res, next) => {
     upload.single('file')(req, res, (error) => {

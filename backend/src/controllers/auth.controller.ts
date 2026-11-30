@@ -1,7 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
+import { ZodError } from 'zod';
 import { AuthService, AuthError } from '../services/auth.service';
 import { obterPermissoesGlobais, usuarioPodeInterromperSla } from '../services/rbac.service';
 import { logger } from '../config/logger';
+import {
+  LoginBody,
+  loginBodySchema,
+  ValidarCrachaBody,
+  validarCrachaBodySchema,
+} from '../schemas/auth.schema';
 
 export class AuthController {
   private forwardSessionCookies(res: Response, cookies?: string[]): void {
@@ -56,20 +63,12 @@ export class AuthController {
    *       content:
    *         application/json:
    *           schema:
-   *             type: object
-   *             required:
-   *               - usuario
-   *               - senha
-   *             properties:
-   *               usuario:
-   *                 type: string
-   *                 example: "admin.erp"
-   *               senha:
-   *                 type: string
-   *                 example: "SenhaSegura123!"
+   *             $ref: '#/components/schemas/AuthLoginInput'
    *     responses:
    *       200:
    *         description: Login efetuado com sucesso
+   *       400:
+   *         $ref: '#/components/responses/ValidationError'
    *       401:
    *         description: Credenciais inválidas
    *       502:
@@ -77,31 +76,44 @@ export class AuthController {
    */
   public login = async (req: Request, res: Response, _next?: NextFunction): Promise<Response | void> => {
     try {
-      const { usuario, senha } = req.body;
+      const validatedBody = res.locals?.validated?.body as LoginBody | undefined;
+      const rawBody = req.body ?? {};
 
-      if (!usuario || !senha) {
+      if (!validatedBody && (!rawBody.usuario || !rawBody.senha)) {
         return res.status(400).json({
           error: 'Usuário e senha são obrigatórios.',
-          code: 'AUTH_MISSING_CREDENTIALS'
+          code: 'AUTH_MISSING_CREDENTIALS',
         });
       }
+
+      const { usuario, senha } = validatedBody ?? loginBodySchema.parse(rawBody);
 
       const result = await AuthService.processarLogin(usuario, senha);
       const { setCookies, ...response } = result;
       this.forwardSessionCookies(res, setCookies);
       return res.json(response);
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
       if (error instanceof AuthError) {
         return res.status(error.statusCode).json({
           error: error.message,
-          code: error.code
+          code: error.code,
         });
       }
 
       logger.error({ err: error, requestId: req.requestId }, '[AuthController.login] Erro inesperado no login:');
       return res.status(500).json({
         error: 'Erro interno durante o processo de autenticação.',
-        code: 'AUTH_INTERNAL_ERROR'
+        code: 'AUTH_INTERNAL_ERROR',
       });
     }
   };
@@ -121,7 +133,7 @@ export class AuthController {
       logger.error({ err: error, requestId: req.requestId }, '[AuthController.refresh] Erro inesperado ao renovar a sessão.');
       return res.status(500).json({
         error: 'Erro interno durante a renovação da sessão.',
-        code: 'AUTH_REFRESH_INTERNAL_ERROR'
+        code: 'AUTH_REFRESH_INTERNAL_ERROR',
       });
     }
   };
@@ -134,7 +146,7 @@ export class AuthController {
       if (result.status >= 500) {
         return res.status(502).json({
           error: 'Não foi possível revogar a sessão no serviço de autenticação.',
-          code: 'AUTH_LOGOUT_FAILED'
+          code: 'AUTH_LOGOUT_FAILED',
         });
       }
       return res.json({ message: 'Logout efetuado com sucesso' });
@@ -157,29 +169,42 @@ export class AuthController {
    */
   public validarCracha = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const { codigoCredencial } = req.body;
+      const validatedBody = res.locals?.validated?.body as ValidarCrachaBody | undefined;
+      const rawBody = req.body ?? {};
 
-      if (!codigoCredencial || typeof codigoCredencial !== 'string') {
+      if (!validatedBody && (!rawBody.codigoCredencial || typeof rawBody.codigoCredencial !== 'string')) {
         return res.status(400).json({
           error: 'O campo codigoCredencial é obrigatório.',
-          code: 'CREDENTIAL_REQUIRED'
+          code: 'CREDENTIAL_REQUIRED',
         });
       }
+
+      const { codigoCredencial } = validatedBody ?? validarCrachaBodySchema.parse(rawBody);
 
       const result = await AuthService.validarCracha(codigoCredencial);
       return res.json(result);
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
       if (error instanceof AuthError) {
         return res.status(error.statusCode).json({
           error: error.message,
-          code: error.code
+          code: error.code,
         });
       }
 
       logger.error({ err: error, requestId: req.requestId }, '[AuthController.validarCracha] Erro no banco de dados:');
       return res.status(500).json({
         error: error.message || 'Erro interno de banco de dados ao validar crachá.',
-        code: 'INTERNAL_SERVER_ERROR'
+        code: 'INTERNAL_SERVER_ERROR',
       });
     }
   };

@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { ApoioController } from '../controllers/apoio.controller';
 import { exigirPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  apoioOrdemTesteIdParamSchema,
+  postEtapaApoioBodySchema,
+  postLaboratorioApoioBodySchema,
+} from '../schemas/apoio.schema';
 
 const router = Router();
 const apoioController = new ApoioController();
@@ -20,24 +26,7 @@ const apoioController = new ApoioController();
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - ordemTesteId
- *               - etapaApoioTipo
- *               - status
- *             properties:
- *               ordemTesteId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               etapaApoioTipo:
- *                 type: string
- *                 enum: [SERIGRAFIA, BORDADO, COSTURA_PROGRAMADA, LABORATORIO]
- *                 example: "SERIGRAFIA"
- *               status:
- *                 type: string
- *                 enum: [AGUARDANDO_INICIO, EM_ANDAMENTO, CONCLUIDO, SUSPENSO]
- *                 example: "EM_ANDAMENTO"
+ *             $ref: '#/components/schemas/ApoioEtapaInput'
  *     responses:
  *       201:
  *         description: Etapa do apoio registrada com sucesso
@@ -49,13 +38,18 @@ const apoioController = new ApoioController();
  *                 id: { type: string, format: uuid }
  *                 status: { type: string }
  *       400:
- *         description: Parâmetros inválidos
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/etapa', exigirPermissao('EDITAR_TELA_BIPAGEM'), apoioController.postEtapa);
+router.post(
+  '/etapa',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ body: postEtapaApoioBodySchema }),
+  apoioController.postEtapa,
+);
 
 /**
  * @swagger
@@ -72,17 +66,7 @@ router.post('/etapa', exigirPermissao('EDITAR_TELA_BIPAGEM'), apoioController.po
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - ordemTesteId
- *             properties:
- *               ordemTesteId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               descricaoAnalise:
- *                 type: string
- *                 example: "Teste de tração e adesão do solado"
+ *             $ref: '#/components/schemas/ApoioLaboratorioInput'
  *     responses:
  *       201:
  *         description: Envio para laboratório registrado com sucesso
@@ -93,12 +77,19 @@ router.post('/etapa', exigirPermissao('EDITAR_TELA_BIPAGEM'), apoioController.po
  *               properties:
  *                 id: { type: string, format: uuid }
  *                 enviadoParaLab: { type: boolean }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/laboratorio', exigirPermissao('EDITAR_TELA_BIPAGEM'), apoioController.postLaboratorio);
+router.post(
+  '/laboratorio',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ body: postLaboratorioApoioBodySchema }),
+  apoioController.postLaboratorio,
+);
 
 /**
  * @swagger
@@ -130,11 +121,18 @@ router.post('/laboratorio', exigirPermissao('EDITAR_TELA_BIPAGEM'), apoioControl
  *                 etapaApoioTipo: { type: string }
  *                 status: { type: string }
  *                 tempoProcessamentoMin: { type: integer }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.get('/status/:ordemTesteId', exigirPermissao('TELA_BIPAGEM'), apoioController.getStatus);
+router.get(
+  '/status/:ordemTesteId',
+  exigirPermissao('TELA_BIPAGEM'),
+  validateRequest({ params: apoioOrdemTesteIdParamSchema }),
+  apoioController.getStatus,
+);
 
 export default router;
