@@ -231,14 +231,16 @@ onBeforeUnmount(() => {
       <div class="sidebar-brand">
         <div class="brand-lockup">
           <div class="brand-mark" aria-hidden="true">
-            <img src="/LogoAutomacao.png" alt="Logo Automação" class="brand-logo-img" />
+            <img src="/LogoAutomacao.png" alt="" class="brand-logo-img" />
           </div>
-          <Transition name="fade-slide">
-            <div v-if="sidebarExpanded" class="brand-info">
-              <span class="brand-name">ERP</span>
-              <span class="brand-sub">Modelagem</span>
-            </div>
-          </Transition>
+          <div
+            class="brand-info"
+            :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+            :aria-hidden="!sidebarExpanded || undefined"
+          >
+            <span class="brand-name">ERP</span>
+            <span class="brand-sub">Modelagem</span>
+          </div>
         </div>
 
         <button
@@ -273,6 +275,13 @@ onBeforeUnmount(() => {
           to="/dashboard/novo-teste"
           class="btn-sidebar-action"
           :class="{ 'btn-sidebar-action--active': route.path === '/dashboard/novo-teste' }"
+          :aria-label="
+            !sidebarExpanded
+              ? authStore.hasPermission('EDITAR_TELA_NOVA_ORDEM_TESTE')
+                ? 'Iniciar Novo Teste'
+                : 'Fila da Modelagem'
+              : undefined
+          "
           :title="
             !sidebarExpanded
               ? authStore.hasPermission('EDITAR_TELA_NOVA_ORDEM_TESTE')
@@ -283,98 +292,124 @@ onBeforeUnmount(() => {
           @click="handleNavigation"
         >
           <PlusCircle :size="19" class="action-icon" aria-hidden="true" />
-          <Transition name="fade-slide">
-            <span v-if="sidebarExpanded" class="action-label">{{
-              authStore.hasPermission('EDITAR_TELA_NOVA_ORDEM_TESTE')
-                ? 'Iniciar Novo Teste'
-                : 'Fila da Modelagem'
-            }}</span>
-          </Transition>
+          <span
+            class="action-label"
+            :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+            :aria-hidden="!sidebarExpanded || undefined"
+          >{{
+            authStore.hasPermission('EDITAR_TELA_NOVA_ORDEM_TESTE')
+              ? 'Iniciar Novo Teste'
+              : 'Fila da Modelagem'
+          }}</span>
         </RouterLink>
       </div>
 
       <div class="sidebar-search">
-        <div v-if="sidebarExpanded" class="search-control">
-          <Search :size="16" class="search-icon" aria-hidden="true" />
-          <input
-            v-model="searchQuery"
-            type="search"
-            class="search-input pl-9 pr-8"
-            placeholder="Buscar tela"
-            aria-label="Buscar telas de navegação"
-          />
-          <button
-            v-if="searchQuery"
-            class="search-clear"
-            type="button"
-            aria-label="Limpar busca"
-            @click="clearSearch"
+        <div class="search-slot">
+          <div
+            class="search-control search-control--inline"
+            :class="{ 'search-layer--hidden': !sidebarExpanded }"
+            :inert="!sidebarExpanded"
+            :aria-hidden="!sidebarExpanded || undefined"
           >
-            <X :size="15" aria-hidden="true" />
-          </button>
-        </div>
-
-        <button
-          v-else
-          class="search-compact"
-          type="button"
-          title="Buscar telas"
-          aria-label="Buscar telas de navegação"
-          :aria-expanded="compactSearchOpen"
-          @click="toggleCompactSearch"
-        >
-          <Search :size="18" aria-hidden="true" />
-        </button>
-
-        <div
-          v-if="!sidebarExpanded && compactSearchOpen"
-          class="sidebar-search-popover"
-          @keydown.esc.stop="compactSearchOpen = false"
-        >
-          <div class="search-control">
             <Search :size="16" class="search-icon" aria-hidden="true" />
             <input
-              ref="compactSearchInput"
               v-model="searchQuery"
               type="search"
               class="search-input pl-9 pr-8"
               placeholder="Buscar tela"
               aria-label="Buscar telas de navegação"
+              :tabindex="sidebarExpanded ? 0 : -1"
             />
             <button
               v-if="searchQuery"
               class="search-clear"
               type="button"
               aria-label="Limpar busca"
+              :tabindex="sidebarExpanded ? 0 : -1"
               @click="clearSearch"
             >
               <X :size="15" aria-hidden="true" />
             </button>
           </div>
+
+          <button
+            class="search-compact"
+            :class="{ 'search-layer--hidden': sidebarExpanded }"
+            type="button"
+            title="Buscar telas"
+            aria-label="Buscar telas de navegação"
+            :aria-expanded="!sidebarExpanded && compactSearchOpen"
+            :inert="sidebarExpanded"
+            :aria-hidden="sidebarExpanded || undefined"
+            :tabindex="!sidebarExpanded ? 0 : -1"
+            @click="toggleCompactSearch"
+          >
+            <Search :size="18" aria-hidden="true" />
+          </button>
         </div>
+
+        <Transition name="popover-pop">
+          <div
+            v-if="!sidebarExpanded && compactSearchOpen"
+            class="sidebar-search-popover"
+            @keydown.esc.stop="compactSearchOpen = false"
+          >
+            <div class="search-control">
+              <Search :size="16" class="search-icon" aria-hidden="true" />
+              <input
+                ref="compactSearchInput"
+                v-model="searchQuery"
+                type="search"
+                class="search-input pl-9 pr-8"
+                placeholder="Buscar tela"
+                aria-label="Buscar telas de navegação"
+              />
+              <button
+                v-if="searchQuery"
+                class="search-clear"
+                type="button"
+                aria-label="Limpar busca"
+                @click="clearSearch"
+              >
+                <X :size="15" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </Transition>
       </div>
 
       <nav class="sidebar-nav" aria-label="Telas do ERP">
         <section v-for="section in visibleNavSections" :key="section.id" class="nav-section">
-          <h2 v-if="sidebarExpanded" class="nav-section-title">{{ section.label }}</h2>
+          <h2
+            class="nav-section-title"
+            :class="{ 'nav-section-title--collapsed': !sidebarExpanded }"
+            :aria-hidden="!sidebarExpanded || undefined"
+          >
+            {{ section.label }}
+          </h2>
           <RouterLink
             v-for="item in section.items"
             :key="item.to"
             :to="item.to"
             class="nav-item"
             :class="{ 'nav-item--active': isNavItemActive(item.to) }"
+            :aria-label="!sidebarExpanded ? item.label : undefined"
             :title="!sidebarExpanded ? item.label : undefined"
             :aria-current="isNavItemActive(item.to) ? 'page' : undefined"
             @click="handleNavigation"
           >
             <component :is="item.icon" :size="19" class="nav-icon" aria-hidden="true" />
-            <Transition name="fade-slide">
-              <span v-if="sidebarExpanded" class="nav-label">{{ item.label }}</span>
-            </Transition>
+            <span
+              class="nav-label"
+              :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+              :aria-hidden="!sidebarExpanded || undefined"
+            >{{ item.label }}</span>
             <ChevronRight
-              v-if="sidebarExpanded && isNavItemActive(item.to)"
+              v-if="isNavItemActive(item.to)"
               :size="15"
               class="nav-active-chevron"
+              :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
               aria-hidden="true"
             />
           </RouterLink>
@@ -387,7 +422,9 @@ onBeforeUnmount(() => {
       <div class="sidebar-footer">
         <div
           class="user-chip"
-          aria-label="Usuário logado"
+          :aria-label="
+            userDisplayName + (user?.perfilNome ? ' — ' + user.perfilNome : '')
+          "
           :title="
             !sidebarExpanded
               ? userDisplayName + (user?.perfilNome ? ' — ' + user.perfilNome : '')
@@ -395,7 +432,11 @@ onBeforeUnmount(() => {
           "
         >
           <div class="user-avatar" aria-hidden="true">{{ userInitial }}</div>
-          <div v-if="sidebarExpanded" class="user-info">
+          <div
+            class="user-info"
+            :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+            :aria-hidden="!sidebarExpanded || undefined"
+          >
             <span class="user-name">{{ userDisplayName }}</span>
             <span v-if="user?.perfilNome" class="user-role">{{ user.perfilNome }}</span>
           </div>
@@ -408,8 +449,12 @@ onBeforeUnmount(() => {
           aria-label="Sair do sistema"
           @click="logout"
         >
-          <LogOut :size="17" aria-hidden="true" />
-          <span v-if="sidebarExpanded">Sair</span>
+          <LogOut :size="17" class="logout-icon" aria-hidden="true" />
+          <span
+            class="logout-label"
+            :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+            :aria-hidden="!sidebarExpanded || undefined"
+          >Sair</span>
         </button>
       </div>
     </aside>
@@ -475,29 +520,34 @@ onBeforeUnmount(() => {
   border-right: 1px solid rgba(2, 6, 23, 0.35);
   border-radius: 0 1rem 1rem 0;
   backdrop-filter: blur(4px);
-  transition: width 0.24s cubic-bezier(0.32, 0.72, 0, 1), transform 0.24s ease, box-shadow 0.24s ease;
+  transition: width 0.24s cubic-bezier(0.23, 1, 0.32, 1), transform 0.24s cubic-bezier(0.23, 1, 0.32, 1), box-shadow 0.24s ease;
 }
 
 .sidebar--collapsed {
   width: 4.5rem;
 }
 
+.sidebar--collapsed .sidebar-brand {
+  padding-right: 1.25rem;
+}
+
 .sidebar-brand {
+  position: relative;
   display: flex;
   min-height: 4.75rem;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.75rem 0.8rem 0.75rem 1rem;
+  justify-content: flex-start;
+  padding: 0.75rem 3.25rem 0.75rem 1.25rem;
   border-bottom: 1px solid var(--sidebar-border);
 }
 
 .brand-lockup {
   display: flex;
-  min-width: 0;
+  min-width: 2rem;
   align-items: center;
   gap: 0.75rem;
+  overflow: hidden;
 }
 
 .brand-mark {
@@ -526,6 +576,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   white-space: nowrap;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .brand-name {
@@ -557,12 +608,26 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(148, 163, 184, 0.16);
   border-radius: 0.6rem;
   cursor: pointer;
-  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .sidebar-toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.8rem;
+  z-index: 25;
   width: 2rem;
   height: 2rem;
+  transform: translateY(-50%);
+}
+
+.sidebar-toggle:active {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.search-compact:active,
+.mobile-menu-toggle:active {
+  transform: scale(0.97);
 }
 
 .mobile-menu-toggle {
@@ -580,31 +645,15 @@ onBeforeUnmount(() => {
   border-color: rgba(56, 189, 248, 0.35);
 }
 
-.sidebar--collapsed .sidebar-brand {
-  min-height: 6rem;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.55rem;
-  padding: 0.65rem 0.4rem;
-}
-
-.sidebar--collapsed .brand-lockup {
-  justify-content: center;
-}
-
-.sidebar--collapsed .brand-mark {
-  width: 1.8rem;
-  height: 1.8rem;
-}
-
 .sidebar--collapsed .sidebar-toggle {
-  width: 1.8rem;
-  height: 1.65rem;
+  right: -0.85rem;
+  background: #0f172a;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.45);
 }
 
 .sidebar-action-wrap {
   flex: 0 0 auto;
-  padding: 0.75rem 0.8rem;
+  padding: 0.75rem 0.55rem;
   border-bottom: 1px solid var(--sidebar-border);
 }
 
@@ -612,8 +661,10 @@ onBeforeUnmount(() => {
   display: flex;
   min-height: 2.8rem;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.7rem;
-  padding: 0.65rem 0.85rem;
+  padding: 0.65rem 1.05rem;
+  overflow: hidden;
   color: #fff;
   background: #1d4ed8;
   border: 1px solid rgba(147, 197, 253, 0.28);
@@ -622,12 +673,15 @@ onBeforeUnmount(() => {
   font-size: 0.83rem;
   font-weight: 700;
   text-decoration: none;
-  transition: background 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  transition: background 0.16s ease, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1), box-shadow 0.16s ease;
 }
 
 .btn-sidebar-action:hover {
   background: #1e40af;
-  transform: translateY(-1px);
+}
+
+.btn-sidebar-action:active {
+  transform: scale(0.97);
 }
 
 .btn-sidebar-action--active {
@@ -642,21 +696,24 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.sidebar--collapsed .sidebar-action-wrap {
-  padding: 0.65rem 0.45rem;
-}
-
-.sidebar--collapsed .btn-sidebar-action {
-  justify-content: center;
-  padding: 0.65rem 0;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .sidebar-search {
   position: relative;
   flex: 0 0 auto;
-  padding: 0.75rem 0.8rem 0.35rem;
+  padding: 0.75rem 0.55rem 0.35rem;
+}
+
+.search-slot {
+  position: relative;
+  height: 2.5rem;
+}
+
+.search-control--inline {
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .search-control {
@@ -723,15 +780,18 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.08);
 }
 
-.sidebar--collapsed .sidebar-search {
-  display: flex;
-  justify-content: center;
-  padding: 0.6rem 0.4rem 0.45rem;
+.search-compact {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 2.5rem;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.search-compact {
-  width: 2.8rem;
-  height: 2.6rem;
+.search-layer--hidden {
+  opacity: 0;
+  transform: scale(0.96);
+  pointer-events: none;
 }
 
 .sidebar-search-popover {
@@ -746,6 +806,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 0.75rem;
   box-shadow: 0 18px 42px rgba(2, 6, 23, 0.38);
+  transform-origin: left center;
 }
 
 .sidebar-nav {
@@ -775,14 +836,23 @@ onBeforeUnmount(() => {
 }
 
 .nav-section-title {
+  height: 1.45rem;
   margin: 0;
-  padding: 0.1rem 0.75rem 0.42rem;
+  padding: 0.1rem 1.05rem 0.42rem;
+  overflow: hidden;
   color: #71829e;
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.11em;
   text-transform: uppercase;
   white-space: nowrap;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.nav-section-title--collapsed {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
 }
 
 .nav-item {
@@ -790,15 +860,21 @@ onBeforeUnmount(() => {
   display: flex;
   min-height: 2.75rem;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.75rem;
-  padding: 0.6rem 0.75rem;
+  padding: 0.6rem 1.05rem;
+  overflow: hidden;
   color: #94a3b8;
   border: 1px solid transparent;
   border-radius: 0.62rem;
   font-size: 0.84rem;
   font-weight: 550;
   text-decoration: none;
-  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.nav-item:active {
+  transform: scale(0.97);
 }
 
 .nav-item::before {
@@ -844,22 +920,18 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.sidebar--collapsed .sidebar-nav {
-  align-items: center;
-  padding-right: 0.45rem;
-  padding-left: 0.45rem;
+.nav-active-chevron {
+  flex: 0 0 auto;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.sidebar--collapsed .nav-section {
-  width: 100%;
-}
-
-.sidebar--collapsed .nav-item {
-  justify-content: center;
-  padding-right: 0;
-  padding-left: 0;
+.sidebar-text--hidden {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
 }
 
 .sidebar--collapsed .nav-empty {
@@ -877,7 +949,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 0.7rem 0.6rem 0.65rem;
+  padding: 0.7rem 0.55rem 0.65rem;
   border-top: 1px solid var(--sidebar-border);
 }
 
@@ -886,8 +958,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 3.25rem;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.65rem;
-  padding: 0.45rem 0.55rem;
+  padding: 0.45rem 0.64rem;
+  overflow: hidden;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(148, 163, 184, 0.13);
   border-radius: 0.65rem;
@@ -911,6 +985,8 @@ onBeforeUnmount(() => {
   display: flex;
   min-width: 0;
   flex-direction: column;
+  overflow: hidden;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .user-name,
@@ -935,8 +1011,10 @@ onBeforeUnmount(() => {
   display: flex;
   min-height: 2.5rem;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.6rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 1.1rem;
+  overflow: hidden;
   color: #b9c5d7;
   background: transparent;
   border: 1px solid rgba(148, 163, 184, 0.12);
@@ -945,6 +1023,17 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 0.8rem;
   font-weight: 650;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.logout-icon {
+  flex: 0 0 auto;
+}
+
+.logout-label {
+  overflow: hidden;
+  white-space: nowrap;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .btn-logout:hover {
@@ -953,18 +1042,8 @@ onBeforeUnmount(() => {
   border-color: rgba(248, 113, 113, 0.23);
 }
 
-.sidebar--collapsed .sidebar-footer {
-  align-items: center;
-  padding-right: 0.4rem;
-  padding-left: 0.4rem;
-}
-
-.sidebar--collapsed .user-chip,
-.sidebar--collapsed .btn-logout {
-  justify-content: center;
-  width: 100%;
-  padding-right: 0;
-  padding-left: 0;
+.btn-logout:active {
+  transform: scale(0.97);
 }
 
 .main-wrapper {
@@ -992,15 +1071,15 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition: opacity 0.15s ease, transform 0.15s ease;
+.popover-pop-enter-active,
+.popover-pop-leave-active {
+  transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.fade-slide-enter-from,
-.fade-slide-leave-to {
+.popover-pop-enter-from,
+.popover-pop-leave-to {
   opacity: 0;
-  transform: translateX(-6px);
+  transform: scale(0.96);
 }
 
 @media (max-width: 767px) {
