@@ -3,6 +3,7 @@ import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { CheckCircle, ClipboardCheck, Layers, ListOrdered, Loader2, Scissors } from '@lucide/vue'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import WizardModelagemQueue from '../components/wizard/WizardModelagemQueue.vue'
 import WizardStepModelo from '../components/wizard/WizardStepModelo.vue'
 import WizardStepOrdem from '../components/wizard/WizardStepOrdem.vue'
@@ -78,6 +79,12 @@ onMounted(carregarDadosIniciais)
 <template>
   <div class="wiz-root">
     <WizardToastList :toasts="toasts" />
+
+    <PageHeader
+      title="Nova Ordem de Teste"
+      subtitle="Cadastre o modelo, gere a ordem de produção, vincule peças e configure a rota fabril."
+      :breadcrumbs="[{ label: 'Produção' }, { label: 'Nova Ordem de Teste' }]"
+    />
 
     <div v-if="temAcessoAosDoisFluxos" class="flow-tabs" role="tablist" aria-label="Fluxo de trabalho">
       <button type="button" :class="{ active: activeMode === 'pcp' }" @click="trocarModo('pcp')">PCP · Nova ordem</button>

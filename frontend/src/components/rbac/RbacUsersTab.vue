@@ -84,9 +84,9 @@ function updateFormField(field: 'perfilId' | 'setorId', value: string, current: 
             <tr>
               <th>Nome Completo</th>
               <th>Usuário</th>
-              <th>Cargo</th>
+              <th class="min-w-[200px]">Cargo</th>
               <th>Perfil Acesso</th>
-              <th>Setor Lotação</th>
+              <th class="min-w-[160px]">Setor Lotação</th>
               <th>Planta Fabril</th>
               <th class="text-center">Status</th>
               <th v-if="isAdminAutomacao" class="text-center">Pausar SLA</th>
@@ -110,7 +110,7 @@ function updateFormField(field: 'perfilId' | 'setorId', value: string, current: 
                 <td>
                   <code class="user-code">{{ user.usuario }}</code>
                 </td>
-                <td class="text-muted">{{ user.cargo }}</td>
+                <td class="min-w-[200px] text-muted">{{ user.cargo }}</td>
                 <td>
                   <div class="table-select-wrapper">
                     <select
@@ -139,7 +139,7 @@ function updateFormField(field: 'perfilId' | 'setorId', value: string, current: 
                     />
                   </div>
                 </td>
-                <td>
+                <td class="min-w-[160px]">
                   <span class="text-muted">{{ user.setor?.nome || 'Geral/Global' }}</span>
                 </td>
                 <td class="text-muted">{{ user.planta?.nome || '-' }}</td>

@@ -2,7 +2,6 @@
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  ClipboardList,
   Plus,
   RefreshCw,
   Package,
@@ -262,7 +261,6 @@ onUnmounted(() => {
     <PageHeader
       title="Gestão de Ordens de Teste"
       subtitle="Crie e acompanhe as ordens de produção que geram códigos de barras para o chão de fábrica."
-      :icon="ClipboardList"
       :breadcrumbs="[{ label: 'Produção' }, { label: 'Gestão de Ordens' }]"
     >
       <template #actions>

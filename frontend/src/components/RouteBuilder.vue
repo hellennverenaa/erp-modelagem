@@ -2,7 +2,6 @@
 import {
   AlertTriangle,
   CheckCheck,
-  ListOrdered,
   Loader2,
   RotateCcw,
   Save,
@@ -12,6 +11,7 @@ import {
   type AutoEnableMaquinas,
   type RotaSalvaPayload,
 } from '../composables/useRouteBuilder'
+import PageHeader from './ui/PageHeader.vue'
 import RouteTransitionRulesPanel from './rotas/RouteTransitionRulesPanel.vue'
 import RouteTimelinePreview from './rotas/RouteTimelinePreview.vue'
 
@@ -85,19 +85,13 @@ defineExpose({
     </Transition>
 
     <!-- ══ PAGE HEADER ══════════════════════════════════════════════════ -->
-    <header v-if="!isWizardMode" class="rb-header">
-      <div class="rb-header-left">
-        <div class="rb-header-icon" aria-hidden="true">
-          <ListOrdered :size="20" />
-        </div>
-        <div>
-          <h1 class="rb-title">Construtor de Rota de Modelo</h1>
-          <p class="rb-subtitle">
-            Defina a sequência produtiva arrastando os setores flutuantes e ativando os condicionais.
-          </p>
-        </div>
-      </div>
-      <div class="rb-header-actions">
+    <PageHeader
+      v-if="!isWizardMode"
+      title="Construtor de Rota de Modelo"
+      subtitle="Defina a sequência produtiva arrastando os setores flutuantes e ativando os condicionais."
+      :breadcrumbs="[{ label: 'Modelagem' }, { label: 'Construtor de Rota' }]"
+    >
+      <template #actions>
         <button
           v-if="podeSalvarRota"
           class="btn-reset"
@@ -118,8 +112,8 @@ defineExpose({
           <Save :size="16" aria-hidden="true" />
           <span>{{ saveSuccess ? 'Rota Salva!' : 'Salvar Rota' }}</span>
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <!-- Seleção do Modelo (Apenas quando fora do Wizard) -->
     <div
@@ -312,65 +306,19 @@ defineExpose({
   transform: translateY(10px) scale(0.98);
 }
 
-.rb-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.rb-header-left {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.rb-header-icon {
-  width: 2.5rem;
-  height: 2.5rem;
-  background: linear-gradient(135deg, #0f172a, #1e40af);
-  color: #ffffff;
-  border-radius: 0.625rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(30, 64, 175, 0.2);
-}
-
-.rb-title {
-  font-size: 1.375rem;
-  font-weight: 800;
-  color: #0f172a;
-  letter-spacing: -0.03em;
-  margin: 0 0 0.125rem;
-}
-
-.rb-subtitle {
-  font-size: 0.8125rem;
-  color: #475569;
-  margin: 0;
-}
-
-.rb-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-}
-
 .btn-reset {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  height: 2.25rem;
   gap: 0.5rem;
-  padding: 0.625rem 1.125rem;
-  font-size: 0.8125rem;
-  font-weight: 700;
+  padding: 0 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
   font-family: inherit;
   color: #475569;
   background: #ffffff;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.625rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -382,17 +330,18 @@ defineExpose({
 }
 
 .btn-save {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  height: 2.25rem;
   gap: 0.5rem;
-  padding: 0.625rem 1.25rem;
-  font-size: 0.875rem;
-  font-weight: 700;
+  padding: 0 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
   font-family: inherit;
   color: #ffffff;
   background: linear-gradient(135deg, #0f172a, #1e40af);
   border: none;
-  border-radius: 0.625rem;
+  border-radius: 0.5rem;
   cursor: pointer;
   transition:
     opacity 0.15s,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { AlertCircle, CheckCircle2, Sliders, Users } from '@lucide/vue'
+import { Activity, AlertCircle, CheckCircle2, RefreshCw, Sliders, Users } from '@lucide/vue'
 import { useAdminRbac } from '../composables/useAdminRbac'
-import RbacAuditDropdown from './rbac/RbacAuditDropdown.vue'
+import PageHeader from './ui/PageHeader.vue'
 import RbacUsersTab from './rbac/RbacUsersTab.vue'
 import RbacProfilesManager from './rbac/RbacProfilesManager.vue'
 import RbacPermissionsMatrix from './rbac/RbacPermissionsMatrix.vue'
@@ -28,7 +28,6 @@ const {
   metadataLoadError,
   permissionLoadError,
   savingConfiguration,
-  showAudit,
   auditLoading,
   auditError,
   auditItems,
@@ -62,7 +61,6 @@ const {
   discardConfiguration,
   saveConfiguration,
   selectProfile,
-  toggleAudit,
   fetchAudit,
   getActionLabel,
 } = useAdminRbac()
@@ -71,56 +69,53 @@ const {
 <template>
   <div class="rbac-container">
     <!-- View Header -->
-    <header class="view-header">
-      <div class="header-left">
-        <h1 class="view-title">Gestão de Perfis &amp; Permissões (RBAC)</h1>
-        <p class="view-subtitle">
-          Controle matriz de acesso a setores, bipagem e auditorias no chão de fábrica.
-        </p>
-        <p v-if="!isAdminAutomacao" class="field-hint-text" role="note">
-          A equipe de automação gerencia o acesso a esta Matriz e o perfil ADMIN_AUTOMACAO.
-        </p>
-      </div>
-      <div class="header-right">
-        <RbacAuditDropdown
-          v-if="isAdminAutomacao"
-          :show-audit="showAudit"
-          :audit-loading="auditLoading"
-          :audit-error="auditError"
-          :audit-items="auditItems"
-          :audit-total="auditTotal"
-          @toggle="toggleAudit"
-          @refresh="fetchAudit(true)"
-          @load-more="fetchAudit(false)"
-        />
+    <PageHeader
+      title="Gestão de Perfis & Permissões (RBAC)"
+      subtitle="Controle matriz de acesso a setores, bipagem e auditorias no chão de fábrica."
+      :breadcrumbs="[{ label: 'Administração' }, { label: 'Permissões RBAC' }]"
+    />
 
-        <!-- Tab Switches -->
-        <div class="tabs-nav" role="tablist">
-          <button
-            class="tab-btn"
-            :class="{ 'tab-btn--active': activeTab === 'usuarios' }"
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'usuarios'"
-            @click="activeTab = 'usuarios'"
-          >
-            <Users :size="16" aria-hidden="true" />
-            <span>Colaboradores</span>
-          </button>
-          <button
-            class="tab-btn"
-            :class="{ 'tab-btn--active': activeTab === 'permissoes' }"
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === 'permissoes'"
-            @click="activeTab = 'permissoes'"
-          >
-            <Sliders :size="16" aria-hidden="true" />
-            <span>Matriz de Acessos</span>
-          </button>
-        </div>
-      </div>
-    </header>
+    <p v-if="!isAdminAutomacao" class="field-hint-text" role="note">
+      A equipe de automação gerencia o acesso a esta Matriz e o perfil ADMIN_AUTOMACAO.
+    </p>
+
+    <!-- Barra de Navegação por Abas -->
+    <nav class="rbac-tabs-nav" role="tablist" aria-label="Abas de Permissões RBAC">
+      <button
+        class="tab-btn"
+        :class="{ active: activeTab === 'usuarios' }"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === 'usuarios'"
+        @click="activeTab = 'usuarios'"
+      >
+        <Users :size="16" aria-hidden="true" />
+        <span>Colaboradores</span>
+      </button>
+      <button
+        class="tab-btn"
+        :class="{ active: activeTab === 'permissoes' }"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === 'permissoes'"
+        @click="activeTab = 'permissoes'"
+      >
+        <Sliders :size="16" aria-hidden="true" />
+        <span>Matriz de Acessos</span>
+      </button>
+      <button
+        v-if="isAdminAutomacao"
+        class="tab-btn"
+        :class="{ active: activeTab === 'auditoria' }"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === 'auditoria'"
+        @click="activeTab = 'auditoria'; if (!auditItems.length) fetchAudit(true)"
+      >
+        <Activity :size="16" aria-hidden="true" />
+        <span>Auditoria de Acessos</span>
+      </button>
+    </nav>
 
     <!-- CONTENT MODULES -->
     <div class="tab-content">
@@ -197,6 +192,84 @@ const {
               @discard="discardConfiguration"
               @save="saveConfiguration"
             />
+          </div>
+        </div>
+      </Transition>
+
+      <!-- TAB 3: AUDIT -->
+      <Transition name="fade-slide">
+        <div
+          v-if="activeTab === 'auditoria' && isAdminAutomacao"
+          class="tab-panel"
+          role="tabpanel"
+          aria-label="Histórico de acessos RBAC"
+        >
+          <div class="panel-card">
+            <div class="filter-bar">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-900">Histórico de Alterações RBAC</h2>
+                <p class="text-xs text-slate-500">
+                  Registro cronológico de alterações em perfis, permissões e vínculos de colaboradores.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="refresh-btn"
+                :disabled="auditLoading"
+                title="Atualizar auditoria"
+                @click="fetchAudit(true)"
+              >
+                <RefreshCw :size="16" :class="{ 'spin-anim': auditLoading }" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div class="p-5 space-y-3">
+              <p v-if="auditError" class="text-sm font-medium text-rose-700" role="alert">
+                {{ auditError }}
+              </p>
+              <div v-else-if="auditLoading && !auditItems.length" class="loading-state">
+                <RefreshCw :size="24" class="spin-anim loading-spinner" />
+                <span>Carregando auditoria...</span>
+              </div>
+              <p v-else-if="!auditItems.length" class="table-empty">
+                Nenhuma alteração registrada.
+              </p>
+              <div v-else class="space-y-3">
+                <div
+                  v-for="entry in auditItems"
+                  :key="entry.id"
+                  class="rounded-lg border border-slate-200 bg-slate-50/50 p-4"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <strong class="text-xs font-bold uppercase tracking-wide text-slate-900">
+                      {{ entry.acao.replaceAll('_', ' ') }}
+                    </strong>
+                    <small class="text-xs text-slate-500 tabular-nums">
+                      {{ new Date(entry.createdAt).toLocaleString('pt-BR') }} ·
+                      {{ entry.usuario?.nomeCompleto || 'Sistema' }}
+                    </small>
+                  </div>
+                  <details class="mt-2">
+                    <summary class="cursor-pointer text-xs font-semibold text-indigo-700 hover:underline">
+                      Ver dados alterados
+                    </summary>
+                    <pre class="mt-2 overflow-x-auto rounded-md border border-slate-200 bg-white p-3 text-[11px] text-slate-700">Antes: {{ JSON.stringify(entry.dadosAnteriores, null, 2) }}
+Depois: {{ JSON.stringify(entry.dadosNovos, null, 2) }}</pre>
+                  </details>
+                </div>
+
+                <div v-if="auditItems.length < auditTotal" class="pt-2">
+                  <button
+                    type="button"
+                    class="btn-edit-user"
+                    :disabled="auditLoading"
+                    @click="fetchAudit(false)"
+                  >
+                    {{ auditLoading ? 'Carregando...' : 'Carregar mais' }}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </Transition>
@@ -314,64 +387,41 @@ const {
   }
 }
 
-.view-header {
+.rbac-tabs-nav {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1.5rem;
-  flex-wrap: wrap;
-}
-
-.view-title {
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: #0f172a;
-  letter-spacing: -0.03em;
-  margin: 0 0 0.25rem;
-}
-
-.view-subtitle {
-  font-size: 0.875rem;
-  color: #475569;
-  margin: 0;
-  line-height: 1.5;
-}
-
-.tabs-nav {
-  display: flex;
-  background: #cbd5e1;
-  padding: 0.25rem;
-  border-radius: 0.5rem;
-  border: 1px solid #cbd5e1;
-  gap: 0.125rem;
+  gap: 0.5rem;
+  border-bottom: 2px solid #e2e8f0;
+  padding-bottom: 0.25rem;
+  overflow-x: auto;
 }
 
 .tab-btn {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  padding: 0.625rem 1.125rem;
   border: none;
   background: transparent;
-  padding: 0.5rem 1rem;
-  font-size: 0.8125rem;
-  font-weight: 700;
+  color: #64748b;
+  font-size: 0.875rem;
+  font-weight: 600;
   font-family: inherit;
-  color: #475569;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem 0.5rem 0 0;
   cursor: pointer;
-  transition:
-    background 0.15s,
-    color 0.15s;
+  transition: all 0.2s;
+  white-space: nowrap;
 }
 
 .tab-btn:hover {
   color: #0f172a;
+  background: #f1f5f9;
 }
 
-.tab-btn--active {
-  background: #ffffff;
-  color: #0f172a;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+.tab-btn.active {
+  color: #2563eb;
+  background: #eff6ff;
+  border-bottom: 2px solid #2563eb;
+  margin-bottom: -0.25rem;
 }
 
 .tab-content {

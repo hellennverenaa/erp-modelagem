@@ -142,7 +142,7 @@ export const wizardSteps: Array<{ id: WizardStep; title: string; description: st
 ]
 
 export function useAdminRbac() {
-  const activeTab = ref<'usuarios' | 'permissoes'>('usuarios')
+  const activeTab = ref<'usuarios' | 'permissoes' | 'auditoria'>('usuarios')
   const users = ref<RbacUser[]>([])
   const profiles = ref<RbacPerfil[]>([])
   const sectors = ref<RbacSector[]>([])

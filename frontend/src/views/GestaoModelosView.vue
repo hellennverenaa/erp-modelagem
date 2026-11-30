@@ -81,7 +81,6 @@ const {
     <PageHeader
       title="Catálogo de Modelos"
       subtitle="Cadastre e gerencie os modelos de calçado que serão submetidos a testes de produção."
-      :icon="Layers"
       :breadcrumbs="[{ label: 'Modelagem' }, { label: 'Catálogo de Modelos' }]"
     >
       <template #actions>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import {
-  Layers,
   Plus,
   RefreshCw,
   X,
@@ -255,7 +254,6 @@ onUnmounted(() => {
     <PageHeader
       title="Catálogo Técnico de Peças"
       subtitle="Cadastre e gerencie a lista mestra de peças padronizadas para corte e modelagem."
-      :icon="Layers"
       :breadcrumbs="[{ label: 'Modelagem' }, { label: 'Catálogo de Peças' }]"
     >
       <template #actions>

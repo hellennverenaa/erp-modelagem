@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import {
-  ShieldCheck,
   Scan,
   CheckCircle2,
   AlertTriangle,
@@ -79,14 +78,13 @@ const {
       <PageHeader
         title="Central de Inspeção de Qualidade"
         subtitle="Avaliação técnica de lote, liberação de produção e retrabalho cirúrgico"
-        :icon="ShieldCheck"
         :breadcrumbs="[{ label: 'Produção' }, { label: 'Inspeção de Qualidade' }]"
         :badges="[{ label: 'Posto Ativo', status: 'ONLINE', dot: true }]"
       >
         <template #actions>
           <button
             type="button"
-            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-control bg-brand-primary-dark hover:bg-slate-800 text-xs font-semibold text-white transition shadow-card cursor-pointer"
+            class="inline-flex h-9 items-center justify-center gap-2 px-4 rounded-control bg-brand-primary-dark hover:bg-slate-800 text-xs font-semibold text-white transition shadow-card cursor-pointer"
             @click="forcarFocoInput"
           >
             <Scan :size="16" class="text-indigo-300" aria-hidden="true" />
@@ -153,7 +151,7 @@ const {
   justify-content: flex-start;
   width: 100%;
   min-height: calc(100vh - 8rem);
-  padding: 1.5rem 1rem;
+  padding: 0 0 1.5rem;
 }
 
 .iq-toast {

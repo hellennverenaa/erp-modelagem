@@ -13,8 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  RefreshCw,
-  Layers
+  RefreshCw
 } from '@lucide/vue'
 
 // ==========================================
@@ -329,7 +328,6 @@ onUnmounted(() => {
       <PageHeader
         title="Torre de Controle de Produção"
         subtitle="Lead Time, Saúde Operacional, qualidade fabril e retrabalho"
-        :icon="Layers"
         :breadcrumbs="[{ label: 'Acesso rápido' }, { label: 'Torre de Controle' }]"
         :badges="[{ label: 'Telemetria de Ciclo & SLA', variant: 'indigo' }]"
       >
