@@ -2,8 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute, RouterLink } from 'vue-router'
 import { authStore } from '../../api/auth.store'
-import { configStore } from '../../api/config.store'
-import StatusBadge from './StatusBadge.vue'
 import {
   LayoutDashboard,
   ShieldCheck,
@@ -21,20 +19,13 @@ import {
   Search,
   Settings,
   X,
-  Building2,
-  Wifi,
-  WifiOff,
 } from '@lucide/vue'
-
-const PLANT_STORAGE_KEY = 'erp_selected_planta_id'
 
 const props = withDefaults(
   defineProps<{
-    kioskMode?: boolean
     fullBleed?: boolean
   }>(),
   {
-    kioskMode: false,
     fullBleed: false,
   },
 )
@@ -49,33 +40,26 @@ const mobileDrawerOpen = ref(false)
 const searchQuery = ref('')
 const compactSearchOpen = ref(false)
 const compactSearchInput = ref<HTMLInputElement | null>(null)
-const isOnline = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
-const selectedPlantaId = ref(
-  user.value?.plantaId ||
-    (typeof localStorage !== 'undefined' && localStorage.getItem(PLANT_STORAGE_KEY)) ||
-    '',
-)
 
-const plantas = computed(() => configStore.plantas.value || [])
-const isKiosk = computed(
-  () => props.kioskMode || route.name === 'bipagem' || route.path === '/dashboard/bipagem',
+const isFullscreen = computed(
+  () =>
+    route.meta?.layout === 'fullscreen' ||
+    route.name === 'login' ||
+    route.name === 'sessao-indisponivel' ||
+    route.path === '/login',
+)
+const isFullBleed = computed(
+  () =>
+    props.fullBleed ||
+    Boolean(route.meta?.fullBleed) ||
+    route.path === '/dashboard/gerencial' ||
+    route.name === 'rastreamento-ordem',
 )
 const sidebarExpanded = computed(() => mobileViewport.value || desktopSidebarExpanded.value)
 const userDisplayName = computed(() => user.value?.nomeCompleto || user.value?.usuario || 'Usuário')
 const userInitial = computed(
   () => userDisplayName.value.trim().charAt(0).toLocaleUpperCase('pt-BR') || 'U',
 )
-
-const currentPlantaLabel = computed(() => {
-  if (user.value?.plantaId) {
-    return configStore.getPlantaNome(user.value.plantaId)
-  }
-  if (selectedPlantaId.value) {
-    const found = plantas.value.find((p) => p.id === selectedPlantaId.value)
-    if (found) return found.nome
-  }
-  return 'Todas as plantas'
-})
 
 const navItems = [
   { to: '/dashboard/gerencial', label: 'Torre de Controle', icon: LayoutDashboard, permission: 'TELA_TORRE_CONTROLE' },
@@ -133,38 +117,8 @@ function isNavItemActive(path: string): boolean {
 }
 
 function logout() {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(PLANT_STORAGE_KEY)
-  }
-  selectedPlantaId.value = ''
   authStore.logout()
   router.push({ name: 'login' })
-}
-
-watch(
-  () => user.value?.plantaId,
-  (plantaId) => {
-    if (plantaId) {
-      selectedPlantaId.value = plantaId
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(PLANT_STORAGE_KEY)
-      }
-    }
-  },
-  { immediate: true },
-)
-
-function onPlantaChange(event: Event) {
-  const val = (event.target as HTMLSelectElement).value
-  selectedPlantaId.value = val
-  if (typeof localStorage !== 'undefined') {
-    if (val) {
-      localStorage.setItem(PLANT_STORAGE_KEY, val)
-    } else {
-      localStorage.removeItem(PLANT_STORAGE_KEY)
-    }
-  }
-  window.dispatchEvent(new CustomEvent('erp:planta-changed', { detail: val }))
 }
 
 function toggleSidebar() {
@@ -201,8 +155,12 @@ function handleNavigation() {
 
 function handleMediaChange() {
   const isMobile = mobileQuery?.matches ?? false
+  const isTablet = tabletQuery?.matches ?? false
   mobileViewport.value = isMobile
-  if (!isMobile) mobileDrawerOpen.value = false
+  if (!isMobile) {
+    mobileDrawerOpen.value = false
+    desktopSidebarExpanded.value = !isTablet
+  }
   compactSearchOpen.value = false
 }
 
@@ -212,25 +170,17 @@ function handleGlobalKeydown(event: KeyboardEvent) {
   if (compactSearchOpen.value) compactSearchOpen.value = false
 }
 
-function handleOnline() {
-  isOnline.value = true
-}
-
-function handleOffline() {
-  isOnline.value = false
-}
-
 let mobileQuery: MediaQueryList | null = null
+let tabletQuery: MediaQueryList | null = null
 let previousBodyOverflow = ''
 
 onMounted(() => {
   mobileQuery = window.matchMedia('(max-width: 767px)')
+  tabletQuery = window.matchMedia('(max-width: 1023px)')
   handleMediaChange()
   mobileQuery.addEventListener('change', handleMediaChange)
+  tabletQuery.addEventListener('change', handleMediaChange)
   window.addEventListener('keydown', handleGlobalKeydown)
-  window.addEventListener('online', handleOnline)
-  window.addEventListener('offline', handleOffline)
-  void configStore.getPlantas().catch(() => undefined)
 })
 
 watch(
@@ -256,17 +206,16 @@ watch(
 
 onBeforeUnmount(() => {
   mobileQuery?.removeEventListener('change', handleMediaChange)
+  tabletQuery?.removeEventListener('change', handleMediaChange)
   window.removeEventListener('keydown', handleGlobalKeydown)
-  window.removeEventListener('online', handleOnline)
-  window.removeEventListener('offline', handleOffline)
   document.body.style.overflow = previousBodyOverflow
 })
 </script>
 
 <template>
-  <div class="dash-root font-sans bg-surface-canvas text-content-primary">
+  <slot v-if="isFullscreen" />
+  <div v-else class="dash-root font-sans bg-slate-50/70 text-content-primary">
     <aside
-      v-if="!isKiosk"
       id="main-sidebar"
       :class="[
         'sidebar',
@@ -346,11 +295,11 @@ onBeforeUnmount(() => {
 
       <div class="sidebar-search">
         <div v-if="sidebarExpanded" class="search-control">
-          <Search :size="17" class="search-icon" aria-hidden="true" />
+          <Search :size="16" class="search-icon" aria-hidden="true" />
           <input
             v-model="searchQuery"
             type="search"
-            class="search-input"
+            class="search-input pl-9 pr-8"
             placeholder="Buscar tela"
             aria-label="Buscar telas de navegação"
           />
@@ -383,12 +332,12 @@ onBeforeUnmount(() => {
           @keydown.esc.stop="compactSearchOpen = false"
         >
           <div class="search-control">
-            <Search :size="17" class="search-icon" aria-hidden="true" />
+            <Search :size="16" class="search-icon" aria-hidden="true" />
             <input
               ref="compactSearchInput"
               v-model="searchQuery"
               type="search"
-              class="search-input"
+              class="search-input pl-9 pr-8"
               placeholder="Buscar tela"
               aria-label="Buscar telas de navegação"
             />
@@ -466,92 +415,31 @@ onBeforeUnmount(() => {
     </aside>
 
     <button
-      v-if="!isKiosk && mobileViewport && mobileDrawerOpen"
+      v-if="mobileViewport && mobileDrawerOpen"
       class="sidebar-backdrop"
       type="button"
       aria-label="Fechar menu lateral"
       @click="closeMobileDrawer"
     ></button>
 
-    <div class="main-wrapper">
-      <header class="app-topbar">
-        <div class="flex items-center gap-3 min-w-0">
-          <button
-            v-if="!isKiosk && mobileViewport"
-            class="mobile-menu-toggle"
-            type="button"
-            aria-label="Abrir menu de navegação"
-            aria-controls="main-sidebar"
-            :aria-expanded="mobileDrawerOpen"
-            @click="mobileDrawerOpen = true"
-          >
-            <Menu :size="20" aria-hidden="true" />
-          </button>
-
-          <div v-if="isKiosk || mobileViewport" class="flex items-center gap-2.5">
-            <div class="mobile-brand-mark" aria-hidden="true">
-              <img src="/LogoAutomacao.png" alt="Logo Automação" class="brand-logo-img" />
-            </div>
-            <div class="mobile-brand-info">
-              <span class="mobile-brand-name">ERP Modelagem</span>
-              <span class="mobile-brand-sub">{{ isKiosk ? 'Modo Quiosque' : 'Produção' }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="ml-auto flex flex-wrap items-center gap-2.5">
-          <!-- Seletor de Planta -->
-          <div
-            class="inline-flex items-center gap-1.5 rounded-control border border-slate-200 bg-surface-canvas px-2.5 py-1.5 text-xs font-semibold text-content-secondary"
-            title="Planta ativa"
-          >
-            <Building2 :size="14" class="text-brand-primary shrink-0" aria-hidden="true" />
-            <label for="app-shell-planta-select" class="sr-only">Selecionar planta</label>
-            <select
-              v-if="plantas.length > 0 && !user?.plantaId"
-              id="app-shell-planta-select"
-              :value="selectedPlantaId"
-              class="bg-transparent text-xs font-semibold text-content-primary outline-none cursor-pointer"
-              @change="onPlantaChange"
-            >
-              <option value="">Todas as plantas</option>
-              <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
-                {{ planta.nome }}
-              </option>
-            </select>
-            <span v-else class="truncate max-w-[11rem]">{{ currentPlantaLabel }}</span>
-          </div>
-
-          <!-- Indicador de Status de Rede -->
-          <StatusBadge
-            :status="isOnline ? 'ONLINE' : 'OFFLINE'"
-            :label="isOnline ? 'Rede Online' : 'Sem Conexão'"
-            dot
-            size="sm"
-          >
-            <span class="inline-flex items-center gap-1">
-              <Wifi v-if="isOnline" :size="12" aria-hidden="true" />
-              <WifiOff v-else :size="12" aria-hidden="true" />
-              <span>{{ isOnline ? 'Rede Online' : 'Sem Conexão' }}</span>
-            </span>
-          </StatusBadge>
-
-          <!-- Ações rápidas no modo quiosque -->
-          <RouterLink
-            v-if="isKiosk"
-            to="/dashboard/ordens"
-            class="inline-flex items-center gap-1.5 rounded-control border border-slate-200 bg-surface-card px-2.5 py-1.5 text-xs font-semibold text-content-secondary transition hover:bg-surface-muted hover:text-content-primary"
-          >
-            <span>Painel</span>
-          </RouterLink>
-        </div>
-      </header>
+    <div class="main-wrapper bg-slate-50/70">
+      <button
+        v-if="mobileViewport"
+        class="mobile-menu-toggle"
+        type="button"
+        aria-label="Abrir menu de navegação"
+        aria-controls="main-sidebar"
+        :aria-expanded="mobileDrawerOpen"
+        @click="mobileDrawerOpen = true"
+      >
+        <Menu :size="20" aria-hidden="true" />
+      </button>
 
       <main
         id="main-content"
         class="main-content"
         :class="{
-          'main-content--full-bleed': fullBleed || route.path === '/dashboard/gerencial' || route.name === 'rastreamento-ordem',
+          'main-content--full-bleed': isFullBleed,
         }"
       >
         <slot />
@@ -562,12 +450,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .dash-root {
-  --sidebar-bg: #0d162d;
-  --sidebar-surface: #111c30;
+  --sidebar-bg: #0b1320;
+  --sidebar-surface: #132033;
   --sidebar-border: rgba(148, 163, 184, 0.14);
   --sidebar-muted: #94a3b8;
   --sidebar-text: #e2e8f0;
-  --sidebar-blue: #4d46e0;
+  --sidebar-accent: #1d4ed8;
+  --sidebar-accent-bright: #38bdf8;
   display: flex;
   min-height: 100dvh;
 }
@@ -611,17 +500,16 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
 }
 
-.brand-mark,
-.mobile-brand-mark {
+.brand-mark {
   display: flex;
   width: 2rem;
   height: 2rem;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  border-radius: 0.55rem;
-  background: linear-gradient(135deg, #6962ef, #4d46e0);
-  box-shadow: 0 3px 12px rgba(77, 70, 224, 0.3);
+  border-radius: 0.5rem;
+  background: linear-gradient(135deg, #1d4ed8, #0284c7);
+  box-shadow: 0 3px 10px rgba(29, 78, 216, 0.28);
   overflow: hidden;
 }
 
@@ -632,8 +520,7 @@ onBeforeUnmount(() => {
   border-radius: 0.45rem;
 }
 
-.brand-info,
-.mobile-brand-info {
+.brand-info {
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -655,21 +542,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   letter-spacing: 0.075em;
   line-height: 1.35;
-  text-transform: uppercase;
-}
-
-.mobile-brand-name {
-  color: #0f172a;
-  font-size: 0.84rem;
-  font-weight: 800;
-  line-height: 1.15;
-}
-
-.mobile-brand-sub {
-  color: #64748b;
-  font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -704,8 +576,8 @@ onBeforeUnmount(() => {
 .sidebar-toggle:hover,
 .search-compact:hover {
   color: #fff;
-  background: rgba(77, 70, 224, 0.2);
-  border-color: rgba(129, 124, 255, 0.35);
+  background: rgba(29, 78, 216, 0.24);
+  border-color: rgba(56, 189, 248, 0.35);
 }
 
 .sidebar--collapsed .sidebar-brand {
@@ -743,10 +615,10 @@ onBeforeUnmount(() => {
   gap: 0.7rem;
   padding: 0.65rem 0.85rem;
   color: #fff;
-  background: #4d46e0;
-  border: 1px solid rgba(162, 158, 255, 0.28);
-  border-radius: 0.65rem;
-  box-shadow: 0 5px 14px rgba(77, 70, 224, 0.22);
+  background: #1d4ed8;
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.26);
   font-size: 0.83rem;
   font-weight: 700;
   text-decoration: none;
@@ -754,12 +626,12 @@ onBeforeUnmount(() => {
 }
 
 .btn-sidebar-action:hover {
-  background: #5b54eb;
+  background: #1e40af;
   transform: translateY(-1px);
 }
 
 .btn-sidebar-action--active {
-  background: #3933b9;
+  background: #1e3a8a;
 }
 
 .action-icon {
@@ -791,10 +663,8 @@ onBeforeUnmount(() => {
   position: relative;
   display: flex;
   min-width: 0;
-  height: 2.55rem;
+  height: 2.5rem;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0 0.75rem;
   color: #8ea0bb;
   background: rgba(2, 6, 23, 0.42);
   border: 1px solid rgba(148, 163, 184, 0.13);
@@ -803,17 +673,20 @@ onBeforeUnmount(() => {
 
 .search-control:focus-within {
   background: rgba(2, 6, 23, 0.58);
-  border-color: rgba(129, 124, 255, 0.58);
+  border-color: rgba(56, 189, 248, 0.55);
 }
 
 .search-icon {
-  flex: 0 0 auto;
+  position: absolute;
+  left: 0.75rem;
+  pointer-events: none;
+  color: #8ea0bb;
 }
 
 .search-input {
   width: 100%;
+  height: 100%;
   min-width: 0;
-  padding: 0;
   color: #e2e8f0;
   background: transparent;
   border: 0;
@@ -831,10 +704,11 @@ onBeforeUnmount(() => {
 }
 
 .search-clear {
+  position: absolute;
+  right: 0.45rem;
   display: inline-flex;
   width: 1.5rem;
   height: 1.5rem;
-  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   color: #9fb0c9;
@@ -944,13 +818,13 @@ onBeforeUnmount(() => {
 }
 
 .nav-item--active {
-  color: #e0e7ff;
-  background: rgba(77, 70, 224, 0.22);
-  border-color: rgba(129, 124, 255, 0.14);
+  color: #f8fafc;
+  background: rgba(29, 78, 216, 0.24);
+  border-color: rgba(56, 189, 248, 0.22);
 }
 
 .nav-item--active::before {
-  background: #817cff;
+  background: #38bdf8;
 }
 
 .nav-icon {
@@ -961,7 +835,7 @@ onBeforeUnmount(() => {
 .nav-item:hover .nav-icon,
 .nav-item--active .nav-icon,
 .nav-active-chevron {
-  color: #aaa6ff;
+  color: #38bdf8;
 }
 
 .nav-label {
@@ -1027,7 +901,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: #eff6ff;
-  background: linear-gradient(140deg, #5f58eb, #4d46e0);
+  background: linear-gradient(140deg, #1d4ed8, #0284c7);
   border-radius: 50%;
   font-size: 0.75rem;
   font-weight: 800;
@@ -1094,25 +968,13 @@ onBeforeUnmount(() => {
 }
 
 .main-wrapper {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
-}
-
-.app-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  min-height: 3.5rem;
-  padding: 0.5rem 1.5rem;
-  background: rgba(255, 255, 255, 0.94);
-  border-bottom: 1px solid #e2e8f0;
-  backdrop-filter: blur(8px);
-  flex-shrink: 0;
 }
 
 .main-content {
@@ -1176,12 +1038,25 @@ onBeforeUnmount(() => {
     backdrop-filter: blur(2px);
   }
 
-  .app-topbar {
-    padding: 0.5rem 0.9rem;
+  .mobile-menu-toggle {
+    position: fixed;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 14;
+    width: 2.25rem;
+    height: 2.25rem;
+    color: #334155;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   }
 
   .main-content {
-    padding: 0.9rem;
+    padding: 3.5rem 0.9rem 0.9rem;
+  }
+
+  .main-content--full-bleed {
+    padding: 0;
   }
 }
 </style>

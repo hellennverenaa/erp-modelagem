@@ -65,7 +65,23 @@ const STATUS_MAP: Record<string, { label: string; variant: StatusVariant }> = {
   MEDIA: { label: 'Média', variant: 'warning' },
   BAIXA: { label: 'Baixa', variant: 'neutral' },
 
-  // Estados Genéricos / Infra / Rede / Fluxo
+  // Estados Genéricos / Infra / Rede / Fluxo / Inspeção / Lotes
+  PENDENTE: { label: 'Pendente', variant: 'warning' },
+  EM_ANDAMENTO: { label: 'Em Andamento', variant: 'info' },
+  CONCLUIDO: { label: 'Concluído', variant: 'success' },
+  CONCLUIDA: { label: 'Concluída', variant: 'success' },
+  CANCELADO: { label: 'Cancelado', variant: 'danger' },
+  CANCELADA: { label: 'Cancelada', variant: 'danger' },
+  BLOQUEADO: { label: 'Bloqueado', variant: 'danger' },
+  BLOQUEADA: { label: 'Bloqueada', variant: 'danger' },
+  CONFORME: { label: 'Conforme', variant: 'success' },
+  NAO_CONFORME: { label: 'Não Conforme', variant: 'danger' },
+  AGUARDANDO_INSPECAO: { label: 'Aguardando Inspeção', variant: 'warning' },
+  EM_INSPECAO: { label: 'Em Inspeção', variant: 'purple' },
+  ABERTO: { label: 'Aberto', variant: 'info' },
+  ABERTA: { label: 'Aberta', variant: 'info' },
+  FECHADO: { label: 'Fechado', variant: 'neutral' },
+  FECHADA: { label: 'Fechada', variant: 'neutral' },
   ATIVO: { label: 'Ativo', variant: 'success' },
   ATIVA: { label: 'Ativa', variant: 'success' },
   INATIVO: { label: 'Inativo', variant: 'danger' },
@@ -124,8 +140,8 @@ const VARIANT_CLASSES: Record<StatusVariant, { pill: string; dot: string }> = {
 }
 
 const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
-  xs: 'px-2 py-0.5 text-[10px] gap-1',
-  sm: 'px-2.5 py-0.5 text-[11px] gap-1.5',
+  xs: 'px-2 py-0.5 text-[11px] gap-1',
+  sm: 'px-2.5 py-0.5 text-xs gap-1.5',
   md: 'px-3 py-1 text-xs gap-1.5',
 }
 
@@ -144,7 +160,7 @@ const resolved = computed(() => {
 
 <template>
   <span
-    class="inline-flex items-center rounded-pill border font-bold uppercase tracking-wide whitespace-nowrap leading-tight"
+    class="inline-flex items-center rounded-full border font-medium whitespace-nowrap leading-tight"
     :class="[resolved.classes.pill, SIZE_CLASSES[size]]"
   >
     <span

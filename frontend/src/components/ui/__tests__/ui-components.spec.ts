@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import StatusBadge from '../StatusBadge.vue'
 import PageHeader from '../PageHeader.vue'
 import FilterBar from '../FilterBar.vue'
+import AppShell from '../AppShell.vue'
 
 function mountComponent(component: any, props: Record<string, any> = {}, withRouter = false) {
   const container = document.createElement('div')
@@ -104,5 +105,78 @@ describe('UI Base Components', () => {
     expect(onSearch).toHaveBeenCalledWith('OP-123')
 
     unmount()
+  })
+
+  it('AppShell oculta sidebar apenas em rotas fullscreen (login/sessão indisponível) e mantém sidebar visível na bipagem sem indicadores de planta/rede', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'login', component: { template: '<div>LoginScreen</div>' }, meta: { layout: 'fullscreen' } },
+        { path: '/sessao-indisponivel', name: 'sessao-indisponivel', component: { template: '<div>SessaoIndisponivelScreen</div>' }, meta: { layout: 'fullscreen' } },
+        { path: '/dashboard/bipagem', name: 'bipagem', component: { template: '<div>BipagemScreen</div>' } },
+        { path: '/dashboard/ordens', name: 'ordens', component: { template: '<div>OrdensScreen</div>' } },
+      ],
+    })
+
+    await router.push('/')
+    await router.isReady()
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+
+    const app = createApp(
+      defineComponent({
+        components: { AppShell },
+        template: `<AppShell><RouterView /></AppShell>`,
+      }),
+    )
+    app.use(router)
+    app.mount(container)
+    await nextTick()
+
+    expect(container.textContent).toContain('LoginScreen')
+    expect(container.querySelector('#main-sidebar')).toBeNull()
+    expect(container.querySelector('.app-topbar')).toBeNull()
+
+    await router.push('/sessao-indisponivel')
+    await nextTick()
+    expect(container.textContent).toContain('SessaoIndisponivelScreen')
+    expect(container.querySelector('#main-sidebar')).toBeNull()
+
+    await router.push('/dashboard/bipagem')
+    await nextTick()
+    expect(container.textContent).toContain('BipagemScreen')
+    expect(container.querySelector('#main-sidebar')).not.toBeNull()
+    expect(container.querySelector('.app-topbar')).toBeNull()
+    expect(container.querySelector('[data-kiosk="true"]')).toBeNull()
+
+    await router.push('/dashboard/ordens')
+    await nextTick()
+    expect(container.textContent).toContain('OrdensScreen')
+    const sidebar = container.querySelector('#main-sidebar')
+    expect(sidebar).not.toBeNull()
+    expect(container.querySelector('.app-topbar')).toBeNull()
+    expect(sidebar?.textContent).not.toContain('REDE ONLINE')
+    expect(sidebar?.textContent).not.toContain('REDE OFFLINE')
+    expect(sidebar?.textContent).not.toContain('Planta Padrão')
+    expect(sidebar?.textContent).not.toContain('Todas as plantas')
+    expect(sidebar?.querySelector('.search-input')?.className).toContain('pl-9')
+
+    app.unmount()
+    container.remove()
   })
 })

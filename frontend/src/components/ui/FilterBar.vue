@@ -96,7 +96,7 @@ onBeforeUnmount(() => {
 <template>
   <section
     :class="elevated
-      ? 'rounded-card border border-slate-200/90 bg-surface-card p-3.5 shadow-card'
+      ? 'rounded-card border border-border-subtle bg-surface-card p-3.5 shadow-card'
       : 'flex flex-col gap-3'"
     aria-label="Barra de filtros"
   >
@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
           :id="inputId"
           :value="localValue"
           type="search"
-          class="h-10 w-full rounded-control border border-slate-200 bg-surface-card pl-9 pr-8 text-sm text-content-primary placeholder:text-content-subtle transition focus:border-brand-primary focus:outline-none focus:shadow-focus"
+          class="h-10 w-full rounded-control border border-border-default bg-surface-card pl-9 pr-8 text-sm text-content-primary placeholder:text-content-subtle transition focus:border-brand-primary focus:outline-none focus:shadow-focus"
           :placeholder="placeholder"
           :aria-label="ariaLabel"
           @input="onInput"
