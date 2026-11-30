@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import axios from 'axios'
 import { io } from 'socket.io-client'
 import api, { getApiOrigin, getApiSocketPath } from '../api/axios'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
@@ -97,6 +98,56 @@ const kpiD = ref<KpiDData>({
 // Modal Galeria de Fotos
 const modalGaleriaFotos = ref<string[] | null>(null)
 const fotoIndexAtiva = ref(0)
+const modalGaleriaDialogRef = ref<HTMLElement | null>(null)
+let lastFocusedElement: HTMLElement | null = null
+
+// Controle de rede e debounce para WebSocket
+let kpiAbortController: AbortController | null = null
+let wsRefreshTimer: ReturnType<typeof setTimeout> | undefined
+
+type PeriodPreset = 'hoje' | '7dias' | '30dias'
+const presetsPeriodo: { id: PeriodPreset; label: string }[] = [
+  { id: 'hoje', label: 'Hoje' },
+  { id: '7dias', label: '7 dias' },
+  { id: '30dias', label: '30 dias' }
+]
+
+function formatDateInput(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const presetPeriodoAtivo = computed<PeriodPreset | null>(() => {
+  const hoje = new Date()
+  const fimEsperado = formatDateInput(hoje)
+  if (filtros.value.dataFim !== fimEsperado) return null
+
+  if (filtros.value.dataInicio === fimEsperado) return 'hoje'
+
+  const seteDias = new Date(hoje)
+  seteDias.setDate(hoje.getDate() - 6)
+  if (filtros.value.dataInicio === formatDateInput(seteDias)) return '7dias'
+
+  const trintaDias = new Date(hoje)
+  trintaDias.setDate(hoje.getDate() - 29)
+  if (filtros.value.dataInicio === formatDateInput(trintaDias)) return '30dias'
+
+  return null
+})
+
+function aplicarPresetPeriodo(preset: PeriodPreset) {
+  const hoje = new Date()
+  const inicio = new Date(hoje)
+  if (preset === '7dias') {
+    inicio.setDate(hoje.getDate() - 6)
+  } else if (preset === '30dias') {
+    inicio.setDate(hoje.getDate() - 29)
+  }
+  filtros.value.dataInicio = formatDateInput(inicio)
+  filtros.value.dataFim = formatDateInput(hoje)
+}
 
 // ==========================================
 // BUSCA DE DADOS (PRESERVADA 100%)
@@ -133,6 +184,10 @@ async function fetchFilterOptions() {
 
 async function fetchKpis() {
   if (periodoInvalido.value) return
+  kpiAbortController?.abort()
+  const controller = new AbortController()
+  kpiAbortController = controller
+
   fetchError.value = false
   if (!hasSuccessfulFetch.value) loading.value = true
 
@@ -143,7 +198,7 @@ async function fetchKpis() {
     if (filtros.value.dataInicio) params.dataInicio = filtros.value.dataInicio
     if (filtros.value.dataFim) params.dataFim = filtros.value.dataFim
 
-    const res = await api.get('/dashboard/kpis', { params })
+    const res = await api.get('/dashboard/kpis', { params, signal: controller.signal })
     const raw = res.data
 
     kpiA.value = {
@@ -206,10 +261,21 @@ async function fetchKpis() {
     }
     hasSuccessfulFetch.value = true
   } catch (error) {
+    if (
+      axios.isCancel(error) ||
+      (error as { code?: string; name?: string })?.code === 'ERR_CANCELED' ||
+      (error as { name?: string })?.name === 'AbortError' ||
+      (error as { name?: string })?.name === 'CanceledError'
+    ) {
+      return
+    }
     fetchError.value = true
     console.error('[Dashboard] Erro ao buscar KPIs:', error)
   } finally {
-    loading.value = false
+    if (kpiAbortController === controller) {
+      kpiAbortController = null
+      loading.value = false
+    }
   }
 }
 
@@ -255,7 +321,17 @@ function initWebSocket() {
     'ocorrencia:atualizada', 'ocorrencia:resolvida',
     'dashboard:update'
   ]
-  refreshEvents.forEach(evt => socket.on(evt, () => fetchKpis()))
+  refreshEvents.forEach(evt => socket.on(evt, scheduleWsRefresh))
+}
+
+function scheduleWsRefresh() {
+  if (wsRefreshTimer !== undefined) {
+    clearTimeout(wsRefreshTimer)
+  }
+  wsRefreshTimer = setTimeout(() => {
+    wsRefreshTimer = undefined
+    fetchKpis()
+  }, 500)
 }
 
 // ==========================================
@@ -268,15 +344,34 @@ function getFotoUrl(path: string) {
   return `${base}/${path.replace(/^\//, '')}`
 }
 
-function abrirGaleria(fotos: string[]) {
+async function abrirGaleria(fotos: string[]) {
   if (!fotos?.length) return
+  lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
   modalGaleriaFotos.value = fotos
   fotoIndexAtiva.value = 0
+  await nextTick()
+  modalGaleriaDialogRef.value?.focus()
 }
 
 function fecharGaleria() {
   modalGaleriaFotos.value = null
   fotoIndexAtiva.value = 0
+  lastFocusedElement?.focus()
+  lastFocusedElement = null
+}
+
+function handleModalKeydown(event: KeyboardEvent) {
+  if (!modalGaleriaFotos.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    fecharGaleria()
+  } else if (event.key === 'ArrowLeft' && modalGaleriaFotos.value.length > 1) {
+    event.preventDefault()
+    fotoAnterior()
+  } else if (event.key === 'ArrowRight' && modalGaleriaFotos.value.length > 1) {
+    event.preventDefault()
+    fotoProxima()
+  }
 }
 
 function fotoAnterior() {
@@ -310,12 +405,19 @@ function formatDate(d: string) {
 // LIFECYCLE (PRESERVADO 100%)
 // ==========================================
 onMounted(async () => {
-  await fetchFilterOptions()
-  await fetchKpis()
+  window.addEventListener('keydown', handleModalKeydown)
+  await Promise.all([fetchFilterOptions(), fetchKpis()])
   initWebSocket()
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleModalKeydown)
+  if (wsRefreshTimer !== undefined) {
+    clearTimeout(wsRefreshTimer)
+    wsRefreshTimer = undefined
+  }
+  kpiAbortController?.abort()
+  kpiAbortController = null
   socket?.disconnect()
 })
 </script>
@@ -415,6 +517,24 @@ onUnmounted(() => {
                 Data final
                 <input v-model="filtros.dataFim" type="date" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" />
               </label>
+              <div class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+                <span>Período rápido</span>
+                <div class="flex h-9 items-center gap-1" role="group" aria-label="Presets rápidos de período">
+                  <button
+                    v-for="preset in presetsPeriodo"
+                    :key="preset.id"
+                    type="button"
+                    class="h-9 rounded-control border px-2.5 text-[11px] font-semibold transition-colors active:scale-[0.97]"
+                    :class="presetPeriodoAtivo === preset.id
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200 bg-surface-card text-content-secondary hover:bg-surface-canvas'"
+                    :aria-pressed="presetPeriodoAtivo === preset.id"
+                    @click="aplicarPresetPeriodo(preset.id)"
+                  >
+                    {{ preset.label }}
+                  </button>
+                </div>
+              </div>
             </template>
 
             <template #actions>
@@ -523,7 +643,14 @@ onUnmounted(() => {
           class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
           @click.self="fecharGaleria"
         >
-          <div class="bg-slate-900 text-white rounded-3xl border border-slate-800 shadow-2xl max-w-5xl w-full overflow-hidden flex flex-col animate-scale-in">
+          <div
+            ref="modalGaleriaDialogRef"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="galeria-modal-titulo"
+            tabindex="-1"
+            class="bg-slate-900 text-white rounded-3xl border border-slate-800 shadow-2xl max-w-5xl w-full overflow-hidden flex flex-col animate-scale-in focus:outline-none"
+          >
             <!-- Header do Modal -->
             <div class="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/90">
               <div class="flex items-center gap-3">
@@ -531,7 +658,7 @@ onUnmounted(() => {
                   <ImageIcon :size="16" />
                 </div>
                 <div>
-                  <h3 class="text-sm font-bold text-white">
+                  <h3 id="galeria-modal-titulo" class="text-sm font-bold text-white">
                     Registro de Não Conformidade
                   </h3>
                   <span class="text-[11px] tabular-nums text-slate-400">
@@ -587,9 +714,11 @@ onUnmounted(() => {
                 type="button"
                 class="w-12 h-12 rounded-xl overflow-hidden cursor-pointer transition-all border-2 flex-shrink-0"
                 :class="fotoIndexAtiva === i ? 'border-white ring-2 ring-white/20 scale-105 opacity-100' : 'border-transparent opacity-50 hover:opacity-100'"
+                :aria-label="`Selecionar foto ${i + 1} de ${modalGaleriaFotos.length}`"
+                :aria-current="fotoIndexAtiva === i ? 'true' : undefined"
                 @click="fotoIndexAtiva = i"
               >
-                <img :src="getFotoUrl(foto)" alt="Miniatura" class="w-full h-full object-cover" />
+                <img :src="getFotoUrl(foto)" :alt="`Miniatura da foto ${i + 1}`" class="w-full h-full object-cover" />
               </button>
             </div>
 
@@ -629,17 +758,23 @@ onUnmounted(() => {
 }
 
 .animate-scale-in {
-  animation: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: scaleIn 0.2s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 @keyframes scaleIn {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.95);
   }
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-scale-in {
+    animation: none;
   }
 }
 

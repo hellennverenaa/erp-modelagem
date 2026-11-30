@@ -18,21 +18,49 @@ const props = defineProps<{
   formatDate: (value: string) => string
 }>()
 const { kpiA, kpiB, kpiC, kpiD, formatHour, formatDate } = toRefs(props)
-const activePointIndex = ref<number | null>(0)
+const pinnedPointIndex = ref<number | null>(null)
+const hoveredPointIndex = ref<number | null>(null)
 const leadTimeNumberFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
 
 const emit = defineEmits<{
   (event: 'abrir-galeria', fotos: string[]): void
 }>()
 
-watch(() => props.kpiA.grafico.length, quantidade => {
-  activePointIndex.value = quantidade > 0 ? 0 : null
-}, { immediate: true })
+watch(() => props.kpiA.grafico.length, () => {
+  pinnedPointIndex.value = null
+  hoveredPointIndex.value = null
+})
+
+const activePointIndex = computed(() => {
+  if (props.kpiA.grafico.length === 0) return null
+  if (pinnedPointIndex.value !== null && pinnedPointIndex.value < props.kpiA.grafico.length) {
+    return pinnedPointIndex.value
+  }
+  if (hoveredPointIndex.value !== null && hoveredPointIndex.value < props.kpiA.grafico.length) {
+    return hoveredPointIndex.value
+  }
+  return 0
+})
+
+const pinnedLeadTime = computed(() => {
+  const index = pinnedPointIndex.value
+  return index === null ? null : props.kpiA.grafico[index] ?? null
+})
 
 const activeLeadTime = computed(() => {
   const index = activePointIndex.value
   return index === null ? null : props.kpiA.grafico[index] ?? null
 })
+
+function togglePinPoint(index: number) {
+  pinnedPointIndex.value = pinnedPointIndex.value === index ? null : index
+}
+
+function clearHoveredPoint(index: number) {
+  if (hoveredPointIndex.value === index) {
+    hoveredPointIndex.value = null
+  }
+}
 
 const leadTimeMaxValue = computed(() => Math.max(...props.kpiA.grafico.map(item => item.leadTimeHoras), 0))
 const leadTimeChartItems = computed(() => props.kpiA.grafico.map((item, index) => ({
@@ -68,21 +96,79 @@ function rotuloTipoLote(tipoLote: string) {
   return tipoLote || 'Tipo de lote não informado'
 }
 
+function normalizarGravidade(gravidade: string): string {
+  return (gravidade || 'BAIXA')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+}
+
+function pesoGravidade(gravidade: string): number {
+  switch (normalizarGravidade(gravidade)) {
+    case 'CRITICA':
+      return 4
+    case 'ALTA':
+      return 3
+    case 'MEDIA':
+      return 2
+    default:
+      return 1
+  }
+}
+
+function classeBarraGravidade(gravidade: string): string {
+  switch (normalizarGravidade(gravidade)) {
+    case 'CRITICA':
+      return 'bg-rose-500'
+    case 'ALTA':
+      return 'bg-orange-500'
+    case 'MEDIA':
+      return 'bg-amber-500'
+    default:
+      return 'bg-slate-400'
+  }
+}
+
 function resumoGargalosPorSetorEGravidade() {
-  const agrupados = new Map<string, { setorId: string; setor: string; planta: string; gravidade: string; quantidade: number }>()
+  const maiorGravidadePorSetor = new Map<string, string>()
+
+  props.kpiB.forEach(item => {
+    const setor = item.setor || 'N/A'
+    const chaveSetor = (item.setorId || setor) + '|' + (item.plantaId || '')
+    const gravidade = (item.gravidade || 'BAIXA').toUpperCase()
+    const atual = maiorGravidadePorSetor.get(chaveSetor)
+
+    if (!atual || pesoGravidade(gravidade) > pesoGravidade(atual)) {
+      maiorGravidadePorSetor.set(chaveSetor, gravidade)
+    }
+  })
+
+  const agrupados = new Map<string, { setorId: string; setor: string; planta: string; gravidade: string; maiorGravidadeSetor: string; quantidade: number }>()
 
   props.kpiB.forEach(item => {
     const setor = item.setor || 'N/A'
     const planta = item.planta || 'N/A'
     const gravidade = (item.gravidade || 'BAIXA').toUpperCase()
-    const chave = (item.setorId || setor) + '|' + (item.plantaId || '') + '|' + gravidade
+    const chaveSetor = (item.setorId || setor) + '|' + (item.plantaId || '')
+    const chave = chaveSetor + '|' + gravidade
     const atual = agrupados.get(chave)
 
     if (atual) atual.quantidade += 1
-    else agrupados.set(chave, { setorId: item.setorId, setor, planta, gravidade, quantidade: 1 })
+    else {
+      agrupados.set(chave, {
+        setorId: item.setorId,
+        setor,
+        planta,
+        gravidade,
+        maiorGravidadeSetor: maiorGravidadePorSetor.get(chaveSetor) || gravidade,
+        quantidade: 1
+      })
+    }
   })
 
-  return [...agrupados.values()].sort((a, b) => b.quantidade - a.quantidade)
+  return [...agrupados.values()].sort(
+    (a, b) => b.quantidade - a.quantidade || pesoGravidade(b.maiorGravidadeSetor) - pesoGravidade(a.maiorGravidadeSetor)
+  )
 }
 
 function classeGravidade(gravidade: string) {
@@ -182,6 +268,7 @@ function classeGravidade(gravidade: string) {
             class="grid min-w-[760px] gap-2 sm:gap-3"
             :style="{ gridTemplateColumns: 'repeat(' + leadTimeChartItems.length + ', minmax(0, 1fr))' }"
             aria-label="Lead time por modelo"
+            @mouseleave="hoveredPointIndex = null"
           >
             <li
               v-for="point in leadTimeChartItems"
@@ -190,13 +277,21 @@ function classeGravidade(gravidade: string) {
             >
               <button
                 type="button"
-                class="flex min-h-[270px] w-full min-w-0 flex-col items-center rounded-lg border px-1.5 pb-2 pt-1 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 sm:px-2"
-                :class="activePointIndex === point.index ? 'border-indigo-200 bg-indigo-50/60' : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50'"
-                :aria-pressed="activePointIndex === point.index"
-                :aria-label="'Selecionar modelo ' + (point.item.modelo || 'não informado') + ', marca ' + (point.item.marca || 'não informada') + ', Lead Time ' + rotuloLeadTime(point.item.leadTimeHoras)"
-                @mouseenter="activePointIndex = point.index"
-                @focus="activePointIndex = point.index"
-                @click="activePointIndex = point.index"
+                class="flex min-h-[270px] w-full min-w-0 flex-col items-center rounded-lg border px-1.5 pb-2 pt-1 text-center transition-colors active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 sm:px-2"
+                :class="pinnedPointIndex === point.index
+                  ? 'border-indigo-300 bg-indigo-50/70'
+                  : activePointIndex === point.index
+                    ? 'border-indigo-200 bg-indigo-50/40'
+                    : hoveredPointIndex === point.index
+                      ? 'border-slate-200 bg-slate-50'
+                      : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50'"
+                :aria-pressed="pinnedPointIndex === point.index"
+                :aria-label="(pinnedPointIndex === point.index ? 'Desafixar modelo ' : 'Fixar modelo ') + (point.item.modelo || 'não informado') + ', marca ' + (point.item.marca || 'não informada') + ', Lead Time ' + rotuloLeadTime(point.item.leadTimeHoras)"
+                @mouseenter="hoveredPointIndex = point.index"
+                @mouseleave="clearHoveredPoint(point.index)"
+                @focus="hoveredPointIndex = point.index"
+                @blur="clearHoveredPoint(point.index)"
+                @click="togglePinPoint(point.index)"
               >
                 <div class="relative h-48 w-full shrink-0" aria-hidden="true">
                   <div class="absolute inset-x-0 bottom-0 top-[60px] flex items-end justify-center border-b border-slate-200">
@@ -232,7 +327,10 @@ function classeGravidade(gravidade: string) {
         <p class="text-sm font-medium text-slate-500">Ainda não há modelos com Lote Principal em acompanhamento.</p>
       </div>
 
-      <article v-if="activeLeadTime" class="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4" aria-live="polite" aria-label="Detalhes do modelo selecionado">
+      <p class="sr-only" aria-live="polite">
+        {{ pinnedLeadTime ? `Modelo fixado: ${pinnedLeadTime.modelo || 'não informado'}, Lead Time ${rotuloLeadTime(pinnedLeadTime.leadTimeHoras)}` : '' }}
+      </p>
+      <article v-if="activeLeadTime" class="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4" aria-label="Detalhes do modelo selecionado">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
             <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-indigo-600">Modelo selecionado</p>
@@ -292,7 +390,7 @@ function classeGravidade(gravidade: string) {
                 </div>
                 <span class="text-[10px] font-semibold text-slate-600 tabular-nums">{{ grupo.quantidade }}</span>
                 <div class="col-span-2 h-1 overflow-hidden rounded-full bg-slate-100">
-                  <div class="h-full rounded-full bg-indigo-500" :style="{ width: (grupo.quantidade / Math.max(1, kpiB.length) * 100) + '%' }"></div>
+                  <div class="h-full rounded-full transition-all duration-300" :class="classeBarraGravidade(grupo.maiorGravidadeSetor)" :style="{ width: (grupo.quantidade / Math.max(1, kpiB.length) * 100) + '%' }"></div>
                 </div>
               </div>
             </div>
