@@ -1,7 +1,7 @@
 ---
 name: integrity-auditor
 description: Auditor de qualidade, segurança e integridade transacional. Use após a implementação de uma feature para revisar o diff, detectar race conditions e validar regras críticas do ERP.
-model: claude-sonnet-5-5
+model: gemini-4-argon
 thinking: high
 tools:
   - read_file
