@@ -423,7 +423,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="tc-root min-h-full w-full bg-[#F8FAFC] pb-8 text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
+  <div class="tc-root min-h-full w-full bg-surface-canvas pb-8 text-content-primary antialiased selection:bg-slate-900 selection:text-white">
     <div class="mx-auto w-full max-w-[1780px] space-y-5 px-4 py-4 sm:px-6 sm:py-5">
 
       <!-- Cabeçalho executivo -->
@@ -453,7 +453,7 @@ onUnmounted(() => {
         </template>
       </PageHeader>
 
-      <section class="rounded-card border border-slate-200/80 bg-surface-card p-2 shadow-card" aria-label="Filtros da Torre de Controle">
+      <section class="rounded-card border border-border-subtle bg-surface-card p-2 shadow-card" aria-label="Filtros da Torre de Controle">
         <div class="flex min-h-9 items-center justify-between gap-3">
           <button
             type="button"
@@ -462,20 +462,20 @@ onUnmounted(() => {
             aria-controls="dashboard-filtros-opcoes"
             @click="filtrosExpandidos = !filtrosExpandidos"
           >
-            <span class="shrink-0 text-[11px] font-semibold text-content-secondary">Filtros</span>
+            <span class="shrink-0 text-xs font-semibold text-content-secondary">Filtros</span>
             <StatusBadge
               v-if="quantidadeFiltrosAtivos > 0"
               :label="`${quantidadeFiltrosAtivos} ativos`"
               variant="indigo"
               size="xs"
             />
-            <span class="truncate text-[10px] text-content-subtle">{{ resumoFiltros }}</span>
+            <span class="truncate text-[11px] text-content-muted">{{ resumoFiltros }}</span>
             <ChevronDown :size="14" class="ml-auto shrink-0 text-content-muted transition-transform" :class="{ 'rotate-180': filtrosExpandidos }" aria-hidden="true" />
           </button>
           <button
             v-if="quantidadeFiltrosAtivos > 0 && !filtrosExpandidos"
             type="button"
-            class="shrink-0 rounded-control px-2 py-1.5 text-[10px] font-semibold text-content-muted transition-colors hover:bg-surface-canvas hover:text-content-secondary disabled:opacity-50"
+            class="shrink-0 rounded-control px-2 py-1.5 text-[11px] font-semibold text-content-muted transition-colors hover:bg-surface-canvas hover:text-content-secondary disabled:opacity-50"
             :disabled="loading"
             @click="limparFiltros"
           >Limpar</button>
@@ -484,9 +484,9 @@ onUnmounted(() => {
         <div v-show="filtrosExpandidos" id="dashboard-filtros-opcoes" class="mt-2 border-t border-slate-100 px-2 pb-1 pt-3">
           <FilterBar :searchable="false">
             <template #filters>
-              <label v-if="opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+              <label v-if="opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[11px] font-semibold text-content-secondary">
                 Planta
-                <select v-model="filtros.plantaId" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" @change="atualizarSetorSelecionado">
+                <select v-model="filtros.plantaId" class="h-9 rounded-control border border-border-subtle bg-surface-card px-3 text-xs text-content-secondary" @change="atualizarSetorSelecionado">
                   <option value="">Todas as plantas</option>
                   <option v-for="planta in opcoesFiltro.plantas" :key="planta.id" :value="planta.id">
                     {{ planta.nome }}{{ planta.ativo ? '' : ' (inativa)' }}
@@ -494,9 +494,9 @@ onUnmounted(() => {
                 </select>
               </label>
 
-              <label class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+              <label class="flex flex-col gap-1 text-[11px] font-semibold text-content-secondary">
                 Setor
-                <select v-model="filtros.setorId" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary">
+                <select v-model="filtros.setorId" class="h-9 rounded-control border border-border-subtle bg-surface-card px-3 text-xs text-content-secondary">
                   <option value="">
                     {{ opcoesFiltroCarregando ? 'Carregando setores...' : erroOpcoesFiltro ? 'Falha ao carregar setores' : 'Todos os setores' }}
                   </option>
@@ -509,15 +509,15 @@ onUnmounted(() => {
                 </select>
               </label>
 
-              <label class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+              <label class="flex flex-col gap-1 text-[11px] font-semibold text-content-secondary">
                 Data inicial
-                <input v-model="filtros.dataInicio" type="date" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" />
+                <input v-model="filtros.dataInicio" type="date" class="h-9 rounded-control border border-border-subtle bg-surface-card px-3 text-xs text-content-secondary" />
               </label>
-              <label class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+              <label class="flex flex-col gap-1 text-[11px] font-semibold text-content-secondary">
                 Data final
-                <input v-model="filtros.dataFim" type="date" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" />
+                <input v-model="filtros.dataFim" type="date" class="h-9 rounded-control border border-border-subtle bg-surface-card px-3 text-xs text-content-secondary" />
               </label>
-              <div class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+              <div class="flex flex-col gap-1 text-[11px] font-semibold text-content-secondary">
                 <span>Período rápido</span>
                 <div class="flex h-9 items-center gap-1" role="group" aria-label="Presets rápidos de período">
                   <button
@@ -527,7 +527,7 @@ onUnmounted(() => {
                     class="h-9 rounded-control border px-2.5 text-[11px] font-semibold transition-colors active:scale-[0.97]"
                     :class="presetPeriodoAtivo === preset.id
                       ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                      : 'border-slate-200 bg-surface-card text-content-secondary hover:bg-surface-canvas'"
+                      : 'border-border-subtle bg-surface-card text-content-secondary hover:bg-surface-canvas'"
                     :aria-pressed="presetPeriodoAtivo === preset.id"
                     @click="aplicarPresetPeriodo(preset.id)"
                   >
@@ -546,24 +546,24 @@ onUnmounted(() => {
               >Aplicar filtros</button>
               <button
                 type="button"
-                class="h-9 rounded-control border border-slate-200 px-3 text-[11px] font-semibold text-content-secondary transition-colors hover:bg-surface-canvas disabled:opacity-50"
+                class="h-9 rounded-control border border-border-subtle px-3 text-[11px] font-semibold text-content-secondary transition-colors hover:bg-surface-canvas disabled:opacity-50"
                 :disabled="loading"
                 @click="limparFiltros"
               >Limpar</button>
             </template>
           </FilterBar>
 
-          <div v-if="erroOpcoesFiltro" role="alert" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-rose-600">
+          <div v-if="erroOpcoesFiltro" role="alert" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-rose-700">
             <span>Não foi possível carregar os setores. Confira a conexão com a API.</span>
             <button type="button" class="font-semibold underline underline-offset-2" :disabled="opcoesFiltroCarregando" @click="fetchFilterOptions">
               Tentar novamente
             </button>
           </div>
-          <p v-else-if="!opcoesFiltroCarregando && setoresDisponiveis.length === 0" class="mt-2 text-[10px] text-slate-400">
+          <p v-else-if="!opcoesFiltroCarregando && setoresDisponiveis.length === 0" class="mt-2 text-[11px] text-slate-600">
             Nenhum setor disponível para este escopo.
           </p>
-          <p v-if="periodoInvalido" class="mt-2 text-[10px] font-medium text-rose-600">A data inicial deve ser anterior ou igual à data final.</p>
-          <p v-else class="mt-2 text-[10px] text-slate-400">Período inclusivo; o setor filtra os registros conforme a regra de cada indicador.</p>
+          <p v-if="periodoInvalido" class="mt-2 text-[11px] font-medium text-rose-700">A data inicial deve ser anterior ou igual à data final.</p>
+          <p v-else class="mt-2 text-[11px] text-slate-600">Período inclusivo; o setor filtra os registros conforme a regra de cada indicador.</p>
         </div>
       </section>
 
@@ -571,7 +571,7 @@ onUnmounted(() => {
       <div
         v-if="fetchError"
         role="alert"
-        class="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        class="flex flex-col gap-3 rounded-card border border-rose-200 bg-rose-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
       >
         <div>
           <p class="text-xs font-semibold text-rose-800">
@@ -583,7 +583,7 @@ onUnmounted(() => {
         </div>
         <button
           type="button"
-          class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-rose-200 bg-white px-3 py-2 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-wait disabled:opacity-60"
+          class="inline-flex shrink-0 items-center justify-center gap-2 rounded-control border border-rose-200 bg-surface-card px-3 py-2 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-wait disabled:opacity-60"
           @click="fetchKpis"
           :disabled="loading"
         >
@@ -593,27 +593,29 @@ onUnmounted(() => {
       </div>
 
       <!-- Skeleton alinhado à arquitetura 3 / 8-4 / 5-7 -->
-      <div v-if="loading" class="grid grid-cols-1 gap-5 animate-pulse sm:grid-cols-2 lg:grid-cols-12" aria-label="Carregando indicadores">
-        <div v-for="item in 3" :key="'kpi-' + item" class="h-[210px] rounded-xl border border-slate-200/80 bg-white p-5 sm:col-span-1 lg:col-span-4">
-          <div class="h-3 w-24 rounded bg-slate-200"></div>
-          <div class="mt-6 h-8 w-28 rounded bg-slate-200"></div>
-          <div class="mt-5 h-2 w-full rounded bg-slate-100"></div>
+      <div v-if="loading" class="grid grid-cols-1 gap-5 animate-pulse md:grid-cols-2 lg:grid-cols-12" aria-label="Carregando indicadores">
+        <div class="grid grid-cols-1 gap-5 md:col-span-2 md:grid-cols-3 lg:col-span-12">
+          <div v-for="item in 3" :key="'kpi-' + item" class="h-[210px] rounded-card border border-border-subtle bg-surface-card p-5 shadow-card">
+            <div class="h-3 w-24 rounded bg-slate-200"></div>
+            <div class="mt-6 h-8 w-28 rounded bg-slate-200"></div>
+            <div class="mt-5 h-2 w-full rounded bg-slate-100"></div>
+          </div>
         </div>
-        <div class="h-96 rounded-xl border border-slate-200/80 bg-white p-5 sm:col-span-2 lg:col-span-8">
+        <div class="h-96 rounded-card border border-border-subtle bg-surface-card p-5 shadow-card md:col-span-2 lg:col-span-8">
           <div class="h-4 w-48 rounded bg-slate-200"></div>
-          <div class="mt-7 h-48 rounded-xl bg-slate-100"></div>
+          <div class="mt-7 h-48 rounded-card bg-slate-100"></div>
         </div>
-        <div class="h-96 rounded-xl border border-slate-200/80 bg-white p-5 sm:col-span-2 lg:col-span-4">
+        <div class="h-96 rounded-card border border-border-subtle bg-surface-card p-5 shadow-card md:col-span-2 lg:col-span-4">
           <div class="h-4 w-40 rounded bg-slate-200"></div>
           <div class="mt-5 h-20 rounded-lg bg-slate-100"></div>
           <div class="mt-4 h-20 rounded-lg bg-slate-100"></div>
         </div>
-        <div class="h-80 rounded-xl border border-slate-200/80 bg-white p-5 sm:col-span-1 lg:col-span-5">
+        <div class="h-80 rounded-card border border-border-subtle bg-surface-card p-5 shadow-card md:col-span-1 lg:col-span-5">
           <div class="h-4 w-40 rounded bg-slate-200"></div>
           <div class="mx-auto mt-7 h-28 w-44 rounded-t-full bg-slate-100"></div>
           <div class="mt-5 h-2 rounded bg-slate-100"></div>
         </div>
-        <div class="h-80 rounded-xl border border-slate-200/80 bg-white p-5 sm:col-span-1 lg:col-span-7">
+        <div class="h-80 rounded-card border border-border-subtle bg-surface-card p-5 shadow-card md:col-span-1 lg:col-span-7">
           <div class="h-4 w-56 rounded bg-slate-200"></div>
           <div class="mt-6 space-y-5">
             <div class="h-7 rounded bg-slate-100"></div>

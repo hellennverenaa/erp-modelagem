@@ -71,6 +71,13 @@ const leadTimeChartItems = computed(() => props.kpiA.grafico.map((item, index) =
     : 0,
   cor: corMarca(item.marca)
 })))
+const FPY_META_PERCENTUAL = 95
+const legendasMarcas = [
+  { label: 'Nike', cor: '#DC2626' },
+  { label: 'Fila', cor: '#2563EB' },
+  { label: 'Outras marcas', cor: '#64748B' }
+] as const
+
 const fpySemDados = computed(() => props.kpiC.fpyGlobal === null && props.kpiC.totalInspecoes === 0)
 
 function larguraLeadTime(value: number) {
@@ -189,84 +196,99 @@ function classeGravidade(gravidade: string) {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-5">
-    <!-- KPI A · WIP -->
-    <section class="sm:col-span-1 lg:col-span-4 flex min-h-[210px] flex-col rounded-xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]" aria-label="WIP total">
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <p class="text-xs font-semibold text-slate-500">WIP Total</p>
-          <p class="mt-1 text-[11px] text-slate-400">Ordens ativas no filtro selecionado</p>
+  <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-12">
+    <!-- 3 KPIs principais · sem espaço vazio em tablets -->
+    <div class="grid grid-cols-1 gap-5 md:col-span-2 md:grid-cols-3 lg:col-span-12">
+      <!-- KPI A · WIP -->
+      <section class="flex min-h-[210px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated" aria-label="WIP total">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold text-slate-700">WIP Total</p>
+            <p class="mt-1 text-[11px] text-slate-600">Ordens ativas no filtro selecionado</p>
+          </div>
+          <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">Em acompanhamento</span>
         </div>
-        <span class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600">Em acompanhamento</span>
-      </div>
-      <div class="mt-5 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{{ kpiA.totalOrdensAtivas }}</div>
-      <div class="mt-auto flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
-        <p class="text-[10px] leading-snug text-slate-500">Ordens ativas nas plantas, setores e datas selecionados</p>
-        <span class="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-medium text-indigo-700">
-          <span class="relative flex h-2 w-2">
-            <span v-if="kpiA.totalOrdensAtivas > 0" class="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-60"></span>
-            <span class="relative inline-flex h-2 w-2 rounded-full" :class="kpiA.totalOrdensAtivas > 0 ? 'bg-indigo-600' : 'bg-slate-300'"></span>
+        <div class="mt-5 text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ kpiA.totalOrdensAtivas }}</div>
+        <div class="mt-auto flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <p class="text-[11px] leading-snug text-slate-600">Ordens ativas nas plantas, setores e datas selecionados</p>
+          <span class="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-indigo-700">
+            <span class="relative flex h-2 w-2">
+              <span v-if="kpiA.totalOrdensAtivas > 0" class="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-60"></span>
+              <span class="relative inline-flex h-2 w-2 rounded-full" :class="kpiA.totalOrdensAtivas > 0 ? 'bg-indigo-600' : 'bg-slate-400'"></span>
+            </span>
+            {{ kpiA.totalOrdensAtivas > 0 ? 'Fluxo ativo' : 'Sem ordens ativas' }}
           </span>
-          {{ kpiA.totalOrdensAtivas > 0 ? 'Fluxo ativo' : 'Sem ordens ativas' }}
-        </span>
-      </div>
-    </section>
+        </div>
+      </section>
 
-    <!-- KPI A · Lead Time Caixa Teste -->
-    <section class="sm:col-span-1 lg:col-span-4 flex min-h-[210px] flex-col rounded-xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]" aria-label="Lead time da Caixa Teste">
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <p class="text-xs font-semibold text-slate-700">Lead Time · Caixa Teste</p>
-          <p class="mt-1 text-[11px] leading-snug text-slate-400">Tempo médio de validação do modelo piloto</p>
+      <!-- KPI A · Lead Time Caixa Teste -->
+      <section class="flex min-h-[210px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated" aria-label="Lead time da Caixa Teste">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold text-slate-700">Lead Time · Caixa Teste</p>
+            <p class="mt-1 text-[11px] leading-snug text-slate-600">Tempo médio de validação do modelo piloto</p>
+          </div>
+          <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">Lote Piloto</span>
         </div>
-        <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700">Lote Piloto</span>
-      </div>
-      <div class="mt-5 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{{ formatHour(kpiA.mediaCaixaTeste) }}</div>
-      <div class="mt-auto pt-5">
-        <div class="h-2 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
-          <div class="h-full rounded-full bg-indigo-600 transition-all duration-500" :style="{ width: larguraLeadTime(kpiA.mediaCaixaTeste) + '%' }"></div>
+        <div class="mt-5 text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ formatHour(kpiA.mediaCaixaTeste) }}</div>
+        <div class="mt-auto pt-5">
+          <div class="h-2 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
+            <div class="h-full rounded-full bg-indigo-600 transition-all duration-500" :style="{ width: larguraLeadTime(kpiA.mediaCaixaTeste) + '%' }"></div>
+          </div>
+          <p class="mt-2 text-[11px] leading-snug text-slate-600">Média de até 5 caixas piloto mais recentes em acompanhamento</p>
         </div>
-        <p class="mt-2 text-[10px] leading-snug text-slate-400">Média de até 5 caixas piloto mais recentes em acompanhamento</p>
-      </div>
-    </section>
+      </section>
 
-    <!-- KPI A · Lead Time Lote Principal -->
-    <section class="sm:col-span-1 lg:col-span-4 flex min-h-[210px] flex-col rounded-xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]" aria-label="Lead time do Lote Principal">
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <p class="text-xs font-semibold text-slate-700">Lead Time · Lote Principal</p>
-          <p class="mt-1 text-[11px] leading-snug text-slate-400">Tempo médio do lote principal no fluxo de produção</p>
+      <!-- KPI A · Lead Time Lote Principal -->
+      <section class="flex min-h-[210px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated" aria-label="Lead time do Lote Principal">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold text-slate-700">Lead Time · Lote Principal</p>
+            <p class="mt-1 text-[11px] leading-snug text-slate-600">Tempo médio do lote principal no fluxo de produção</p>
+          </div>
+          <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">Produção em Escala</span>
         </div>
-        <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700">Produção em Escala</span>
-      </div>
-      <div class="mt-5 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{{ formatHour(kpiA.mediaLotePrincipal) }}</div>
-      <div class="mt-auto pt-5">
-        <div class="h-2 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
-          <div class="h-full rounded-full bg-indigo-600 transition-all duration-500" :style="{ width: larguraLeadTime(kpiA.mediaLotePrincipal) + '%' }"></div>
+        <div class="mt-5 text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ formatHour(kpiA.mediaLotePrincipal) }}</div>
+        <div class="mt-auto pt-5">
+          <div class="h-2 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
+            <div class="h-full rounded-full bg-indigo-600 transition-all duration-500" :style="{ width: larguraLeadTime(kpiA.mediaLotePrincipal) + '%' }"></div>
+          </div>
+          <p class="mt-2 text-[11px] leading-snug text-slate-600">Média de até 5 lotes principais mais recentes em acompanhamento</p>
         </div>
-        <p class="mt-2 text-[10px] leading-snug text-slate-400">Média de até 5 lotes principais mais recentes em acompanhamento</p>
-      </div>
-    </section>
+      </section>
+    </div>
 
     <!-- Lead Time · 8 colunas -->
-    <section class="sm:col-span-2 lg:col-span-8 rounded-xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]">
+    <section class="md:col-span-2 lg:col-span-8 rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
         <div>
-          <div class="flex items-center gap-2 text-indigo-600">
+          <div class="flex items-center gap-2 text-indigo-700">
             <Activity :size="16" />
-            <span class="text-[10px] font-semibold uppercase tracking-[0.14em]">Acompanhamento da produção</span>
+            <span class="text-[11px] font-semibold uppercase tracking-[0.12em]">Acompanhamento da produção</span>
           </div>
-          <h2 class="mt-1 text-lg font-semibold tracking-tight text-slate-900">Variação do Lead Time</h2>
-          <p class="mt-1 max-w-2xl text-[11px] leading-snug text-slate-500">Compare o tempo do Lote Principal mais recente de cada modelo em acompanhamento</p>
+          <h2 class="mt-1 text-lg font-semibold tracking-tight text-content-primary">Variação do Lead Time</h2>
+          <p class="mt-1 max-w-2xl text-xs leading-snug text-slate-600">Compare o tempo do Lote Principal mais recente de cada modelo em acompanhamento</p>
         </div>
-        <span class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-medium text-slate-500">{{ kpiA.grafico.length }} {{ kpiA.grafico.length === 1 ? 'modelo' : 'modelos' }}</span>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-3 rounded-full border border-border-subtle bg-slate-50 px-3 py-1" aria-label="Legenda de cores por marca">
+            <span
+              v-for="legenda in legendasMarcas"
+              :key="legenda.label"
+              class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700"
+            >
+              <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: legenda.cor }" aria-hidden="true"></span>
+              {{ legenda.label }}
+            </span>
+          </div>
+          <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">{{ kpiA.grafico.length }} {{ kpiA.grafico.length === 1 ? 'modelo' : 'modelos' }}</span>
+        </div>
       </div>
 
       <div v-if="kpiA.grafico.length > 0" class="pt-4">
         <div class="overflow-x-auto pb-2">
           <ul
-            class="grid min-w-[760px] gap-2 sm:gap-3"
-            :style="{ gridTemplateColumns: 'repeat(' + leadTimeChartItems.length + ', minmax(0, 1fr))' }"
+            class="grid w-full gap-2 sm:gap-3"
+            :style="{ gridTemplateColumns: 'repeat(' + leadTimeChartItems.length + ', minmax(64px, 1fr))' }"
             aria-label="Lead time por modelo"
             @mouseleave="hoveredPointIndex = null"
           >
@@ -283,8 +305,8 @@ function classeGravidade(gravidade: string) {
                   : activePointIndex === point.index
                     ? 'border-indigo-200 bg-indigo-50/40'
                     : hoveredPointIndex === point.index
-                      ? 'border-slate-200 bg-slate-50'
-                      : 'border-transparent bg-white hover:border-slate-200 hover:bg-slate-50'"
+                      ? 'border-border-subtle bg-slate-50'
+                      : 'border-transparent bg-surface-card hover:border-border-subtle hover:bg-slate-50'"
                 :aria-pressed="pinnedPointIndex === point.index"
                 :aria-label="(pinnedPointIndex === point.index ? 'Desafixar modelo ' : 'Fixar modelo ') + (point.item.modelo || 'não informado') + ', marca ' + (point.item.marca || 'não informada') + ', Lead Time ' + rotuloLeadTime(point.item.leadTimeHoras)"
                 @mouseenter="hoveredPointIndex = point.index"
@@ -296,7 +318,7 @@ function classeGravidade(gravidade: string) {
                 <div class="relative h-48 w-full shrink-0" aria-hidden="true">
                   <div class="absolute inset-x-0 bottom-0 top-[60px] flex items-end justify-center border-b border-slate-200">
                     <span
-                      class="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] font-semibold text-slate-700 tabular-nums sm:text-[11px]"
+                      class="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold text-slate-700 tabular-nums"
                       :style="{ bottom: 'calc(' + point.altura + '% + 31px)' }"
                     >{{ rotuloLeadTime(point.item.leadTimeHoras) }}</span>
                     <svg
@@ -315,66 +337,66 @@ function classeGravidade(gravidade: string) {
                     ></div>
                   </div>
                 </div>
-                <p class="mt-2 w-full truncate text-[10px] font-semibold text-slate-800" :title="point.item.modelo || 'Modelo não informado'">{{ point.item.modelo || 'Modelo não informado' }}</p>
-                <p class="w-full truncate text-[9px] font-medium" :style="{ color: point.cor }" :title="point.item.marca || 'Marca não informada'">{{ point.item.marca || 'Marca não informada' }}</p>
+                <p class="mt-2 w-full truncate text-[11px] font-semibold text-slate-800" :title="point.item.modelo || 'Modelo não informado'">{{ point.item.modelo || 'Modelo não informado' }}</p>
+                <p class="w-full truncate text-[11px] font-medium" :style="{ color: point.cor }" :title="point.item.marca || 'Marca não informada'">{{ point.item.marca || 'Marca não informada' }}</p>
               </button>
             </li>
           </ul>
         </div>
       </div>
       <div v-else class="flex min-h-52 flex-col items-center justify-center gap-2 text-center">
-        <Activity :size="20" class="text-slate-300" />
-        <p class="text-sm font-medium text-slate-500">Ainda não há modelos com Lote Principal em acompanhamento.</p>
+        <Activity :size="20" class="text-slate-400" />
+        <p class="text-sm font-medium text-slate-600">Ainda não há modelos com Lote Principal em acompanhamento.</p>
       </div>
 
       <p class="sr-only" aria-live="polite">
         {{ pinnedLeadTime ? `Modelo fixado: ${pinnedLeadTime.modelo || 'não informado'}, Lead Time ${rotuloLeadTime(pinnedLeadTime.leadTimeHoras)}` : '' }}
       </p>
-      <article v-if="activeLeadTime" class="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4" aria-label="Detalhes do modelo selecionado">
+      <article v-if="activeLeadTime" class="mt-4 rounded-card border border-indigo-100 bg-indigo-50/50 p-4" aria-label="Detalhes do modelo selecionado">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
-            <p class="text-[9px] font-semibold uppercase tracking-[0.12em] text-indigo-600">Modelo selecionado</p>
-            <h3 class="mt-1 truncate text-sm font-semibold text-slate-900">
+            <p class="text-[11px] font-semibold uppercase tracking-[0.1em] text-indigo-700">Modelo selecionado</p>
+            <h3 class="mt-1 truncate text-sm font-semibold text-content-primary">
               {{ activeLeadTime.modelo || 'Modelo não informado' }}
-              <span v-if="activeLeadTime.marca" class="font-medium text-slate-500">· {{ activeLeadTime.marca }}</span>
+              <span v-if="activeLeadTime.marca" class="font-medium text-slate-600">· {{ activeLeadTime.marca }}</span>
             </h3>
           </div>
-          <span class="shrink-0 rounded-full border border-indigo-100 bg-white px-2.5 py-1 text-[10px] font-semibold text-indigo-700">
+          <span class="shrink-0 rounded-full border border-indigo-100 bg-surface-card px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
             {{ rotuloTipoLote(activeLeadTime.tipoLote) }}
           </span>
         </div>
         <div class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
           <div class="min-w-0">
-            <p class="text-[9px] font-medium text-slate-500">Código / OP</p>
-            <p class="mt-0.5 truncate text-[11px] font-semibold text-slate-800 tabular-nums" :title="activeLeadTime.codigoBarras">{{ activeLeadTime.codigoBarras || 'Não informado' }}</p>
+            <p class="text-[11px] font-medium text-slate-600">Código / OP</p>
+            <p class="mt-0.5 truncate text-xs font-semibold text-slate-800 tabular-nums" :title="activeLeadTime.codigoBarras">{{ activeLeadTime.codigoBarras || 'Não informado' }}</p>
           </div>
           <div>
-            <p class="text-[9px] font-medium text-slate-500">Tempo de ciclo</p>
-            <p class="mt-0.5 text-[11px] font-semibold text-slate-800 tabular-nums">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</p>
+            <p class="text-[11px] font-medium text-slate-600">Tempo de ciclo</p>
+            <p class="mt-0.5 text-xs font-semibold text-slate-800 tabular-nums">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</p>
           </div>
           <div>
-            <p class="text-[9px] font-medium text-slate-500">Início do ciclo</p>
-            <p class="mt-0.5 text-[11px] font-semibold text-slate-800 tabular-nums">{{ formatDate(activeLeadTime.dataInicio) }}</p>
+            <p class="text-[11px] font-medium text-slate-600">Início do ciclo</p>
+            <p class="mt-0.5 text-xs font-semibold text-slate-800 tabular-nums">{{ formatDate(activeLeadTime.dataInicio) }}</p>
           </div>
         </div>
       </article>
     </section>
 
     <!-- Saúde Operacional · 4 colunas -->
-    <section class="sm:col-span-2 lg:col-span-4 rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]">
+    <section class="md:col-span-2 lg:col-span-4 rounded-card border border-border-subtle bg-surface-card shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
       <header class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <div>
-          <p class="text-[10px] font-semibold uppercase tracking-[0.14em] text-indigo-600">Visão de fábrica</p>
-          <h2 class="mt-1 text-base font-semibold tracking-tight text-slate-900">Saúde Operacional</h2>
+          <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-indigo-700">Visão de fábrica</p>
+          <h2 class="mt-1 text-base font-semibold tracking-tight text-content-primary">Saúde Operacional</h2>
         </div>
-        <span class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600 tabular-nums">{{ kpiB.length }} ativos</span>
+        <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 tabular-nums">{{ kpiB.length }} ativos</span>
       </header>
 
       <div class="divide-y divide-slate-200/80">
         <section class="p-5">
           <div class="mb-3 flex items-center justify-between gap-2">
             <h3 class="text-xs font-semibold text-slate-800">Gargalos Operacionais</h3>
-            <span class="text-[10px] text-slate-400 tabular-nums">{{ kpiB.length }} ocorr.</span>
+            <span class="text-[11px] font-medium text-slate-600 tabular-nums">{{ kpiB.length }} ocorr.</span>
           </div>
 
           <p v-if="kpiB.length === 0" class="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
@@ -385,33 +407,33 @@ function classeGravidade(gravidade: string) {
             <div class="mb-3 space-y-2">
               <div v-for="grupo in resumoGargalosPorSetorEGravidade()" :key="grupo.setorId + grupo.planta + grupo.gravidade" class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
                 <div class="flex min-w-0 items-center gap-2">
-                  <span class="truncate text-[10px] font-medium text-slate-600">{{ grupo.setor }} · {{ grupo.planta }}</span>
-                  <span class="shrink-0 rounded border px-1.5 py-0.5 text-[8px] font-bold uppercase" :class="classeGravidade(grupo.gravidade)">{{ grupo.gravidade }}</span>
+                  <span class="truncate text-[11px] font-medium text-slate-700">{{ grupo.setor }} · {{ grupo.planta }}</span>
+                  <span class="shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase leading-none" :class="classeGravidade(grupo.gravidade)">{{ grupo.gravidade }}</span>
                 </div>
-                <span class="text-[10px] font-semibold text-slate-600 tabular-nums">{{ grupo.quantidade }}</span>
-                <div class="col-span-2 h-1 overflow-hidden rounded-full bg-slate-100">
+                <span class="text-[11px] font-semibold text-slate-700 tabular-nums">{{ grupo.quantidade }}</span>
+                <div class="col-span-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
                   <div class="h-full rounded-full transition-all duration-300" :class="classeBarraGravidade(grupo.maiorGravidadeSetor)" :style="{ width: (grupo.quantidade / Math.max(1, kpiB.length) * 100) + '%' }"></div>
                 </div>
               </div>
             </div>
 
             <div class="max-h-56 space-y-2 overflow-y-auto pr-1">
-              <article v-for="oc in kpiB" :key="oc.id" class="rounded-lg border border-slate-200 p-3">
+              <article v-for="oc in kpiB" :key="oc.id" class="rounded-lg border border-border-subtle p-3">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="rounded border px-1.5 py-0.5 text-[8px] font-bold uppercase" :class="classeGravidade(oc.gravidade)">{{ oc.gravidade }}</span>
-                      <span class="truncate text-[9px] font-semibold uppercase text-slate-500">{{ oc.setor }} · {{ oc.planta }}</span>
-                      <span class="text-[9px] text-slate-400">{{ formatDate(oc.dataOcorrencia) }}</span>
+                      <span class="rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase leading-none" :class="classeGravidade(oc.gravidade)">{{ oc.gravidade }}</span>
+                      <span class="truncate text-[11px] font-semibold uppercase text-slate-600">{{ oc.setor }} · {{ oc.planta }}</span>
+                      <span class="text-[11px] text-slate-600">{{ formatDate(oc.dataOcorrencia) }}</span>
                     </div>
                     <h4 class="mt-1 truncate text-xs font-semibold text-slate-800" :title="oc.titulo">{{ oc.titulo }}</h4>
-                    <p class="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-slate-500" :title="oc.descricao">{{ oc.descricao }}</p>
-                    <p class="mt-1 text-[9px] text-slate-400">Reportado por {{ oc.reportadoPor }}</p>
+                    <p class="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-600" :title="oc.descricao">{{ oc.descricao }}</p>
+                    <p class="mt-1 text-[11px] text-slate-600">Reportado por {{ oc.reportadoPor }}</p>
                   </div>
                   <button
                     v-if="oc.fotos && oc.fotos.length > 0"
                     type="button"
-                    class="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
+                    class="inline-flex shrink-0 items-center gap-1 rounded-control border border-border-subtle bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
                     @click="emit('abrir-galeria', oc.fotos)"
                     :aria-label="'Abrir ' + (oc.totalFotos || oc.fotos.length) + ' fotos da ocorrência'"
                     :title="'Abrir galeria · ' + (oc.totalFotos || oc.fotos.length) + ' fotos'"
@@ -429,60 +451,76 @@ function classeGravidade(gravidade: string) {
     </section>
 
     <!-- FPY · 5 colunas -->
-    <section class="sm:col-span-1 lg:col-span-5 flex min-h-[315px] flex-col rounded-xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]">
+    <section class="md:col-span-1 lg:col-span-5 flex min-h-[315px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
         <div class="flex items-center gap-2.5">
           <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
             <ShieldCheck :size="18" />
           </div>
           <div>
-            <p class="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-700">Qualidade fabril</p>
-            <h2 class="mt-1 text-base font-semibold tracking-tight text-slate-900">First Pass Yield (FPY)</h2>
-            <p class="mt-1 max-w-xs text-[10px] leading-snug text-slate-500">Percentual de inspeções de saída com resultado aprovado</p>
+            <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-700">Qualidade fabril</p>
+            <h2 class="mt-1 text-base font-semibold tracking-tight text-content-primary">First Pass Yield (FPY)</h2>
+            <p class="mt-1 max-w-xs text-[11px] leading-snug text-slate-600">Percentual de inspeções de saída com resultado aprovado</p>
           </div>
         </div>
-        <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[9px] text-slate-500">Ciclo monitorado</span>
+        <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">Ciclo monitorado</span>
       </header>
 
       <div class="grid flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 py-3 sm:gap-4">
-        <div class="flex min-w-0 items-center justify-center">
-          <svg viewBox="0 0 200 120" class="w-full max-w-[210px]" role="img" :aria-label="fpySemDados ? 'FPY sem dados no ciclo' : 'Medidor semicircular de FPY'">
-          <path
-            d="M 18 98 A 82 82 0 0 1 182 98"
-            fill="none"
-            stroke="#E2E8F0"
-            stroke-width="12"
-            stroke-linecap="round"
-            :stroke-dasharray="fpySemDados ? '3 6' : 'none'"
-          />
-          <path
-            v-if="kpiC.fpyGlobal !== null && kpiC.totalInspecoes > 0"
-            d="M 18 98 A 82 82 0 0 1 182 98"
-            fill="none"
-            stroke="#10B981"
-            stroke-width="12"
-            stroke-linecap="round"
-            pathLength="100"
-            stroke-dasharray="100"
-            :stroke-dashoffset="100 - Math.min(100, Math.max(0, kpiC.fpyGlobal))"
-          />
-          <circle v-if="kpiC.fpyGlobal === 0 && kpiC.totalInspecoes > 0" cx="18" cy="98" r="5" fill="#E11D48" />
-          <text x="100" y="82" text-anchor="middle" fill="#0F172A" font-size="27" font-weight="700" class="tabular-nums">
-            {{ kpiC.fpyGlobal === null ? '—' : kpiC.fpyGlobal + '%' }}
-          </text>
-          <text x="100" y="101" text-anchor="middle" fill="#64748B" font-size="9">FPY GLOBAL</text>
+        <div class="flex min-w-0 flex-col items-center justify-center">
+          <svg viewBox="0 0 200 120" class="w-full max-w-[210px]" role="img" :aria-label="fpySemDados ? 'FPY sem dados no ciclo' : `Medidor semicircular de FPY com meta de ${FPY_META_PERCENTUAL}%`">
+            <path
+              d="M 18 98 A 82 82 0 0 1 182 98"
+              fill="none"
+              stroke="#E2E8F0"
+              stroke-width="12"
+              stroke-linecap="round"
+              :stroke-dasharray="fpySemDados ? '3 6' : 'none'"
+            />
+            <path
+              v-if="kpiC.fpyGlobal !== null && kpiC.totalInspecoes > 0"
+              d="M 18 98 A 82 82 0 0 1 182 98"
+              fill="none"
+              stroke="#10B981"
+              stroke-width="12"
+              stroke-linecap="round"
+              pathLength="100"
+              stroke-dasharray="100"
+              :stroke-dashoffset="100 - Math.min(100, Math.max(0, kpiC.fpyGlobal))"
+            />
+            <circle v-if="kpiC.fpyGlobal === 0 && kpiC.totalInspecoes > 0" cx="18" cy="98" r="5" fill="#E11D48" />
+            <!-- Marcador visual da meta de 95% -->
+            <line
+              x1="172.1"
+              y1="86.6"
+              x2="189.9"
+              y2="83.8"
+              stroke="#0F172A"
+              stroke-width="2.5"
+              stroke-linecap="round"
+            >
+              <title>Meta de referência: {{ FPY_META_PERCENTUAL }}%</title>
+            </line>
+            <text x="100" y="82" text-anchor="middle" fill="#0F172A" font-size="27" font-weight="700" class="tabular-nums">
+              {{ kpiC.fpyGlobal === null ? '—' : kpiC.fpyGlobal + '%' }}
+            </text>
+            <text x="100" y="102" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">FPY GLOBAL</text>
           </svg>
+          <span class="mt-1 inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 tabular-nums">
+            <span class="h-2.5 w-0.5 rounded-full bg-slate-900" aria-hidden="true"></span>
+            Meta: {{ FPY_META_PERCENTUAL }}%
+          </span>
         </div>
 
         <div class="min-w-0 space-y-2">
           <span
-            class="inline-flex rounded-full border px-2.5 py-1 text-[9px] font-semibold leading-tight"
+            class="inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-tight"
             :class="fpySemDados
-              ? 'border-slate-200 bg-slate-50 text-slate-500'
+              ? 'border-border-subtle bg-slate-50 text-slate-600'
               : kpiC.fpyGlobal === 0 && kpiC.totalInspecoes > 0
                 ? 'border-rose-200 bg-rose-50 text-rose-700'
                 : kpiC.fpyGlobal === null
-                  ? 'border-slate-200 bg-slate-50 text-slate-500'
+                  ? 'border-border-subtle bg-slate-50 text-slate-600'
                   : 'border-emerald-200 bg-emerald-50 text-emerald-700'"
           >
             {{ fpySemDados
@@ -494,11 +532,11 @@ function classeGravidade(gravidade: string) {
                   : 'Indicador calculado' }}
           </span>
           <div>
-            <p class="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">{{ kpiC.totalInspecoes }}</p>
-            <p class="text-[10px] leading-snug text-slate-500">{{ kpiC.totalInspecoes === 1 ? 'inspeção de saída registrada' : 'inspeções de saída registradas' }}</p>
+            <p class="text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ kpiC.totalInspecoes }}</p>
+            <p class="text-[11px] leading-snug text-slate-600">{{ kpiC.totalInspecoes === 1 ? 'inspeção de saída registrada' : 'inspeções de saída registradas' }}</p>
           </div>
-          <p class="text-[10px] leading-snug text-slate-400">
-            {{ fpySemDados ? 'Ainda não há inspeções de saída de setor registradas.' : 'Unidade: inspeção. A regra atual também contabiliza APROVADO_CONCESSAO como aprovado.' }}
+          <p class="text-[11px] leading-snug text-slate-600">
+            {{ fpySemDados ? 'Ainda não há inspeções de saída de setor registradas.' : 'Unidade: inspeção. A regra atual também contabiliza Aprovado com Concessão como aprovado.' }}
           </p>
         </div>
       </div>
@@ -507,59 +545,65 @@ function classeGravidade(gravidade: string) {
         <div v-if="kpiC.setores.length > 0" class="max-h-24 space-y-2.5 overflow-y-auto pr-1">
           <div v-for="item in kpiC.setores" :key="item.setorId || item.setor">
             <div class="flex items-center justify-between gap-3">
-              <span class="truncate text-[10px] font-semibold text-slate-700">{{ item.setor }} · {{ item.planta }}</span>
-              <span class="shrink-0 text-[10px] font-semibold text-slate-700 tabular-nums">{{ item.fpyPercentual }}%</span>
+              <span class="truncate text-[11px] font-semibold text-slate-700">{{ item.setor }} · {{ item.planta }}</span>
+              <span class="shrink-0 text-[11px] font-semibold text-slate-700 tabular-nums">{{ item.fpyPercentual }}%</span>
             </div>
-            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+            <div class="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
               <div class="h-full rounded-full bg-emerald-500" :style="{ width: Math.min(100, Math.max(0, item.fpyPercentual)) + '%' }"></div>
+              <span
+                class="absolute inset-y-0 w-0.5 bg-slate-800/70"
+                :style="{ left: FPY_META_PERCENTUAL + '%' }"
+                aria-hidden="true"
+                :title="`Meta: ${FPY_META_PERCENTUAL}%`"
+              ></span>
             </div>
-            <p class="mt-1 text-[9px] text-slate-400 tabular-nums">
+            <p class="mt-1 text-[11px] text-slate-600 tabular-nums">
               {{ item.aprovadasPrimeira }} aprovadas · {{ item.totalInspecoes }} inspeções consideradas
             </p>
           </div>
         </div>
-        <p v-else class="text-[10px] text-slate-400">Sem detalhamento por setor na resposta atual.</p>
+        <p v-else class="text-[11px] text-slate-600">Sem detalhamento por setor na resposta atual.</p>
       </div>
     </section>
 
     <!-- Retrabalho · 7 colunas -->
-    <section class="sm:col-span-1 lg:col-span-7 flex min-h-[315px] flex-col rounded-xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-all duration-200 hover:border-slate-300/90 hover:shadow-[0_4px_12px_rgba(15,23,42,0.06)]">
+    <section class="md:col-span-1 lg:col-span-7 flex min-h-[315px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
         <div class="flex items-center gap-2.5">
           <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-700">
             <RotateCcw :size="17" />
           </div>
           <div>
-            <p class="text-[10px] font-semibold uppercase tracking-[0.14em] text-orange-700">Histórico acumulado</p>
-            <h2 class="mt-1 text-base font-semibold tracking-tight text-slate-900">Distribuição dos retrabalhos por setor de origem</h2>
-            <p class="mt-1 max-w-xl text-[10px] leading-snug text-slate-500">Setores que originaram defeitos ou necessidade de refazer a peça</p>
+            <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-orange-700">Histórico acumulado</p>
+            <h2 class="mt-1 text-base font-semibold tracking-tight text-content-primary">Distribuição dos retrabalhos por setor de origem</h2>
+            <p class="mt-1 max-w-xl text-[11px] leading-snug text-slate-600">Setores que originaram defeitos ou necessidade de refazer a peça</p>
           </div>
         </div>
-        <span class="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600 tabular-nums">
+        <span class="shrink-0 rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 tabular-nums">
           {{ kpiD.totalRetrabalhos }} {{ kpiD.totalRetrabalhos === 1 ? 'caso' : 'casos' }}
         </span>
       </header>
 
       <div v-if="kpiD.totalRetrabalhos === 0" class="mt-4 flex flex-1 flex-col justify-center gap-4">
         <div class="flex items-center gap-3 rounded-lg border border-emerald-100 bg-emerald-50/70 px-4 py-3">
-          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-emerald-700 ring-1 ring-emerald-100">
+          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-card text-emerald-700 ring-1 ring-emerald-100">
             <Check :size="17" />
           </span>
           <div>
             <p class="text-xs font-semibold text-emerald-800">Monitoramento estável</p>
-            <p class="mt-0.5 text-[10px] text-emerald-700">Nenhuma peça precisou voltar para conserto nos setores.</p>
+            <p class="mt-0.5 text-[11px] text-emerald-700">Nenhuma peça precisou voltar para conserto nos setores.</p>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
-          <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 px-4 py-3">
-            <p class="text-[10px] font-medium text-slate-500">Ocorrências</p>
-            <p class="mt-1 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">0</p>
-            <p class="text-[9px] text-slate-400">registradas</p>
+          <div class="rounded-lg border border-border-subtle bg-slate-50/70 px-4 py-3">
+            <p class="text-[11px] font-medium text-slate-600">Ocorrências</p>
+            <p class="mt-1 text-2xl font-bold tracking-tight text-content-primary tabular-nums">0</p>
+            <p class="text-[11px] text-slate-600">registradas</p>
           </div>
-          <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 px-4 py-3">
-            <p class="text-[10px] font-medium text-slate-500">Reprocessamento</p>
-            <p class="mt-1 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">0 <span class="text-sm font-semibold text-slate-500">min</span></p>
-            <p class="text-[9px] text-slate-400">sem casos registrados</p>
+          <div class="rounded-lg border border-border-subtle bg-slate-50/70 px-4 py-3">
+            <p class="text-[11px] font-medium text-slate-600">Reprocessamento</p>
+            <p class="mt-1 text-2xl font-bold tracking-tight text-content-primary tabular-nums">0 <span class="text-sm font-semibold text-slate-600">min</span></p>
+            <p class="text-[11px] text-slate-600">sem casos registrados</p>
           </div>
         </div>
         <div class="h-1.5 overflow-hidden rounded-full bg-emerald-100" aria-label="Nenhum retrabalho registrado">
@@ -570,14 +614,14 @@ function classeGravidade(gravidade: string) {
         <div v-for="item in kpiD.setores" :key="item.setorId || item.setorOrigem">
           <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <span class="text-xs font-semibold text-slate-800">{{ item.setorOrigem }} · {{ item.planta }}</span>
-            <span class="text-[10px] font-semibold text-orange-700 tabular-nums">
+            <span class="text-[11px] font-semibold text-orange-700 tabular-nums">
               {{ item.totalRetrabalhos }} {{ item.totalRetrabalhos === 1 ? 'caso' : 'casos' }} · {{ item.percentualDoTotal }}% do total
             </span>
           </div>
           <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
             <div class="h-full rounded-full bg-orange-400 transition-all" :style="{ width: Math.min(100, Math.max(0, item.percentualDoTotal)) + '%' }"></div>
           </div>
-          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-500">
+          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
             <span class="tabular-nums">
               Tempo médio:
               <template v-if="item.tempoMedioMin === null">indisponível</template>
@@ -587,7 +631,7 @@ function classeGravidade(gravidade: string) {
           </div>
         </div>
       </div>
-      <p v-else class="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-[11px] text-slate-500">
+      <p v-else class="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-[11px] text-slate-600">
         Há casos registrados sem detalhamento por setor na resposta atual.
       </p>
     </section>
