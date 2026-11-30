@@ -1,0 +1,399 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, defineComponent } from 'vue'
+
+const {
+  apiGetMock,
+  routerPushMock,
+  socketOnHandlers,
+  socketDisconnectMock,
+  ioMock,
+} = vi.hoisted(() => {
+  const handlers: Record<string, Array<(...args: any[]) => void>> = {}
+  const disconnect = vi.fn()
+  const socketInstance = {
+    on: vi.fn((event: string, cb: (...args: any[]) => void) => {
+      if (!handlers[event]) handlers[event] = []
+      handlers[event].push(cb)
+    }),
+    disconnect,
+    connect: vi.fn(),
+    auth: {},
+  }
+  return {
+    apiGetMock: vi.fn(),
+    routerPushMock: vi.fn(),
+    socketOnHandlers: handlers,
+    socketDisconnectMock: disconnect,
+    ioMock: vi.fn(() => socketInstance),
+  }
+})
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: {} }),
+  useRouter: () => ({ push: routerPushMock }),
+}))
+
+vi.mock('socket.io-client', () => ({
+  io: ioMock,
+}))
+
+vi.mock('gsap', () => ({
+  gsap: {
+    killTweensOf: vi.fn(),
+    set: vi.fn(),
+    to: vi.fn(),
+    fromTo: vi.fn(),
+  },
+}))
+
+vi.mock('../../api/axios', () => ({
+  default: {
+    get: apiGetMock,
+  },
+  expireAuthSession: vi.fn(),
+  getApiOrigin: () => 'http://localhost:3000',
+  getApiSocketPath: () => '/socket.io',
+  isAuthSessionRejected: vi.fn(() => false),
+  refreshAccessToken: vi.fn(),
+}))
+
+import { sortNodesByRoute, useRastreamentoTv, type NodeTrackItem } from '../useRastreamentoTv'
+
+function mountRastreamentoTv() {
+  let exposed!: ReturnType<typeof useRastreamentoTv>
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+
+  const Wrapper = defineComponent({
+    setup() {
+      exposed = useRastreamentoTv()
+      return () => null
+    },
+  })
+
+  const app = createApp(Wrapper)
+  app.mount(container)
+
+  return {
+    tv: exposed,
+    unmount: () => {
+      app.unmount()
+      container.remove()
+    },
+  }
+}
+
+function emitSocketEvent(event: string, ...args: any[]) {
+  for (const cb of socketOnHandlers[event] || []) {
+    cb(...args)
+  }
+}
+
+describe('useRastreamentoTv', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+    Object.keys(socketOnHandlers).forEach((key) => {
+      delete socketOnHandlers[key]
+    })
+    localStorage.clear()
+    apiGetMock.mockResolvedValue({ data: [] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('aplica debounce de 350ms em eventos WebSocket para evitar rajadas de requisições', async () => {
+    const { unmount } = mountRastreamentoTv()
+    await Promise.resolve()
+
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+
+    emitSocketEvent('peca:avanco')
+    vi.advanceTimersByTime(150)
+    emitSocketEvent('rastreamento:atualizado')
+    vi.advanceTimersByTime(150)
+    emitSocketEvent('transferencia:realizada')
+    emitSocketEvent('transferencia:reaberta')
+
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(349)
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(1)
+    await Promise.resolve()
+
+    expect(apiGetMock).toHaveBeenCalledTimes(2)
+    expect(apiGetMock).toHaveBeenLastCalledWith('/lotes/rastreamento-tv', {
+      params: { limit: 50 },
+      signal: expect.any(AbortSignal),
+    })
+
+    unmount()
+  })
+
+  it('cancela requisição em voo via AbortController ao disparar nova busca e ignora erro de cancelamento', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    let resolveFirst!: (value: any) => void
+    const firstPromise = new Promise((resolve) => {
+      resolveFirst = resolve
+    })
+
+    apiGetMock
+      .mockImplementationOnce((_url: string, config?: { signal?: AbortSignal }) => {
+        return new Promise((resolve, reject) => {
+          config?.signal?.addEventListener('abort', () => {
+            reject({ code: 'ERR_CANCELED', name: 'CanceledError' })
+          })
+          void firstPromise.then(resolve)
+        })
+      })
+      .mockResolvedValueOnce({
+        data: [
+          {
+            id: 'op-2',
+            codigoBarras: 'OP-002',
+            status: 'EM_ANDAMENTO',
+            possuiCaixaTeste: false,
+            rastreamentos: [],
+          },
+        ],
+      })
+
+    const { tv, unmount } = mountRastreamentoTv()
+
+    const firstSignal = apiGetMock.mock.calls[0][1].signal as AbortSignal
+    expect(firstSignal.aborted).toBe(false)
+
+    const secondFetch = tv.fetchOrdensEPosicoes()
+    expect(firstSignal.aborted).toBe(true)
+
+    const secondSignal = apiGetMock.mock.calls[1][1].signal as AbortSignal
+    expect(secondSignal.aborted).toBe(false)
+
+    await secondFetch
+    resolveFirst({ data: [{ id: 'op-1', codigoBarras: 'OP-001', status: 'EM_ANDAMENTO', rastreamentos: [] }] })
+    await Promise.resolve()
+
+    expect(tv.ordens.value).toHaveLength(1)
+    expect(tv.ordens.value[0].id).toBe('op-2')
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+
+    consoleErrorSpy.mockRestore()
+    unmount()
+  })
+
+  it('aborta requisição em voo e limpa debounce pendente ao desmontar', async () => {
+    apiGetMock.mockImplementationOnce(() => new Promise(() => {}))
+
+    const { unmount } = mountRastreamentoTv()
+    const signal = apiGetMock.mock.calls[0][1].signal as AbortSignal
+
+    emitSocketEvent('peca:avanco')
+    unmount()
+
+    expect(signal.aborted).toBe(true)
+    expect(socketDisconnectMock).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(500)
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('monta e ordena trilhas de setores por rota do modelo, separa caixa teste/lote principal e filtra status finais', async () => {
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'op-finalizada',
+          codigoBarras: 'OP-FIN',
+          status: 'APROVADO',
+          rastreamentos: [],
+        },
+        {
+          id: 'op-aguardando',
+          codigoBarras: 'OP-AGU',
+          status: 'AGUARDANDO_MODELAGEM',
+          possuiCaixaTeste: true,
+          rastreamentos: [],
+        },
+        {
+          id: 'op-ativa',
+          codigoBarras: 'OP-100',
+          status: 'EM_ANDAMENTO',
+          possuiCaixaTeste: true,
+          slasPorSetor: { 'setor-costura': 120 },
+          modelo: {
+            id: 'mod-1',
+            nome: 'Tênis Runner',
+            possuiCaixaTeste: true,
+            rotas: [
+              { setorId: 'setor-corte', ordem: 1, slaAlvoMin: 60 },
+              { setorId: 'setor-costura', ordem: 2, slaAlvoMin: 90 },
+              { setorId: 'setor-montagem', ordem: 3, slaAlvoMin: 45 },
+            ],
+          },
+          rastreamentos: [
+            {
+              id: 'rast-2',
+              setorId: 'setor-montagem',
+              setor: { id: 'setor-montagem', nome: 'Montagem' },
+              tipoLote: 'LOTE_PRINCIPAL',
+              status: 'EM_PROCESSO',
+              dataEntrada: '2026-11-30T10:00:00.000Z',
+            },
+            {
+              id: 'rast-1',
+              setorId: 'setor-corte',
+              setor: { id: 'setor-corte', nome: 'Corte' },
+              tipoLote: 'LOTE_PRINCIPAL',
+              status: 'CONCLUIDO',
+              dataEntrada: '2026-11-30T08:00:00.000Z',
+              dataSaida: '2026-11-30T09:00:00.000Z',
+              tempoPermanenciaMin: 60,
+            },
+            {
+              id: 'rast-3',
+              setorId: 'setor-costura',
+              setor: { id: 'setor-costura', nome: 'Costura' },
+              tipoLote: 'LOTE_PRINCIPAL',
+              status: 'EM_PROCESSO',
+              dataEntrada: '2026-11-30T09:10:00.000Z',
+            },
+          ],
+        },
+      ],
+    })
+
+    const { tv, unmount } = mountRastreamentoTv()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(tv.ordens.value.map((o) => o.id)).toEqual(['op-aguardando', 'op-ativa'])
+
+    const opAguardando = tv.ordens.value[0]
+    expect(opAguardando.nodesCx).toEqual([])
+    expect(opAguardando.nodesLp).toEqual([])
+
+    const opAtiva = tv.ordens.value[1]
+    expect(opAtiva.nodesCx).toHaveLength(1)
+    expect(opAtiva.nodesCx[0].setorId).toBe('init')
+    expect(opAtiva.nodesCx[0].nome).toBe('Conferência Inicial')
+
+    expect(opAtiva.nodesLp.map((n) => n.setorId)).toEqual([
+      'setor-corte',
+      'setor-costura',
+      'setor-montagem',
+    ])
+    expect(opAtiva.nodesLp.map((n) => n.ordem)).toEqual([1, 2, 3])
+    expect(opAtiva.nodesLp[0].slaAlvoMin).toBeNull()
+    expect(opAtiva.nodesLp[1].slaAlvoMin).toBe(120)
+    expect(opAtiva.nodesLp[2].slaAlvoMin).toBeNull()
+
+    expect(tv.selectedOrdemId.value).toBe('op-aguardando')
+
+    unmount()
+  })
+
+  it('usa SLAs da rota do modelo quando a ordem não possui slasPorSetor nem snapshot', async () => {
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'op-rota',
+          codigoBarras: 'OP-200',
+          status: 'EM_ANDAMENTO',
+          possuiCaixaTeste: false,
+          modelo: {
+            id: 'mod-2',
+            nome: 'Tênis Trail',
+            rotas: [
+              { setorId: 'setor-corte', ordem: 1, slaAlvoMin: 60 },
+              { setorId: 'setor-costura', ordem: 2, slaAlvoMin: 90 },
+            ],
+          },
+          rastreamentos: [
+            {
+              id: 'r-2',
+              setorId: 'setor-costura',
+              setor: { id: 'setor-costura', nome: 'Costura' },
+              tipoLote: 'LOTE_PRINCIPAL',
+              status: 'EM_PROCESSO',
+              dataEntrada: '2026-11-30T09:00:00.000Z',
+            },
+            {
+              id: 'r-1',
+              setorId: 'setor-corte',
+              setor: { id: 'setor-corte', nome: 'Corte' },
+              tipoLote: 'LOTE_PRINCIPAL',
+              status: 'CONCLUIDO',
+              dataEntrada: '2026-11-30T08:00:00.000Z',
+            },
+          ],
+        },
+      ],
+    })
+
+    const { tv, unmount } = mountRastreamentoTv()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const [ordem] = tv.ordens.value
+    expect(ordem.nodesLp.map((n) => n.setorId)).toEqual(['setor-corte', 'setor-costura'])
+    expect(ordem.nodesLp.map((n) => n.slaAlvoMin)).toEqual([60, 90])
+
+    unmount()
+  })
+
+  it('sortNodesByRoute coloca init primeiro e usa dataEntrada como desempate para setores fora da rota', () => {
+    const nodes: NodeTrackItem[] = [
+      {
+        key: 'extra-2',
+        setorId: 'setor-extra-b',
+        nome: 'Extra B',
+        dataEntrada: '2026-11-30T11:00:00.000Z',
+        status: 'EM_PROCESSO',
+        ordem: 1,
+      },
+      {
+        key: 'rota-2',
+        setorId: 'setor-2',
+        nome: 'Setor 2',
+        dataEntrada: '2026-11-30T09:00:00.000Z',
+        status: 'EM_PROCESSO',
+        ordem: 1,
+      },
+      {
+        key: 'init',
+        setorId: 'init',
+        nome: 'Conferência Inicial',
+        dataEntrada: null,
+        status: 'EM_PROCESSO',
+        ordem: 1,
+      },
+      {
+        key: 'extra-1',
+        setorId: 'setor-extra-a',
+        nome: 'Extra A',
+        dataEntrada: '2026-11-30T10:00:00.000Z',
+        status: 'EM_PROCESSO',
+        ordem: 1,
+      },
+      {
+        key: 'rota-1',
+        setorId: 'setor-1',
+        nome: 'Setor 1',
+        dataEntrada: '2026-11-30T08:00:00.000Z',
+        status: 'CONCLUIDO',
+        ordem: 1,
+      },
+    ]
+
+    const sorted = sortNodesByRoute(nodes, [
+      { setorId: 'setor-1', ordem: 1 },
+      { setorId: 'setor-2', ordem: 2 },
+    ])
+
+    expect(sorted.map((n) => n.key)).toEqual(['init', 'rota-1', 'rota-2', 'extra-1', 'extra-2'])
+  })
+})
