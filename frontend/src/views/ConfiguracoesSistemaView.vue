@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   Activity,
   RefreshCw,
-  Search,
   Plus,
   X,
   Check,
@@ -24,6 +23,9 @@ import { useConfiguracoesSistema } from '../composables/useConfiguracoesSistema'
 import ConfigEditModal from '../components/configuracoes/ConfigEditModal.vue'
 import ConfigNovaOpcaoModal from '../components/configuracoes/ConfigNovaOpcaoModal.vue'
 import ConfigHistoricoTab from '../components/configuracoes/ConfigHistoricoTab.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterBar from '../components/ui/FilterBar.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 
 const {
   activeTab,
@@ -71,19 +73,13 @@ const {
 <template>
   <div class="config-root">
     <!-- Header Principal -->
-    <header class="config-header">
-      <div class="header-left">
-        <div class="header-icon-wrap" aria-hidden="true">
-          <Settings :size="24" />
-        </div>
-        <div>
-          <h1 class="header-title">Configurações do Sistema</h1>
-          <p class="header-subtitle">
-            Gestão unificada de parâmetros industriais, regras da esteira, plantas, SLAs e catálogos auxiliares.
-          </p>
-        </div>
-      </div>
-      <div class="header-actions">
+    <PageHeader
+      title="Configurações do Sistema"
+      subtitle="Gestão unificada de parâmetros industriais, regras da esteira, plantas, SLAs e catálogos auxiliares."
+      :icon="Settings"
+      :breadcrumbs="[{ label: 'Administração' }, { label: 'Configurações' }]"
+    >
+      <template #actions>
         <button
           type="button"
           class="btn-refresh"
@@ -91,11 +87,11 @@ const {
           @click="carregarTodosDados"
           title="Recarregar configurações"
         >
-          <RefreshCw :size="16" :class="{ 'spin-anim': loading }" />
+          <RefreshCw :size="16" :class="{ 'spin-anim': loading }" aria-hidden="true" />
           <span>{{ loading ? 'Sincronizando...' : 'Recarregar' }}</span>
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <!-- Barra de Navegação por Abas (Accessible Tablist) -->
     <nav class="config-tabs-nav" role="tablist" aria-label="Abas de Configuração">
@@ -281,12 +277,11 @@ const {
                     <td style="text-align: center;">
                       <button
                         type="button"
-                        class="status-badge-btn"
-                        :class="p.ativo ? 'badge-active' : 'badge-inactive'"
+                        class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
                         :disabled="!podeEditar"
                         @click="toggleStatusPlanta(p)"
                       >
-                        {{ p.ativo ? 'ATIVA' : 'INATIVA' }}
+                        <StatusBadge :status="p.ativo ? 'ATIVA' : 'INATIVA'" size="xs" />
                       </button>
                     </td>
                   </tr>
@@ -326,12 +321,11 @@ const {
                     <td style="text-align: center;">
                       <button
                         type="button"
-                        class="status-badge-btn"
-                        :class="s.ativo ? 'badge-active' : 'badge-inactive'"
+                        class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
                         :disabled="!podeEditar"
                         @click="toggleStatusSetor(s)"
                       >
-                        {{ s.ativo ? 'ATIVO' : 'INATIVO' }}
+                        <StatusBadge :status="s.ativo ? 'ATIVO' : 'INATIVO'" size="xs" />
                       </button>
                     </td>
                   </tr>
@@ -393,18 +387,13 @@ const {
         </div>
 
         <!-- Barra de Busca -->
-        <div class="filter-bar">
-          <div class="search-box">
-            <Search :size="16" />
-            <input
-              v-model="searchFluxo"
-              type="text"
-              placeholder="Buscar por status de origem, destino ou ação..."
-              aria-label="Filtrar transições"
-            />
-          </div>
-          <span class="results-count">{{ transicoesFiltradas.length }} regras cadastradas</span>
-        </div>
+        <FilterBar
+          v-model="searchFluxo"
+          class="mb-3"
+          placeholder="Buscar por status de origem, destino ou ação..."
+          aria-label="Filtrar transições"
+          :results-label="`${transicoesFiltradas.length} regras cadastradas`"
+        />
 
         <!-- Tabela de Transições -->
         <div class="table-container">
@@ -465,12 +454,11 @@ const {
                 <td style="text-align: center;">
                   <button
                     type="button"
-                    class="status-badge-btn"
-                    :class="t.ativo ? 'badge-active' : 'badge-inactive'"
+                    class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
                     :disabled="!podeEditar"
                     @click="toggleFlagTransicao(t, 'ativo')"
                   >
-                    {{ t.ativo ? 'ATIVA' : 'INATIVA' }}
+                    <StatusBadge :status="t.ativo ? 'ATIVA' : 'INATIVA'" size="xs" />
                   </button>
                 </td>
               </tr>
@@ -533,12 +521,11 @@ const {
                 <td style="text-align: center;">
                   <button
                     type="button"
-                    class="status-badge-btn"
-                    :class="op.ativo ? 'badge-active' : 'badge-inactive'"
+                    class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
                     :disabled="!podeEditar"
                     @click="toggleStatusOpcao(op)"
                   >
-                    {{ op.ativo ? 'ATIVO' : 'INATIVO' }}
+                    <StatusBadge :status="op.ativo ? 'ATIVO' : 'INATIVO'" size="xs" />
                   </button>
                 </td>
               </tr>

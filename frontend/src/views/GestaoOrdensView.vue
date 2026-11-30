@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ClipboardList,
   Plus,
   RefreshCw,
-  Search,
   Package,
   AlertCircle,
   CheckCircle2,
@@ -16,7 +15,6 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
-  X,
 } from '@lucide/vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
@@ -26,6 +24,9 @@ import OrderCreateModal from '../components/ordens/OrderCreateModal.vue'
 import OrderPrintModal from '../components/ordens/OrderPrintModal.vue'
 import OrderHistoryModal from '../components/ordens/OrderHistoryModal.vue'
 import OrderMaintenanceModal from '../components/ordens/OrderMaintenanceModal.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterBar from '../components/ui/FilterBar.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import type { OrdemTeste, Modelo, Planta } from '../components/ordens/types'
 
 interface Toast {
@@ -113,7 +114,6 @@ const currentPage = ref(1)
 const pageSize = ref(15)
 const totalItems = ref(0)
 const totalPages = ref(1)
-let searchDebounceTimeout: any = null
 
 async function onOrdemCreated() {
   currentPage.value = 1
@@ -127,44 +127,6 @@ function onManutencaoSaved(loteAtualizado: any) {
   }
 }
 
-// ─── Helpers de Status ─────────────────────────────────────────
-const statusConfig: Record<string, { label: string; cls: string }> = {
-  AGUARDANDO_MODELAGEM:      { label: 'Aguardando Modelagem',   cls: 'badge--orange' },
-  AGUARDANDO_MATERIAL:        { label: 'Aguardando Material',    cls: 'badge--amber' },
-  CONFERENCIA_INICIAL:        { label: 'Conferência Inicial',    cls: 'badge--blue' },
-  AGUARDANDO_VALIDACAO:       { label: 'Aguardando Validação',   cls: 'badge--amber' },
-  EM_CORTE:                   { label: 'Em Corte',               cls: 'badge--blue' },
-  INSPECAO_QUALIDADE:         { label: 'Inspeção Qualidade',     cls: 'badge--violet' },
-  EM_RETRABALHO:              { label: 'Em Retrabalho',          cls: 'badge--orange' },
-  SERIGRAFIA:                 { label: 'Serigrafia',             cls: 'badge--blue' },
-  APOIO:                      { label: 'Apoio',                  cls: 'badge--blue' },
-  BORDADO:                    { label: 'Bordado',                cls: 'badge--blue' },
-  COSTURA_PROGRAMADA:         { label: 'Costura Programada',     cls: 'badge--blue' },
-  COSTURA:                    { label: 'Costura',                cls: 'badge--blue' },
-  PRE_FABRICADO:              { label: 'Pré-fabricado',          cls: 'badge--blue' },
-  MONTAGEM:                   { label: 'Montagem',               cls: 'badge--indigo' },
-  VULCANIZADO:                { label: 'Vulcanizado',            cls: 'badge--indigo' },
-  LABORATORIO:                { label: 'Laboratório',            cls: 'badge--violet' },
-  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Resultado',   cls: 'badge--amber' },
-  APROVACAO_CONCESSAO:        { label: 'Aprovação/Concessão',    cls: 'badge--amber' },
-  APROVADO:                   { label: 'Aprovado',               cls: 'badge--green' },
-  REPROVADO:                  { label: 'Reprovado',              cls: 'badge--red' },
-  LIBERADO_PRODUCAO:          { label: 'Liberado Produção',      cls: 'badge--green' },
-}
-
-const prioridadeConfig: Record<string, { label: string; cls: string }> = {
-  ALTA:  { label: 'Alta',  cls: 'badge--red' },
-  MEDIA: { label: 'Média', cls: 'badge--amber' },
-  BAIXA: { label: 'Baixa', cls: 'badge--slate' },
-}
-
-function getStatus(s: string) {
-  return statusConfig[s] ?? { label: s, cls: 'badge--slate' }
-}
-function getPrioridade(p: string) {
-  return prioridadeConfig[p] ?? { label: p, cls: 'badge--slate' }
-}
-
 // ─── Computed ──────────────────────────────────────────────────
 const stats = computed(() => ({
   total: totalItems.value,
@@ -176,12 +138,9 @@ const stats = computed(() => ({
 }))
 
 // ─── Controles de Busca e Paginação ────────────────────────────
-function onSearchInput() {
-  clearTimeout(searchDebounceTimeout)
-  searchDebounceTimeout = setTimeout(() => {
-    currentPage.value = 1
-    void fetchOrdens()
-  }, 300)
+function onSearchTriggered() {
+  currentPage.value = 1
+  void fetchOrdens()
 }
 
 function clearSearch() {
@@ -213,7 +172,13 @@ function addToast(type: 'success' | 'error', message: string) {
 }
 
 // ─── Requisições ───────────────────────────────────────────────
+let fetchOrdensAbortController: AbortController | null = null
+
 async function fetchOrdens() {
+  fetchOrdensAbortController?.abort()
+  const controller = new AbortController()
+  fetchOrdensAbortController = controller
+
   loading.value = true
   try {
     const q = searchQuery.value.trim()
@@ -222,7 +187,8 @@ async function fetchOrdens() {
         page: currentPage.value,
         limit: pageSize.value,
         ...(q ? { q } : {})
-      }
+      },
+      signal: controller.signal
     })
 
     if (data && typeof data === 'object' && Array.isArray((data as any).data)) {
@@ -236,10 +202,15 @@ async function fetchOrdens() {
       totalItems.value = headerTotal ? Number(headerTotal) : ordens.value.length
       totalPages.value = Math.max(1, Math.ceil(totalItems.value / pageSize.value))
     }
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+      return
+    }
     addToast('error', 'Erro ao carregar ordens de produção.')
   } finally {
-    loading.value = false
+    if (fetchOrdensAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -258,6 +229,10 @@ async function fetchDropdownData() {
 // ─── Lifecycle ─────────────────────────────────────────────────
 onMounted(async () => {
   await Promise.all([fetchOrdens(), fetchDropdownData()])
+})
+
+onUnmounted(() => {
+  fetchOrdensAbortController?.abort()
 })
 </script>
 
@@ -284,17 +259,13 @@ onMounted(async () => {
     </Teleport>
 
     <!-- ── PAGE HEADER ────────────────────────────────────── -->
-    <header class="go-header">
-      <div class="go-header-left">
-        <div class="page-icon-wrap" aria-hidden="true">
-          <ClipboardList :size="20" />
-        </div>
-        <div>
-          <h1 class="go-title">Gestão de Ordens de Teste</h1>
-          <p class="go-subtitle">Crie e acompanhe as ordens de produção que geram códigos de barras para o chão de fábrica.</p>
-        </div>
-      </div>
-      <div class="go-header-actions">
+    <PageHeader
+      title="Gestão de Ordens de Teste"
+      subtitle="Crie e acompanhe as ordens de produção que geram códigos de barras para o chão de fábrica."
+      :icon="ClipboardList"
+      :breadcrumbs="[{ label: 'Produção' }, { label: 'Gestão de Ordens' }]"
+    >
+      <template #actions>
         <button
           id="btn-refresh-ordens"
           type="button"
@@ -315,8 +286,8 @@ onMounted(async () => {
           <Plus :size="16" aria-hidden="true" />
           <span>Nova Ordem de Teste</span>
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <!-- ── KPI STRIP ──────────────────────────────────────── -->
     <section class="kpi-strip" aria-label="Estatísticas de ordens">
@@ -351,29 +322,15 @@ onMounted(async () => {
     </section>
 
     <!-- ── TOOLBAR ────────────────────────────────────────── -->
-    <div class="go-toolbar">
-      <div class="search-wrap">
-        <Search :size="15" class="search-icon" aria-hidden="true" />
-        <input
-          id="input-search-ordens"
-          v-model="searchQuery"
-          @input="onSearchInput"
-          type="search"
-          class="search-input"
-          placeholder="Buscar por código de barras ou modelo..."
-          aria-label="Buscar ordens"
-        />
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="btn-clear-search"
-          @click="clearSearch"
-          aria-label="Limpar busca"
-        >
-          <X :size="14" />
-        </button>
-      </div>
-    </div>
+    <FilterBar
+      v-model="searchQuery"
+      input-id="input-search-ordens"
+      placeholder="Buscar por código de barras ou modelo..."
+      aria-label="Buscar ordens"
+      :debounce-ms="400"
+      @search="onSearchTriggered"
+      @clear="clearSearch"
+    />
 
     <!-- ── TABLE ──────────────────────────────────────────── -->
     <div class="table-card">
@@ -415,13 +372,14 @@ onMounted(async () => {
             <tr v-for="ordem in ordens" :key="ordem.id" class="go-row">
               <td>
                 <span class="barcode-cell">{{ ordem.codigoBarras }}</span>
-                <span
+                <StatusBadge
                   v-if="ordem.permitirAvancoParcial"
-                  class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
+                  status="PARCIAL"
+                  label="Parcial"
+                  size="xs"
+                  class="ml-1.5"
                   title="Ordem com avanço parcial ativo (TASK-048)"
-                >
-                  Parcial
-                </span>
+                />
               </td>
               <td>
                 <div class="model-info-cell">
@@ -430,14 +388,10 @@ onMounted(async () => {
                 </div>
               </td>
               <td class="text-center">
-                <span class="badge" :class="getPrioridade(ordem.prioridadePcp).cls">
-                  {{ getPrioridade(ordem.prioridadePcp).label }}
-                </span>
+                <StatusBadge :status="ordem.prioridadePcp" size="xs" />
               </td>
               <td class="text-center">
-                <span class="badge" :class="getStatus(ordem.status).cls">
-                  {{ getStatus(ordem.status).label }}
-                </span>
+                <StatusBadge :status="ordem.status" size="xs" />
               </td>
               <td class="text-center">
                 <span

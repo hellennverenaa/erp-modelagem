@@ -3,7 +3,6 @@ import {
   Layers,
   Plus,
   RefreshCw,
-  Search,
   Package,
   CheckCircle2,
   XCircle,
@@ -15,6 +14,9 @@ import { authStore } from '../api/auth.store'
 import { formatDate, formatDateOnly } from '../utils/date'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
 import ModeloWizardModal from '../components/modelos/ModeloWizardModal.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterBar from '../components/ui/FilterBar.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import { useGestaoModelos } from '../composables/useGestaoModelos'
 
 const {
@@ -38,7 +40,6 @@ const {
   podeEditarCatalogo,
   stats,
   filteredCatalogo,
-  getStatusBadge,
   sanitizeCodigoProduto,
   fetchModelos,
   handleMarcaCreated,
@@ -77,17 +78,13 @@ const {
     </Teleport>
 
     <!-- Page Header -->
-    <header class="gm-header">
-      <div class="gm-header-left">
-        <div class="page-icon-wrap" aria-hidden="true">
-          <Layers :size="20" />
-        </div>
-        <div>
-          <h1 class="gm-title">Catálogo de Modelos</h1>
-          <p class="gm-subtitle">Cadastre e gerencie os modelos de calçado que serão submetidos a testes de produção.</p>
-        </div>
-      </div>
-      <div class="gm-header-actions">
+    <PageHeader
+      title="Catálogo de Modelos"
+      subtitle="Cadastre e gerencie os modelos de calçado que serão submetidos a testes de produção."
+      :icon="Layers"
+      :breadcrumbs="[{ label: 'Modelagem' }, { label: 'Catálogo de Modelos' }]"
+    >
+      <template #actions>
         <button
           id="btn-refresh-modelos"
           type="button"
@@ -108,8 +105,8 @@ const {
           <Plus :size="16" aria-hidden="true" />
           <span>Novo Modelo</span>
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <!-- KPI Strip -->
     <section class="kpi-strip" aria-label="Estatísticas do catálogo">
@@ -144,19 +141,12 @@ const {
     </section>
 
     <!-- Toolbar -->
-    <div class="gm-toolbar">
-      <div class="search-wrap">
-        <Search :size="15" class="search-icon" aria-hidden="true" />
-        <input
-          id="input-search-modelos"
-          v-model="searchQuery"
-          type="search"
-          class="search-input"
-          placeholder="Buscar por nome, código ou marca..."
-          aria-label="Buscar modelos"
-        />
-      </div>
-    </div>
+    <FilterBar
+      v-model="searchQuery"
+      input-id="input-search-modelos"
+      placeholder="Buscar por nome, código ou marca..."
+      aria-label="Buscar modelos"
+    />
 
     <!-- Table Card -->
     <div class="table-card">
@@ -218,9 +208,7 @@ const {
                 <span v-else class="empty-dash">—</span>
               </td>
               <td class="text-center">
-                <span class="badge" :class="getStatusBadge(modelo.status).cls">
-                  {{ getStatusBadge(modelo.status).label }}
-                </span>
+                <StatusBadge :status="modelo.status" size="xs" />
               </td>
               <td class="date-cell">{{ formatDate(modelo.createdAt) }}</td>
               <td v-if="authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS')" class="text-center">

@@ -4,6 +4,7 @@ import { Html5Qrcode } from 'html5-qrcode'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import ModalAuthQuiosque from '../components/ModalAuthQuiosque.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import {
   ShieldCheck,
   Search,
@@ -222,7 +223,7 @@ function tocarSomSucesso() {
     gain.connect(ctx.destination)
     osc.start()
     osc.stop(ctx.currentTime + 0.2)
-  } catch (e) {
+  } catch (_e) {
     // Audio Context restrito pelo navegador
   }
 }
@@ -552,32 +553,24 @@ onUnmounted(() => {
         </button>
       </div>
       <!-- ══ HEADER DA CENTRAL DE QUALIDADE ════════════════════════════════ -->
-      <header class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 rounded-2xl bg-slate-900/90 border border-slate-800 backdrop-blur-md shadow-xl text-white">
-        <div class="flex items-center gap-4">
-          <div class="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center flex-shrink-0 shadow-inner">
-            <ShieldCheck :size="28" />
-          </div>
-          <div>
-            <div class="flex items-center gap-2.5">
-              <h1 class="text-xl font-bold tracking-tight text-white">Central de Inspeção de Qualidade</h1>
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                Posto Ativo
-              </span>
-            </div>
-            <p class="text-xs text-slate-400 mt-1">Avaliação técnica de lote, liberação de produção e retrabalho cirúrgico</p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 text-xs font-semibold text-slate-200 transition shadow-xs cursor-pointer"
-          @click="forcarFocoInput"
-        >
-          <Scan :size="16" class="text-indigo-400" />
-          <span>Focar Leitor (Scanner)</span>
-        </button>
-      </header>
+      <PageHeader
+        title="Central de Inspeção de Qualidade"
+        subtitle="Avaliação técnica de lote, liberação de produção e retrabalho cirúrgico"
+        :icon="ShieldCheck"
+        :breadcrumbs="[{ label: 'Produção' }, { label: 'Inspeção de Qualidade' }]"
+        :badges="[{ label: 'Posto Ativo', status: 'ONLINE', dot: true }]"
+      >
+        <template #actions>
+          <button
+            type="button"
+            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-control bg-brand-primary-dark hover:bg-slate-800 text-xs font-semibold text-white transition shadow-card cursor-pointer"
+            @click="forcarFocoInput"
+          >
+            <Scan :size="16" class="text-indigo-300" aria-hidden="true" />
+            <span>Focar Leitor (Scanner)</span>
+          </button>
+        </template>
+      </PageHeader>
 
       <!-- ══ PAINEL DE BIPAGEM / SELEÇÃO DA OP ══════════════════════════════ -->
       <section class="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">

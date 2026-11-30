@@ -8,6 +8,7 @@ import BipagemCameraModal from '../components/bipagem/BipagemCameraModal.vue'
 import BipagemOcorrenciaModal from '../components/bipagem/BipagemOcorrenciaModal.vue'
 import BipagemRfidModal from '../components/bipagem/BipagemRfidModal.vue'
 import BipagemBloqueioModal, { type BloqueioInfo } from '../components/bipagem/BipagemBloqueioModal.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import {
   Barcode,
   ArrowRight,
@@ -758,7 +759,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="bp-root">
+  <div class="bp-root font-sans bg-surface-canvas text-content-primary">
     <!-- ══ TOAST NOTIFICATION ═══════════════════════════════════════════ -->
     <Transition name="toast-slide">
       <div v-if="showToast" class="bp-toast" :class="`bp-toast--${toastType}`" role="alert">
@@ -833,14 +834,11 @@ onMounted(async () => {
           </div>
         </div>
         <div v-if="ordemAtiva" class="bp-header-badge">
-          <span
-            class="flow-badge"
-            :class="ordemPermiteAvancoParcial ? 'flow-badge--parcial' : 'flow-badge--total'"
-          >
-            <Layers v-if="ordemPermiteAvancoParcial" :size="13" aria-hidden="true" />
-            <Box v-else :size="13" aria-hidden="true" />
-            <span>{{ ordemPermiteAvancoParcial ? 'Avanço Parcial (TASK-048)' : 'Fluxo Total (Bloco)' }}</span>
-          </span>
+          <StatusBadge
+            :status="ordemPermiteAvancoParcial ? 'PARCIAL' : 'TOTAL'"
+            size="sm"
+            dot
+          />
         </div>
       </header>
 

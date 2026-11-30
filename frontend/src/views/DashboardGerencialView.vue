@@ -3,6 +3,9 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { io } from 'socket.io-client'
 import api, { getApiOrigin, getApiSocketPath } from '../api/axios'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterBar from '../components/ui/FilterBar.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 import type { DashboardFilterOptions, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, RetrabalhoSetor } from '../types/dashboardGerencial'
 import {
   Image as ImageIcon,
@@ -11,8 +14,6 @@ import {
   ChevronRight,
   ChevronDown,
   RefreshCw,
-  Wifi,
-  WifiOff,
   Layers
 } from '@lucide/vue'
 
@@ -325,131 +326,114 @@ onUnmounted(() => {
     <div class="mx-auto w-full max-w-[1780px] space-y-5 px-4 py-4 sm:px-6 sm:py-5">
 
       <!-- Cabeçalho executivo -->
-      <header class="flex flex-col gap-5 border-b border-[#E2E8F0] pb-5 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex min-w-0 items-center gap-3">
-          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
-            <Layers :size="21" />
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-3">
-              <h1 class="text-2xl font-bold tracking-tight text-slate-900">
-                Torre de Controle de Produção
-              </h1>
-              <span class="inline-flex items-center rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-700">
-                Telemetria de Ciclo &amp; SLA
-              </span>
-            </div>
-            <p class="mt-0.5 text-sm text-slate-500">
-              Lead Time, Saúde Operacional, qualidade fabril e retrabalho
-            </p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 self-end sm:self-auto">
-          <div
-            class="inline-flex items-center gap-2 rounded-full border px-3 py-2 text-[10px] font-semibold transition-colors"
-            :class="liveStatus === 'CONNECTED'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-              : 'border-slate-200 bg-white text-slate-500'"
-          >
-            <span class="h-2 w-2 rounded-full" :class="liveStatus === 'CONNECTED' ? 'bg-emerald-500' : 'bg-slate-400'"></span>
-            <Wifi v-if="liveStatus === 'CONNECTED'" :size="13" />
-            <WifiOff v-else :size="13" />
-            <span>{{ liveStatus === 'CONNECTED' ? 'Live Sync Ativo' : 'Offline' }}</span>
-          </div>
+      <PageHeader
+        title="Torre de Controle de Produção"
+        subtitle="Lead Time, Saúde Operacional, qualidade fabril e retrabalho"
+        :icon="Layers"
+        :breadcrumbs="[{ label: 'Acesso rápido' }, { label: 'Torre de Controle' }]"
+        :badges="[{ label: 'Telemetria de Ciclo & SLA', variant: 'indigo' }]"
+      >
+        <template #actions>
+          <StatusBadge
+            :status="liveStatus"
+            :label="liveStatus === 'CONNECTED' ? 'Live Sync Ativo' : 'Offline'"
+            dot
+            size="sm"
+          />
           <button
             type="button"
-            class="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2 text-[11px] font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+            class="inline-flex items-center gap-2 rounded-control border border-slate-200 bg-surface-card px-3.5 py-2 text-xs font-semibold text-content-secondary shadow-card transition-colors hover:bg-surface-canvas disabled:cursor-wait disabled:opacity-60"
             @click="fetchKpis"
             :disabled="loading"
             aria-label="Atualizar indicadores"
           >
-            <RefreshCw :size="13" :class="{ 'animate-spin': loading }" />
+            <RefreshCw :size="13" :class="{ 'animate-spin': loading }" aria-hidden="true" />
             <span>Atualizar</span>
           </button>
-        </div>
-      </header>
+        </template>
+      </PageHeader>
 
-      <section class="rounded-xl border border-slate-200/80 bg-white p-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)]" aria-label="Filtros da Torre de Controle">
+      <section class="rounded-card border border-slate-200/80 bg-surface-card p-2 shadow-card" aria-label="Filtros da Torre de Controle">
         <div class="flex min-h-9 items-center justify-between gap-3">
           <button
             type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-50"
+            class="flex min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-canvas"
             :aria-expanded="filtrosExpandidos"
             aria-controls="dashboard-filtros-opcoes"
             @click="filtrosExpandidos = !filtrosExpandidos"
           >
-            <span class="shrink-0 text-[11px] font-semibold text-slate-700">Filtros</span>
-            <span
+            <span class="shrink-0 text-[11px] font-semibold text-content-secondary">Filtros</span>
+            <StatusBadge
               v-if="quantidadeFiltrosAtivos > 0"
-              class="shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
-            >{{ quantidadeFiltrosAtivos }} ativos</span>
-            <span class="truncate text-[10px] text-slate-400">{{ resumoFiltros }}</span>
-            <ChevronDown :size="14" class="ml-auto shrink-0 text-slate-500 transition-transform" :class="{ 'rotate-180': filtrosExpandidos }" />
+              :label="`${quantidadeFiltrosAtivos} ativos`"
+              variant="indigo"
+              size="xs"
+            />
+            <span class="truncate text-[10px] text-content-subtle">{{ resumoFiltros }}</span>
+            <ChevronDown :size="14" class="ml-auto shrink-0 text-content-muted transition-transform" :class="{ 'rotate-180': filtrosExpandidos }" aria-hidden="true" />
           </button>
           <button
             v-if="quantidadeFiltrosAtivos > 0 && !filtrosExpandidos"
             type="button"
-            class="shrink-0 rounded-lg px-2 py-1.5 text-[10px] font-semibold text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-700 disabled:opacity-50"
+            class="shrink-0 rounded-control px-2 py-1.5 text-[10px] font-semibold text-content-muted transition-colors hover:bg-surface-canvas hover:text-content-secondary disabled:opacity-50"
             :disabled="loading"
             @click="limparFiltros"
           >Limpar</button>
         </div>
 
         <div v-show="filtrosExpandidos" id="dashboard-filtros-opcoes" class="mt-2 border-t border-slate-100 px-2 pb-1 pt-3">
-          <div
-            class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:items-end"
-            :class="opcoesFiltro.acessoTodasPlantas ? 'lg:grid-cols-5' : 'lg:grid-cols-4'"
-          >
-            <label v-if="opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[10px] font-semibold text-slate-600">
-              Planta
-              <select v-model="filtros.plantaId" class="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700" @change="atualizarSetorSelecionado">
-                <option value="">Todas as plantas</option>
-                <option v-for="planta in opcoesFiltro.plantas" :key="planta.id" :value="planta.id">
-                  {{ planta.nome }}{{ planta.ativo ? '' : ' (inativa)' }}
-                </option>
-              </select>
-            </label>
+          <FilterBar :searchable="false">
+            <template #filters>
+              <label v-if="opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+                Planta
+                <select v-model="filtros.plantaId" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" @change="atualizarSetorSelecionado">
+                  <option value="">Todas as plantas</option>
+                  <option v-for="planta in opcoesFiltro.plantas" :key="planta.id" :value="planta.id">
+                    {{ planta.nome }}{{ planta.ativo ? '' : ' (inativa)' }}
+                  </option>
+                </select>
+              </label>
 
-            <label class="flex flex-col gap-1 text-[10px] font-semibold text-slate-600">
-              Setor
-              <select v-model="filtros.setorId" class="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700">
-                <option value="">
-                  {{ opcoesFiltroCarregando ? 'Carregando setores...' : erroOpcoesFiltro ? 'Falha ao carregar setores' : 'Todos os setores' }}
-                </option>
-                <option v-if="!opcoesFiltroCarregando && !erroOpcoesFiltro && setoresDisponiveis.length === 0" disabled value="__sem_setores">
-                  Nenhum setor disponível
-                </option>
-                <option v-for="setor in setoresDisponiveis" :key="setor.id" :value="setor.id">
-                  {{ setor.nome }}{{ opcoesFiltro.acessoTodasPlantas && !filtros.plantaId ? ` — ${setor.planta}` : '' }}{{ setor.ativo ? '' : ' (inativo)' }}
-                </option>
-              </select>
-            </label>
+              <label class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+                Setor
+                <select v-model="filtros.setorId" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary">
+                  <option value="">
+                    {{ opcoesFiltroCarregando ? 'Carregando setores...' : erroOpcoesFiltro ? 'Falha ao carregar setores' : 'Todos os setores' }}
+                  </option>
+                  <option v-if="!opcoesFiltroCarregando && !erroOpcoesFiltro && setoresDisponiveis.length === 0" disabled value="__sem_setores">
+                    Nenhum setor disponível
+                  </option>
+                  <option v-for="setor in setoresDisponiveis" :key="setor.id" :value="setor.id">
+                    {{ setor.nome }}{{ opcoesFiltro.acessoTodasPlantas && !filtros.plantaId ? ` — ${setor.planta}` : '' }}{{ setor.ativo ? '' : ' (inativo)' }}
+                  </option>
+                </select>
+              </label>
 
-            <label class="flex flex-col gap-1 text-[10px] font-semibold text-slate-600">
-              Data inicial
-              <input v-model="filtros.dataInicio" type="date" class="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700" />
-            </label>
-            <label class="flex flex-col gap-1 text-[10px] font-semibold text-slate-600">
-              Data final
-              <input v-model="filtros.dataFim" type="date" class="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700" />
-            </label>
+              <label class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+                Data inicial
+                <input v-model="filtros.dataInicio" type="date" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" />
+              </label>
+              <label class="flex flex-col gap-1 text-[10px] font-semibold text-content-secondary">
+                Data final
+                <input v-model="filtros.dataFim" type="date" class="h-9 rounded-control border border-slate-200 bg-surface-card px-3 text-xs text-content-secondary" />
+              </label>
+            </template>
 
-            <div class="flex gap-2">
+            <template #actions>
               <button
                 type="button"
-                class="h-9 flex-1 rounded-lg bg-slate-900 px-3 text-[11px] font-semibold text-white transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                class="h-9 rounded-control bg-brand-primary-dark px-3 text-[11px] font-semibold text-white transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="periodoInvalido || loading"
                 @click="fetchKpis"
               >Aplicar filtros</button>
               <button
                 type="button"
-                class="h-9 rounded-lg border border-slate-200 px-3 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                class="h-9 rounded-control border border-slate-200 px-3 text-[11px] font-semibold text-content-secondary transition-colors hover:bg-surface-canvas disabled:opacity-50"
                 :disabled="loading"
                 @click="limparFiltros"
               >Limpar</button>
-            </div>
-          </div>
+            </template>
+          </FilterBar>
 
           <div v-if="erroOpcoesFiltro" role="alert" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-rose-600">
             <span>Não foi possível carregar os setores. Confira a conexão com a API.</span>
