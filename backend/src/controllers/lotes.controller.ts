@@ -6,7 +6,6 @@ import { finalizarNovoTeste, NovoTesteServiceError } from '../services/novo-test
 import { RouteIntegrityError } from '../services/route-integrity.service';
 import { finalizarNovoTesteSchema } from '../schemas/novo-teste.schema';
 import { ModelPiecesError } from '../services/model-pieces.service';
-import { LoteService, LoteServiceError } from '../services/lote.service';
 import { TicketService, TicketServiceError } from '../services/ticket.service';
 import { loteQueryService, LoteQueryError } from '../services/lote-query.service';
 import { loteCommandService, LoteCommandError } from '../services/lote-command.service';
@@ -82,7 +81,7 @@ export class LotesController {
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const ordem = await LoteService.criarOrdemPcp(
+      const ordem = await loteCommandService.criarOrdemPcp(
         parsed.data,
         {
           userId: req.user.userId,
@@ -94,8 +93,8 @@ export class LotesController {
       );
       return res.status(201).json({ message: 'Ordem criada e enviada para a fila da Modelagem.', ordem, lote: ordem });
     } catch (error: any) {
-      if (error instanceof LoteServiceError) {
-        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...error.extra });
+      if (error instanceof LoteCommandError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...(error.extra || {}) });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao criar ordem do PCP:');
       return res.status(500).json({ error: 'Erro ao criar a ordem do PCP.', code: 'PCP_ORDER_CREATE_FAILED' });
@@ -115,7 +114,7 @@ export class LotesController {
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const result = await LoteService.salvarConfiguracaoPecasModelagem(
+      const result = await loteCommandService.salvarConfiguracaoPecasModelagem(
         id.data,
         parsed.data,
         req.user?.plantaId,
@@ -128,7 +127,7 @@ export class LotesController {
       return res.json({ message: 'Peças e decisão de Caixa Teste salvas.', ordem: result.ordem, pecas: result.pecas, totalPecas: result.pecas.length });
     } catch (error: any) {
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
-      if (error instanceof LoteServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      if (error instanceof LoteCommandError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao salvar configuração de peças da Modelagem:');
       return res.status(500).json({ error: 'Erro ao salvar as peças da Modelagem.', code: 'MODELAGEM_PIECES_SAVE_FAILED' });
     }
@@ -143,7 +142,7 @@ export class LotesController {
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const ordem = await LoteService.finalizarConfiguracaoModelagem(
+      const ordem = await loteCommandService.finalizarConfiguracaoModelagem(
         id.data,
         parsed.data,
         req.user?.plantaId,
@@ -152,7 +151,7 @@ export class LotesController {
       return res.json({ message: 'Modelagem concluída. A ordem foi liberada para produção.', ordem });
     } catch (error: any) {
       if (error instanceof RouteIntegrityError) return res.status(400).json({ error: error.message, code: error.code });
-      if (error instanceof LoteServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      if (error instanceof LoteCommandError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao finalizar configuração da Modelagem:');
       return res.status(500).json({ error: 'Erro ao finalizar a configuração da Modelagem.', code: 'MODELAGEM_FINALIZE_FAILED' });
     }

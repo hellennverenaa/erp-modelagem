@@ -221,6 +221,150 @@ describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Cor
       .toThrow(new RouteIntegrityError('O setor Telas deve estar presente somente quando Serigrafia estiver ativa.'));
   });
 
+  it('deve aceitar quando SERIGRAFIA e TELAS estiverem ambos presentes', async () => {
+    const pecas: PecaCorteInput[] = [
+      { setorCorteOpcaoId: 'opt-lectra' },
+      { setorCorteOpcaoId: 'opt-ponte' }
+    ];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+        { id: 'opt-ponte', valor: 'PONTE', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-dub', valor: 'CORTE_DUBLAGEM' },
+        { id: 't-corte-ponte', valor: 'CORTE_PONTE' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-apoio', valor: 'APOIO' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+        { id: 't-lab', valor: 'LABORATORIO' },
+        { id: 't-serigrafia', valor: 'SERIGRAFIA' },
+        { id: 't-telas', valor: 'TELAS' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-corte-dub', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-corte-ponte', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-8', plantaId: 'planta-1', tipoOpcaoId: 't-apoio', ativo: true },
+      { id: 's-9', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-10', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-11', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+      { id: 's-12', plantaId: 'planta-1', tipoOpcaoId: 't-serigrafia', ativo: true },
+      { id: 's-13', plantaId: 'planta-1', tipoOpcaoId: 't-telas', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+
+    const rota: RotaEtapaInput[] = setoresMock.map((s, idx) => ({ setorId: s.id, ordem: idx + 1 }));
+
+    await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
+      .resolves
+      .toBeUndefined();
+  });
+
+  it('deve rejeitar se SERIGRAFIA estiver presente sem TELAS', async () => {
+    const pecas: PecaCorteInput[] = [
+      { setorCorteOpcaoId: 'opt-lectra' },
+      { setorCorteOpcaoId: 'opt-ponte' }
+    ];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+        { id: 'opt-ponte', valor: 'PONTE', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-dub', valor: 'CORTE_DUBLAGEM' },
+        { id: 't-corte-ponte', valor: 'CORTE_PONTE' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-apoio', valor: 'APOIO' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+        { id: 't-lab', valor: 'LABORATORIO' },
+        { id: 't-serigrafia', valor: 'SERIGRAFIA' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-corte-dub', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-corte-ponte', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-8', plantaId: 'planta-1', tipoOpcaoId: 't-apoio', ativo: true },
+      { id: 's-9', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-10', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-11', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+      { id: 's-12', plantaId: 'planta-1', tipoOpcaoId: 't-serigrafia', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+
+    const rota: RotaEtapaInput[] = setoresMock.map((s, idx) => ({ setorId: s.id, ordem: idx + 1 }));
+
+    await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
+      .rejects
+      .toThrow(RouteIntegrityError);
+  });
+
+  it('mantém compatibilidade ao validar versão histórica fixada na ordem com allowLegacyConditionalSectors', async () => {
+    const pecas: PecaCorteInput[] = [
+      { setorCorteOpcaoId: 'opt-lectra' },
+      { setorCorteOpcaoId: 'opt-ponte' }
+    ];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+        { id: 'opt-ponte', valor: 'PONTE', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-dub', valor: 'CORTE_DUBLAGEM' },
+        { id: 't-corte-ponte', valor: 'CORTE_PONTE' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-apoio', valor: 'APOIO' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+        { id: 't-lab', valor: 'LABORATORIO' },
+        { id: 't-telas', valor: 'TELAS' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-corte-dub', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-corte-ponte', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-8', plantaId: 'planta-1', tipoOpcaoId: 't-apoio', ativo: true },
+      { id: 's-9', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-10', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-11', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+      { id: 's-12', plantaId: 'planta-1', tipoOpcaoId: 't-telas', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+
+    const rota: RotaEtapaInput[] = setoresMock.map((s, idx) => ({ setorId: s.id, ordem: idx + 1 }));
+
+    await expect(
+      validateRouteIntegrity(mockManager, rota, pecas, 'planta-1', {
+        allowLegacyConditionalSectors: true,
+      }),
+    )
+      .resolves
+      .toBeUndefined();
+  });
+
   it('deve rejeitar se sub-setor de corte estiver na rota sem ter peças vinculadas', async () => {
     const pecas: PecaCorteInput[] = [
       { setorCorteOpcaoId: 'opt-lectra' },
