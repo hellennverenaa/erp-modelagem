@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
 import { formatDateOnly } from '../utils/date'
 import {
   formatPermanencia,
@@ -8,8 +7,8 @@ import {
   useRastreamentoTv,
 } from '../composables/useRastreamentoTv'
 import RastreamentoAuditDrawer from '../components/rastreamento/RastreamentoAuditDrawer.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import {
-  ArrowLeft,
   RotateCcw,
   Layers,
   Maximize,
@@ -23,8 +22,6 @@ import {
   AlertTriangle,
   Eye,
 } from '@lucide/vue'
-
-const router = useRouter()
 
 const {
   loading,
@@ -400,46 +397,32 @@ const {
     <!-- MODO PADRÃO (DASHBOARD LIGHT MODE) -->
     <div v-else class="mx-auto w-full max-w-[1780px] space-y-5 px-4 py-4 sm:px-6 sm:py-5">
       <!-- Header Claro -->
-      <header class="flex flex-col gap-5 border-b border-zinc-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex min-w-0 items-center gap-3">
-          <button
-            @click="router.back()"
-            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 shadow-sm transition-colors hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
-            type="button"
-            aria-label="Voltar"
-            title="Voltar"
-          >
-            <ArrowLeft :size="18" />
-          </button>
-          <div class="min-w-0">
-            <h1 class="text-2xl font-bold tracking-tight text-zinc-900">
-              Rastreamento de Produção
-            </h1>
-            <p class="mt-0.5 text-sm text-zinc-500">
-              Monitoramento Chão de Fábrica ISO 9001
-            </p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 self-end sm:self-auto">
+      <PageHeader
+        title="Rastreamento de Produção"
+        subtitle="Monitoramento Chão de Fábrica ISO 9001"
+        :breadcrumbs="[{ label: 'Acesso Rápido' }, { label: 'TV Rastreamento' }]"
+      >
+        <template #actions>
           <button
             @click="isTvMode = true"
-            class="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-mono font-bold uppercase tracking-wider rounded-xl transition-all flex items-center gap-2 cursor-pointer shadow-xs"
+            class="inline-flex h-9 items-center gap-2 rounded-control bg-zinc-900 px-4 text-xs font-semibold text-white shadow-card transition-colors hover:bg-zinc-800 cursor-pointer"
             type="button"
           >
-            <Maximize :size="14" /> Modo TV Fullscreen
+            <Maximize :size="14" aria-hidden="true" />
+            <span>Modo TV Fullscreen</span>
           </button>
 
           <button
             @click="fetchOrdensEPosicoes"
-            class="p-2 bg-white border border-zinc-200 hover:bg-zinc-100 text-zinc-700 rounded-xl transition-colors cursor-pointer shadow-xs"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-control border border-slate-200 bg-white text-slate-700 shadow-card transition-colors hover:bg-slate-50 cursor-pointer"
             title="Recarregar"
+            aria-label="Recarregar"
             type="button"
           >
-            <RotateCcw :size="16" />
+            <RotateCcw :size="16" aria-hidden="true" />
           </button>
-        </div>
-      </header>
+        </template>
+      </PageHeader>
 
       <!-- Painel Principal de Raias -->
       <main class="space-y-8">

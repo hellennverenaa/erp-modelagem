@@ -10,6 +10,22 @@ import {
   createPerfilBodySchema,
   updatePermissoesBodySchema,
 } from '../../schemas/admin.schema';
+import { loginBodySchema, validarCrachaBodySchema } from '../../schemas/auth.schema';
+import { createInspecaoBodySchema, createRetrabalhoBodySchema } from '../../schemas/inspecoes.schema';
+import { criarOcorrenciaBodySchema, resolverOcorrenciaBodySchema } from '../../schemas/ocorrencias.schema';
+import {
+  etiquetaAsyncQuerySchema,
+  etiquetaJobIdParamSchema,
+  gerarEtiquetasBodySchema,
+} from '../../schemas/etiquetas.schema';
+import { getRotaQuerySchema, salvarRotaBodySchema } from '../../schemas/rotas.schema';
+import {
+  listarLotesQuerySchema,
+  listarLotesRastreamentoTvQuerySchema,
+  updateManutencaoBodySchema,
+} from '../../schemas/lotes.schema';
+import { biparCorteBodySchema, distribuirCorteBodySchema } from '../../schemas/corte.schema';
+import { postEtapaApoioBodySchema, postLaboratorioApoioBodySchema } from '../../schemas/apoio.schema';
 
 function createMockRes() {
   const res = {
@@ -306,6 +322,129 @@ describe('validateRequest middleware', () => {
       expect(nextPermExtra).not.toHaveBeenCalled();
       expect(resPermExtra.statusCode).toBe(400);
       expect(resPermExtra.payload.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('valida schemas estritos das rotas restantes (auth, inspecoes, ocorrencias, etiquetas, rotas, lotes, corte e apoio)', async () => {
+      // Auth
+      expect(loginBodySchema.safeParse({ usuario: 'admin', senha: '123', extra: true }).success).toBe(false);
+      expect(validarCrachaBodySchema.safeParse({ codigoCredencial: 'RF-123', extra: true }).success).toBe(false);
+
+      // Inspeções
+      expect(
+        createInspecaoBodySchema.safeParse({
+          ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
+          setorId: '550e8400-e29b-41d4-a716-446655440001',
+          tipoInspecao: 'SAIDA_SETOR',
+          tipoLote: 'LOTE_PRINCIPAL',
+          resultado: 'REPROVADO',
+        }).success,
+      ).toBe(false);
+      expect(
+        createRetrabalhoBodySchema.safeParse({
+          inspecaoId: '550e8400-e29b-41d4-a716-446655440000',
+          setorDestinoId: '550e8400-e29b-41d4-a716-446655440001',
+          descricaoDefeito: 'Defeito grave',
+          extra: 1,
+        }).success,
+      ).toBe(false);
+
+      // Ocorrências
+      expect(
+        criarOcorrenciaBodySchema.safeParse({
+          ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
+          setorId: '550e8400-e29b-41d4-a716-446655440001',
+          titulo: 'Parada',
+          descricao: 'Prensa parada',
+          tipoOcorrencia: 'GARGALO_MAQUINA',
+          gravidade: 'ALTA',
+          extra: 'x',
+        }).success,
+      ).toBe(false);
+      expect(resolverOcorrenciaBodySchema.safeParse({ resolucaoDescricao: 'Ok', extra: 1 }).success).toBe(false);
+
+      // Etiquetas
+      expect(etiquetaAsyncQuerySchema.parse({ async: '' })).toEqual({ async: undefined });
+      expect(etiquetaJobIdParamSchema.safeParse({ jobId: '../traversal' }).success).toBe(false);
+      expect(
+        gerarEtiquetasBodySchema.safeParse({
+          ordemTesteIds: ['550e8400-e29b-41d4-a716-446655440000'],
+          setorId: '550e8400-e29b-41d4-a716-446655440001',
+          tipoLote: 'LOTE_PRINCIPAL',
+          extra: true,
+        }).success,
+      ).toBe(false);
+
+      // Rotas
+      expect(getRotaQuerySchema.safeParse({ plantaId: '' }).success).toBe(false);
+      expect(
+        salvarRotaBodySchema.safeParse({
+          plantaId: '550e8400-e29b-41d4-a716-446655440000',
+          rota: [{ setorId: '550e8400-e29b-41d4-a716-446655440001', ordem: 1, extra: true }],
+        }).success,
+      ).toBe(false);
+
+      // Lotes (normalização de strings vazias em query e strict body)
+      expect(
+        listarLotesQuerySchema.parse({
+          page: '',
+          limit: '  ',
+          status: '',
+          ativosOnly: '',
+          q: '   ',
+        }),
+      ).toEqual({
+        page: undefined,
+        limit: undefined,
+        status: undefined,
+        ativosOnly: undefined,
+        q: undefined,
+      });
+      expect(
+        listarLotesRastreamentoTvQuerySchema.parse({
+          page: '',
+          limit: '',
+          ordemTesteId: '  ',
+        }),
+      ).toEqual({
+        page: 1,
+        limit: 50,
+        ordemTesteId: undefined,
+      });
+      expect(
+        updateManutencaoBodySchema.safeParse({
+          permitirAvancoParcial: true,
+          extra: 'invalido',
+        }).success,
+      ).toBe(false);
+
+      // Corte & Apoio
+      expect(
+        distribuirCorteBodySchema.safeParse({
+          ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
+          extra: 1,
+        }).success,
+      ).toBe(false);
+      expect(
+        biparCorteBodySchema.safeParse({
+          codigoPeca: 'PEC-1',
+          codigoMaquina: 'MAQ-1',
+          extra: 1,
+        }).success,
+      ).toBe(false);
+      expect(
+        postEtapaApoioBodySchema.safeParse({
+          ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
+          etapaApoioTipo: 'SERIGRAFIA',
+          status: 'EM_ANDAMENTO',
+          extra: 1,
+        }).success,
+      ).toBe(false);
+      expect(
+        postLaboratorioApoioBodySchema.safeParse({
+          ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
+          extra: 1,
+        }).success,
+      ).toBe(false);
     });
   });
 });

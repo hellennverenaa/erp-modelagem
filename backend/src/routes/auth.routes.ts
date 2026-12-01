@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { AuthController } from '../controllers/auth.controller';
 import { verificaToken } from '../middlewares/auth.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import { loginBodySchema, validarCrachaBodySchema } from '../schemas/auth.schema';
 
 const router = Router();
 const authController = new AuthController();
@@ -18,17 +20,7 @@ const authController = new AuthController();
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - usuario
- *               - senha
- *             properties:
- *               usuario:
- *                 type: string
- *                 example: "admin.erp"
- *               senha:
- *                 type: string
- *                 example: "SenhaSegura123!"
+ *             $ref: '#/components/schemas/AuthLoginInput'
  *     responses:
  *       200:
  *         description: Login efetuado com sucesso
@@ -36,12 +28,14 @@ const authController = new AuthController();
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/LoginResponse'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Credenciais inválidas
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/login', authController.login);
+router.post('/login', validateRequest({ body: loginBodySchema }), authController.login);
 
 router.get('/me', verificaToken, authController.me);
 
@@ -110,19 +104,19 @@ router.post('/logout', authController.logout);
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - codigoCredencial
- *             properties:
- *               codigoCredencial:
- *                 type: string
- *                 example: "RF-884920"
+ *             $ref: '#/components/schemas/AuthValidarCrachaInput'
  *     responses:
  *       200:
  *         description: Credencial validada com sucesso
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       404:
  *         description: Credencial não encontrada ou crachá inválido
  */
-router.post('/validar-cracha', authController.validarCracha);
+router.post(
+  '/validar-cracha',
+  validateRequest({ body: validarCrachaBodySchema }),
+  authController.validarCracha,
+);
 
 export default router;

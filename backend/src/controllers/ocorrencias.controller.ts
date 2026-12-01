@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
+import { ZodError } from 'zod';
 import { AppDataSource } from '../config/database';
-import { OcorrenciaProducao, TipoOcorrencia, GravidadeOcorrencia, StatusOcorrencia } from '../entities/OcorrenciaProducao';
+import { OcorrenciaProducao, StatusOcorrencia } from '../entities/OcorrenciaProducao';
 import { Anexo } from '../entities/Anexo';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { Rastreamento } from '../entities/Rastreamento';
@@ -15,18 +15,14 @@ import {
 } from '../services/route-integrity.service';
 import { perfilPossuiPermissao, usuarioPodeInterromperSla } from '../services/rbac.service';
 import { logger } from '../config/logger';
-
-const criarOcorrenciaSchema = z.object({
-  ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID valido.' }),
-  rastreamentoId: z.string().uuid({ message: 'rastreamentoId deve ser um UUID valido.' }).optional().nullable(),
-  setorId: z.string().uuid({ message: 'setorId deve ser um UUID valido.' }),
-  titulo: z.string().min(3, { message: 'O titulo deve conter pelo menos 3 caracteres.' }).max(200),
-  descricao: z.string().min(5, { message: 'A descricao deve conter pelo menos 5 caracteres.' }),
-  tipoOcorrencia: z.nativeEnum(TipoOcorrencia, { message: 'Tipo de ocorrencia invalido.' }),
-  gravidade: z.nativeEnum(GravidadeOcorrencia, { message: 'Gravidade invalida.' }),
-  interrompeSla: z.boolean().optional().default(false),
-  codigoCrachao: z.string().optional().nullable()
-});
+import {
+  CriarOcorrenciaBody,
+  criarOcorrenciaBodySchema,
+  OcorrenciaIdParam,
+  ocorrenciaIdParamSchema,
+  ResolverOcorrenciaBody,
+  resolverOcorrenciaBodySchema,
+} from '../schemas/ocorrencias.schema';
 
 export class OcorrenciasController {
   public createOcorrencia = async (req: Request, res: Response): Promise<Response> => {
@@ -36,12 +32,19 @@ export class OcorrenciasController {
         return res.status(401).json({ error: 'Usuario nao autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       }
 
-      const parseResult = criarOcorrenciaSchema.safeParse(req.body);
+      const validatedBody = res.locals?.validated?.body as CriarOcorrenciaBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : criarOcorrenciaBodySchema.safeParse(req.body ?? {});
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Dados de ocorrencia invalidos.',
           code: 'VALIDATION_ERROR',
-          details: parseResult.error.flatten().fieldErrors
+          details: parseResult.error.flatten().fieldErrors,
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
 
@@ -196,8 +199,12 @@ export class OcorrenciasController {
         return res.status(401).json({ error: 'Usuario nao autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       }
 
-      const id = req.params.id as string;
-      const { resolucaoDescricao } = req.body;
+      const { id } =
+        (res.locals?.validated?.params as OcorrenciaIdParam | undefined) ??
+        ocorrenciaIdParamSchema.parse(req.params ?? {});
+      const { resolucaoDescricao } =
+        (res.locals?.validated?.body as ResolverOcorrenciaBody | undefined) ??
+        resolverOcorrenciaBodySchema.parse(req.body ?? {});
 
       const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
       const ocorrencia = await ocorrenciaRepo.findOneBy({ id });
@@ -217,6 +224,16 @@ export class OcorrenciasController {
 
       return res.json(ocorrencia);
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[OcorrenciasController] Erro ao resolver ocorrencia:');
       return res.status(500).json({ error: 'Erro ao resolver ocorrencia' });
     }
@@ -228,7 +245,9 @@ export class OcorrenciasController {
         return res.status(401).json({ error: 'Usuario nao autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       }
 
-      const id = req.params.id as string;
+      const { id } =
+        (res.locals?.validated?.params as OcorrenciaIdParam | undefined) ??
+        ocorrenciaIdParamSchema.parse(req.params ?? {});
       if (!req.file) {
         return res.status(400).json({ error: 'Nenhum arquivo enviado.', code: 'FILE_MISSING' });
       }
@@ -256,6 +275,16 @@ export class OcorrenciasController {
 
       return res.status(201).json(anexoSalvo);
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'params',
+            mensagem: issue.message,
+          })),
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[OcorrenciasController] Erro ao fazer upload de anexo:');
       return res.status(500).json({ error: 'Erro ao realizar upload de foto' });
     }

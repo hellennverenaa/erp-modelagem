@@ -2,12 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import { unlink } from 'node:fs/promises';
 import { Anexo } from '../entities/Anexo';
 import { perfilPossuiPermissao } from '../services/rbac.service';
-import { z } from 'zod';
 import { AppDataSource } from '../config/database';
-import { Inspecao, TipoInspecao, ResultadoInspecao } from '../entities/Inspecao';
+import { Inspecao, ResultadoInspecao } from '../entities/Inspecao';
 import { Divergencia } from '../entities/Divergencia';
 import { Retrabalho } from '../entities/Retrabalho';
-import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
+import { Rastreamento, RastreamentoStatus } from '../entities/Rastreamento';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { In, IsNull } from 'typeorm';
@@ -20,32 +19,14 @@ import { TrackingDomainError } from '../services/tracking-state-machine.service'
 import { Setor } from '../entities/Setor';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
-
-// ═══ Schema de Validação Zod para a Inspeção ═══
-const createInspecaoSchema = z.object({
-  ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
-  setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
-  tipoInspecao: z.nativeEnum(TipoInspecao),
-  tipoLote: z.nativeEnum(TipoLote),
-  resultado: z.nativeEnum(ResultadoInspecao),
-  observacoes: z.string().optional().nullable(),
-  // Campos obrigatórios de forma condicional para o Retrabalho Cirúrgico
-  setorDestinoId: z.string().uuid({ message: 'setorDestinoId deve ser um UUID válido.' }).optional().nullable(),
-  pecaId: z.string().uuid({ message: 'pecaId deve ser um UUID válido.' }).optional().nullable(),
-  tipoDivergencia: z.string().optional().default('QUALIDADE'),
-  gravidade: z.string().optional().default('ALTA'),
-  descricaoDefeito: z.string().optional().nullable(),
-}).superRefine((data, ctx) => {
-  if (data.resultado === ResultadoInspecao.REPROVADO) {
-    if (!data.setorDestinoId) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'O campo setorDestinoId é obrigatório quando o resultado for REPROVADO.',
-        path: ['setorDestinoId'],
-      });
-    }
-  }
-});
+import {
+  CreateInspecaoBody,
+  createInspecaoBodySchema,
+  CreateRetrabalhoBody,
+  createRetrabalhoBodySchema,
+  InspecaoIdParam,
+  inspecaoIdParamSchema,
+} from '../schemas/inspecoes.schema';
 
 export class InspecoesController {
   /** Autoriza o vínculo antes de receber/gravar o multipart. */
@@ -54,8 +35,9 @@ export class InspecoesController {
       res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       return;
     }
-    const id = z.string().uuid().safeParse(req.params.id);
-    if (!id.success) {
+    const validatedParams = res.locals?.validated?.params as InspecaoIdParam | undefined;
+    const idParsed = validatedParams ? { success: true as const, data: validatedParams } : inspecaoIdParamSchema.safeParse(req.params ?? {});
+    if (!idParsed.success) {
       res.status(400).json({ error: 'Identificador de inspeção inválido.', code: 'INSPECAO_ID_INVALID' });
       return;
     }
@@ -66,7 +48,7 @@ export class InspecoesController {
         return;
       }
       const inspecao = await AppDataSource.getRepository(Inspecao).findOne({
-        where: todasPlantas ? { id: id.data } : { id: id.data, ordemTeste: { plantaId: req.user.plantaId } },
+        where: todasPlantas ? { id: idParsed.data.id } : { id: idParsed.data.id, ordemTeste: { plantaId: req.user.plantaId } },
         select: { id: true },
       });
       if (!inspecao) {
@@ -80,8 +62,11 @@ export class InspecoesController {
   };
 
   public getAnexos = async (req: Request, res: Response): Promise<Response> => {
+    const { id } =
+      (res.locals?.validated?.params as InspecaoIdParam | undefined) ??
+      inspecaoIdParamSchema.parse(req.params ?? {});
     const anexos = await AppDataSource.getRepository(Anexo).find({
-      where: { entidadeTipo: 'inspecoes', entidadeId: req.params.id as string },
+      where: { entidadeTipo: 'inspecoes', entidadeId: id },
       order: { createdAt: 'ASC' },
     });
     return res.json(anexos);
@@ -91,11 +76,14 @@ export class InspecoesController {
     if (!req.file) {
       return res.status(400).json({ error: 'Nenhum arquivo enviado.', code: 'FILE_MISSING' });
     }
+    const { id } =
+      (res.locals?.validated?.params as InspecaoIdParam | undefined) ??
+      inspecaoIdParamSchema.parse(req.params ?? {});
     try {
       const repo = AppDataSource.getRepository(Anexo);
       const anexo = repo.create({
         entidadeTipo: 'inspecoes',
-        entidadeId: req.params.id as string,
+        entidadeId: id,
         nomeArquivo: req.file.originalname,
         caminhoArquivo: `uploads/${req.file.filename}`,
         tipoMime: req.file.mimetype,
@@ -188,13 +176,19 @@ export class InspecoesController {
         });
       }
 
-      // Validação com Zod
-      const parseResult = createInspecaoSchema.safeParse(req.body);
+      const validatedBody = res.locals?.validated?.body as CreateInspecaoBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : createInspecaoBodySchema.safeParse(req.body ?? {});
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Dados de preenchimento inválidos.',
           code: 'VALIDATION_ERROR',
-          details: parseResult.error.flatten().fieldErrors
+          details: parseResult.error.flatten().fieldErrors,
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
 
@@ -450,19 +444,19 @@ export class InspecoesController {
         });
       }
 
-      const schema = z.object({
-        inspecaoId: z.string().uuid({ message: 'inspecaoId deve ser um UUID válido.' }),
-        setorDestinoId: z.string().uuid({ message: 'setorDestinoId deve ser um UUID válido.' }),
-        descricaoDefeito: z.string().min(5, { message: 'Descrição do defeito deve conter pelo menos 5 caracteres.' }),
-        responsavelRetrabalhoId: z.string().uuid().optional().nullable(),
-      });
-
-      const parseResult = schema.safeParse(req.body);
+      const validatedBody = res.locals?.validated?.body as CreateRetrabalhoBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : createRetrabalhoBodySchema.safeParse(req.body ?? {});
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Dados inválidos.',
           code: 'VALIDATION_ERROR',
-          details: parseResult.error.flatten().fieldErrors
+          details: parseResult.error.flatten().fieldErrors,
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
 

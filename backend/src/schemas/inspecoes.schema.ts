@@ -1,0 +1,54 @@
+import { z } from 'zod';
+import { ResultadoInspecao, TipoInspecao } from '../entities/Inspecao';
+import { TipoLote } from '../entities/Rastreamento';
+
+export const inspecaoIdParamSchema = z
+  .object({
+    id: z.string().uuid({ message: 'Identificador de inspeção inválido.' }),
+  })
+  .strict();
+
+export const createInspecaoBodySchema = z
+  .object({
+    ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
+    setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
+    tipoInspecao: z.nativeEnum(TipoInspecao),
+    tipoLote: z.nativeEnum(TipoLote),
+    resultado: z.nativeEnum(ResultadoInspecao),
+    observacoes: z.string().optional().nullable(),
+    setorDestinoId: z.string().uuid({ message: 'setorDestinoId deve ser um UUID válido.' }).optional().nullable(),
+    pecaId: z.string().uuid({ message: 'pecaId deve ser um UUID válido.' }).optional().nullable(),
+    tipoDivergencia: z.string().optional().default('QUALIDADE'),
+    gravidade: z.string().optional().default('ALTA'),
+    descricaoDefeito: z.string().optional().nullable(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.resultado === ResultadoInspecao.REPROVADO && !data.setorDestinoId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'O campo setorDestinoId é obrigatório quando o resultado for REPROVADO.',
+        path: ['setorDestinoId'],
+      });
+    }
+  });
+
+export const createRetrabalhoBodySchema = z
+  .object({
+    inspecaoId: z.string().uuid({ message: 'inspecaoId deve ser um UUID válido.' }),
+    setorDestinoId: z.string().uuid({ message: 'setorDestinoId deve ser um UUID válido.' }),
+    descricaoDefeito: z
+      .string()
+      .trim()
+      .min(5, { message: 'Descrição do defeito deve conter pelo menos 5 caracteres.' }),
+    responsavelRetrabalhoId: z
+      .string()
+      .uuid({ message: 'responsavelRetrabalhoId deve ser um UUID válido.' })
+      .optional()
+      .nullable(),
+  })
+  .strict();
+
+export type InspecaoIdParam = z.infer<typeof inspecaoIdParamSchema>;
+export type CreateInspecaoBody = z.infer<typeof createInspecaoBodySchema>;
+export type CreateRetrabalhoBody = z.infer<typeof createRetrabalhoBodySchema>;

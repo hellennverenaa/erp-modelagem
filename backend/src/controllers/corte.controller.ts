@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { ZodError } from 'zod';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
@@ -9,6 +10,12 @@ import { RouteIntegrityError, resolveEffectiveOrderRoute } from '../services/rou
 import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { getSetorCorteOpcaoIdsDaOrdem, mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
 import { logger } from '../config/logger';
+import {
+  BiparCorteBody,
+  biparCorteBodySchema,
+  DistribuirCorteBody,
+  distribuirCorteBodySchema,
+} from '../schemas/corte.schema';
 
 export class CorteController {
   /**
@@ -19,11 +26,11 @@ export class CorteController {
    */
   public async distribuirCorte(req: Request, res: Response): Promise<Response> {
     try {
-      const { ordemTesteId } = req.body;
-
-      if (!ordemTesteId) {
-        return res.status(400).json({ error: 'ordemTesteId é obrigatório.' });
+      const validatedBody = res.locals?.validated?.body as DistribuirCorteBody | undefined;
+      if (!validatedBody && !req.body?.ordemTesteId) {
+        return res.status(400).json({ error: 'ordemTesteId é obrigatório.', code: 'VALIDATION_ERROR' });
       }
+      const { ordemTesteId } = validatedBody ?? distribuirCorteBodySchema.parse(req.body ?? {});
 
       const resultado = await AppDataSource.transaction(async (manager) => {
         const ordemRepo = manager.getRepository(OrdemTeste);
@@ -134,6 +141,16 @@ export class CorteController {
         ...resultado,
       });
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
       if (error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -142,17 +159,33 @@ export class CorteController {
     }
   }
 
-  public async biparCorte(_req: Request, res: Response): Promise<Response> {
+  public async biparCorte(req: Request, res: Response): Promise<Response> {
     try {
+      const body =
+        (res.locals?.validated?.body as BiparCorteBody | undefined) ??
+        biparCorteBodySchema.parse(req.body ?? {});
+
       return res.status(201).json({
         id: '550e8400-e29b-41d4-a716-446655440000',
         ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
         pecaId: '550e8400-e29b-41d4-a716-446655440000',
         operadorId: '550e8400-e29b-41d4-a716-446655440000',
+        codigoPeca: body.codigoPeca,
+        codigoMaquina: body.codigoMaquina,
         bipagemDuplaOk: true,
-        dataBipagem: new Date().toISOString()
+        dataBipagem: new Date().toISOString(),
       });
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
       return res.status(500).json({ error: 'Erro na bipagem dupla de corte' });
     }
   }
@@ -164,7 +197,7 @@ export class CorteController {
         pecasCortadas: 1520,
         divergenciasDetectadas: 12
       });
-    } catch (error) {
+    } catch (_error) {
       return res.status(500).json({ error: 'Erro ao carregar eficiência do corte' });
     }
   }

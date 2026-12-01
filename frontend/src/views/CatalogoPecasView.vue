@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import {
-  Layers,
   Plus,
-  Search,
   RefreshCw,
   X,
   Loader2,
@@ -16,6 +14,8 @@ import {
 } from '@lucide/vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterBar from '../components/ui/FilterBar.vue'
 
 interface CatalogoPeca {
   id: string
@@ -47,7 +47,6 @@ const currentPage = ref(1)
 const pageSize = ref(25)
 const totalItems = ref(0)
 const totalPages = ref(1)
-let searchDebounceTimeout: ReturnType<typeof setTimeout> | undefined
 let searchAbortController: AbortController | null = null
 
 const ROW_HEIGHT = 48
@@ -147,28 +146,13 @@ async function fetchPecas() {
   }
 }
 
-function onSearchInput() {
-  clearTimeout(searchDebounceTimeout)
-  const q = searchQuery.value.trim()
-  if (q.length > 0 && q.length < 3 && !/^\d+$/.test(q)) {
-    return
-  }
-  searchDebounceTimeout = setTimeout(() => {
-    currentPage.value = 1
-    resetScroll()
-    void fetchPecas()
-  }, 400)
-}
-
 function onSearchImmediate() {
-  clearTimeout(searchDebounceTimeout)
   currentPage.value = 1
   resetScroll()
   void fetchPecas()
 }
 
 function clearSearch() {
-  clearTimeout(searchDebounceTimeout)
   searchQuery.value = ''
   currentPage.value = 1
   resetScroll()
@@ -241,7 +225,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  clearTimeout(searchDebounceTimeout)
   searchAbortController?.abort()
 })
 </script>
@@ -268,17 +251,12 @@ onUnmounted(() => {
     </Teleport>
 
     <!-- Header -->
-    <header class="cat-header">
-      <div class="cat-header-left">
-        <div class="page-icon-wrap" aria-hidden="true">
-          <Layers :size="20" />
-        </div>
-        <div>
-          <h1 class="cat-title">Catálogo Técnico de Peças</h1>
-          <p class="cat-subtitle">Cadastre e gerencie a lista mestra de peças padronizadas para corte e modelagem.</p>
-        </div>
-      </div>
-      <div class="cat-header-actions">
+    <PageHeader
+      title="Catálogo Técnico de Peças"
+      subtitle="Cadastre e gerencie a lista mestra de peças padronizadas para corte e modelagem."
+      :breadcrumbs="[{ label: 'Modelagem' }, { label: 'Catálogo de Peças' }]"
+    >
+      <template #actions>
         <button
           type="button"
           class="btn-ghost"
@@ -297,33 +275,19 @@ onUnmounted(() => {
           <Plus :size="16" aria-hidden="true" />
           <span>Nova Peça Técnica</span>
         </button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <!-- Toolbar -->
-    <div class="cat-toolbar">
-      <div class="search-wrap">
-        <Search :size="15" class="search-icon" aria-hidden="true" />
-        <input
-          v-model="searchQuery"
-          @input="onSearchInput"
-          @keydown.enter.prevent="onSearchImmediate"
-          type="search"
-          class="search-input"
-          placeholder="Buscar por número (ex: 026), nome (ex: GÁSPEA) ou código..."
-          aria-label="Buscar peças no catálogo"
-        />
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="btn-clear-search"
-          @click="clearSearch"
-          aria-label="Limpar busca"
-        >
-          <X :size="14" />
-        </button>
-      </div>
-    </div>
+    <FilterBar
+      v-model="searchQuery"
+      placeholder="Buscar por número (ex: 026), nome (ex: GÁSPEA) ou código..."
+      aria-label="Buscar peças no catálogo"
+      :debounce-ms="400"
+      :min-chars="3"
+      @search="onSearchImmediate"
+      @clear="clearSearch"
+    />
 
     <!-- Tabela -->
     <div class="table-card">

@@ -14,9 +14,9 @@ export async function seedCatalogoPecas(dataSource: DataSource): Promise<number>
     return countExistente;
   }
 
-  const defaultPath = path.join(process.cwd(), 'docs', 'Dados.csv');
-  const parentPath = path.join(process.cwd(), '..', 'docs', 'Dados.csv');
-  const csvPath = fs.existsSync(parentPath) ? parentPath : defaultPath;
+  const fixturePath = path.resolve(__dirname, 'fixtures', 'Dados.csv');
+  const cwdFixturePath = path.join(process.cwd(), 'src', 'database', 'seeds', 'fixtures', 'Dados.csv');
+  const csvPath = fs.existsSync(fixturePath) ? fixturePath : cwdFixturePath;
 
   if (!fs.existsSync(csvPath)) {
     throw new Error('🛑 ERRO FATAL: ARQUIVO DADOS.CSV NÃO ENCONTRADO NO CAMINHO: ' + csvPath);

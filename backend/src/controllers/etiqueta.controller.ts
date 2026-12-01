@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
+import { ZodError } from 'zod';
 import { In } from 'typeorm';
 import path from 'path';
 import fs from 'fs';
@@ -14,26 +14,22 @@ import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 import { logger } from '../config/logger';
 import { uploadDir } from '../config/uploads';
 import { documentosQueueService } from '../queues/documentos.queue';
-
-const gerarEtiquetasSchema = z.object({
-  ordemTesteIds: z.array(z.string().uuid({ message: 'Os IDs das ordens de teste devem ser UUIDs validos.' })).min(1, {
-    message: 'Selecione ao menos uma ordem de teste para gerar etiquetas.'
-  }),
-  setorId: z.string().uuid({ message: 'O ID do setor deve ser um UUID valido.' }),
-  tipoLote: z.enum(['CAIXA_TESTE', 'LOTE_PRINCIPAL'] as const)
-});
-
-const gerarTicketsSetorSchema = z.object({
-  ordemTesteId: z.string().uuid({ message: 'O ID da ordem deve ser um UUID válido.' }),
-  ticketIds: z.array(z.string().uuid({ message: 'Os IDs dos tickets devem ser UUIDs válidos.' })).min(1).optional(),
-  tipoLote: z.nativeEnum(TipoLote).optional(),
-});
-
-const gerarTicketsOrdemSchema = z.object({
-  ordemTesteId: z.string().uuid({ message: 'O ID da ordem deve ser um UUID válido.' }),
-});
-
-const gerarTicketsCorteSchema = gerarTicketsOrdemSchema;
+import {
+  EtiquetaAsyncQuery,
+  etiquetaAsyncQuerySchema,
+  EtiquetaJobIdParam,
+  etiquetaJobIdParamSchema,
+  GerarEtiquetasBody,
+  gerarEtiquetasBodySchema,
+  GerarTicketsCorteBody,
+  gerarTicketsCorteBodySchema,
+  GerarTicketsOrdemBody,
+  gerarTicketsOrdemBodySchema,
+  GerarTicketsSetorBody,
+  gerarTicketsSetorBodySchema,
+  ImprimirEtiquetasBody,
+  imprimirEtiquetasBodySchema,
+} from '../schemas/etiquetas.schema';
 
 async function buscarOrdemAutorizada(req: Request, ordemTesteId: string, incluirPecas = false): Promise<OrdemTeste | null> {
   if (!req.user) return null;
@@ -139,15 +135,23 @@ async function montarEtiquetasCorte(ordem: OrdemTeste): Promise<EtiquetaDTO[]> {
  */
 export const imprimirEtiquetas = async (req: Request, res: Response): Promise<Response | void> => {
   try {
-    const { etiquetas } = req.body;
-    if (!etiquetas || !Array.isArray(etiquetas)) {
+    const validatedBody = res.locals?.validated?.body as ImprimirEtiquetasBody | undefined;
+    const parsedBody = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : imprimirEtiquetasBodySchema.safeParse(req.body ?? {});
+
+    if (!parsedBody.success) {
       return res.status(400).json({
         error: 'Dados invalidos para impressao de etiquetas.',
-        code: 'ETIQUETA_VALIDATION_ERROR'
+        code: 'ETIQUETA_VALIDATION_ERROR',
+        detalhes: parsedBody.error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'body',
+          mensagem: issue.message,
+        })),
       });
     }
 
-    const pdfBuffer = await EtiquetaService.gerarPdfEtiquetas(etiquetas);
+    const pdfBuffer = await EtiquetaService.gerarPdfEtiquetas(parsedBody.data.etiquetas);
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="etiquetas.pdf"');
@@ -167,17 +171,27 @@ export const imprimirEtiquetas = async (req: Request, res: Response): Promise<Re
 /**
  * Endpoint para geracao do PDF de etiquetas de rastreamento (Code 128) formatado em folha A4.
  */
-export const gerarEtiquetas = async (req: Request, res: Response): Promise<Response | void> => {
+async function processarGeracaoEtiquetas(req: Request, res: Response, forceAsync = false): Promise<Response | void> {
   try {
-    // 1. Validacao do payload recebido no corpo da requisicao
-    const parsedBody = gerarEtiquetasSchema.safeParse(req.body);
+    const validatedBody = res.locals?.validated?.body as GerarEtiquetasBody | undefined;
+    const parsedBody = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : gerarEtiquetasBodySchema.safeParse(req.body ?? {});
     if (!parsedBody.success) {
       return res.status(400).json({
         error: 'Dados invalidos para geracao de etiquetas.',
         details: parsedBody.error.flatten(),
+        detalhes: parsedBody.error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'body',
+          mensagem: issue.message,
+        })),
         code: 'ETIQUETA_VALIDATION_ERROR'
       });
     }
+
+    const validatedQuery =
+      (res.locals?.validated?.query as EtiquetaAsyncQuery | undefined) ??
+      etiquetaAsyncQuerySchema.parse(req.query ?? {});
 
     const { ordemTesteIds, tipoLote } = parsedBody.data;
 
@@ -222,7 +236,7 @@ export const gerarEtiquetas = async (req: Request, res: Response): Promise<Respo
     }));
 
     // Se solicitado processamento assíncrono (ou em lote via fila)
-    if (req.query.async === 'true') {
+    if (forceAsync || validatedQuery.async === 'true') {
       const jobId = await documentosQueueService.adicionarJobEtiquetas(etiquetasDTO, {
         userId: req.user?.userId,
         requestId: req.requestId,
@@ -249,6 +263,16 @@ export const gerarEtiquetas = async (req: Request, res: Response): Promise<Respo
     return res.status(200).send(pdfBuffer);
 
   } catch (error: any) {
+    if (error instanceof ZodError) {
+      return res.status(400).json({
+        error: 'Dados de entrada inválidos.',
+        code: 'VALIDATION_ERROR',
+        detalhes: error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'query',
+          mensagem: issue.message,
+        })),
+      });
+    }
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao processar geracao de etiquetas:');
     return res.status(500).json({
       error: 'Erro interno ao gerar etiquetas de rastreamento em PDF.',
@@ -256,16 +280,27 @@ export const gerarEtiquetas = async (req: Request, res: Response): Promise<Respo
       message: error.message
     });
   }
+}
+
+export const gerarEtiquetas = async (req: Request, res: Response): Promise<Response | void> => {
+  return processarGeracaoEtiquetas(req, res, false);
 };
 
 /** Gera uma etiqueta por ticket de setor no gabarito físico A4 de 2×5 etiquetas. */
 export const gerarTicketsSetor = async (req: Request, res: Response): Promise<Response | void> => {
-  const parsedBody = gerarTicketsSetorSchema.safeParse(req.body);
+  const validatedBody = res.locals?.validated?.body as GerarTicketsSetorBody | undefined;
+  const parsedBody = validatedBody
+    ? { success: true as const, data: validatedBody }
+    : gerarTicketsSetorBodySchema.safeParse(req.body ?? {});
   if (!parsedBody.success) {
     return res.status(400).json({
       error: 'Informe uma ordem e tickets de setor válidos.',
       code: 'ETIQUETA_VALIDATION_ERROR',
       details: parsedBody.error.flatten(),
+      detalhes: parsedBody.error.issues.map((issue) => ({
+        campo: issue.path.join('.') || 'body',
+        mensagem: issue.message,
+      })),
     });
   }
 
@@ -323,9 +358,19 @@ export const gerarTicketsSetor = async (req: Request, res: Response): Promise<Re
 
 /** Gera somente os tickets agrupados dos subsetores de Corte da ordem. */
 export const gerarTicketsCorte = async (req: Request, res: Response): Promise<Response | void> => {
-  const parsedBody = gerarTicketsCorteSchema.safeParse(req.body);
+  const validatedBody = res.locals?.validated?.body as GerarTicketsCorteBody | undefined;
+  const parsedBody = validatedBody
+    ? { success: true as const, data: validatedBody }
+    : gerarTicketsCorteBodySchema.safeParse(req.body ?? {});
   if (!parsedBody.success) {
-    return res.status(400).json({ error: 'Informe uma ordem válida.', code: 'ETIQUETA_VALIDATION_ERROR' });
+    return res.status(400).json({
+      error: 'Informe uma ordem válida.',
+      code: 'ETIQUETA_VALIDATION_ERROR',
+      detalhes: parsedBody.error.issues.map((issue) => ({
+        campo: issue.path.join('.') || 'body',
+        mensagem: issue.message,
+      })),
+    });
   }
   if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
 
@@ -350,14 +395,28 @@ export const gerarTicketsCorte = async (req: Request, res: Response): Promise<Re
 };
 
 /** Gera em um único PDF Lote Principal, Caixa Teste quando ativa e tickets de Corte. */
-export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response): Promise<Response | void> => {
-  const parsedBody = gerarTicketsOrdemSchema.safeParse(req.body);
+async function processarTicketsCompletosDaOrdem(req: Request, res: Response, forceAsync = false): Promise<Response | void> {
+  const validatedBody = res.locals?.validated?.body as GerarTicketsOrdemBody | undefined;
+  const parsedBody = validatedBody
+    ? { success: true as const, data: validatedBody }
+    : gerarTicketsOrdemBodySchema.safeParse(req.body ?? {});
   if (!parsedBody.success) {
-    return res.status(400).json({ error: 'Informe uma ordem válida.', code: 'ETIQUETA_VALIDATION_ERROR' });
+    return res.status(400).json({
+      error: 'Informe uma ordem válida.',
+      code: 'ETIQUETA_VALIDATION_ERROR',
+      detalhes: parsedBody.error.issues.map((issue) => ({
+        campo: issue.path.join('.') || 'body',
+        mensagem: issue.message,
+      })),
+    });
   }
   if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
 
   try {
+    const validatedQuery =
+      (res.locals?.validated?.query as EtiquetaAsyncQuery | undefined) ??
+      etiquetaAsyncQuerySchema.parse(req.query ?? {});
+
     const ordem = await buscarOrdemAutorizada(req, parsedBody.data.ordemTesteId, true);
     if (!ordem) return res.status(404).json({ error: 'Ordem de teste não encontrada.', code: 'LOTE_NOT_FOUND' });
     if (!ordem.rotaSnapshot?.etapas?.length) {
@@ -383,7 +442,7 @@ export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response):
       return res.status(404).json({ error: 'A ordem não possui tickets para impressão.', code: 'TICKETS_ORDEM_NOT_FOUND' });
     }
 
-    if (req.query.async === 'true') {
+    if (forceAsync || validatedQuery.async === 'true') {
       const jobId = await documentosQueueService.adicionarJobEtiquetas(etiquetas, {
         userId: req.user.userId,
         requestId: req.requestId,
@@ -405,25 +464,37 @@ export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response):
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error) {
+    if (error instanceof ZodError) {
+      return res.status(400).json({
+        error: 'Dados de entrada inválidos.',
+        code: 'VALIDATION_ERROR',
+        detalhes: error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'query',
+          mensagem: issue.message,
+        })),
+      });
+    }
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets completos da ordem:');
     return res.status(500).json({ error: 'Erro interno ao gerar tickets da ordem.', code: 'ETIQUETA_TICKETS_ORDEM_ERROR' });
   }
+}
+
+export const gerarTicketsCompletosDaOrdem = async (req: Request, res: Response): Promise<Response | void> => {
+  return processarTicketsCompletosDaOrdem(req, res, false);
 };
 
 /**
  * Endpoint assíncrono dedicado para geração em lote de etiquetas.
  */
 export const gerarEtiquetasAsync = async (req: Request, res: Response): Promise<Response | void> => {
-  req.query.async = 'true';
-  return gerarEtiquetas(req, res);
+  return processarGeracaoEtiquetas(req, res, true);
 };
 
 /**
  * Endpoint assíncrono dedicado para geração de tickets completos da ordem.
  */
 export const gerarTicketsOrdemAsync = async (req: Request, res: Response): Promise<Response | void> => {
-  req.query.async = 'true';
-  return gerarTicketsCompletosDaOrdem(req, res);
+  return processarTicketsCompletosDaOrdem(req, res, true);
 };
 
 /**
@@ -431,13 +502,25 @@ export const gerarTicketsOrdemAsync = async (req: Request, res: Response): Promi
  */
 export const obterStatusJobEtiqueta = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const jobId = String(req.params.jobId || '');
+    const { jobId } =
+      (res.locals?.validated?.params as EtiquetaJobIdParam | undefined) ??
+      etiquetaJobIdParamSchema.parse(req.params ?? {});
     const status = await documentosQueueService.obterStatusJob(jobId);
     if (!status) {
       return res.status(404).json({ error: 'Job de renderização não encontrado.', code: 'JOB_NOT_FOUND' });
     }
     return res.status(200).json(status);
   } catch (error) {
+    if (error instanceof ZodError) {
+      return res.status(400).json({
+        error: 'Dados de entrada inválidos.',
+        code: 'VALIDATION_ERROR',
+        detalhes: error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'params',
+          mensagem: issue.message,
+        })),
+      });
+    }
     logger.error({ err: error, requestId: req.requestId, params: req.params }, '[EtiquetaController] Erro ao consultar status do job:');
     return res.status(500).json({ error: 'Erro ao consultar status do job.', code: 'JOB_STATUS_ERROR' });
   }
@@ -448,7 +531,9 @@ export const obterStatusJobEtiqueta = async (req: Request, res: Response): Promi
  */
 export const downloadJobEtiqueta = async (req: Request, res: Response): Promise<Response | void> => {
   try {
-    const jobId = String(req.params.jobId || '');
+    const { jobId } =
+      (res.locals?.validated?.params as EtiquetaJobIdParam | undefined) ??
+      etiquetaJobIdParamSchema.parse(req.params ?? {});
     const filePath = path.join(uploadDir, `etiquetas_${jobId}.pdf`);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({
@@ -465,6 +550,16 @@ export const downloadJobEtiqueta = async (req: Request, res: Response): Promise<
     const stream = fs.createReadStream(filePath);
     return stream.pipe(res);
   } catch (error) {
+    if (error instanceof ZodError) {
+      return res.status(400).json({
+        error: 'Dados de entrada inválidos.',
+        code: 'VALIDATION_ERROR',
+        detalhes: error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'params',
+          mensagem: issue.message,
+        })),
+      });
+    }
     logger.error({ err: error, requestId: req.requestId, params: req.params }, '[EtiquetaController] Erro ao baixar etiquetas do job:');
     return res.status(500).json({ error: 'Erro ao baixar arquivo de etiquetas.', code: 'ETIQUETA_DOWNLOAD_ERROR' });
   }

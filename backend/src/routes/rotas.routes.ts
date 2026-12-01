@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { RotasController } from '../controllers/rotas.controller';
 import { exigirAlgumaPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  getRotaQuerySchema,
+  rotaModeloIdParamSchema,
+  salvarRotaBodySchema,
+} from '../schemas/rotas.schema';
 
 const router = Router();
 const rotasController = new RotasController();
@@ -48,26 +54,12 @@ router.get(
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required: [plantaId, rota]
- *             properties:
- *               plantaId: { type: string, format: uuid }
- *               rota:
- *                 type: array
- *                 items:
- *                   type: object
- *                   required: [setorId, ordem]
- *                   properties:
- *                     setorId: { type: string, format: uuid }
- *                     ordem: { type: integer, example: 1 }
- *                     obrigatorio: { type: boolean, default: true }
- *                     tipoExecucao: { type: string, enum: [SEQUENCIAL, PARALELO] }
- *                     bipagemApenasSaida: { type: boolean, default: false }
+ *             $ref: '#/components/schemas/RotaSalvarInput'
  *     responses:
  *       200:
  *         description: Rota salva com sucesso
  *       400:
- *         description: Dados inválidos
+ *         $ref: '#/components/responses/ValidationError'
  *       404:
  *         description: Modelo não encontrado
  */
@@ -75,6 +67,7 @@ router.put(
   '/:modeloId',
   exigirAlgumaPermissao(['EDITAR_TELA_CONSTRUTOR_ROTA', 'CONFIGURAR_MODELO_ORDEM']),
   exigirAlgumaPermissao(['EDITAR_ROTA']),
+  validateRequest({ params: rotaModeloIdParamSchema, body: salvarRotaBodySchema }),
   rotasController.salvarRota,
 );
 
@@ -102,12 +95,15 @@ router.put(
  *     responses:
  *       200:
  *         description: Rota de produção do modelo
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       404:
  *         description: Rota não encontrada
  */
 router.get(
   '/:modeloId',
   exigirAlgumaPermissao(['TELA_CONSTRUTOR_ROTA', 'TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE']),
+  validateRequest({ params: rotaModeloIdParamSchema, query: getRotaQuerySchema }),
   rotasController.getRota,
 );
 

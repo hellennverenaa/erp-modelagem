@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { OcorrenciasController } from '../controllers/ocorrencias.controller';
 import { upload } from '../middlewares/upload.middleware';
 import { exigirPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import {
+  criarOcorrenciaBodySchema,
+  ocorrenciaIdParamSchema,
+  resolverOcorrenciaBodySchema,
+} from '../schemas/ocorrencias.schema';
 
 const router = Router();
 const ocorrenciasController = new OcorrenciasController();
@@ -21,33 +27,7 @@ const ocorrenciasController = new OcorrenciasController();
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - ordemTesteId
- *               - setorId
- *               - tipoOcorrencia
- *               - gravidade
- *               - descricao
- *             properties:
- *               ordemTesteId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               setorId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
- *               tipoOcorrencia:
- *                 type: string
- *                 enum: [GARGALO_MAQUINA, FALTA_MATERIAL, PROBLEMA_QUALIDADE, BLOQUEIO_PROCESSO, ACIDENTE_TRABALHO, LIBERACAO_PARCIAL, AGUARDANDO_RESPOSTA_SUL, OUTRO]
- *                 example: "GARGALO_MAQUINA"
- *               gravidade:
- *                 type: string
- *                 enum: [BAIXA, MEDIA, ALTA, CRITICA]
- *                 example: "ALTA"
- *               descricao:
- *                 type: string
- *                 example: "Queda de rendimento da prensa de vulcanização"
+ *             $ref: '#/components/schemas/OcorrenciaCreateInput'
  *     responses:
  *       201:
  *         description: Ocorrência cadastrada com sucesso
@@ -59,13 +39,18 @@ const ocorrenciasController = new OcorrenciasController();
  *                 id: { type: string, format: uuid }
  *                 status: { type: string, example: "ABERTA" }
  *       400:
- *         description: Dados inconsistentes
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/', exigirPermissao('EDITAR_TELA_BIPAGEM'), ocorrenciasController.createOcorrencia);
+router.post(
+  '/',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ body: criarOcorrenciaBodySchema }),
+  ocorrenciasController.createOcorrencia,
+);
 
 /**
  * @swagger
@@ -98,13 +83,19 @@ router.post('/', exigirPermissao('EDITAR_TELA_BIPAGEM'), ocorrenciasController.c
  *       201:
  *         description: Foto salva com sucesso
  *       400:
- *         description: Arquivo inválido ou ausente
+ *         $ref: '#/components/responses/ValidationError'
  *       404:
  *         description: Ocorrência não encontrada
  *       500:
  *         description: Erro no upload
  */
-router.post('/:id/anexos', exigirPermissao('EDITAR_TELA_BIPAGEM'), upload.single('file'), ocorrenciasController.uploadAnexo);
+router.post(
+  '/:id/anexos',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ params: ocorrenciaIdParamSchema }),
+  upload.single('file'),
+  ocorrenciasController.uploadAnexo,
+);
 
 /**
  * @swagger
@@ -157,6 +148,12 @@ router.get('/', exigirPermissao('TELA_BIPAGEM'), ocorrenciasController.getOcorre
  *           type: string
  *           format: uuid
  *         description: ID da ocorrência de produção
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/OcorrenciaResolverInput'
  *     responses:
  *       200:
  *         description: Ocorrência resolvida com sucesso
@@ -167,6 +164,8 @@ router.get('/', exigirPermissao('TELA_BIPAGEM'), ocorrenciasController.getOcorre
  *               properties:
  *                 id: { type: string, format: uuid }
  *                 status: { type: string, example: "RESOLVIDA" }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       404:
@@ -174,6 +173,11 @@ router.get('/', exigirPermissao('TELA_BIPAGEM'), ocorrenciasController.getOcorre
  *       500:
  *         description: Erro interno do servidor
  */
-router.put('/:id/resolver', exigirPermissao('EDITAR_TELA_BIPAGEM'), ocorrenciasController.resolverOcorrencia);
+router.put(
+  '/:id/resolver',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ params: ocorrenciaIdParamSchema, body: resolverOcorrenciaBodySchema }),
+  ocorrenciasController.resolverOcorrencia,
+);
 
 export default router;

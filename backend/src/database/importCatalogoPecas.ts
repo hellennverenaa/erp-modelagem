@@ -215,7 +215,7 @@ async function main() {
   }
 
   const applyChanges = args.includes('--apply');
-  const sourcePath = path.resolve(__dirname, '../../../docs/Dados.csv');
+  const sourcePath = path.resolve(__dirname, 'seeds', 'fixtures', 'Dados.csv');
   if (!fs.existsSync(sourcePath)) {
     throw new Error(`Arquivo canônico não encontrado: ${sourcePath}`);
   }
@@ -226,7 +226,7 @@ async function main() {
     if (!applyChanges) {
       const existing = await AppDataSource.getRepository(CatalogoPeca).find();
       const plan = buildImportPlan(parsed.rows, existing);
-      printReport({ mode: 'prévia', source: 'docs/Dados.csv', dataRows: parsed.dataRows, plan, rejected: parsed.rejected });
+      printReport({ mode: 'prévia', source: 'src/database/seeds/fixtures/Dados.csv', dataRows: parsed.dataRows, plan, rejected: parsed.rejected });
       logger.info('Prévia somente leitura. Para gravar, execute: npm run import:catalogo-pecas -- --apply');
       return;
     }
@@ -234,7 +234,7 @@ async function main() {
     if (parsed.rejected.length > 0) {
       const existing = await AppDataSource.getRepository(CatalogoPeca).find();
       const plan = buildImportPlan(parsed.rows, existing);
-      printReport({ mode: 'prévia', source: 'docs/Dados.csv', dataRows: parsed.dataRows, plan, rejected: parsed.rejected });
+      printReport({ mode: 'prévia', source: 'src/database/seeds/fixtures/Dados.csv', dataRows: parsed.dataRows, plan, rejected: parsed.rejected });
       throw new Error('Importação cancelada sem gravações: corrija as linhas rejeitadas e rode a prévia novamente.');
     }
 
@@ -260,7 +260,7 @@ async function main() {
 
     printReport({
       mode: 'importação',
-      source: 'docs/Dados.csv',
+      source: 'src/database/seeds/fixtures/Dados.csv',
       dataRows: parsed.dataRows,
       plan: result.plan,
       rejected: parsed.rejected,

@@ -32,13 +32,13 @@ const router = createRouter({
       path: '/',
       name: 'login',
       component: LoginView,
-      meta: { requiresAuth: false },
+      meta: { requiresAuth: false, layout: 'fullscreen' },
     },
     {
       path: '/sessao-indisponivel',
       name: 'sessao-indisponivel',
       component: AuthSessionUnavailableView,
-      meta: { requiresAuth: false },
+      meta: { requiresAuth: false, layout: 'fullscreen' },
     },
     {
       path: '/dashboard',
@@ -96,7 +96,7 @@ const router = createRouter({
           path: 'gerencial',
           name: 'gerencial',
           component: () => import('../views/DashboardGerencialView.vue'),
-          meta: { requiresAuth: true, permission: 'TELA_TORRE_CONTROLE' },
+          meta: { requiresAuth: true, permission: 'TELA_TORRE_CONTROLE', fullBleed: true },
         },
         {
           path: 'historico',
@@ -114,7 +114,7 @@ const router = createRouter({
           path: 'rastreamento/:ordemTesteId?',
           name: 'rastreamento-ordem',
           component: () => import('../views/RastreamentoOrdemView.vue'),
-          meta: { requiresAuth: true, permission: 'TELA_RASTREAMENTO' },
+          meta: { requiresAuth: true, permission: 'TELA_RASTREAMENTO', fullBleed: true },
         },
         {
           path: 'configuracoes',

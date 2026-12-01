@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { CorteController } from '../controllers/corte.controller';
 import { exigirPermissao } from '../middlewares/rbac.middleware';
+import { validateRequest } from '../middlewares/validateRequest';
+import { biparCorteBodySchema, distribuirCorteBodySchema } from '../schemas/corte.schema';
 
 const router = Router();
 const corteController = new CorteController();
@@ -20,14 +22,7 @@ const corteController = new CorteController();
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - ordemTesteId
- *             properties:
- *               ordemTesteId:
- *                 type: string
- *                 format: uuid
- *                 example: "550e8400-e29b-41d4-a716-446655440000"
+ *             $ref: '#/components/schemas/CorteDistribuirInput'
  *     responses:
  *       201:
  *         description: Distribuição efetuada com sucesso
@@ -39,13 +34,18 @@ const corteController = new CorteController();
  *                 message: { type: string }
  *                 distribuidos: { type: integer }
  *       400:
- *         description: Erro na distribuição do lote
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/distribuir', exigirPermissao('EDITAR_TELA_BIPAGEM'), corteController.distribuirCorte);
+router.post(
+  '/distribuir',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ body: distribuirCorteBodySchema }),
+  corteController.distribuirCorte,
+);
 
 /**
  * @swagger
@@ -62,17 +62,7 @@ router.post('/distribuir', exigirPermissao('EDITAR_TELA_BIPAGEM'), corteControll
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required:
- *               - codigoPeca
- *               - codigoMaquina
- *             properties:
- *               codigoPeca:
- *                 type: string
- *                 example: "PEC-987654"
- *               codigoMaquina:
- *                 type: string
- *                 example: "MAQ-CORTE-02"
+ *             $ref: '#/components/schemas/CorteBiparInput'
  *     responses:
  *       201:
  *         description: Dupla bipagem validada e registrada com sucesso
@@ -84,13 +74,18 @@ router.post('/distribuir', exigirPermissao('EDITAR_TELA_BIPAGEM'), corteControll
  *                 id: { type: string, format: uuid }
  *                 bipagemDuplaOk: { type: boolean }
  *       400:
- *         description: Divergência entre peça e máquina (bipagem inválida)
+ *         $ref: '#/components/responses/ValidationError'
  *       401:
  *         description: Token JWT inválido ou ausente
  *       500:
  *         description: Erro interno do servidor
  */
-router.post('/bipar', exigirPermissao('EDITAR_TELA_BIPAGEM'), corteController.biparCorte);
+router.post(
+  '/bipar',
+  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  validateRequest({ body: biparCorteBodySchema }),
+  corteController.biparCorte,
+);
 
 /**
  * @swagger

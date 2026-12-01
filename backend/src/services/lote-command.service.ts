@@ -1,6 +1,9 @@
+import { randomUUID } from 'crypto';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { Modelo } from '../entities/Modelo';
+import { Planta } from '../entities/Planta';
 import { RotaModelo } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
 import { AuditLog } from '../entities/AuditLog';
@@ -12,13 +15,45 @@ import {
   RouteIntegrityError,
   validatePersistedModelRoute,
 } from './route-integrity.service';
+import { saveModelPieces, ModelPieceInput } from './model-pieces.service';
 import { getSetorCorteOpcaoEfetiva, mapearSubsetoresParaTiposDeSetor } from './ordem-pecas.service';
 import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
 import { formatarAuditLogLote } from './lote-query.service';
+import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+import { parseDateOnly } from '../utils/date.utils';
 import { runWithPostCommit } from '../utils/post-commit';
 import { webSocketService } from './websocket.service';
 
 const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+export interface CriarOrdemPcpDTO {
+  modeloId: string;
+  plantaId: string;
+  prioridadePcp: 'BAIXA' | 'MEDIA' | 'ALTA' | 'URGENTE';
+  permitirAvancoParcial?: boolean;
+  dataCorte?: string | null;
+  observacoes?: string | null;
+}
+
+export interface SalvarConfiguracaoPecasDTO {
+  possuiCaixaTeste: boolean;
+  pecas: Array<{
+    id?: string;
+    catalogoPecaId: string;
+    setorCorteOpcaoId: string;
+  }>;
+}
+
+export interface FinalizarModelagemDTO {
+  slasPorSetor?: Record<string, number> | null;
+}
+
+export interface UsuarioContexto {
+  userId: string;
+  perfilId: string;
+  plantaId?: string;
+  ipAddress?: string | null;
+}
 
 export class LoteCommandError extends Error {
   constructor(
@@ -435,6 +470,225 @@ export class LoteCommandService {
           auditLogs: auditLogs.map(formatarAuditLogLote),
         }
       : null;
+  }
+
+  /**
+   * Cria uma ordem de teste originada pelo PCP antes da configuração da Modelagem.
+   */
+  public async criarOrdemPcp(
+    dados: CriarOrdemPcpDTO,
+    usuario: UsuarioContexto,
+    acessoTodasPlantas = false,
+  ): Promise<OrdemTeste> {
+    if (!acessoTodasPlantas && dados.plantaId !== usuario.plantaId) {
+      throw new LoteCommandError(403, 'PLANTA_FORBIDDEN', 'Não é permitido criar uma ordem em outra planta.');
+    }
+
+    try {
+      return await AppDataSource.transaction(async (manager) => {
+        await lockModelConfiguration(manager, dados.modeloId);
+
+        const modeloRepo = manager.getRepository(Modelo);
+        const modelo = await modeloRepo.findOne({ where: { id: dados.modeloId, ativo: true } });
+        if (!modelo) {
+          throw new LoteCommandError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado ou inativo.');
+        }
+
+        const ordemExistente = await manager.getRepository(OrdemTeste).findOne({ where: { modeloId: modelo.id } });
+        if (ordemExistente) {
+          throw new LoteCommandError(
+            409,
+            'MODELO_TESTE_DUPLICADO',
+            'Este modelo já possui uma ordem de teste. A relação Modelo → Ordem de Teste é 1:1.',
+            { ordemId: ordemExistente.id, codigoBarras: ordemExistente.codigoBarras },
+          );
+        }
+
+        const planta = await manager.getRepository(Planta).findOne({
+          where: { id: dados.plantaId, ativo: true },
+          select: { id: true },
+        });
+        if (!planta) {
+          throw new LoteCommandError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada ou inativa.');
+        }
+
+        const previsaoCorte = dados.dataCorte ? parseDateOnly(dados.dataCorte) : modelo.dataCorte;
+        if (!previsaoCorte) {
+          throw new LoteCommandError(400, 'DATA_CORTE_REQUIRED', 'Informe a previsão de corte antes de criar a ordem.');
+        }
+
+        if (dados.dataCorte) {
+          const dataCorteAnterior = modelo.dataCorte;
+          modelo.dataCorte = previsaoCorte;
+          await modeloRepo.save(modelo);
+          if (dataCorteAnterior?.getTime() !== previsaoCorte?.getTime()) {
+            await registrarAuditoria(manager, {
+              usuarioId: usuario.userId,
+              plantaId: dados.plantaId,
+              ipAddress: usuario.ipAddress ?? null,
+              acao: 'MODELO_PREVISAO_CORTE_ALTERADA',
+              entidadeTipo: 'modelos',
+              entidadeId: modelo.id,
+              dadosAnteriores: { dataCorte: dataCorteAnterior },
+              dadosNovos: { dataCorte: previsaoCorte },
+            });
+          }
+        }
+
+        const repo = manager.getRepository(OrdemTeste);
+        return await repo.save(
+          repo.create({
+            modeloId: modelo.id,
+            plantaId: dados.plantaId,
+            criadoPorId: usuario.userId,
+            codigoBarras: `OT-${randomUUID().replace(/-/g, '').slice(0, 18).toUpperCase()}`,
+            dataInicio: new Date(),
+            prioridadePcp: dados.prioridadePcp,
+            permitirAvancoParcial: Boolean(dados.permitirAvancoParcial),
+            observacoes: dados.observacoes?.trim() || null,
+            status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,
+            liberadoProducao: false,
+            possuiCaixaTeste: null,
+            rotaSnapshot: null,
+            rotaVersao: null,
+            slasPorSetor: null,
+          }),
+        );
+      });
+    } catch (error: any) {
+      if (error instanceof LoteCommandError) throw error;
+      if (error?.code === '23505') {
+        throw new LoteCommandError(409, 'MODELO_TESTE_DUPLICADO', 'Já existe uma ordem de teste para este modelo.');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Salva as peças e a decisão de Caixa Teste pela equipe de Modelagem.
+   */
+  public async salvarConfiguracaoPecasModelagem(
+    ordemId: string,
+    dados: SalvarConfiguracaoPecasDTO,
+    usuarioPlantaId?: string,
+    acessoTodasPlantas = false,
+    contextoAuditoria?: ContextoAuditoria,
+  ): Promise<{ ordem: OrdemTeste; pecas: any[] }> {
+    if (!acessoTodasPlantas && !usuarioPlantaId) {
+      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+    }
+
+    return await AppDataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(OrdemTeste);
+      const where = acessoTodasPlantas ? { id: ordemId } : { id: ordemId, plantaId: usuarioPlantaId };
+
+      const encontrada = await repo.findOne({ where, select: { id: true, modeloId: true } });
+      if (!encontrada) {
+        throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+      }
+
+      await lockModelConfiguration(manager, encontrada.modeloId);
+
+      const ordem = await repo.findOne({ where });
+      if (!ordem) {
+        throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+      }
+
+      if (ordem.status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
+        throw new LoteCommandError(
+          409,
+          'MODELAGEM_ALREADY_COMPLETED',
+          'A configuração da Modelagem só pode ser alterada enquanto a ordem estiver aguardando modelagem.',
+        );
+      }
+
+      const pecas = await saveModelPieces(manager, ordem.modeloId, dados.pecas as ModelPieceInput[], {
+        ...contextoAuditoria,
+        plantaId: ordem.plantaId,
+      });
+      ordem.possuiCaixaTeste = dados.possuiCaixaTeste;
+      await repo.save(ordem);
+
+      return { ordem, pecas };
+    });
+  }
+
+  /**
+   * Finaliza a configuração da Modelagem, congela o snapshot da rota, gera tickets e libera para produção.
+   */
+  public async finalizarConfiguracaoModelagem(
+    ordemId: string,
+    dados: FinalizarModelagemDTO,
+    usuarioPlantaId?: string,
+    acessoTodasPlantas = false,
+  ): Promise<OrdemTeste> {
+    if (!acessoTodasPlantas && !usuarioPlantaId) {
+      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+    }
+
+    return await AppDataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(OrdemTeste);
+      const where = acessoTodasPlantas ? { id: ordemId } : { id: ordemId, plantaId: usuarioPlantaId };
+
+      const encontrada = await repo.findOne({ where, select: { id: true, modeloId: true } });
+      if (!encontrada) {
+        throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+      }
+
+      await lockModelConfiguration(manager, encontrada.modeloId);
+
+      const atual = await repo.findOne({ where });
+      if (!atual) {
+        throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+      }
+
+      if (atual.status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
+        throw new LoteCommandError(
+          409,
+          'MODELAGEM_ALREADY_COMPLETED',
+          'A ordem não está aguardando configuração da Modelagem.',
+        );
+      }
+
+      if (atual.possuiCaixaTeste === null) {
+        throw new LoteCommandError(
+          400,
+          'CAIXA_TESTE_NOT_DEFINED',
+          'Defina se o modelo possui Caixa Teste antes de finalizar.',
+        );
+      }
+
+      await validatePersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+      const { versao, etapas } = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+
+      const slasPorSetor = { ...(dados.slasPorSetor || {}) };
+      for (const etapa of etapas) {
+        slasPorSetor[etapa.setorId] = etapa.slaAlvoMin;
+      }
+
+      atual.rotaVersao = versao;
+      atual.rotaSnapshot = {
+        versao,
+        plantaId: atual.plantaId,
+        etapas: etapas.map((etapa) => ({
+          setorId: etapa.setorId,
+          nome: etapa.setor?.nome || 'Setor',
+          ordem: etapa.ordem,
+          obrigatorio: etapa.obrigatorio,
+          tipoExecucao: etapa.tipoExecucao,
+          bipagemApenasSaida: etapa.bipagemApenasSaida,
+        })),
+        slasPorSetor,
+      };
+      atual.slasPorSetor = slasPorSetor;
+      atual.status = OrdemTesteStatus.AGUARDANDO_MATERIAL;
+      atual.liberadoProducao = true;
+
+      const ordemSalva = await repo.save(atual);
+      await garantirTicketsSetorDaOrdem(manager, ordemSalva);
+
+      return ordemSalva;
+    });
   }
 }
 

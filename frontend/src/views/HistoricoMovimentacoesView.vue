@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { Activity, ChevronLeft, ChevronRight, RefreshCw, Search } from '@lucide/vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { Activity, ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue'
 import api from '../api/axios'
+import PageHeader from '../components/ui/PageHeader.vue'
+import FilterBar from '../components/ui/FilterBar.vue'
+import StatusBadge from '../components/ui/StatusBadge.vue'
 
 type CategoriaHistorico =
   | 'CONFIGURACAO'
@@ -103,8 +106,14 @@ async function carregarOpcoes() {
   }
 }
 
+let eventosAbortController: AbortController | null = null
+
 async function carregarEventos() {
   if (periodoInvalido.value) return
+  eventosAbortController?.abort()
+  const controller = new AbortController()
+  eventosAbortController = controller
+
   carregando.value = true
   erroConsulta.value = false
 
@@ -120,15 +129,20 @@ async function carregarEventos() {
   if (filtros.value.busca.trim()) params.busca = filtros.value.busca.trim()
 
   try {
-    const { data } = await api.get('/historico/movimentacoes', { params })
+    const { data } = await api.get('/historico/movimentacoes', { params, signal: controller.signal })
     eventos.value = Array.isArray(data.itens) ? data.itens : []
     total.value = Number(data.total) || 0
     totalPaginas.value = Number(data.totalPaginas) || 0
-  } catch {
+  } catch (err: any) {
+    if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+      return
+    }
     erroConsulta.value = true
     eventos.value = []
   } finally {
-    carregando.value = false
+    if (eventosAbortController === controller) {
+      carregando.value = false
+    }
   }
 }
 
@@ -203,89 +217,105 @@ onMounted(async () => {
   await carregarOpcoes()
   await carregarEventos()
 })
+
+onUnmounted(() => {
+  eventosAbortController?.abort()
+})
 </script>
 
 <template>
   <section class="history-page">
-    <header class="page-header">
-      <div class="header-title-wrap">
-        <span class="header-icon" aria-hidden="true"><Activity :size="21" /></span>
-        <div>
-          <p class="eyebrow">Auditoria e produção</p>
-          <h1>Histórico de Movimentações</h1>
-          <p class="header-subtitle">Alterações de configuração e registros operacionais em uma cronologia.</p>
-        </div>
-      </div>
-      <button class="button button--secondary refresh-button" type="button" :disabled="carregando" @click="carregarEventos">
-        <RefreshCw :size="16" :class="{ spinning: carregando }" aria-hidden="true" />
-        Atualizar
-      </button>
-    </header>
+    <PageHeader
+      eyebrow="Auditoria e produção"
+      title="Histórico de Movimentações"
+      subtitle="Alterações de configuração e registros operacionais em uma cronologia."
+      :icon="Activity"
+      :breadcrumbs="[{ label: 'Administração' }, { label: 'Histórico de Movimentações' }]"
+    >
+      <template #actions>
+        <button class="button button--secondary refresh-button" type="button" :disabled="carregando" @click="carregarEventos">
+          <RefreshCw :size="16" :class="{ spinning: carregando }" aria-hidden="true" />
+          Atualizar
+        </button>
+      </template>
+    </PageHeader>
 
-    <form class="filter-card" @submit.prevent="aplicarFiltros">
-      <div class="filter-heading">
-        <div>
-          <h2>Filtros</h2>
-          <span>{{ resumo }}</span>
-        </div>
-        <button class="button button--text" type="button" @click="limparFiltros">Limpar filtros</button>
-      </div>
-
-      <p v-if="erroFiltros" class="inline-error" role="alert">
-        Não foi possível carregar as opções de filtro.
-        <button type="button" class="retry-link" @click="carregarOpcoes">Tentar novamente</button>
-      </p>
-
-      <div class="filter-grid">
-        <label v-if="opcoes.acessoTodasPlantas" class="field field--plant">
-          <span>Planta</span>
-          <select v-model="filtros.plantaId" :disabled="carregandoFiltros" @change="alterarPlanta">
+    <form class="mt-4" @submit.prevent="aplicarFiltros">
+      <FilterBar
+        v-model="filtros.busca"
+        placeholder="Ordem, pessoa, evento ou setor"
+        aria-label="Buscar movimentações"
+        :results-label="resumo"
+        elevated
+        @search="aplicarFiltros"
+        @clear="aplicarFiltros"
+      >
+        <template #filters>
+          <select
+            v-if="opcoes.acessoTodasPlantas"
+            v-model="filtros.plantaId"
+            aria-label="Planta"
+            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
+            :disabled="carregandoFiltros"
+            @change="alterarPlanta"
+          >
             <option value="">Todas as plantas</option>
             <option v-for="planta in opcoes.plantas" :key="planta.id" :value="planta.id">
               {{ planta.nome }}{{ planta.ativo === false ? ' (inativa)' : '' }}
             </option>
           </select>
-        </label>
-        <label class="field field--sector">
-          <span>Setor</span>
-          <select v-model="filtros.setorId" :disabled="carregandoFiltros || setoresVisiveis.length === 0">
+
+          <select
+            v-model="filtros.setorId"
+            aria-label="Setor"
+            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
+            :disabled="carregandoFiltros || setoresVisiveis.length === 0"
+          >
             <option value="">Todos os setores</option>
             <option v-for="setor in setoresVisiveis" :key="setor.id" :value="setor.id">{{ setor.nome }}</option>
           </select>
-        </label>
-        <label class="field field--category">
-          <span>Categoria</span>
-          <select v-model="filtros.categoria">
-            <option value="">Todas</option>
+
+          <select
+            v-model="filtros.categoria"
+            aria-label="Categoria"
+            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
+          >
+            <option value="">Todas categorias</option>
             <option v-for="categoria in opcoes.categorias" :key="categoria.chave" :value="categoria.chave">
               {{ categoria.nome }}
             </option>
           </select>
-        </label>
-        <label class="field">
-          <span>Data inicial</span>
-          <input v-model="filtros.dataInicio" type="date">
-        </label>
-        <label class="field">
-          <span>Data final</span>
-          <input v-model="filtros.dataFim" type="date">
-        </label>
-        <label class="field field--search">
-          <span>Buscar</span>
-          <div class="search-input-wrap">
-            <Search :size="16" aria-hidden="true" />
-            <input v-model="filtros.busca" type="search" maxlength="100" placeholder="Ordem, pessoa, evento ou setor">
-          </div>
-        </label>
-      </div>
 
-      <div class="filter-footer">
-        <p v-if="periodoInvalido" class="validation-error" role="alert">A data inicial precisa ser anterior ou igual à data final.</p>
-        <p v-else class="filter-hint">O período inclui as datas inicial e final.</p>
-        <button class="button button--primary" type="submit" :disabled="periodoInvalido || carregando">
-          Aplicar filtros
-        </button>
-      </div>
+          <input
+            v-model="filtros.dataInicio"
+            type="date"
+            aria-label="Data inicial"
+            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
+          >
+          <input
+            v-model="filtros.dataFim"
+            type="date"
+            aria-label="Data final"
+            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
+          >
+        </template>
+
+        <template #actions>
+          <button class="button button--text" type="button" @click="limparFiltros">Limpar filtros</button>
+          <button class="button button--primary" type="submit" :disabled="periodoInvalido || carregando">
+            Aplicar filtros
+          </button>
+        </template>
+
+        <template #footer>
+          <p v-if="erroFiltros" class="inline-error" role="alert">
+            Não foi possível carregar as opções de filtro.
+            <button type="button" class="retry-link" @click="carregarOpcoes">Tentar novamente</button>
+          </p>
+          <p v-if="periodoInvalido" class="validation-error" role="alert">A data inicial precisa ser anterior ou igual à data final.</p>
+          <p v-else class="filter-hint">O período inclui as datas inicial e final.</p>
+        </template>
+      </FilterBar>
     </form>
 
     <div v-if="erroConsulta" class="state-card state-card--error" role="alert">
@@ -313,9 +343,11 @@ onMounted(async () => {
           <span class="timeline-marker" aria-hidden="true"></span>
           <article class="event-card">
             <div class="event-topline">
-              <span class="category-badge" :class="`category-badge--${evento.categoria.toLowerCase()}`">
-                {{ formatarCategoria(evento.categoria) }}
-              </span>
+              <StatusBadge
+                :status="evento.categoria"
+                :label="formatarCategoria(evento.categoria)"
+                size="xs"
+              />
               <time :datetime="new Date(evento.dataHora).toISOString()">{{ formatarData(evento.dataHora) }}</time>
             </div>
             <div class="event-content">

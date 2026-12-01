@@ -1,71 +1,46 @@
 import { Request, Response } from 'express';
-import { z } from 'zod';
-import { OrdemTesteStatus } from '../entities/OrdemTeste';
+import { ZodError } from 'zod';
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import { finalizarNovoTeste, NovoTesteServiceError } from '../services/novo-teste.service';
 import { RouteIntegrityError } from '../services/route-integrity.service';
-import { finalizarNovoTesteSchema } from '../schemas/novo-teste.schema';
+import { FinalizarNovoTesteInput, finalizarNovoTesteSchema } from '../schemas/novo-teste.schema';
 import { ModelPiecesError } from '../services/model-pieces.service';
-import { LoteService, LoteServiceError } from '../services/lote.service';
 import { TicketService, TicketServiceError } from '../services/ticket.service';
 import { loteQueryService, LoteQueryError } from '../services/lote-query.service';
 import { loteCommandService, LoteCommandError } from '../services/lote-command.service';
 import { logger } from '../config/logger';
+import {
+  CodigoBarrasTicketParam,
+  codigoBarrasTicketParamSchema,
+  CreateLoteBody,
+  createLoteBodySchema,
+  CriarOrdemPcpBody,
+  criarOrdemPcpBodySchema,
+  FinalizarModelagemBody,
+  finalizarModelagemBodySchema,
+  ListarLotesQuery,
+  listarLotesQuerySchema,
+  ListarLotesRastreamentoTvQuery,
+  listarLotesRastreamentoTvQuerySchema,
+  LoteIdParam,
+  loteIdParamSchema,
+  SalvarConfiguracaoPecasBody,
+  salvarConfiguracaoPecasBodySchema,
+  UpdateLoteBody,
+  updateLoteBodySchema,
+  UpdateManutencaoBody,
+  updateManutencaoBodySchema,
+} from '../schemas/lotes.schema';
 
-const createLoteSchema = z.object({
-  modeloId: z.string().uuid({ message: 'modeloId deve ser um UUID válido.' }),
-  plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
-  prioridadePcp: z.string().min(1, { message: 'prioridadePcp é obrigatória.' }),
-  possuiCaixaTeste: z.boolean().optional().default(false),
-  permitirAvancoParcial: z.boolean().optional().default(false),
-  observacoes: z.string().optional().nullable(),
-  slasPorSetor: z.record(z.string(), z.number()).optional().nullable(),
-});
-
-const criarOrdemPcpSchema = z.object({
-  modeloId: z.string().uuid(),
-  plantaId: z.string().uuid(),
-  prioridadePcp: z.enum(['BAIXA', 'MEDIA', 'ALTA', 'URGENTE']),
-  permitirAvancoParcial: z.boolean().optional().default(false),
-  dataCorte: z.string().nullable().optional().refine(
-    (value) => value == null || Number.isFinite(new Date(value).getTime()),
-    'Previsão de corte inválida.',
-  ),
-  observacoes: z.string().trim().nullable().optional(),
-});
-
-const salvarConfiguracaoPecasSchema = z.object({
-  possuiCaixaTeste: z.boolean(),
-  pecas: z.array(z.object({
-    id: z.string().uuid().optional(),
-    catalogoPecaId: z.string().uuid(),
-    setorCorteOpcaoId: z.string().uuid(),
-  })).min(2),
-});
-
-const finalizarModelagemSchema = z.object({
-  slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
-});
-
-const updateLoteSchema = z.object({
-  status: z.nativeEnum(OrdemTesteStatus).optional(),
-  liberadoProducao: z.boolean().optional(),
-  permitirAvancoParcial: z.boolean().optional(),
-  observacoes: z.string().optional().nullable(),
-});
-
-const updateManutencaoSchema = z.object({
-  slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
-  permitirAvancoParcial: z.boolean().optional(),
-  pecas: z.array(z.object({
-    id: z.string().uuid(),
-    setorCorteOpcaoId: z.string().uuid(),
-  })).optional(),
-});
-
-const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-function isUuid(val: any): boolean {
-  return typeof val === 'string' && uuidRegex.test(val);
+function responderErroValidacao(res: Response, error: ZodError, fallbackField: string): Response {
+  return res.status(400).json({
+    error: 'Dados de entrada inválidos.',
+    code: 'VALIDATION_ERROR',
+    detalhes: error.issues.map((issue) => ({
+      campo: issue.path.join('.') || fallbackField,
+      mensagem: issue.message,
+    })),
+  });
 }
 
 function possuiAcessoTodasPlantas(req: Request): Promise<boolean> {
@@ -75,14 +50,26 @@ function possuiAcessoTodasPlantas(req: Request): Promise<boolean> {
 export class LotesController {
   public criarOrdemPcp = async (req: Request, res: Response): Promise<Response> => {
     if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
-    const parsed = criarOrdemPcpSchema.safeParse(req.body);
+
+    const validatedBody = res.locals?.validated?.body as CriarOrdemPcpBody | undefined;
+    const parsed = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : criarOrdemPcpBodySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      return res.status(400).json({ error: 'Dados inválidos para criar a ordem.', code: 'VALIDATION_ERROR', details: parsed.error.flatten().fieldErrors });
+      return res.status(400).json({
+        error: 'Dados inválidos para criar a ordem.',
+        code: 'VALIDATION_ERROR',
+        details: parsed.error.flatten().fieldErrors,
+        detalhes: parsed.error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'body',
+          mensagem: issue.message,
+        })),
+      });
     }
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const ordem = await LoteService.criarOrdemPcp(
+      const ordem = await loteCommandService.criarOrdemPcp(
         parsed.data,
         {
           userId: req.user.userId,
@@ -94,8 +81,8 @@ export class LotesController {
       );
       return res.status(201).json({ message: 'Ordem criada e enviada para a fila da Modelagem.', ordem, lote: ordem });
     } catch (error: any) {
-      if (error instanceof LoteServiceError) {
-        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...error.extra });
+      if (error instanceof LoteCommandError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...(error.extra || {}) });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao criar ordem do PCP:');
       return res.status(500).json({ error: 'Erro ao criar a ordem do PCP.', code: 'PCP_ORDER_CREATE_FAILED' });
@@ -103,9 +90,17 @@ export class LotesController {
   };
 
   public salvarConfiguracaoPecasModelagem = async (req: Request, res: Response): Promise<Response> => {
-    const id = z.string().uuid().safeParse(req.params.id);
-    const parsed = salvarConfiguracaoPecasSchema.safeParse(req.body);
-    if (!id.success || !parsed.success) {
+    const validatedParams = res.locals?.validated?.params as LoteIdParam | undefined;
+    const idParsed = validatedParams
+      ? { success: true as const, data: validatedParams }
+      : loteIdParamSchema.safeParse(req.params ?? {});
+
+    const validatedBody = res.locals?.validated?.body as SalvarConfiguracaoPecasBody | undefined;
+    const parsed = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : salvarConfiguracaoPecasBodySchema.safeParse(req.body ?? {});
+
+    if (!idParsed.success || !parsed.success) {
       return res.status(400).json({
         error: 'Informe peças, sub-setores e decisão de Caixa Teste válidos.',
         code: 'VALIDATION_ERROR',
@@ -115,8 +110,8 @@ export class LotesController {
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const result = await LoteService.salvarConfiguracaoPecasModelagem(
-        id.data,
+      const result = await loteCommandService.salvarConfiguracaoPecasModelagem(
+        idParsed.data.id,
         parsed.data,
         req.user?.plantaId,
         acessoTodasPlantas,
@@ -128,23 +123,31 @@ export class LotesController {
       return res.json({ message: 'Peças e decisão de Caixa Teste salvas.', ordem: result.ordem, pecas: result.pecas, totalPecas: result.pecas.length });
     } catch (error: any) {
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
-      if (error instanceof LoteServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      if (error instanceof LoteCommandError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao salvar configuração de peças da Modelagem:');
       return res.status(500).json({ error: 'Erro ao salvar as peças da Modelagem.', code: 'MODELAGEM_PIECES_SAVE_FAILED' });
     }
   };
 
   public finalizarConfiguracaoModelagem = async (req: Request, res: Response): Promise<Response> => {
-    const id = z.string().uuid().safeParse(req.params.id);
-    const parsed = finalizarModelagemSchema.safeParse(req.body);
-    if (!id.success || !parsed.success) {
+    const validatedParams = res.locals?.validated?.params as LoteIdParam | undefined;
+    const idParsed = validatedParams
+      ? { success: true as const, data: validatedParams }
+      : loteIdParamSchema.safeParse(req.params ?? {});
+
+    const validatedBody = res.locals?.validated?.body as FinalizarModelagemBody | undefined;
+    const parsed = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : finalizarModelagemBodySchema.safeParse(req.body ?? {});
+
+    if (!idParsed.success || !parsed.success) {
       return res.status(400).json({ error: 'Dados inválidos para finalizar a configuração da Modelagem.', code: 'VALIDATION_ERROR' });
     }
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const ordem = await LoteService.finalizarConfiguracaoModelagem(
-        id.data,
+      const ordem = await loteCommandService.finalizarConfiguracaoModelagem(
+        idParsed.data.id,
         parsed.data,
         req.user?.plantaId,
         acessoTodasPlantas,
@@ -152,7 +155,7 @@ export class LotesController {
       return res.json({ message: 'Modelagem concluída. A ordem foi liberada para produção.', ordem });
     } catch (error: any) {
       if (error instanceof RouteIntegrityError) return res.status(400).json({ error: error.message, code: error.code });
-      if (error instanceof LoteServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      if (error instanceof LoteCommandError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao finalizar configuração da Modelagem:');
       return res.status(500).json({ error: 'Erro ao finalizar a configuração da Modelagem.', code: 'MODELAGEM_FINALIZE_FAILED' });
     }
@@ -160,12 +163,15 @@ export class LotesController {
 
   public getLotes = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const query =
+        (res.locals?.validated?.query as ListarLotesQuery | undefined) ??
+        listarLotesQuerySchema.parse(req.query ?? {});
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const page = req.query.page ? Math.max(1, Number(req.query.page) || 1) : undefined;
-      const limit = req.query.limit ? Math.max(1, Math.min(100, Number(req.query.limit) || 20)) : undefined;
-      const status = req.query.status as OrdemTesteStatus | undefined;
-      const ativosOnly = req.query.ativosOnly === 'true';
-      const q = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
+      const page = query.page;
+      const limit = query.limit;
+      const status = query.status;
+      const ativosOnly = Boolean(query.ativosOnly);
+      const q = query.q;
 
       const { lotes, total } = await loteQueryService.listarLotes({
         acessoTodasPlantas,
@@ -192,6 +198,7 @@ export class LotesController {
 
       return res.json(lotes);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       if (error instanceof LoteQueryError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -202,24 +209,23 @@ export class LotesController {
 
   public getLotesRastreamentoTv = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const query =
+        (res.locals?.validated?.query as ListarLotesRastreamentoTvQuery | undefined) ??
+        listarLotesRastreamentoTvQuerySchema.parse(req.query ?? {});
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-      const page = Math.max(1, Number(req.query.page) || 1);
-      const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
-      const ordemTesteId = typeof req.query.ordemTesteId === 'string' && isUuid(req.query.ordemTesteId)
-        ? req.query.ordemTesteId
-        : undefined;
 
       const resultado = await loteQueryService.listarLotesRastreamentoTv({
         acessoTodasPlantas,
         plantaUsuarioId: req.user?.plantaId,
-        page,
-        limit,
-        ordemTesteId,
+        page: query.page,
+        limit: query.limit,
+        ordemTesteId: query.ordemTesteId,
       });
 
       res.setHeader('X-Total-Count', resultado.total);
       return res.json(resultado);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       if (error instanceof LoteQueryError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -230,7 +236,9 @@ export class LotesController {
 
   public getLoteById = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const id = req.params.id as string;
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const resultado = await loteQueryService.buscarLotePorId({
         id,
@@ -239,6 +247,7 @@ export class LotesController {
       });
       return res.json(resultado);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof LoteQueryError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -249,11 +258,14 @@ export class LotesController {
 
   public getTicketsSetor = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const id = req.params.id as string;
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const resultado = await TicketService.obterTicketsOrdem(id, req.user?.plantaId, acessoTodasPlantas);
       return res.json(resultado);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof TicketServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -264,11 +276,14 @@ export class LotesController {
 
   public getTicketSetorPorCodigo = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const codigoBarras = String(req.params.codigoBarras || '');
+      const { codigoBarras } =
+        (res.locals?.validated?.params as CodigoBarrasTicketParam | undefined) ??
+        codigoBarrasTicketParamSchema.parse(req.params ?? {});
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const resultado = await TicketService.obterTicketPorCodigo(codigoBarras, req.user?.plantaId, acessoTodasPlantas);
       return res.json({ ticket: resultado });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof TicketServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -282,12 +297,19 @@ export class LotesController {
       return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
     }
 
-    const parseResult = finalizarNovoTesteSchema.safeParse(req.body);
+    const validatedBody = res.locals?.validated?.body as FinalizarNovoTesteInput | undefined;
+    const parseResult = validatedBody
+      ? { success: true as const, data: validatedBody }
+      : finalizarNovoTesteSchema.safeParse(req.body ?? {});
     if (!parseResult.success) {
       return res.status(400).json({
         error: 'Dados inválidos para finalizar o novo teste.',
         code: 'VALIDATION_ERROR',
         details: parseResult.error.flatten().fieldErrors,
+        detalhes: parseResult.error.issues.map((issue) => ({
+          campo: issue.path.join('.') || 'body',
+          mensagem: issue.message,
+        })),
       });
     }
 
@@ -333,12 +355,19 @@ export class LotesController {
         return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       }
 
-      const parseResult = createLoteSchema.safeParse(req.body);
+      const validatedBody = res.locals?.validated?.body as CreateLoteBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : createLoteBodySchema.safeParse(req.body ?? {});
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Dados de preenchimento inválidos.',
           code: 'VALIDATION_ERROR',
           details: parseResult.error.flatten().fieldErrors,
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
 
@@ -368,18 +397,29 @@ export class LotesController {
 
   public updateLote = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const parseResult = updateLoteSchema.safeParse(req.body);
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
+
+      const validatedBody = res.locals?.validated?.body as UpdateLoteBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : updateLoteBodySchema.safeParse(req.body ?? {});
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Dados inválidos.',
           code: 'VALIDATION_ERROR',
           details: parseResult.error.flatten().fieldErrors,
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
 
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const lote = await loteCommandService.atualizarLote({
-        id: req.params.id as string,
+        id,
         acessoTodasPlantas,
         plantaUsuarioId: req.user?.plantaId,
         ...parseResult.data,
@@ -387,6 +427,7 @@ export class LotesController {
 
       return res.json({ message: 'Ordem de teste atualizada com sucesso.', lote });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof LoteCommandError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -397,17 +438,30 @@ export class LotesController {
 
   public updateManutencao = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const id = req.params.id as string;
-      const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const slasInput = body.slasPorSetor !== undefined ? body.slasPorSetor : body.slas_por_setor;
-      const parseResult = updateManutencaoSchema.safeParse({ ...body, slasPorSetor: slasInput });
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
+
+      const validatedBody = res.locals?.validated?.body as UpdateManutencaoBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : updateManutencaoBodySchema.safeParse(req.body && typeof req.body === 'object' ? req.body : {});
       if (!parseResult.success) {
         return res.status(400).json({
           error: 'Dados de configuração inválidos.',
           code: 'VALIDATION_ERROR',
           details: parseResult.error.flatten().fieldErrors,
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
         });
       }
+
+      const slasPorSetor =
+        parseResult.data.slasPorSetor !== undefined
+          ? parseResult.data.slasPorSetor
+          : parseResult.data.slas_por_setor;
 
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const podeEditarRota = req.user ? await perfilPossuiPermissao(req.user.perfilId, 'EDITAR_ROTA') : false;
@@ -419,7 +473,9 @@ export class LotesController {
         plantaUsuarioId: req.user?.plantaId,
         userId: req.user?.userId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
-        ...parseResult.data,
+        slasPorSetor,
+        permitirAvancoParcial: parseResult.data.permitirAvancoParcial,
+        pecas: parseResult.data.pecas,
       });
 
       return res.json({
@@ -427,6 +483,7 @@ export class LotesController {
         lote,
       });
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof LoteCommandError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -437,14 +494,18 @@ export class LotesController {
 
   public getAuditoria = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const result = await loteQueryService.listarAuditoriaLote({
-        id: String(req.params.id),
+        id,
         acessoTodasPlantas,
         plantaUsuarioId: req.user?.plantaId,
       });
       return res.json(result);
     } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof LoteQueryError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
