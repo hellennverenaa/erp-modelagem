@@ -363,6 +363,7 @@ API REST para rastreamento de testes de produção calçadista.
             nome: { type: 'string', minLength: 1, maxLength: 100 },
             ordemFluxo: { type: 'integer', minimum: 0, maximum: 10000 },
             isCondicional: { type: 'boolean' },
+            slaPadraoMin: { type: 'integer', minimum: 1, maximum: 10080, example: 480 },
           },
         },
         AdminPatchPlantaInput: {
@@ -648,11 +649,11 @@ API REST para rastreamento de testes de produção calçadista.
         LoteCriarOrdemPcpInput: {
           type: 'object',
           additionalProperties: false,
-          required: ['modeloId', 'plantaId', 'prioridadePcp'],
+          required: ['modeloId', 'plantaId'],
           properties: {
             modeloId: { type: 'string', format: 'uuid' },
             plantaId: { type: 'string', format: 'uuid' },
-            prioridadePcp: { type: 'string', enum: ['BAIXA', 'MEDIA', 'ALTA', 'URGENTE'] },
+            prioridadePcp: { type: 'string', enum: ['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE'], default: 'NORMAL' },
             permitirAvancoParcial: { type: 'boolean', default: false },
             dataCorte: { type: 'string', format: 'date', nullable: true },
             observacoes: { type: 'string', nullable: true },
@@ -727,10 +728,10 @@ API REST para rastreamento de testes de produção calçadista.
             ordem: {
               type: 'object',
               additionalProperties: false,
-              required: ['plantaId', 'prioridadePcp'],
+              required: ['plantaId'],
               properties: {
                 plantaId: { type: 'string', format: 'uuid' },
-                prioridadePcp: { type: 'string', enum: ['BAIXA', 'MEDIA', 'ALTA', 'URGENTE'] },
+                prioridadePcp: { type: 'string', enum: ['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE'], default: 'NORMAL' },
                 possuiCaixaTeste: { type: 'boolean', default: false },
                 permitirAvancoParcial: { type: 'boolean', default: false },
                 observacoes: { type: 'string', nullable: true },
@@ -746,11 +747,11 @@ API REST para rastreamento de testes de produção calçadista.
         LoteCreateInput: {
           type: 'object',
           additionalProperties: false,
-          required: ['modeloId', 'plantaId', 'prioridadePcp'],
+          required: ['modeloId', 'plantaId'],
           properties: {
             modeloId: { type: 'string', format: 'uuid' },
             plantaId: { type: 'string', format: 'uuid' },
-            prioridadePcp: { type: 'string' },
+            prioridadePcp: { type: 'string', default: 'NORMAL' },
             possuiCaixaTeste: { type: 'boolean', default: false },
             permitirAvancoParcial: { type: 'boolean', default: false },
             observacoes: { type: 'string', nullable: true },

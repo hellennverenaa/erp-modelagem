@@ -29,7 +29,7 @@ const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-
 export interface CriarOrdemPcpDTO {
   modeloId: string;
   plantaId: string;
-  prioridadePcp: 'BAIXA' | 'MEDIA' | 'ALTA' | 'URGENTE';
+  prioridadePcp?: 'BAIXA' | 'NORMAL' | 'MEDIA' | 'ALTA' | 'URGENTE';
   permitirAvancoParcial?: boolean;
   dataCorte?: string | null;
   observacoes?: string | null;
@@ -71,7 +71,7 @@ export class LoteCommandService {
   public async criarLote(params: {
     modeloId: string;
     plantaId: string;
-    prioridadePcp: string;
+    prioridadePcp?: string;
     possuiCaixaTeste: boolean;
     permitirAvancoParcial: boolean;
     observacoes?: string | null;
@@ -131,7 +131,7 @@ export class LoteCommandService {
         criadoPorId: params.userId,
         codigoBarras: `OT-${Date.now()}`,
         dataInicio: new Date(),
-        prioridadePcp: params.prioridadePcp,
+        prioridadePcp: params.prioridadePcp || 'NORMAL',
         status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
         liberadoProducao: false,
         possuiCaixaTeste: params.possuiCaixaTeste,
@@ -543,7 +543,7 @@ export class LoteCommandService {
             criadoPorId: usuario.userId,
             codigoBarras: `OT-${randomUUID().replace(/-/g, '').slice(0, 18).toUpperCase()}`,
             dataInicio: new Date(),
-            prioridadePcp: dados.prioridadePcp,
+            prioridadePcp: dados.prioridadePcp || 'NORMAL',
             permitirAvancoParcial: Boolean(dados.permitirAvancoParcial),
             observacoes: dados.observacoes?.trim() || null,
             status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,

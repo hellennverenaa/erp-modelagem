@@ -31,7 +31,7 @@ export const finalizarNovoTesteSchema = z
     ordem: z
       .object({
         plantaId: uuidSchema,
-        prioridadePcp: z.enum(['BAIXA', 'MEDIA', 'ALTA', 'URGENTE']),
+        prioridadePcp: z.enum(['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE']).optional().default('NORMAL'),
         possuiCaixaTeste: z.boolean().default(false),
         permitirAvancoParcial: z.boolean().default(false),
         observacoes: z.string().nullable().optional(),

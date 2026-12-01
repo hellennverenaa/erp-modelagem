@@ -55,7 +55,7 @@ export const createLoteBodySchema = z
   .object({
     modeloId: z.string().uuid({ message: 'modeloId deve ser um UUID válido.' }),
     plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
-    prioridadePcp: z.string().trim().min(1, { message: 'prioridadePcp é obrigatória.' }),
+    prioridadePcp: z.string().trim().min(1).optional().default('NORMAL'),
     possuiCaixaTeste: z.boolean().optional().default(false),
     permitirAvancoParcial: z.boolean().optional().default(false),
     observacoes: z.string().optional().nullable(),
@@ -67,7 +67,7 @@ export const criarOrdemPcpBodySchema = z
   .object({
     modeloId: z.string().uuid({ message: 'modeloId deve ser um UUID válido.' }),
     plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
-    prioridadePcp: z.enum(['BAIXA', 'MEDIA', 'ALTA', 'URGENTE']),
+    prioridadePcp: z.enum(['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE']).optional().default('NORMAL'),
     permitirAvancoParcial: z.boolean().optional().default(false),
     dataCorte: z
       .string()

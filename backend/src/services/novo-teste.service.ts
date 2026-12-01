@@ -209,7 +209,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       criadoPorId: usuarioId,
       codigoBarras: `OT-${Date.now()}`,
       dataInicio: new Date(),
-      prioridadePcp: input.ordem.prioridadePcp,
+      prioridadePcp: input.ordem.prioridadePcp || 'NORMAL',
       status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
       liberadoProducao: false,
       possuiCaixaTeste: input.ordem.possuiCaixaTeste,

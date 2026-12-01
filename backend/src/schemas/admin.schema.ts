@@ -59,6 +59,12 @@ export const patchSetorBodySchema = z
     nome: z.string().trim().min(1, 'O nome do setor é obrigatório.').max(100).optional(),
     ordemFluxo: z.number().int().min(0).max(10000).optional(),
     isCondicional: z.boolean().optional(),
+    slaPadraoMin: z
+      .number()
+      .int('O SLA padrão deve ser um número inteiro em minutos.')
+      .min(1, 'O SLA padrão deve ser de pelo menos 1 minuto.')
+      .max(10080, 'O SLA padrão não pode exceder 10080 minutos (7 dias).')
+      .optional(),
   })
   .strict()
   .refine(
@@ -66,7 +72,8 @@ export const patchSetorBodySchema = z
       data.ativo !== undefined ||
       data.nome !== undefined ||
       data.ordemFluxo !== undefined ||
-      data.isCondicional !== undefined,
+      data.isCondicional !== undefined ||
+      data.slaPadraoMin !== undefined,
     { message: 'Informe ao menos um campo do setor para atualizar.' },
   );
 

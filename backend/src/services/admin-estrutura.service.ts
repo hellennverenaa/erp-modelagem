@@ -37,6 +37,7 @@ export class AdminEstruturaService {
       const opcao = opcaoPorId.get(s.tipoOpcaoId);
       return {
         ...s,
+        slaPadraoMin: s.slaPadraoMin,
         tipoOpcaoValor: opcao?.valor ?? null,
         tipoOpcaoLabel: opcao?.label ?? null,
       };
@@ -45,7 +46,13 @@ export class AdminEstruturaService {
 
   public async atualizarSetor(
     id: string,
-    payload: { ativo?: boolean; nome?: string; ordemFluxo?: number; isCondicional?: boolean },
+    payload: {
+      ativo?: boolean;
+      nome?: string;
+      ordemFluxo?: number;
+      isCondicional?: boolean;
+      slaPadraoMin?: number;
+    },
   ) {
     const setorRepo = AppDataSource.getRepository(Setor);
     const setor = await setorRepo.findOne({ where: { id } });
@@ -57,6 +64,7 @@ export class AdminEstruturaService {
     if (payload.nome !== undefined) setor.nome = String(payload.nome).trim();
     if (payload.ordemFluxo !== undefined) setor.ordemFluxo = Number(payload.ordemFluxo);
     if (payload.isCondicional !== undefined) setor.isCondicional = Boolean(payload.isCondicional);
+    if (payload.slaPadraoMin !== undefined) setor.slaPadraoMin = Number(payload.slaPadraoMin);
 
     return setorRepo.save(setor);
   }

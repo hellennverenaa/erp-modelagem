@@ -40,6 +40,9 @@ export class Setor {
   @Column({ name: 'is_condicional', type: 'boolean', default: false })
   isCondicional: boolean;
 
+  @Column({ name: 'sla_padrao_min', type: 'int', default: 480 })
+  slaPadraoMin: number;
+
   @Column({ type: 'boolean', default: true })
   ativo: boolean;
 

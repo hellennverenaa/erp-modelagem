@@ -14,6 +14,9 @@ export class Planta {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ type: 'varchar', length: 20, unique: true, nullable: true })
+  codigo: string | null;
+
   @Column({ type: 'varchar', length: 150 })
   nome: string;
 

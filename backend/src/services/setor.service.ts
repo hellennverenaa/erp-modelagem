@@ -10,28 +10,29 @@ export interface SetorConfigPadrao {
   tipo: string;
   ordem: number;
   condicional: boolean;
+  slaPadraoMin: number;
 }
 
 export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
-  { nome: 'Almoxarifado da Modelagem', tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, condicional: false },
-  { nome: 'Navalha', tipo: 'NAVALHA', ordem: 1, condicional: false },
-  { nome: 'Telas', tipo: 'TELAS', ordem: 1, condicional: true },
-  { nome: 'Corte Dublagem', tipo: 'CORTE_DUBLAGEM', ordem: 4, condicional: false },
-  { nome: 'Corte Ponte', tipo: 'CORTE_PONTE', ordem: 5, condicional: false },
-  { nome: 'Corte Lectra', tipo: 'CORTE_LECTRA', ordem: 5, condicional: false },
-  { nome: 'Corte Atom', tipo: 'CORTE_ATOM', ordem: 5, condicional: true },
-  { nome: 'Corte CN', tipo: 'CORTE_CN', ordem: 5, condicional: true },
-  { nome: 'Corte Couro', tipo: 'CORTE_COURO', ordem: 5, condicional: true },
-  { nome: 'Corte Laser', tipo: 'CORTE_LASER', ordem: 5, condicional: true },
-  { nome: 'Serigrafia', tipo: 'SERIGRAFIA', ordem: 6, condicional: true },
-  { nome: 'Apoio', tipo: 'APOIO', ordem: 7, condicional: false },
-  { nome: 'Bordado', tipo: 'BORDADO', ordem: 8, condicional: true },
-  { nome: 'Costura Programada', tipo: 'COSTURA_PROGRAMADA', ordem: 8, condicional: true },
-  { nome: 'Costura', tipo: 'COSTURA', ordem: 9, condicional: false },
-  { nome: 'Pré-Fabricado', tipo: 'PRE_FABRICADO', ordem: 10, condicional: true },
-  { nome: 'Montagem', tipo: 'MONTAGEM', ordem: 11, condicional: false },
-  { nome: 'Vulcanizado', tipo: 'VULCANIZADO', ordem: 11, condicional: true },
-  { nome: 'Laboratório', tipo: 'LABORATORIO', ordem: 12, condicional: false },
+  { nome: 'Almoxarifado da Modelagem', tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, condicional: false, slaPadraoMin: 120 },
+  { nome: 'Navalha', tipo: 'NAVALHA', ordem: 1, condicional: false, slaPadraoMin: 240 },
+  { nome: 'Telas', tipo: 'TELAS', ordem: 1, condicional: true, slaPadraoMin: 240 },
+  { nome: 'Corte Dublagem', tipo: 'CORTE_DUBLAGEM', ordem: 4, condicional: false, slaPadraoMin: 180 },
+  { nome: 'Corte Ponte', tipo: 'CORTE_PONTE', ordem: 5, condicional: false, slaPadraoMin: 240 },
+  { nome: 'Corte Lectra', tipo: 'CORTE_LECTRA', ordem: 5, condicional: false, slaPadraoMin: 240 },
+  { nome: 'Corte Atom', tipo: 'CORTE_ATOM', ordem: 5, condicional: true, slaPadraoMin: 240 },
+  { nome: 'Corte CN', tipo: 'CORTE_CN', ordem: 5, condicional: true, slaPadraoMin: 240 },
+  { nome: 'Corte Couro', tipo: 'CORTE_COURO', ordem: 5, condicional: true, slaPadraoMin: 240 },
+  { nome: 'Corte Laser', tipo: 'CORTE_LASER', ordem: 5, condicional: true, slaPadraoMin: 240 },
+  { nome: 'Serigrafia', tipo: 'SERIGRAFIA', ordem: 6, condicional: true, slaPadraoMin: 480 },
+  { nome: 'Apoio', tipo: 'APOIO', ordem: 7, condicional: false, slaPadraoMin: 240 },
+  { nome: 'Bordado', tipo: 'BORDADO', ordem: 8, condicional: true, slaPadraoMin: 480 },
+  { nome: 'Costura Programada', tipo: 'COSTURA_PROGRAMADA', ordem: 8, condicional: true, slaPadraoMin: 480 },
+  { nome: 'Costura', tipo: 'COSTURA', ordem: 9, condicional: false, slaPadraoMin: 480 },
+  { nome: 'Pré-Fabricado', tipo: 'PRE_FABRICADO', ordem: 10, condicional: true, slaPadraoMin: 480 },
+  { nome: 'Montagem', tipo: 'MONTAGEM', ordem: 11, condicional: false, slaPadraoMin: 480 },
+  { nome: 'Vulcanizado', tipo: 'VULCANIZADO', ordem: 11, condicional: true, slaPadraoMin: 480 },
+  { nome: 'Laboratório', tipo: 'LABORATORIO', ordem: 12, condicional: false, slaPadraoMin: 360 },
 ] as const;
 
 /**
@@ -41,15 +42,22 @@ export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
 export async function garantirSetoresOperacionaisPlantas(
   manager: EntityManager,
   plantaId?: string,
+  options?: { incluirInativas?: boolean },
 ): Promise<void> {
   const plantaRepo = manager.getRepository(Planta);
   const setorRepo = manager.getRepository(Setor);
   const catRepo = manager.getRepository(ConfigCategoria);
   const opcaoRepo = manager.getRepository(ConfigOpcao);
 
-  const plantas = plantaId
-    ? await plantaRepo.find({ where: { id: plantaId, ativo: true } })
-    : await plantaRepo.find({ where: { ativo: true } });
+  const wherePlanta = options?.incluirInativas
+    ? plantaId
+      ? { id: plantaId }
+      : {}
+    : plantaId
+      ? { id: plantaId, ativo: true }
+      : { ativo: true };
+
+  const plantas = await plantaRepo.find({ where: wherePlanta });
 
   if (plantas.length === 0) return;
 
@@ -98,6 +106,7 @@ export async function garantirSetoresOperacionaisPlantas(
             tipoOpcaoId: opcao.id,
             ordemFluxo: cfg.ordem,
             isCondicional: cfg.condicional,
+            slaPadraoMin: cfg.slaPadraoMin,
             ativo: true,
           }),
         );
@@ -117,6 +126,10 @@ export async function garantirSetoresOperacionaisPlantas(
         }
         if (existente.isCondicional !== cfg.condicional) {
           existente.isCondicional = cfg.condicional;
+          mudou = true;
+        }
+        if (existente.slaPadraoMin === null || (typeof existente.slaPadraoMin === 'number' && existente.slaPadraoMin <= 0)) {
+          existente.slaPadraoMin = cfg.slaPadraoMin;
           mudou = true;
         }
         if (mudou) {

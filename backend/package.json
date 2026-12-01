@@ -19,6 +19,7 @@
     "migration:run": "ts-node src/database/prepare.ts && typeorm-ts-node-commonjs migration:run -d src/config/database.ts",
     "migration:revert": "typeorm-ts-node-commonjs migration:revert -d src/config/database.ts",
     "db:purge-test-cut-sectors": "ts-node src/database/purgeTestCutSectors.ts",
+    "db:bootstrap": "ts-node src/database/bootstrap.ts",
     "import:catalogo-pecas": "ts-node src/database/importCatalogoPecas.ts",
     "seed": "ts-node src/database/seed.ts"
   },
