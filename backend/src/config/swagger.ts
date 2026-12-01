@@ -855,6 +855,159 @@ API REST para rastreamento de testes de produção calçadista.
             descricaoAnalise: { type: 'string', maxLength: 500, nullable: true, example: 'Teste de tração e adesão do solado' },
           },
         },
+        FichaTecnicaPreviewResponse: {
+          type: 'object',
+          properties: {
+            modelo: {
+              type: 'object',
+              properties: {
+                codigoProduto: { type: 'string', example: '1176158' },
+                referencia: { type: 'string', nullable: true, example: '1176158' },
+                nome: { type: 'string', example: 'TENIS NIKE AIR MAX' },
+                cor: { type: 'string', nullable: true, example: 'PRETO/BRANCO' },
+                existenteId: { type: 'string', format: 'uuid', nullable: true },
+              },
+            },
+            marca: {
+              type: 'object',
+              nullable: true,
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                nome: { type: 'string', example: 'NIKE' },
+              },
+            },
+            pecas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  catalogoPecaId: { type: 'string', format: 'uuid' },
+                  numero: { type: 'string', example: '026' },
+                  codigoPecaErp: { type: 'string', example: '2026' },
+                  nome: { type: 'string', example: 'GASPEA-1' },
+                  descricao: { type: 'string', nullable: true },
+                  camadas: { type: 'string', nullable: true },
+                  componenteOrigem: { type: 'string', nullable: true },
+                  setorCorteOpcaoId: { type: 'string', format: 'uuid' },
+                  setorCorteOpcaoValor: { type: 'string', example: 'Lectra' },
+                  setorCorteOpcaoLabel: { type: 'string', example: 'Lectra' },
+                },
+              },
+            },
+            rotaSugerida: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  setorId: { type: 'string', format: 'uuid' },
+                  setorNome: { type: 'string', example: 'Costura' },
+                  setorTipo: { type: 'string', nullable: true, example: 'COSTURA' },
+                  ordem: { type: 'integer', example: 1 },
+                  slaAlvoMin: { type: 'integer', example: 480 },
+                  obrigatorio: { type: 'boolean' },
+                  tipoExecucao: { type: 'string', enum: ['SEQUENCIAL', 'PARALELO'] },
+                  bipagemApenasSaida: { type: 'boolean' },
+                  origemProcesso: { type: 'string', example: 'COSTURA' },
+                },
+              },
+            },
+            incluirPreFabricado: { type: 'boolean' },
+            incluirVulcanizado: { type: 'boolean' },
+            alertas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  tipo: { type: 'string' },
+                  mensagem: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        FichaTecnicaImportJsonInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['marcaId', 'modelo', 'pecas', 'rota'],
+          properties: {
+            plantaId: { type: 'string', format: 'uuid' },
+            marcaId: { type: 'string', format: 'uuid' },
+            modelo: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['codigoProduto', 'nome'],
+              properties: {
+                codigoProduto: { type: 'string', example: '1176158' },
+                nome: { type: 'string', example: 'TENIS NIKE AIR MAX' },
+                referencia: { type: 'string', nullable: true },
+                cor: { type: 'string', nullable: true },
+              },
+            },
+            pecas: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['catalogoPecaId', 'setorCorteOpcaoId'],
+                properties: {
+                  catalogoPecaId: { type: 'string', format: 'uuid' },
+                  setorCorteOpcaoId: { type: 'string', format: 'uuid' },
+                  descricao: { type: 'string', nullable: true },
+                },
+              },
+            },
+            rota: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['setorId', 'ordem'],
+                properties: {
+                  setorId: { type: 'string', format: 'uuid' },
+                  ordem: { type: 'integer', minimum: 1 },
+                  slaAlvoMin: { type: 'integer', minimum: 1, maximum: 10080 },
+                  obrigatorio: { type: 'boolean' },
+                  tipoExecucao: { type: 'string', enum: ['SEQUENCIAL', 'PARALELO'] },
+                  bipagemApenasSaida: { type: 'boolean' },
+                },
+              },
+            },
+            incluirPreFabricado: { type: 'boolean' },
+            incluirVulcanizado: { type: 'boolean' },
+          },
+        },
+        FichaTecnicaImportResponse: {
+          type: 'object',
+          properties: {
+            operacao: { type: 'string', enum: ['CRIADO', 'ATUALIZADO'] },
+            modelo: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                codigoProduto: { type: 'string' },
+                nome: { type: 'string' },
+                marcaId: { type: 'string', format: 'uuid' },
+                marcaNome: { type: 'string' },
+              },
+            },
+            plantaId: { type: 'string', format: 'uuid' },
+            totalPecas: { type: 'integer' },
+            totalEtapasRota: { type: 'integer' },
+            rotaVersao: { type: 'integer' },
+            alertas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  tipo: { type: 'string' },
+                  mensagem: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
       },
       responses: {
         ValidationError: {

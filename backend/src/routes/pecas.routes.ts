@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pecasController } from '../controllers/pecas.controller';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 
 const router = Router();
@@ -51,7 +51,7 @@ router.get(
 
 router.post(
   '/',
-  exigirPermissao('EDITAR_TELA_CATALOGO_PECAS'),
+  exigirAlgumaPermissaoOuAdminAutomacao(['ADMINISTRAR_MODELOS']),
   validateRequest({ body: criarCatalogoPecaBodySchema }),
   pecasController.createCatalogoPeca,
 );

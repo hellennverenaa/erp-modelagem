@@ -29,3 +29,25 @@ export const upload = multer({
     }
   }
 });
+
+const CSV_ALLOWED_MIME_TYPES = new Set([
+  'text/csv',
+  'application/csv',
+  'application/vnd.ms-excel',
+  'text/plain',
+  'application/octet-stream',
+]);
+
+export const uploadCsv = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // Limite de 10MB
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase();
+    if (ext === '.csv' || CSV_ALLOWED_MIME_TYPES.has(mime)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Tipo de arquivo não suportado. Envie um arquivo CSV (.csv).'));
+    }
+  },
+});

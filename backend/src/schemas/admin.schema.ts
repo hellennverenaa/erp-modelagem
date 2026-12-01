@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TipoExecucao } from '../entities/RotaModelo';
 import { modeloIdentificacaoSchema } from './modelo.schema';
 
 /**
@@ -267,6 +268,73 @@ export const updateUsuarioPermissaoPausaSlaBodySchema = z
   })
   .strict();
 
+function parseOptionalJsonField<T>(schema: z.ZodType<T>) {
+  return z.preprocess((val) => {
+    if (val === undefined || val === null || val === '') return undefined;
+    if (typeof val === 'string') {
+      try {
+        return JSON.parse(val);
+      } catch {
+        return val;
+      }
+    }
+    return val;
+  }, schema.optional());
+}
+
+export const importarFichaTecnicaFormFieldsSchema = z
+  .object({
+    plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
+    marcaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
+    incluirPreFabricado: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    incluirVulcanizado: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    pecasOverrides: parseOptionalJsonField(z.record(z.string(), z.string().uuid())),
+    slasPorSetor: parseOptionalJsonField(z.record(z.string(), z.number().int().min(1).max(10080))),
+  })
+  .strict();
+
+export const importarFichaTecnicaJsonBodySchema = z
+  .object({
+    plantaId: z.string().uuid().optional(),
+    marcaId: z.string().uuid({ message: 'marcaId deve ser um UUID válido.' }),
+    modelo: z
+      .object({
+        codigoProduto: z.string().trim().min(1, 'Código do produto é obrigatório.').max(50),
+        nome: z.string().trim().min(1, 'Nome do modelo é obrigatório.').max(150),
+        referencia: z.string().trim().max(50).nullable().optional(),
+        cor: z.string().trim().max(100).nullable().optional(),
+      })
+      .strict(),
+    pecas: z
+      .array(
+        z
+          .object({
+            catalogoPecaId: z.string().uuid(),
+            setorCorteOpcaoId: z.string().uuid(),
+            descricao: z.string().trim().max(1000).nullable().optional(),
+          })
+          .strict(),
+      )
+      .min(1, 'Informe ao menos uma peça válida do catálogo.'),
+    rota: z
+      .array(
+        z
+          .object({
+            setorId: z.string().uuid(),
+            ordem: z.number().int().min(1),
+            slaAlvoMin: z.number().int().min(1).max(10080).optional(),
+            obrigatorio: z.boolean().optional(),
+            tipoExecucao: z.nativeEnum(TipoExecucao).optional(),
+            bipagemApenasSaida: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .min(1, 'Informe ao menos uma etapa na rota.'),
+    incluirPreFabricado: z.boolean().optional(),
+    incluirVulcanizado: z.boolean().optional(),
+  })
+  .strict();
+
 export type AdminIdParam = z.infer<typeof adminIdParamSchema>;
 export type AdminPerfilIdParam = z.infer<typeof adminPerfilIdParamSchema>;
 export type CreatePerfilBody = z.infer<typeof createPerfilBodySchema>;
@@ -288,3 +356,5 @@ export type PermissaoItemBody = z.infer<typeof permissaoItemBodySchema>;
 export type UpdatePermissoesBody = z.infer<typeof updatePermissoesBodySchema>;
 export type UpdateUsuarioPerfilBody = z.infer<typeof updateUsuarioPerfilBodySchema>;
 export type UpdateUsuarioPermissaoPausaSlaBody = z.infer<typeof updateUsuarioPermissaoPausaSlaBodySchema>;
+export type ImportarFichaTecnicaFormFields = z.infer<typeof importarFichaTecnicaFormFieldsSchema>;
+export type ImportarFichaTecnicaJsonBody = z.infer<typeof importarFichaTecnicaJsonBodySchema>;

@@ -28,6 +28,7 @@ export const RBAC_GLOBAL_ACTIONS: Array<{ acao: string; label: string }> = [
   { acao: 'ADMINISTRAR_BIPAGEM', label: 'Administrar dados operacionais da bipagem' },
   { acao: 'REABRIR_SETOR_FLUXO', label: 'Reabrir setor encerrado no fluxo parcial' },
   { acao: 'ADMINISTRAR_CONFIGURACOES', label: 'Administrar configurações do sistema' },
+  { acao: 'ADMINISTRAR_MODELOS', label: 'Administrar modelos, fichas técnicas e catálogo de peças' },
 ];
 
 export const RBAC_SECTOR_ACTIONS: Array<{ acao: string; label: string }> = [

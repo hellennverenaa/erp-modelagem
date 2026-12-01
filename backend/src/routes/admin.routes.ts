@@ -1,7 +1,8 @@
-import { Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
 import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao, exigirAdminAutomacao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { uploadCsv } from '../middlewares/upload.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 import {
   adminIdParamSchema,
@@ -28,6 +29,24 @@ import {
 
 const router = Router();
 const adminController = new AdminController();
+
+function handleCsvUpload(optionalMultipart: boolean) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (optionalMultipart && !req.is('multipart/form-data')) {
+      next();
+      return;
+    }
+
+    uploadCsv.single('arquivo')(req, res, (err: unknown) => {
+      if (err) {
+        const message = err instanceof Error ? err.message : 'Falha ao processar upload do arquivo CSV.';
+        res.status(400).json({ error: message, code: 'CSV_UPLOAD_ERROR' });
+        return;
+      }
+      next();
+    });
+  };
+}
 
 /**
  * @swagger
@@ -521,6 +540,117 @@ router.patch(
   exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'),
   validateRequest({ params: adminIdParamSchema, body: updatePrevisaoCorteBodySchema }),
   (req, res) => adminController.updatePrevisaoCorteModelo(req, res),
+);
+
+/**
+ * @swagger
+ * /api/admin/modelos/importar-ficha-tecnica/preview:
+ *   post:
+ *     summary: Gera prévia estruturada da Ficha Técnica bruta (CTORE002 CSV) sem gravar
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [arquivo]
+ *             properties:
+ *               arquivo:
+ *                 type: string
+ *                 format: binary
+ *               plantaId:
+ *                 type: string
+ *                 format: uuid
+ *               marcaId:
+ *                 type: string
+ *                 format: uuid
+ *               incluirPreFabricado:
+ *                 type: boolean
+ *               incluirVulcanizado:
+ *                 type: boolean
+ *               pecasOverrides:
+ *                 type: string
+ *                 description: JSON mapa { catalogoPecaId|numero -> setorCorteOpcaoId }
+ *               slasPorSetor:
+ *                 type: string
+ *                 description: JSON mapa { setorId -> slaAlvoMin }
+ *     responses:
+ *       200:
+ *         description: Prévia gerada com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/FichaTecnicaPreviewResponse'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403:
+ *         description: Acesso negado (permissão ADMINISTRAR_MODELOS necessária)
+ */
+router.post(
+  '/modelos/importar-ficha-tecnica/preview',
+  exigirAlgumaPermissaoOuAdminAutomacao(['ADMINISTRAR_MODELOS']),
+  handleCsvUpload(false),
+  (req, res) => adminController.previewImportarFichaTecnica(req, res),
+);
+
+/**
+ * @swagger
+ * /api/admin/modelos/importar-ficha-tecnica:
+ *   post:
+ *     summary: Importa Ficha Técnica do ERP (CSV bruto CTORE002 ou JSON confirmado da prévia)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [arquivo]
+ *             properties:
+ *               arquivo:
+ *                 type: string
+ *                 format: binary
+ *               plantaId:
+ *                 type: string
+ *                 format: uuid
+ *               marcaId:
+ *                 type: string
+ *                 format: uuid
+ *               incluirPreFabricado:
+ *                 type: boolean
+ *               incluirVulcanizado:
+ *                 type: boolean
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/FichaTecnicaImportJsonInput'
+ *     responses:
+ *       201:
+ *         description: Modelo importado/criado com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/FichaTecnicaImportResponse'
+ *       200:
+ *         description: Modelo atualizado com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/FichaTecnicaImportResponse'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403:
+ *         description: Acesso negado (permissão ADMINISTRAR_MODELOS ou escopo de planta inválido)
+ */
+router.post(
+  '/modelos/importar-ficha-tecnica',
+  exigirAlgumaPermissaoOuAdminAutomacao(['ADMINISTRAR_MODELOS']),
+  handleCsvUpload(true),
+  (req, res) => adminController.importarFichaTecnica(req, res),
 );
 
 /**

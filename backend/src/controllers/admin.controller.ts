@@ -8,6 +8,10 @@ import { MarcaService, MarcaServiceError } from '../services/marca.service';
 import { adminModelosService, AdminModeloError } from '../services/admin-modelos.service';
 import { adminEstruturaService, AdminEstruturaError } from '../services/admin-estrutura.service';
 import {
+  FichaTecnicaImportError,
+  fichaTecnicaImportService,
+} from '../services/ficha-tecnica-import.service';
+import {
   isAdminAutomacao,
   PlantaScopeError,
   resolvePlantaScope,
@@ -32,6 +36,8 @@ import {
   createModeloRascunhoBodySchema,
   CreatePerfilBody,
   createPerfilBodySchema,
+  importarFichaTecnicaFormFieldsSchema,
+  importarFichaTecnicaJsonBodySchema,
   ListarPlantasQuery,
   listarPlantasQuerySchema,
   ListarSetoresQuery,
@@ -313,6 +319,120 @@ export class AdminController {
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar peças do modelo:');
       return res.status(500).json({ error: 'Erro ao atualizar as peças do modelo.' });
+    }
+  }
+
+  public async previewImportarFichaTecnica(req: Request, res: Response): Promise<Response> {
+    try {
+      const file = req.file;
+      if (!file || !file.buffer || file.buffer.length === 0) {
+        return res.status(400).json({
+          error: 'Envie o arquivo CSV da ficha técnica no campo "arquivo".',
+          code: 'CSV_FILE_REQUIRED',
+        });
+      }
+
+      const fields = importarFichaTecnicaFormFieldsSchema.parse(req.body ?? {});
+      const plantaId = resolvePlantaScope(req, fields.plantaId ?? null);
+      if (!plantaId) {
+        return res.status(400).json({
+          error: 'Informe a planta de destino para gerar a prévia da ficha técnica.',
+          code: 'PLANTA_OBRIGATORIA',
+        });
+      }
+
+      const preview = await fichaTecnicaImportService.gerarPrevia(file.buffer, {
+        plantaId,
+        marcaId: fields.marcaId,
+        incluirPreFabricado: fields.incluirPreFabricado,
+        incluirVulcanizado: fields.incluirVulcanizado,
+        pecasOverrides: fields.pecasOverrides,
+        slasPorSetor: fields.slasPorSetor,
+      });
+
+      return res.json(preview);
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof FichaTecnicaImportError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+          detalhes: error.details,
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao gerar prévia da ficha técnica:');
+      return res.status(500).json({ error: 'Erro ao processar prévia da ficha técnica.' });
+    }
+  }
+
+  public async importarFichaTecnica(req: Request, res: Response): Promise<Response> {
+    try {
+      const auditoria = {
+        usuarioId: req.user?.userId ?? null,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      };
+
+      if (req.file && req.file.buffer && req.file.buffer.length > 0) {
+        const fields = importarFichaTecnicaFormFieldsSchema.parse(req.body ?? {});
+        const plantaId = resolvePlantaScope(req, fields.plantaId ?? null);
+        if (!plantaId) {
+          return res.status(400).json({
+            error: 'Informe a planta de destino para importar a ficha técnica.',
+            code: 'PLANTA_OBRIGATORIA',
+          });
+        }
+
+        const resultado = await fichaTecnicaImportService.importarDeCsv(
+          {
+            csvBuffer: req.file.buffer,
+            plantaId,
+            marcaId: fields.marcaId,
+            incluirPreFabricado: fields.incluirPreFabricado,
+            incluirVulcanizado: fields.incluirVulcanizado,
+            pecasOverrides: fields.pecasOverrides,
+            slasPorSetor: fields.slasPorSetor,
+          },
+          { ...auditoria, plantaId },
+        );
+
+        return res.status(resultado.operacao === 'CRIADO' ? 201 : 200).json(resultado);
+      }
+
+      const body = importarFichaTecnicaJsonBodySchema.parse(req.body ?? {});
+      const plantaId = resolvePlantaScope(req, body.plantaId ?? null);
+      if (!plantaId) {
+        return res.status(400).json({
+          error: 'Informe a planta de destino para importar a ficha técnica.',
+          code: 'PLANTA_OBRIGATORIA',
+        });
+      }
+
+      const resultado = await fichaTecnicaImportService.importarDePrevia(
+        {
+          ...body,
+          plantaId,
+        },
+        { ...auditoria, plantaId },
+      );
+
+      return res.status(resultado.operacao === 'CRIADO' ? 201 : 200).json(resultado);
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof FichaTecnicaImportError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+          detalhes: error.details,
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao importar ficha técnica:');
+      return res.status(500).json({ error: 'Erro ao importar ficha técnica.' });
     }
   }
 
