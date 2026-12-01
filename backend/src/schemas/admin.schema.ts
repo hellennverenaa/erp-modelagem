@@ -50,6 +50,7 @@ export const updatePerfilBodySchema = z
 export const listarSetoresQuerySchema = z
   .object({
     incluirInativos: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
   })
   .strict();
 
@@ -86,6 +87,7 @@ export const configOpcoesQuerySchema = z
 export const listarPlantasQuerySchema = z
   .object({
     incluirInativas: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
   })
   .strict();
 

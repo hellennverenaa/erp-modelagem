@@ -10,6 +10,7 @@ import {
   PreCondicaoDivergenciaError,
   PermissaoInsuficienteTransicaoError,
 } from '../services/order-state-machine.service';
+import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   AdminIdParam,
@@ -47,6 +48,8 @@ export class TransicoesFluxoController {
         });
       }
 
+      assertPlantaAccess(req, ordem.plantaId);
+
       const transicoes = await orderStateMachine.listarProximasTransicoes(ordem.status);
 
       return res.json({
@@ -55,6 +58,9 @@ export class TransicoesFluxoController {
         transicoesPermitidas: transicoes,
       });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',
@@ -101,6 +107,18 @@ export class TransicoesFluxoController {
 
       const { statusDestino, acao, justificativa } = parseResult.data;
 
+      const ordemExistente = await AppDataSource.getRepository(OrdemTeste).findOne({
+        where: { id },
+        select: { id: true, plantaId: true },
+      });
+      if (!ordemExistente) {
+        return res.status(404).json({
+          error: 'Ordem de teste não encontrada.',
+          code: 'ORDEM_NOT_FOUND',
+        });
+      }
+      assertPlantaAccess(req, ordemExistente.plantaId);
+
       const contexto = {
         usuarioId: req.user?.userId || '00000000-0000-0000-0000-000000000000',
         usuarioNome: req.user?.nomeCompleto || req.user?.usuario || 'Operador',
@@ -121,6 +139,9 @@ export class TransicoesFluxoController {
         ordem: ordemAtualizada,
       });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',
@@ -198,6 +219,9 @@ export class TransicoesFluxoController {
       const atualizado = await transicaoRepo.save(transicao);
       return res.json({ mensagem: 'Transição atualizada com sucesso.', transicao: atualizado });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',

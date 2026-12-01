@@ -13,7 +13,13 @@ import {
   resolveEffectiveOrderRoute,
   setorPertenceARotaOuCorte,
 } from '../services/route-integrity.service';
-import { perfilPossuiPermissao, usuarioPodeInterromperSla } from '../services/rbac.service';
+import { unlink } from 'node:fs/promises';
+import { usuarioPodeInterromperSla } from '../services/rbac.service';
+import {
+  assertPlantaAccess,
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   CriarOcorrenciaBody,
@@ -94,15 +100,7 @@ export class OcorrenciasController {
       if (ot.status === 'AGUARDANDO_MODELAGEM') {
         return res.status(409).json({ error: 'A ordem aguarda a configuração da Modelagem e não pode receber eventos de produção.', code: 'MODELAGEM_REQUIRED' });
       }
-      if (req.user?.perfilId && req.user?.plantaId && ot.plantaId !== req.user.plantaId) {
-        const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-        if (!acessoTodasPlantas) {
-          return res.status(403).json({
-            error: 'O usuário não tem acesso à planta desta ordem de teste.',
-            code: 'PLANTA_FORA_DO_ESCOPO',
-          });
-        }
-      }
+      assertPlantaAccess(req, ot.plantaId, 'O usuário não tem acesso à planta desta ordem de teste.');
 
       let rastreamentoCreatedAt: Date | null = null;
       if (data.rastreamentoId) {
@@ -141,6 +139,10 @@ export class OcorrenciasController {
       if (!setor.ativo) {
         return res.status(409).json({ error: 'O setor não está ativo para novos eventos.', code: 'SETOR_INATIVO' });
       }
+      assertPlantaAccess(req, setor.plantaId, 'O setor informado pertence a outra unidade.');
+      if (setor.plantaId !== ot.plantaId) {
+        throw new PlantaScopeError('O setor informado não pertence à mesma unidade da ordem de teste.');
+      }
       if (!await setorPertenceARotaOuCorte(AppDataSource.manager, ot, data.setorId, etapasRota)) {
         return res.status(403).json({
           error: 'O setor informado não pertence à rota efetiva desta ordem.',
@@ -170,6 +172,9 @@ export class OcorrenciasController {
 
       return res.status(201).json(ocorrenciaSalva);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[OcorrenciasController] Erro ao criar ocorrencia:');
       return res.status(500).json({ error: 'Erro ao registrar ocorrencia de producao' });
     }
@@ -177,8 +182,13 @@ export class OcorrenciasController {
 
   public getOcorrencias = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const scopedPlantaId = resolvePlantaScope(
+        req,
+        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
+      );
       const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
       const ocorrencias = await ocorrenciaRepo.find({
+        where: scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined,
         relations: {
           ordemTeste: { modelo: true },
           setor: true,
@@ -188,6 +198,9 @@ export class OcorrenciasController {
       });
       return res.json(ocorrencias);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[OcorrenciasController] Erro ao buscar ocorrencias:');
       return res.status(500).json({ error: 'Erro ao buscar ocorrencias' });
     }
@@ -207,10 +220,14 @@ export class OcorrenciasController {
         resolverOcorrenciaBodySchema.parse(req.body ?? {});
 
       const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
-      const ocorrencia = await ocorrenciaRepo.findOneBy({ id });
+      const ocorrencia = await ocorrenciaRepo.findOne({
+        where: { id },
+        relations: { ordemTeste: true, setor: true },
+      });
       if (!ocorrencia) {
         return res.status(404).json({ error: 'Ocorrencia nao localizada.', code: 'OCORRENCIA_NOT_FOUND' });
       }
+      assertPlantaAccess(req, ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId);
 
       ocorrencia.status = StatusOcorrencia.RESOLVIDA;
       ocorrencia.dataResolucao = new Date();
@@ -224,6 +241,9 @@ export class OcorrenciasController {
 
       return res.json(ocorrencia);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',
@@ -253,10 +273,14 @@ export class OcorrenciasController {
       }
 
       const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
-      const ocorrencia = await ocorrenciaRepo.findOneBy({ id });
+      const ocorrencia = await ocorrenciaRepo.findOne({
+        where: { id },
+        relations: { ordemTeste: true, setor: true },
+      });
       if (!ocorrencia) {
         return res.status(404).json({ error: 'Ocorrencia nao localizada para vincular anexo.', code: 'OCORRENCIA_NOT_FOUND' });
       }
+      assertPlantaAccess(req, ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId);
 
       const anexo = new Anexo();
       anexo.entidadeTipo = 'ocorrencias_producao';
@@ -275,6 +299,12 @@ export class OcorrenciasController {
 
       return res.status(201).json(anexoSalvo);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        if (req.file?.path) {
+          await unlink(req.file.path).catch(() => undefined);
+        }
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',

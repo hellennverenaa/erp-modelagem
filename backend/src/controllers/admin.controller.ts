@@ -7,6 +7,11 @@ import { AdminRbacService, AdminRbacError } from '../services/admin-rbac.service
 import { MarcaService, MarcaServiceError } from '../services/marca.service';
 import { adminModelosService, AdminModeloError } from '../services/admin-modelos.service';
 import { adminEstruturaService, AdminEstruturaError } from '../services/admin-estrutura.service';
+import {
+  isAdminAutomacao,
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   AdminIdParam,
@@ -174,11 +179,15 @@ export class AdminController {
 
   public async getSetores(req: Request, res: Response): Promise<Response> {
     try {
-      const { incluirInativos } =
+      const { incluirInativos, plantaId } =
         (res.locals?.validated?.query as ListarSetoresQuery | undefined) ??
         listarSetoresQuerySchema.parse(req.query ?? {});
-      return res.json(await adminEstruturaService.listarSetores(Boolean(incluirInativos)));
+      const scopedPlantaId = resolvePlantaScope(req, plantaId);
+      return res.json(await adminEstruturaService.listarSetores(Boolean(incluirInativos), scopedPlantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar setores:');
       return res.status(500).json({ error: 'Erro ao listar setores' });
@@ -194,9 +203,16 @@ export class AdminController {
         (res.locals?.validated?.body as PatchSetorBody | undefined) ??
         patchSetorBodySchema.parse(req.body ?? {});
 
-      const atualizado = await adminEstruturaService.atualizarSetor(id, body);
+      const scopedPlantaId = resolvePlantaScope(req);
+      const atualizado = await adminEstruturaService.atualizarSetor(id, body, {
+        plantaId: scopedPlantaId,
+        isAdminAutomacao: isAdminAutomacao(req.user),
+      });
       return res.json({ mensagem: 'Setor atualizado com sucesso', setor: atualizado });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminEstruturaError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[AdminController] Erro ao atualizar setor:');
@@ -353,11 +369,15 @@ export class AdminController {
 
   public async getPlantas(req: Request, res: Response): Promise<Response> {
     try {
-      const { incluirInativas } =
+      const { incluirInativas, plantaId } =
         (res.locals?.validated?.query as ListarPlantasQuery | undefined) ??
         listarPlantasQuerySchema.parse(req.query ?? {});
-      return res.json(await adminEstruturaService.listarPlantas(Boolean(incluirInativas)));
+      const scopedPlantaId = resolvePlantaScope(req, plantaId);
+      return res.json(await adminEstruturaService.listarPlantas(Boolean(incluirInativas), scopedPlantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar plantas:');
       return res.status(500).json({ error: 'Erro ao listar plantas' });
@@ -373,9 +393,16 @@ export class AdminController {
         (res.locals?.validated?.body as PatchPlantaBody | undefined) ??
         patchPlantaBodySchema.parse(req.body ?? {});
 
-      const atualizado = await adminEstruturaService.atualizarPlanta(id, body);
+      const scopedPlantaId = resolvePlantaScope(req);
+      const atualizado = await adminEstruturaService.atualizarPlanta(id, body, {
+        plantaId: scopedPlantaId,
+        isAdminAutomacao: isAdminAutomacao(req.user),
+      });
       return res.json({ mensagem: 'Planta atualizada com sucesso', planta: atualizado });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminEstruturaError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[AdminController] Erro ao atualizar planta:');
@@ -385,8 +412,15 @@ export class AdminController {
 
   public async getUsuarios(req: Request, res: Response): Promise<Response> {
     try {
-      return res.json(await adminEstruturaService.listarUsuarios(isAutomationActor(req)));
+      const scopedPlantaId = resolvePlantaScope(
+        req,
+        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
+      );
+      return res.json(await AdminRbacService.listarUsuarios(isAutomationActor(req), scopedPlantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar usuários:');
       return res.status(500).json({ error: 'Erro ao listar usuários' });
     }
@@ -508,6 +542,7 @@ export class AdminController {
 
       const atualizado = await AdminRbacService.atualizarPerfilUsuario(id, perfilId, setorId, {
         usuarioId: req.user?.userId,
+        plantaId: resolvePlantaScope(req),
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
@@ -523,6 +558,9 @@ export class AdminController {
         },
       });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil do usuário:');

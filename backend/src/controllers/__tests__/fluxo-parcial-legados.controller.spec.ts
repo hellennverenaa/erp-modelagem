@@ -88,7 +88,10 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     vi.spyOn(ordemPecas, 'mapearSubsetoresParaTiposDeSetor').mockResolvedValue(new Map([['opt-lectra', 'tipo-lectra']]));
 
     const controller = new CorteController();
-    const req = { body: { ordemTesteId: ordemId } } as unknown as Request;
+    const req = {
+      user: { userId: 'usr-1', perfilNome: 'OPERADOR', plantaId: 'planta-1' },
+      body: { ordemTesteId: ordemId },
+    } as unknown as Request;
     const res = criarResponseMock();
 
     await controller.distribuirCorte(req, res);
@@ -107,10 +110,10 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === OrdemTeste) {
-        return { findOneBy: vi.fn().mockResolvedValue({ id: ordemId, status: OrdemTesteStatus.COSTURA }) } as any;
+        return { findOneBy: vi.fn().mockResolvedValue({ id: ordemId, plantaId: 'planta-1', status: OrdemTesteStatus.COSTURA }) } as any;
       }
       if (entity === Setor) {
-        return { findOneBy: vi.fn().mockResolvedValue({ id: setorId, ativo: true }) } as any;
+        return { findOneBy: vi.fn().mockResolvedValue({ id: setorId, plantaId: 'planta-1', ativo: true }) } as any;
       }
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
@@ -124,7 +127,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     const controller = new OcorrenciasController();
     const req = {
-      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin' },
+      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin', plantaId: 'planta-1' },
       body: {
         ordemTesteId: ordemId,
         setorId,
@@ -161,7 +164,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     const controller = new OcorrenciasController();
     const req = {
-      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin' },
+      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin', plantaId },
       body: {
         ordemTesteId: ordemId,
         rastreamentoId,
@@ -188,6 +191,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     const qbMock = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       addOrderBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),
@@ -199,7 +203,9 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     });
 
     const controller = new InspecoesController();
-    const req = {} as Request;
+    const req = {
+      user: { userId: 'usr-1', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+    } as Request;
     const res = criarResponseMock();
 
     await controller.getPendentes(req, res);
@@ -223,6 +229,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     const mockOrdemRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: ordemId,
+        plantaId: 'planta-1',
         status: OrdemTesteStatus.COSTURA,
         permitirAvancoParcial: true,
       }),
@@ -250,7 +257,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     const controller = new InspecoesController();
     const req = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
       body: {
         ordemTesteId: ordemId,
         setorId,

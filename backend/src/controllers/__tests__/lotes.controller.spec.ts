@@ -81,7 +81,7 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
 
     const controller = new LotesController();
     const req = {
-      user: { perfilId: 'perfil-admin', plantaId: null },
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
       query: { page: '1', limit: '10' },
     } as unknown as Request;
     const res = criarResponseMock();

@@ -1,6 +1,12 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { perfilPossuiPermissao } from '../services/rbac.service';
+import {
+  assertPlantaAccess,
+  isAdminAutomacao,
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 import { finalizarNovoTeste, NovoTesteServiceError } from '../services/novo-teste.service';
 import { RouteIntegrityError } from '../services/route-integrity.service';
 import { FinalizarNovoTesteInput, finalizarNovoTesteSchema } from '../schemas/novo-teste.schema';
@@ -44,7 +50,7 @@ function responderErroValidacao(res: Response, error: ZodError, fallbackField: s
 }
 
 function possuiAcessoTodasPlantas(req: Request): Promise<boolean> {
-  return req.user ? perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS') : Promise.resolve(false);
+  return Promise.resolve(isAdminAutomacao(req.user));
 }
 
 export class LotesController {
@@ -81,8 +87,8 @@ export class LotesController {
       );
       return res.status(201).json({ message: 'Ordem criada e enviada para a fila da Modelagem.', ordem, lote: ordem });
     } catch (error: any) {
-      if (error instanceof LoteCommandError) {
-        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...(error.extra || {}) });
+      if (error instanceof LoteCommandError || error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...('extra' in error && error.extra ? error.extra : {}) });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao criar ordem do PCP:');
       return res.status(500).json({ error: 'Erro ao criar a ordem do PCP.', code: 'PCP_ORDER_CREATE_FAILED' });
@@ -123,7 +129,9 @@ export class LotesController {
       return res.json({ message: 'Peças e decisão de Caixa Teste salvas.', ordem: result.ordem, pecas: result.pecas, totalPecas: result.pecas.length });
     } catch (error: any) {
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
-      if (error instanceof LoteCommandError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      if (error instanceof LoteCommandError || error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao salvar configuração de peças da Modelagem:');
       return res.status(500).json({ error: 'Erro ao salvar as peças da Modelagem.', code: 'MODELAGEM_PIECES_SAVE_FAILED' });
     }
@@ -155,7 +163,9 @@ export class LotesController {
       return res.json({ message: 'Modelagem concluída. A ordem foi liberada para produção.', ordem });
     } catch (error: any) {
       if (error instanceof RouteIntegrityError) return res.status(400).json({ error: error.message, code: error.code });
-      if (error instanceof LoteCommandError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      if (error instanceof LoteCommandError || error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao finalizar configuração da Modelagem:');
       return res.status(500).json({ error: 'Erro ao finalizar a configuração da Modelagem.', code: 'MODELAGEM_FINALIZE_FAILED' });
     }
@@ -166,7 +176,8 @@ export class LotesController {
       const query =
         (res.locals?.validated?.query as ListarLotesQuery | undefined) ??
         listarLotesQuerySchema.parse(req.query ?? {});
-      const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
+      const acessoTodasPlantas = isAdminAutomacao(req.user);
+      const plantaUsuarioId = resolvePlantaScope(req, query.plantaId);
       const page = query.page;
       const limit = query.limit;
       const status = query.status;
@@ -175,7 +186,7 @@ export class LotesController {
 
       const { lotes, total } = await loteQueryService.listarLotes({
         acessoTodasPlantas,
-        plantaUsuarioId: req.user?.plantaId,
+        plantaUsuarioId,
         page,
         limit,
         status,
@@ -199,7 +210,7 @@ export class LotesController {
       return res.json(lotes);
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
-      if (error instanceof LoteQueryError) {
+      if (error instanceof LoteQueryError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar ordens de teste:');
@@ -212,11 +223,12 @@ export class LotesController {
       const query =
         (res.locals?.validated?.query as ListarLotesRastreamentoTvQuery | undefined) ??
         listarLotesRastreamentoTvQuerySchema.parse(req.query ?? {});
-      const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
+      const acessoTodasPlantas = isAdminAutomacao(req.user);
+      const plantaUsuarioId = resolvePlantaScope(req, query.plantaId);
 
       const resultado = await loteQueryService.listarLotesRastreamentoTv({
         acessoTodasPlantas,
-        plantaUsuarioId: req.user?.plantaId,
+        plantaUsuarioId,
         page: query.page,
         limit: query.limit,
         ordemTesteId: query.ordemTesteId,
@@ -226,7 +238,7 @@ export class LotesController {
       return res.json(resultado);
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
-      if (error instanceof LoteQueryError) {
+      if (error instanceof LoteQueryError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController.getLotesRastreamentoTv] Erro:');
@@ -248,7 +260,7 @@ export class LotesController {
       return res.json(resultado);
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
-      if (error instanceof LoteQueryError) {
+      if (error instanceof LoteQueryError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar ordem de teste:');
@@ -266,7 +278,7 @@ export class LotesController {
       return res.json(resultado);
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
-      if (error instanceof TicketServiceError) {
+      if (error instanceof TicketServiceError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao buscar tickets por setor:');
@@ -284,7 +296,7 @@ export class LotesController {
       return res.json({ ticket: resultado });
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
-      if (error instanceof TicketServiceError) {
+      if (error instanceof TicketServiceError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao resolver ticket por código:');
@@ -314,9 +326,13 @@ export class LotesController {
     }
 
     const { plantaId } = parseResult.data.ordem;
-    const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
-    if (!acessoTodasPlantas && plantaId !== req.user.plantaId) {
-      return res.status(403).json({ error: 'Não é permitido criar uma ordem em outra planta.', code: 'PLANTA_FORBIDDEN' });
+    try {
+      assertPlantaAccess(req, plantaId, 'Não é permitido criar uma ordem em outra planta.');
+    } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      throw error;
     }
 
     try {
@@ -384,8 +400,8 @@ export class LotesController {
         lote: savedLote,
       });
     } catch (error: any) {
-      if (error instanceof LoteCommandError) {
-        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...(error.extra || {}) });
+      if (error instanceof LoteCommandError || error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code, ...('extra' in error && error.extra ? error.extra : {}) });
       }
       if (error instanceof RouteIntegrityError) {
         return res.status(400).json({ error: error.message, code: error.code });
@@ -428,7 +444,7 @@ export class LotesController {
       return res.json({ message: 'Ordem de teste atualizada com sucesso.', lote });
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
-      if (error instanceof LoteCommandError) {
+      if (error instanceof LoteCommandError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController] Erro ao atualizar ordem de teste:');
@@ -484,7 +500,7 @@ export class LotesController {
       });
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
-      if (error instanceof LoteCommandError) {
+      if (error instanceof LoteCommandError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController.updateManutencao] Erro:');
@@ -506,7 +522,7 @@ export class LotesController {
       return res.json(result);
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
-      if (error instanceof LoteQueryError) {
+      if (error instanceof LoteQueryError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController.getAuditoria] Erro:');

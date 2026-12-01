@@ -1,7 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { unlink } from 'node:fs/promises';
 import { Anexo } from '../entities/Anexo';
-import { perfilPossuiPermissao } from '../services/rbac.service';
+import {
+  assertPlantaAccess,
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 import { AppDataSource } from '../config/database';
 import { Inspecao, ResultadoInspecao } from '../entities/Inspecao';
 import { Divergencia } from '../entities/Divergencia';
@@ -42,21 +46,27 @@ export class InspecoesController {
       return;
     }
     try {
-      const todasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-      if (!todasPlantas && !req.user.plantaId) {
-        res.status(403).json({ error: 'Usuário sem planta associada.', code: 'PLANTA_REQUIRED' });
-        return;
-      }
+      resolvePlantaScope(req);
       const inspecao = await AppDataSource.getRepository(Inspecao).findOne({
-        where: todasPlantas ? { id: idParsed.data.id } : { id: idParsed.data.id, ordemTeste: { plantaId: req.user.plantaId } },
-        select: { id: true },
+        where: { id: idParsed.data.id },
+        relations: { ordemTeste: true, setor: true },
+        select: {
+          id: true,
+          ordemTeste: { id: true, plantaId: true },
+          setor: { id: true, plantaId: true },
+        },
       });
       if (!inspecao) {
         res.status(404).json({ error: 'Inspeção não encontrada neste escopo.', code: 'INSPECAO_NOT_FOUND' });
         return;
       }
+      assertPlantaAccess(req, inspecao.ordemTeste?.plantaId ?? inspecao.setor?.plantaId);
       next();
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        res.status(error.statusCode).json({ error: error.message, code: error.code });
+        return;
+      }
       next(error);
     }
   };
@@ -105,6 +115,11 @@ export class InspecoesController {
    */
   public getPendentes = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const scopedPlantaId = resolvePlantaScope(
+        req,
+        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
+      );
+
       const SETORES_EXCLUIDOS = [
         'ALMOXARIFADO_MODELAGEM',
         'NAVALHA',
@@ -125,14 +140,20 @@ export class InspecoesController {
         .where(
           '(r.dataSaida IS NOT NULL OR (ordemTeste.permitirAvancoParcial = TRUE AND r.dataEntrada IS NOT NULL AND r.status = :statusEmProcesso))',
           { statusEmProcesso: RastreamentoStatus.EM_PROCESSO },
-        )
-        .orderBy('r.dataSaida', 'DESC')
+        );
+
+      if (scopedPlantaId) {
+        qb.andWhere('ordemTeste.plantaId = :plantaId', { plantaId: scopedPlantaId });
+      }
+
+      qb.orderBy('r.dataSaida', 'DESC')
         .addOrderBy('r.dataEntrada', 'DESC');
 
       const rastreamentos = await qb.getMany();
 
       // Busca inspeções efetuadas para excluir rastreamentos já inspecionados
       const inspecoes = await inspecaoRepo.find({
+        where: scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined,
         select: { ordemTesteId: true, setorId: true, tipoLote: true }
       });
 
@@ -158,6 +179,9 @@ export class InspecoesController {
 
       return res.json(pendentes);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[InspecoesController] Erro ao buscar inspeções pendentes:');
       return res.status(500).json({ error: 'Erro ao buscar inspeções pendentes.' });
     }
@@ -224,6 +248,7 @@ export class InspecoesController {
         if (!ordem) {
           throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
         }
+        assertPlantaAccess(req, ordem.plantaId);
         if (ordem.status === 'AGUARDANDO_MODELAGEM') {
           throw new TrackingDomainError(
             'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
@@ -399,7 +424,7 @@ export class InspecoesController {
       });
 
     } catch (error: any) {
-      if (error instanceof TrackingDomainError) {
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({
           error: error.message,
           code: error.code,
@@ -419,13 +444,21 @@ export class InspecoesController {
    */
   public getDivergencias = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const scopedPlantaId = resolvePlantaScope(
+        req,
+        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
+      );
       const divergenciaRepo = AppDataSource.getRepository(Divergencia);
       const divergencias = await divergenciaRepo.find({
+        where: scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined,
         relations: { inspecao: true, peca: true, setor: true, reportadoPor: true },
         order: { createdAt: 'DESC' }
       });
       return res.json(divergencias);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[InspecoesController] Erro ao buscar divergências:');
       return res.status(500).json({ error: 'Erro ao buscar divergências' });
     }
@@ -463,9 +496,25 @@ export class InspecoesController {
       const { inspecaoId, setorDestinoId, descricaoDefeito, responsavelRetrabalhoId } = parseResult.data;
 
       const inspecaoRepo = AppDataSource.getRepository(Inspecao);
-      const inspecao = await inspecaoRepo.findOne({ where: { id: inspecaoId } });
+      const inspecao = await inspecaoRepo.findOne({
+        where: { id: inspecaoId },
+        relations: { ordemTeste: true, setor: true },
+      });
       if (!inspecao) {
         return res.status(404).json({ error: 'Inspeção não encontrada.', code: 'INSPECAO_NOT_FOUND' });
+      }
+      const ordemPlantaId = inspecao.ordemTeste?.plantaId ?? inspecao.setor?.plantaId;
+      assertPlantaAccess(req, ordemPlantaId);
+
+      const setorDestino = await AppDataSource.getRepository(Setor).findOne({
+        where: { id: setorDestinoId, ativo: true },
+        select: { id: true, plantaId: true },
+      });
+      if (!setorDestino) {
+        return res.status(404).json({ error: 'Setor de destino não encontrado ou inativo.', code: 'SETOR_NOT_FOUND' });
+      }
+      if (ordemPlantaId && setorDestino.plantaId !== ordemPlantaId) {
+        throw new PlantaScopeError('O setor de destino pertence a outra unidade.');
       }
 
       // Executa lógica transacional
@@ -528,6 +577,9 @@ export class InspecoesController {
       });
 
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[InspecoesController] Erro ao criar retrabalho:');
       return res.status(500).json({ error: error.message || 'Erro ao criar retrabalho' });
     }

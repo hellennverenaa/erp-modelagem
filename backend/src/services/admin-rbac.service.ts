@@ -9,6 +9,7 @@ import { PERFIL_ADMIN_AUTOMACAO, ehUsuarioAdminAutomacao } from '../config/rbac.
 import { perfilPossuiPermissao } from './rbac.service';
 import { carregarCatalogoRbac } from './rbac-catalog.service';
 import { cacheService } from './cache.service';
+import { FORBIDDEN_PLANT_SCOPE_CODE, PlantaScopeError } from '../middlewares/planta-scope';
 
 export class AdminRbacError extends Error {
   constructor(
@@ -23,6 +24,7 @@ export class AdminRbacError extends Error {
 
 export interface ContextoAuditoria {
   usuarioId?: string | null;
+  plantaId?: string | null;
   ipAddress?: string | null;
   isAutomationActor: boolean;
 }
@@ -35,6 +37,50 @@ export interface ItemPermissaoInput {
 }
 
 export class AdminRbacService {
+  /**
+   * Lista colaboradores filtrados pela unidade do solicitante (ou todas/filtrada para ADMIN_AUTOMACAO).
+   */
+  public static async listarUsuarios(isAutomationActor: boolean, plantaId?: string | null) {
+    if (!isAutomationActor && !plantaId) {
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+    }
+
+    const users = await AppDataSource.getRepository(Usuario).find({
+      where: plantaId ? { plantaId } : {},
+      relations: { perfil: true, setor: true, planta: true },
+      order: { nomeCompleto: 'ASC' },
+    });
+
+    const visibleUsers = isAutomationActor
+      ? users
+      : users.filter((user) => user.perfil?.nome !== PERFIL_ADMIN_AUTOMACAO && !ehUsuarioAdminAutomacao(user.usuario));
+
+    return visibleUsers.map((user) => ({
+      id: user.id,
+      nomeCompleto: user.nomeCompleto,
+      usuario: user.usuario,
+      cargo: user.cargo,
+      email: user.email,
+      ativo: user.ativo,
+      ultimoAcesso: user.ultimoAcesso,
+      perfilId: user.perfilId,
+      perfil: user.perfil
+        ? {
+            id: user.perfil.id,
+            nome: user.perfil.nome,
+            descricao: user.perfil.descricao,
+          }
+        : null,
+      setorId: user.setorId,
+      setor: user.setor ? { id: user.setor.id, nome: user.setor.nome } : null,
+      plantaId: user.plantaId,
+      planta: user.planta ? { id: user.planta.id, nome: user.planta.nome } : null,
+      podeInterromperSla:
+        user.podeInterromperSla ||
+        (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)),
+    }));
+  }
+
   /**
    * Lista todos os perfis cadastrados, ocultando ADMIN_AUTOMACAO para usuários não autorizados.
    */
@@ -319,6 +365,14 @@ export class AdminRbacService {
       throw new AdminRbacError('Usuário não encontrado.', 404, 'USUARIO_NOT_FOUND');
     }
 
+    if (!contexto.isAutomationActor && contexto.plantaId && user.plantaId !== contexto.plantaId) {
+      throw new PlantaScopeError(
+        'Não é permitido alterar colaboradores de outra unidade.',
+        403,
+        FORBIDDEN_PLANT_SCOPE_CODE,
+      );
+    }
+
     if (!contexto.isAutomationActor && (
       user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO || ehUsuarioAdminAutomacao(user.usuario)
     )) {
@@ -374,6 +428,13 @@ export class AdminRbacService {
         if (!setor) {
           throw new AdminRbacError('Setor não encontrado ou inativo.', 404, 'SETOR_NOT_FOUND');
         }
+        if (!contexto.isAutomationActor && setor.plantaId !== user.plantaId) {
+          throw new PlantaScopeError(
+            'O setor informado pertence a outra unidade.',
+            403,
+            FORBIDDEN_PLANT_SCOPE_CODE,
+          );
+        }
         user.setor = setor;
         user.setorId = setor.id;
       }
@@ -420,6 +481,14 @@ export class AdminRbacService {
     const user = await userRepo.findOne({ where: { id: usuarioId }, relations: { perfil: true } });
     if (!user) {
       throw new AdminRbacError('Usuário não encontrado.', 404, 'USUARIO_NOT_FOUND');
+    }
+
+    if (!contexto.isAutomationActor && contexto.plantaId && user.plantaId !== contexto.plantaId) {
+      throw new PlantaScopeError(
+        'Não é permitido alterar colaboradores de outra unidade.',
+        403,
+        FORBIDDEN_PLANT_SCOPE_CODE,
+      );
     }
 
     if (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)) {

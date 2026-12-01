@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import './auth.middleware'; // Garante que a augmentação global de Express.Request.user está carregada
 import { logger } from '../config/logger';
+import { PlantaScopeError } from './planta-scope';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Middleware de Tratamento de Erros Centralizado
@@ -53,6 +54,15 @@ export function errorHandler(
     res.status(400).json({
       error: 'Corpo da requisição contém JSON inválido.',
       code: 'INVALID_JSON',
+    });
+    return;
+  }
+
+  // ═══ Erro de Escopo de Planta ═══
+  if (err instanceof PlantaScopeError) {
+    res.status(err.statusCode).json({
+      error: err.message,
+      code: err.code,
     });
     return;
   }

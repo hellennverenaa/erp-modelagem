@@ -5,6 +5,11 @@ import { RotaModelo } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
 import { Rastreamento } from '../entities/Rastreamento';
 import { AuditLog } from '../entities/AuditLog';
+import {
+  assertPlantaScopeMatch,
+  FORBIDDEN_PLANT_SCOPE_CODE,
+  PlantaScopeError,
+} from '../middlewares/planta-scope';
 
 export const STATUS_FINAIS_ORDEM = [
   OrdemTesteStatus.APROVADO,
@@ -54,7 +59,7 @@ export class LoteQueryService {
     q?: string;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const queryBuilder = AppDataSource.getRepository(OrdemTeste)
@@ -64,7 +69,7 @@ export class LoteQueryService {
       .leftJoinAndSelect('ordem.planta', 'planta')
       .leftJoinAndSelect('ordem.criadoPor', 'criadoPor');
 
-    if (!params.acessoTodasPlantas && params.plantaUsuarioId) {
+    if (params.plantaUsuarioId) {
       queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
     }
 
@@ -172,7 +177,17 @@ export class LoteQueryService {
     ordemTesteId?: string;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+    }
+
+    if (params.ordemTesteId && !params.acessoTodasPlantas) {
+      const ordemAlvo = await AppDataSource.getRepository(OrdemTeste).findOne({
+        where: { id: params.ordemTesteId },
+        select: { id: true, plantaId: true },
+      });
+      if (ordemAlvo) {
+        assertPlantaScopeMatch(params.plantaUsuarioId, ordemAlvo.plantaId, false);
+      }
     }
 
     const skip = (params.page - 1) * params.limit;
@@ -201,7 +216,7 @@ export class LoteQueryService {
       ])
       .where('ordem.status NOT IN (:...statusFinais)', { statusFinais: STATUS_FINAIS_ORDEM });
 
-    if (!params.acessoTodasPlantas && params.plantaUsuarioId) {
+    if (params.plantaUsuarioId) {
       queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
     }
     if (params.ordemTesteId) {
@@ -319,11 +334,11 @@ export class LoteQueryService {
     plantaUsuarioId?: string | null;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const lote = await AppDataSource.getRepository(OrdemTeste).findOne({
-      where: params.acessoTodasPlantas ? { id: params.id } : { id: params.id, plantaId: params.plantaUsuarioId! },
+      where: { id: params.id },
       relations: {
         modelo: { pecas: { setorCorteOpcao: true }, marca: true, rotas: { setor: true } },
         planta: true,
@@ -334,6 +349,8 @@ export class LoteQueryService {
     if (!lote) {
       throw new LoteQueryError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
     }
+
+    assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
 
     if (lote.modelo?.rotas) {
       const rotasDaPlanta = lote.modelo.rotas.filter((rota) => rota.plantaId === lote.plantaId);
@@ -360,18 +377,17 @@ export class LoteQueryService {
     plantaUsuarioId?: string | null;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
-    if (!params.acessoTodasPlantas) {
-      const lote = await AppDataSource.getRepository(OrdemTeste).findOne({
-        where: { id: params.id, plantaId: params.plantaUsuarioId! },
-        select: { id: true },
-      });
-      if (!lote) {
-        throw new LoteQueryError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
-      }
+    const lote = await AppDataSource.getRepository(OrdemTeste).findOne({
+      where: { id: params.id },
+      select: { id: true, plantaId: true },
+    });
+    if (!lote) {
+      throw new LoteQueryError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
     }
+    assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
 
     const logs = await AppDataSource.getRepository(AuditLog).find({
       where: { entidadeId: params.id, entidadeTipo: 'ordens_teste' },

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { dashboardKpiService, DashboardRequestError } from '../services/dashboard-kpi.service';
+import { PlantaScopeError } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   FiltrosKpisDashboardQuery,
@@ -33,7 +34,7 @@ export class DashboardController {
           detalhes: formatZodIssues(error),
         });
       }
-      if (error instanceof DashboardRequestError) {
+      if (error instanceof DashboardRequestError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[DashboardController] Erro ao carregar filtros:');
@@ -57,7 +58,7 @@ export class DashboardController {
           detalhes: formatZodIssues(error),
         });
       }
-      if (error instanceof DashboardRequestError) {
+      if (error instanceof DashboardRequestError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[DashboardController] Erro ao carregar KPIs:');

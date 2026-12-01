@@ -9,6 +9,7 @@ import { Setor } from '../entities/Setor';
 import { RouteIntegrityError, resolveEffectiveOrderRoute } from '../services/route-integrity.service';
 import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { getSetorCorteOpcaoIdsDaOrdem, mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
+import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   BiparCorteBody,
@@ -46,6 +47,8 @@ export class CorteController {
         if (!ordem) {
           throw new TrackingDomainError('Ordem de Teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
         }
+
+        assertPlantaAccess(req, ordem.plantaId);
 
         if (ordem.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
           throw new TrackingDomainError(
@@ -151,7 +154,7 @@ export class CorteController {
           })),
         });
       }
-      if (error instanceof TrackingDomainError) {
+      if (error instanceof TrackingDomainError || error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[CorteController.distribuirCorte] Erro:');

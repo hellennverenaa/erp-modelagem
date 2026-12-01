@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { AppDataSource } from '../../config/database';
 import { Usuario } from '../../entities/Usuario';
+import { TicketSetor } from '../../entities/TicketSetor';
+import { OrdemTeste } from '../../entities/OrdemTeste';
 import { DeclaracaoTransferencia } from '../../entities/EventoTransferencia';
 import { TipoLote } from '../../entities/Rastreamento';
 import { RastreamentosController } from '../rastreamentos.controller';
@@ -58,7 +60,19 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
       if (entity === Usuario) return mockUsuarioRepo;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
-    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb({}));
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) =>
+      cb({
+        getRepository: (entity: any) => {
+          if (entity === TicketSetor) {
+            return { findOne: vi.fn().mockResolvedValue({ id: 'tkt-1', ordemTeste: { plantaId: 'planta-1' } }) };
+          }
+          if (entity === OrdemTeste) {
+            return { findOne: vi.fn().mockResolvedValue({ id: 'ord-1', plantaId: 'planta-1' }) };
+          }
+          return {};
+        },
+      }),
+    );
   });
 
   it('registrarTransferencia rejeita 400 sem codigoCrachao', async () => {
@@ -128,7 +142,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.mocked(transferenciaFluxoService.processarTransferencia).mockResolvedValueOnce(resultadoMock as any);
 
     const req = {
-      user: { userId: 'usr-sessao' },
+      user: { userId: 'usr-sessao', plantaId: 'planta-1' },
       body: {
         codigoTicket: 'TCK-1',
         declaracao: DeclaracaoTransferencia.PARCIAL,
@@ -165,7 +179,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
       new FechamentoEncadeadoBloqueadoError('setor-a', 'Corte', 'Montagem'),
     );
     const reqBloqueado = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       body: { codigoTicket: 'TCK-ULTIMO', codigoCrachao: 'CRACHA-01' },
     } as unknown as Request;
     const resBloqueado = criarResponseMock();
@@ -194,7 +208,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.mocked(transferenciaFluxoService.concluirUltimoSetor).mockResolvedValueOnce(resultadoMock as any);
 
     const req = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       body: {
         codigoTicket: 'TCK-ULTIMO',
         codigoCrachao: 'CRACHA-01',
@@ -236,7 +250,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.mocked(transferenciaFluxoService.reabrirSetorEncerrado).mockResolvedValueOnce(resultadoReabertura as any);
 
     const reqOk = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       ip: '127.0.0.1',
       body: {
         ordemTesteId: '22222222-2222-4222-8222-222222222222',

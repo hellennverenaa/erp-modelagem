@@ -15,6 +15,7 @@ import {
 } from './tracking-state-machine.service';
 import { transferenciaFluxoService } from './transferencia-fluxo.service';
 import { runWithPostCommit } from '../utils/post-commit';
+import { assertPlantaAccess, PlantaScopeUser } from '../middlewares/planta-scope';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -77,6 +78,7 @@ export class RastreamentoOperacaoService {
     estacaoId?: string | null;
     codigoTicket?: string;
     operadorId: string;
+    user?: PlantaScopeUser;
   }) {
     return runWithPostCommit(async (manager, onCommit) => {
       const ordemRepo = manager.getRepository(OrdemTeste);
@@ -87,6 +89,10 @@ export class RastreamentoOperacaoService {
 
       if (!ordem) {
         throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+      }
+
+      if (input.user) {
+        assertPlantaAccess(input.user, ordem.plantaId);
       }
 
       if (input.codigoTicket) {
@@ -164,6 +170,7 @@ export class RastreamentoOperacaoService {
     pecaId?: string | null;
     codigoTicket?: string;
     operadorId: string;
+    user?: PlantaScopeUser;
   }) {
     return runWithPostCommit(async (manager, onCommit) => {
       const ordemRepo = manager.getRepository(OrdemTeste);
@@ -174,6 +181,10 @@ export class RastreamentoOperacaoService {
 
       if (!ordem) {
         throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+      }
+
+      if (input.user) {
+        assertPlantaAccess(input.user, ordem.plantaId);
       }
 
       if (input.codigoTicket) {
@@ -269,10 +280,21 @@ export class RastreamentoOperacaoService {
     chaveIdempotencia?: string;
     codigoCrachao: string;
     observacao?: string;
+    user?: PlantaScopeUser;
   }) {
     const idOperadorTransferencia = await this.resolverOperadorPorCracha(input.codigoCrachao, true);
 
     return runWithPostCommit(async (manager, onCommit) => {
+      if (input.user) {
+        const ticket = await manager.getRepository(TicketSetor).findOne({
+          where: { codigoBarras: input.codigoTicket.trim().toUpperCase() },
+          relations: { ordemTeste: true },
+        });
+        if (ticket?.ordemTeste) {
+          assertPlantaAccess(input.user, ticket.ordemTeste.plantaId);
+        }
+      }
+
       const resultado = await transferenciaFluxoService.processarTransferencia(
         {
           codigoTicket: input.codigoTicket,
@@ -301,10 +323,21 @@ export class RastreamentoOperacaoService {
     chaveIdempotencia?: string;
     codigoCrachao: string;
     observacao?: string;
+    user?: PlantaScopeUser;
   }) {
     const operadorId = await this.resolverOperadorPorCracha(input.codigoCrachao, true);
 
     return runWithPostCommit(async (manager, onCommit) => {
+      if (input.user) {
+        const ticket = await manager.getRepository(TicketSetor).findOne({
+          where: { codigoBarras: input.codigoTicket.trim().toUpperCase() },
+          relations: { ordemTeste: true },
+        });
+        if (ticket?.ordemTeste) {
+          assertPlantaAccess(input.user, ticket.ordemTeste.plantaId);
+        }
+      }
+
       const resultado = await transferenciaFluxoService.concluirUltimoSetor(
         {
           codigoTicket: input.codigoTicket,
@@ -331,10 +364,21 @@ export class RastreamentoOperacaoService {
     codigoCrachao: string;
     justificativa: string;
     ipAddress?: string | null;
+    user?: PlantaScopeUser;
   }) {
     const operadorId = await this.resolverOperadorPorCracha(input.codigoCrachao, true);
 
     return runWithPostCommit(async (manager, onCommit) => {
+      if (input.user) {
+        const ordem = await manager.getRepository(OrdemTeste).findOne({
+          where: { id: input.ordemTesteId },
+          select: { id: true, plantaId: true },
+        });
+        if (ordem) {
+          assertPlantaAccess(input.user, ordem.plantaId);
+        }
+      }
+
       const resultado = await transferenciaFluxoService.reabrirSetorEncerrado(
         {
           ordemTesteId: input.ordemTesteId,
@@ -362,7 +406,18 @@ export class RastreamentoOperacaoService {
     });
   }
 
-  public async buscarHistoricoOrdem(ordemTesteId: string) {
+  public async buscarHistoricoOrdem(ordemTesteId: string, user?: PlantaScopeUser) {
+    const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({
+      where: { id: ordemTesteId },
+      select: { id: true, plantaId: true },
+    });
+    if (!ordem) {
+      throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+    }
+    if (user) {
+      assertPlantaAccess(user, ordem.plantaId);
+    }
+
     const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
     const historico = await rastreamentoRepo
       .createQueryBuilder('r')
@@ -372,6 +427,7 @@ export class RastreamentoOperacaoService {
       .leftJoinAndSelect('r.estacao', 'estacao')
       .leftJoinAndSelect('r.peca', 'peca')
       .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId })
+      .andWhere('r.plantaId = :plantaId', { plantaId: ordem.plantaId })
       .orderBy('r.dataEntrada', 'ASC')
       .getMany();
 
@@ -398,11 +454,12 @@ export class RastreamentoOperacaoService {
     };
   }
 
-  public async buscarEstadoFluxoOrdem(ordemTesteId: string) {
+  public async buscarEstadoFluxoOrdem(ordemTesteId: string, user?: PlantaScopeUser) {
     const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({
       where: { id: ordemTesteId },
       select: {
         id: true,
+        plantaId: true,
         status: true,
         codigoBarras: true,
         permitirAvancoParcial: true,
@@ -416,10 +473,15 @@ export class RastreamentoOperacaoService {
       throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
     }
 
+    if (user) {
+      assertPlantaAccess(user, ordem.plantaId);
+    }
+
     const rastreamentos = await AppDataSource.getRepository(Rastreamento)
       .createQueryBuilder('r')
       .leftJoinAndSelect('r.setor', 'setor')
       .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId: ordem.id })
+      .andWhere('r.plantaId = :plantaId', { plantaId: ordem.plantaId })
       .orderBy('r.dataEntrada', 'ASC')
       .getMany();
 

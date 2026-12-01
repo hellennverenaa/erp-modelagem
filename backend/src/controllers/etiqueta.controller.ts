@@ -9,7 +9,7 @@ import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { TipoLote } from '../entities/Rastreamento';
 import { TicketSetor } from '../entities/TicketSetor';
 import { EtiquetaService, EtiquetaDTO } from '../services/etiqueta.service';
-import { perfilPossuiPermissao } from '../services/rbac.service';
+import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 import { logger } from '../config/logger';
 import { uploadDir } from '../config/uploads';
@@ -33,18 +33,18 @@ import {
 
 async function buscarOrdemAutorizada(req: Request, ordemTesteId: string, incluirPecas = false): Promise<OrdemTeste | null> {
   if (!req.user) return null;
-  const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-  if (!acessoTodasPlantas && !req.user.plantaId) return null;
 
-  return AppDataSource.getRepository(OrdemTeste).findOne({
-    where: acessoTodasPlantas
-      ? { id: ordemTesteId }
-      : { id: ordemTesteId, plantaId: req.user.plantaId },
+  const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({
+    where: { id: ordemTesteId },
     relations: {
       modelo: incluirPecas ? { pecas: true } : true,
       planta: true,
     },
   });
+  if (!ordem) return null;
+
+  assertPlantaAccess(req, ordem.plantaId);
+  return ordem;
 }
 
 function mapearTicketSetorParaEtiqueta(ticket: TicketSetor, ordem: OrdemTeste): EtiquetaDTO {
@@ -212,6 +212,10 @@ async function processarGeracaoEtiquetas(req: Request, res: Response, forceAsync
       });
     }
 
+    for (const ordem of ordens) {
+      assertPlantaAccess(req, ordem.plantaId);
+    }
+
     const sufixo = tipoLote === 'CAIXA_TESTE' ? '-CX' : '-LP';
 
     // 3. Mapear ordens para EtiquetaDTO[] para compatibilidade com o serviço
@@ -263,6 +267,9 @@ async function processarGeracaoEtiquetas(req: Request, res: Response, forceAsync
     return res.status(200).send(pdfBuffer);
 
   } catch (error: any) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     if (error instanceof ZodError) {
       return res.status(400).json({
         error: 'Dados de entrada inválidos.',
@@ -348,6 +355,9 @@ export const gerarTicketsSetor = async (req: Request, res: Response): Promise<Re
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error: any) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets por setor:');
     return res.status(500).json({
       error: 'Erro interno ao gerar tickets de setor em PDF.',
@@ -389,6 +399,9 @@ export const gerarTicketsCorte = async (req: Request, res: Response): Promise<Re
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao gerar tickets de Corte:');
     return res.status(500).json({ error: 'Erro interno ao gerar tickets de Corte.', code: 'ETIQUETA_TICKETS_CORTE_ERROR' });
   }
@@ -464,6 +477,9 @@ async function processarTicketsCompletosDaOrdem(req: Request, res: Response, for
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     if (error instanceof ZodError) {
       return res.status(400).json({
         error: 'Dados de entrada inválidos.',
@@ -511,6 +527,9 @@ export const obterStatusJobEtiqueta = async (req: Request, res: Response): Promi
     }
     return res.status(200).json(status);
   } catch (error) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     if (error instanceof ZodError) {
       return res.status(400).json({
         error: 'Dados de entrada inválidos.',
@@ -550,6 +569,9 @@ export const downloadJobEtiqueta = async (req: Request, res: Response): Promise<
     const stream = fs.createReadStream(filePath);
     return stream.pipe(res);
   } catch (error) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     if (error instanceof ZodError) {
       return res.status(400).json({
         error: 'Dados de entrada inválidos.',

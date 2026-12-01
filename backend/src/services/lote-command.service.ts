@@ -23,6 +23,11 @@ import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { parseDateOnly } from '../utils/date.utils';
 import { runWithPostCommit } from '../utils/post-commit';
 import { webSocketService } from './websocket.service';
+import {
+  assertPlantaScopeMatch,
+  FORBIDDEN_PLANT_SCOPE_CODE,
+  PlantaScopeError,
+} from '../middlewares/planta-scope';
 
 const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -80,9 +85,12 @@ export class LoteCommandService {
     plantaUsuarioId?: string | null;
     acessoTodasPlantas: boolean;
   }): Promise<OrdemTeste> {
-    if (!params.acessoTodasPlantas && params.plantaId !== params.plantaUsuarioId) {
-      throw new LoteCommandError(403, 'PLANTA_FORBIDDEN', 'Não é permitido criar uma ordem em outra planta.');
-    }
+    assertPlantaScopeMatch(
+      params.plantaUsuarioId,
+      params.plantaId,
+      params.acessoTodasPlantas,
+      'Não é permitido criar uma ordem em outra planta.',
+    );
 
     return runWithPostCommit(async (manager, onCommit) => {
       await lockModelConfiguration(manager, params.modeloId);
@@ -163,17 +171,19 @@ export class LoteCommandService {
     observacoes?: string | null;
   }): Promise<OrdemTeste> {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const loteRepo = AppDataSource.getRepository(OrdemTeste);
     let lote = await loteRepo.findOne({
-      where: params.acessoTodasPlantas ? { id: params.id } : { id: params.id, plantaId: params.plantaUsuarioId! },
+      where: { id: params.id },
     });
 
     if (!lote) {
       throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
     }
+
+    assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
 
     const { status, liberadoProducao, permitirAvancoParcial, observacoes } = params;
 
@@ -237,7 +247,7 @@ export class LoteCommandService {
     pecas?: Array<{ id: string; setorCorteOpcaoId: string }>;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const { loteAtualizado, auditLogs } = await runWithPostCommit(async (manager, onCommit) => {
@@ -248,13 +258,15 @@ export class LoteCommandService {
       const { pecas, slasPorSetor: novosSlas } = params;
 
       const lote = await loteRepo.findOne({
-        where: params.acessoTodasPlantas ? { id: params.id } : { id: params.id, plantaId: params.plantaUsuarioId! },
+        where: { id: params.id },
         relations: { modelo: { pecas: true, rotas: { setor: true } }, planta: true },
       });
 
       if (!lote) {
         throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
       }
+
+      assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
 
       if (pecas && new Set(pecas.map(({ id: pecaId }) => pecaId)).size !== pecas.length) {
         throw new LoteCommandError(400, 'PECA_DUPLICADA', 'A mesma peça foi informada mais de uma vez.');
@@ -480,9 +492,12 @@ export class LoteCommandService {
     usuario: UsuarioContexto,
     acessoTodasPlantas = false,
   ): Promise<OrdemTeste> {
-    if (!acessoTodasPlantas && dados.plantaId !== usuario.plantaId) {
-      throw new LoteCommandError(403, 'PLANTA_FORBIDDEN', 'Não é permitido criar uma ordem em outra planta.');
-    }
+    assertPlantaScopeMatch(
+      usuario.plantaId,
+      dados.plantaId,
+      acessoTodasPlantas,
+      'Não é permitido criar uma ordem em outra planta.',
+    );
 
     try {
       return await AppDataSource.transaction(async (manager) => {
@@ -575,21 +590,21 @@ export class LoteCommandService {
     contextoAuditoria?: ContextoAuditoria,
   ): Promise<{ ordem: OrdemTeste; pecas: any[] }> {
     if (!acessoTodasPlantas && !usuarioPlantaId) {
-      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     return await AppDataSource.transaction(async (manager) => {
       const repo = manager.getRepository(OrdemTeste);
-      const where = acessoTodasPlantas ? { id: ordemId } : { id: ordemId, plantaId: usuarioPlantaId };
-
-      const encontrada = await repo.findOne({ where, select: { id: true, modeloId: true } });
+      const encontrada = await repo.findOne({ where: { id: ordemId }, select: { id: true, modeloId: true, plantaId: true } });
       if (!encontrada) {
         throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
       }
 
+      assertPlantaScopeMatch(usuarioPlantaId, encontrada.plantaId, acessoTodasPlantas);
+
       await lockModelConfiguration(manager, encontrada.modeloId);
 
-      const ordem = await repo.findOne({ where });
+      const ordem = await repo.findOne({ where: { id: ordemId } });
       if (!ordem) {
         throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
       }
@@ -623,21 +638,21 @@ export class LoteCommandService {
     acessoTodasPlantas = false,
   ): Promise<OrdemTeste> {
     if (!acessoTodasPlantas && !usuarioPlantaId) {
-      throw new LoteCommandError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     return await AppDataSource.transaction(async (manager) => {
       const repo = manager.getRepository(OrdemTeste);
-      const where = acessoTodasPlantas ? { id: ordemId } : { id: ordemId, plantaId: usuarioPlantaId };
-
-      const encontrada = await repo.findOne({ where, select: { id: true, modeloId: true } });
+      const encontrada = await repo.findOne({ where: { id: ordemId }, select: { id: true, modeloId: true, plantaId: true } });
       if (!encontrada) {
         throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
       }
 
+      assertPlantaScopeMatch(usuarioPlantaId, encontrada.plantaId, acessoTodasPlantas);
+
       await lockModelConfiguration(manager, encontrada.modeloId);
 
-      const atual = await repo.findOne({ where });
+      const atual = await repo.findOne({ where: { id: ordemId } });
       if (!atual) {
         throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
       }

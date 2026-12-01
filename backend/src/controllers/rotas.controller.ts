@@ -6,7 +6,7 @@ import { Setor } from '../entities/Setor';
 import { In } from 'typeorm';
 import { Peca } from '../entities/Peca';
 import { lockModelConfiguration, RouteIntegrityError, validateRouteIntegrity } from '../services/route-integrity.service';
-import { perfilPossuiPermissao } from '../services/rbac.service';
+import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
 import { cacheService } from '../services/cache.service';
@@ -75,10 +75,7 @@ export class RotasController {
 
     try {
       if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
-      const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-      if (!acessoTodasPlantas && plantaId !== req.user.plantaId) {
-        return res.status(403).json({ error: 'Não é permitido editar a rota de outra planta.', code: 'PLANTA_FORBIDDEN' });
-      }
+      assertPlantaAccess(req, plantaId, 'Não é permitido editar a rota de outra planta.');
       const modeloRepo = AppDataSource.getRepository(Modelo);
       const modelo = await modeloRepo.findOne({ where: { id: modeloId } });
       if (!modelo) {
@@ -100,6 +97,10 @@ export class RotasController {
           code: 'SETORES_NOT_FOUND',
           invalidIds: setoresFaltantes
         });
+      }
+
+      if (setoresExistentes.some((setor) => setor.plantaId !== plantaId)) {
+        throw new PlantaScopeError('Um ou mais setores informados pertencem a outra unidade.');
       }
 
       // Executa tudo dentro de uma transação
@@ -173,6 +174,9 @@ export class RotasController {
       });
 
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof RouteIntegrityError) {
         return res.status(400).json({ error: error.message, code: error.code });
       }
@@ -210,10 +214,7 @@ export class RotasController {
 
     try {
       if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
-      const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-      if (!acessoTodasPlantas && plantaId !== req.user.plantaId) {
-        return res.status(403).json({ error: 'Não é permitido consultar a rota de outra planta.', code: 'PLANTA_FORBIDDEN' });
-      }
+      assertPlantaAccess(req, plantaId, 'Não é permitido consultar a rota de outra planta.');
 
       const rotaCacheKey = `rota:${modeloId}:${plantaId}`;
       const resultadoRota = await cacheService.remember(rotaCacheKey, 1800, async () => {
@@ -236,6 +237,9 @@ export class RotasController {
       });
 
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params, query: req.query }, '[RotasController.getRota] Erro interno:');
       return res.status(500).json({
         error: 'Erro interno ao buscar rota de produção.',

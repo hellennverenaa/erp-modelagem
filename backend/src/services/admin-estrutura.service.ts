@@ -3,11 +3,12 @@ import { AppDataSource } from '../config/database';
 import { Setor } from '../entities/Setor';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Planta } from '../entities/Planta';
-import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { AuditLog } from '../entities/AuditLog';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { assertPlantaScopeMatch } from '../middlewares/planta-scope';
+import { AdminRbacService } from './admin-rbac.service';
 
 export class AdminEstruturaError extends Error {
   constructor(
@@ -21,9 +22,13 @@ export class AdminEstruturaError extends Error {
 }
 
 export class AdminEstruturaService {
-  public async listarSetores(incluirInativos: boolean) {
+  public async listarSetores(incluirInativos: boolean, plantaId?: string | null) {
+    const where: Record<string, unknown> = {};
+    if (!incluirInativos) where.ativo = true;
+    if (plantaId) where.plantaId = plantaId;
+
     const setores = await AppDataSource.getRepository(Setor).find({
-      where: incluirInativos ? {} : { ativo: true },
+      where,
       order: { ordemFluxo: 'ASC' },
     });
 
@@ -53,11 +58,15 @@ export class AdminEstruturaService {
       isCondicional?: boolean;
       slaPadraoMin?: number;
     },
+    scope?: { plantaId?: string | null; isAdminAutomacao?: boolean },
   ) {
     const setorRepo = AppDataSource.getRepository(Setor);
     const setor = await setorRepo.findOne({ where: { id } });
     if (!setor) {
       throw new AdminEstruturaError(404, 'SETOR_NOT_FOUND', 'Setor não encontrado');
+    }
+    if (scope) {
+      assertPlantaScopeMatch(scope.plantaId, setor.plantaId, Boolean(scope.isAdminAutomacao));
     }
 
     if (payload.ativo !== undefined) setor.ativo = Boolean(payload.ativo);
@@ -83,9 +92,13 @@ export class AdminEstruturaService {
     return configOpcaoRepo.find({ where: { ativo: true }, order: { ordem: 'ASC' } });
   }
 
-  public async listarPlantas(incluirInativas: boolean): Promise<Planta[]> {
+  public async listarPlantas(incluirInativas: boolean, plantaId?: string | null): Promise<Planta[]> {
+    const where: Record<string, unknown> = {};
+    if (!incluirInativas) where.ativo = true;
+    if (plantaId) where.id = plantaId;
+
     return AppDataSource.getRepository(Planta).find({
-      where: incluirInativas ? {} : { ativo: true },
+      where,
       order: { nome: 'ASC' },
     });
   }
@@ -93,11 +106,15 @@ export class AdminEstruturaService {
   public async atualizarPlanta(
     id: string,
     payload: { ativo?: boolean; nome?: string; endereco?: string; cidade?: string; estado?: string },
+    scope?: { plantaId?: string | null; isAdminAutomacao?: boolean },
   ) {
     const plantaRepo = AppDataSource.getRepository(Planta);
     const planta = await plantaRepo.findOne({ where: { id } });
     if (!planta) {
       throw new AdminEstruturaError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada');
+    }
+    if (scope) {
+      assertPlantaScopeMatch(scope.plantaId, planta.id, Boolean(scope.isAdminAutomacao));
     }
 
     if (payload.ativo !== undefined) planta.ativo = Boolean(payload.ativo);
@@ -109,40 +126,8 @@ export class AdminEstruturaService {
     return plantaRepo.save(planta);
   }
 
-  public async listarUsuarios(automationActor: boolean) {
-    const users = await AppDataSource.getRepository(Usuario).find({
-      relations: { perfil: true, setor: true, planta: true },
-      order: { nomeCompleto: 'ASC' },
-    });
-
-    const visibleUsers = automationActor
-      ? users
-      : users.filter((user) => user.perfil?.nome !== PERFIL_ADMIN_AUTOMACAO && !ehUsuarioAdminAutomacao(user.usuario));
-
-    return visibleUsers.map((user) => ({
-      id: user.id,
-      nomeCompleto: user.nomeCompleto,
-      usuario: user.usuario,
-      cargo: user.cargo,
-      email: user.email,
-      ativo: user.ativo,
-      ultimoAcesso: user.ultimoAcesso,
-      perfilId: user.perfilId,
-      perfil: user.perfil
-        ? {
-            id: user.perfil.id,
-            nome: user.perfil.nome,
-            descricao: user.perfil.descricao,
-          }
-        : null,
-      setorId: user.setorId,
-      setor: user.setor ? { id: user.setor.id, nome: user.setor.nome } : null,
-      plantaId: user.plantaId,
-      planta: user.planta ? { id: user.planta.id, nome: user.planta.nome } : null,
-      podeInterromperSla:
-        user.podeInterromperSla ||
-        (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)),
-    }));
+  public async listarUsuarios(automationActor: boolean, plantaId?: string | null) {
+    return AdminRbacService.listarUsuarios(automationActor, plantaId);
   }
 
   public async listarPermissoesDoPerfil(perfilId: string, automationActor: boolean) {

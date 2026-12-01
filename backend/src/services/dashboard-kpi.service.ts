@@ -7,7 +7,12 @@ import { Retrabalho } from '../entities/Retrabalho';
 import { Anexo } from '../entities/Anexo';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
-import { perfilPossuiPermissao } from './rbac.service';
+import {
+  isAdminAutomacao,
+  PlantaScopeError,
+  PlantaScopeUser,
+  resolvePlantaScopeFromUser,
+} from '../middlewares/planta-scope';
 
 export interface FiltrosDashboardInput {
   plantaId?: string;
@@ -59,56 +64,45 @@ function aplicarFiltroPeriodo(
 
 export class DashboardKpiService {
   public async resolverEscopoPlantas(
-    user: { perfilId: string; plantaId?: string | null } | undefined,
+    user: PlantaScopeUser | undefined,
     plantaIdSolicitada?: string,
   ): Promise<EscopoPlantasDashboard> {
-    if (!user) {
-      throw new DashboardRequestError(401, 'AUTH_UNAUTHENTICATED', 'Usuário não autenticado.');
-    }
+    const acessoTodasPlantas = isAdminAutomacao(user);
+    const plantaId = resolvePlantaScopeFromUser(user, plantaIdSolicitada);
 
-    const acessoTodasPlantas = await perfilPossuiPermissao(user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-    if (acessoTodasPlantas) {
-      if (plantaIdSolicitada) {
-        const planta = await AppDataSource.getRepository(Planta).findOneBy({ id: plantaIdSolicitada });
-        if (!planta) {
-          throw new DashboardRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
-        }
+    if (acessoTodasPlantas && plantaIdSolicitada) {
+      const planta = await AppDataSource.getRepository(Planta).findOneBy({ id: plantaIdSolicitada });
+      if (!planta) {
+        throw new DashboardRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
       }
-      return { acessoTodasPlantas: true, plantaId: plantaIdSolicitada ?? null };
     }
 
-    if (!user.plantaId) {
-      throw new DashboardRequestError(403, 'PLANTA_NAO_CONFIGURADA', 'O usuário não possui uma planta de lotação configurada.');
-    }
-    if (plantaIdSolicitada && plantaIdSolicitada !== user.plantaId) {
-      throw new DashboardRequestError(403, 'PLANTA_FORA_DO_ESCOPO', 'O usuário não tem acesso à planta informada.');
-    }
-
-    return { acessoTodasPlantas: false, plantaId: user.plantaId };
+    return { acessoTodasPlantas, plantaId };
   }
 
   public async validarSetorNoEscopo(setorId: string | undefined, escopo: EscopoPlantasDashboard): Promise<void> {
     if (!setorId) return;
 
-    const query = AppDataSource.getRepository(Setor)
+    const setor = await AppDataSource.getRepository(Setor)
       .createQueryBuilder('setor')
-      .where('setor.id = :setorId', { setorId });
+      .where('setor.id = :setorId', { setorId })
+      .getOne();
 
-    if (escopo.plantaId) {
-      query.andWhere('setor.plantaId = :plantaId', { plantaId: escopo.plantaId });
-    }
-
-    if (!await query.getOne()) {
+    if (!setor) {
       throw new DashboardRequestError(
         400,
         'SETOR_FORA_DO_ESCOPO',
         'O setor informado não está disponível para a planta selecionada.',
       );
     }
+
+    if (escopo.plantaId && setor.plantaId !== escopo.plantaId) {
+      throw new PlantaScopeError('O setor informado pertence a outra unidade.');
+    }
   }
 
   public async carregarFiltros(
-    user: { perfilId: string; plantaId?: string | null } | undefined,
+    user: PlantaScopeUser | undefined,
     plantaIdSolicitada?: string,
   ) {
     const escopo = await this.resolverEscopoPlantas(user, plantaIdSolicitada);
@@ -144,7 +138,7 @@ export class DashboardKpiService {
   }
 
   public async carregarKpis(
-    user: { perfilId: string; plantaId?: string | null } | undefined,
+    user: PlantaScopeUser | undefined,
     filtros: FiltrosDashboardInput,
   ) {
     const escopo = await this.resolverEscopoPlantas(user, filtros.plantaId);

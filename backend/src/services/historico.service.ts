@@ -1,6 +1,7 @@
 import { AppDataSource } from '../config/database';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
+import { FORBIDDEN_PLANT_SCOPE_CODE, PlantaScopeError } from '../middlewares/planta-scope';
 
 export type CategoriaHistorico =
   | 'CONFIGURACAO'
@@ -735,6 +736,9 @@ const rotulosCategorias: Array<{ chave: CategoriaHistorico; nome: string }> = [
 ];
 
 export async function buscarOpcoesHistorico(escopo: EscopoHistorico) {
+  if (!escopo.acessoTodasPlantas && !escopo.plantaId) {
+    throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+  }
   const plantaRepository = AppDataSource.getRepository(Planta);
   const setorRepository = AppDataSource.getRepository(Setor);
   const plantas = escopo.plantaId
@@ -835,6 +839,9 @@ export async function buscarMovimentacoes(
   escopo: EscopoHistorico,
   filtros: FiltrosHistorico,
 ) {
+  if (!escopo.acessoTodasPlantas && !escopo.plantaId) {
+    throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+  }
   const { valores, where } = prepararFiltros(escopo, filtros);
   const paginaSql = `${EVENTOS_SQL}
     SELECT evento.*, COUNT(*) OVER()::bigint AS total_linhas FROM eventos evento

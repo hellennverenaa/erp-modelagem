@@ -26,15 +26,40 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     vi.clearAllMocks();
   });
 
-  it('bloqueia pedido de outra planta sem ACESSAR_TODAS_PLANTAS', async () => {
-    vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+  it('ignora plantaId de outra planta para usuário comum e filtra pela própria planta', async () => {
+    const plantaPropria = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const outraPlanta = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const controller = new DashboardController();
+
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([
+      { total_ordens_ativas: 0, media_caixa_teste: 0, media_lote_principal: 0, grafico: [] },
+    ]);
+
+    const emptyQb: any = {
+      leftJoin: vi.fn().mockReturnThis(),
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      groupBy: vi.fn().mockReturnThis(),
+      addGroupBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([]),
+      getRawMany: vi.fn().mockResolvedValue([]),
+    };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation(
+      () => ({ createQueryBuilder: () => emptyQb, find: vi.fn().mockResolvedValue([]) }) as any,
+    );
+
     const req = {
       user: {
         perfilId: 'perfil-operador',
-        plantaId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        perfilNome: 'OPERADOR',
+        plantaId: plantaPropria,
       },
-      query: { plantaId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+      query: { plantaId: outraPlanta },
     } as unknown as Request;
     const res = {
       status: vi.fn().mockReturnThis(),
@@ -43,14 +68,9 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
 
     await controller.getKpis(req, res);
 
-    expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-operador', 'ACESSAR_TODAS_PLANTAS');
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({
-      error: 'O usuário não tem acesso à planta informada.',
-      code: 'PLANTA_FORA_DO_ESCOPO',
-    });
-    expect(AppDataSource.getRepository).not.toHaveBeenCalled();
-    expect(AppDataSource.query).not.toHaveBeenCalled();
+    const [, paramsExecutados] = vi.mocked(AppDataSource.query).mock.calls[0];
+    expect(paramsExecutados).toEqual(['REPROVADO', plantaPropria]);
+    expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
   it('calcula KPIs A (SQL CTE), B, C e D agregados com sucesso para usuário autorizado', async () => {
@@ -152,7 +172,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     });
 
     const req = {
-      user: { perfilId: 'perfil-admin', plantaId: null },
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
       query: {},
     } as unknown as Request;
 
@@ -248,7 +268,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
           createQueryBuilder: () => ({
             where: vi.fn().mockReturnThis(),
             andWhere: vi.fn().mockReturnThis(),
-            getOne: vi.fn().mockResolvedValue({ id: setorId }),
+            getOne: vi.fn().mockResolvedValue({ id: setorId, plantaId }),
           }),
         } as any;
       }
@@ -256,7 +276,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     });
 
     const req = {
-      user: { perfilId: 'perfil-admin', plantaId: null },
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
       query: {
         plantaId,
         setorId,

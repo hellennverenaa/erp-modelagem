@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TicketService, TicketServiceError } from '../ticket.service';
+import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { AppDataSource } from '../../config/database';
 import { OrdemTeste } from '../../entities/OrdemTeste';
 import { TicketSetor } from '../../entities/TicketSetor';
@@ -49,7 +50,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
       const validUuid = '11111111-1111-4111-8111-111111111111';
       await expect(TicketService.obterTicketsOrdem(validUuid, undefined, false))
         .rejects
-        .toThrow(new TicketServiceError('Usuário sem planta associada.', 403, 'PLANTA_REQUIRED'));
+        .toThrow(new PlantaScopeError('Usuário sem planta associada.', 403, 'FORBIDDEN_PLANT_SCOPE'));
     });
 
     it('deve rejeitar se ordem não existir no banco (404)', async () => {
@@ -65,6 +66,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
       const validUuid = '11111111-1111-4111-8111-111111111111';
       const ordemMock = {
         id: validUuid,
+        plantaId: 'planta-1',
         codigoBarras: 'OT-TESTE-123',
         modelo: { nome: 'Tênis Running Pro' },
         rotaSnapshot: {

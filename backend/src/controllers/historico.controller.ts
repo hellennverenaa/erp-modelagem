@@ -1,7 +1,11 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger';
-import { perfilPossuiPermissao } from '../services/rbac.service';
+import {
+  isAdminAutomacao,
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 import {
   buscarMovimentacoes,
   buscarOpcoesHistorico,
@@ -30,26 +34,14 @@ class HistoricoRequestError extends Error {
 
 export class HistoricoController {
   private async resolverEscopo(req: Request, plantaIdSolicitada?: string): Promise<EscopoHistorico> {
-    if (!req.user) {
-      throw new HistoricoRequestError(401, 'AUTH_UNAUTHENTICATED', 'Usuário não autenticado.');
+    const acessoTodasPlantas = isAdminAutomacao(req.user);
+    const plantaId = resolvePlantaScope(req, plantaIdSolicitada);
+
+    if (acessoTodasPlantas && plantaIdSolicitada && !await buscarPlantaHistorico(plantaIdSolicitada)) {
+      throw new HistoricoRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
     }
 
-    const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-    if (acessoTodasPlantas) {
-      if (plantaIdSolicitada && !await buscarPlantaHistorico(plantaIdSolicitada)) {
-        throw new HistoricoRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
-      }
-      return { acessoTodasPlantas: true, plantaId: plantaIdSolicitada ?? null };
-    }
-
-    if (!req.user.plantaId) {
-      throw new HistoricoRequestError(403, 'PLANTA_NAO_CONFIGURADA', 'O usuário não possui uma planta associada.');
-    }
-    if (plantaIdSolicitada && plantaIdSolicitada !== req.user.plantaId) {
-      throw new HistoricoRequestError(403, 'PLANTA_FORA_DO_ESCOPO', 'O usuário não tem acesso à planta informada.');
-    }
-
-    return { acessoTodasPlantas: false, plantaId: req.user.plantaId };
+    return { acessoTodasPlantas, plantaId };
   }
 
   private responderErro(error: unknown, res: Response, contexto: string): Response {
@@ -63,7 +55,7 @@ export class HistoricoController {
         })),
       });
     }
-    if (error instanceof HistoricoRequestError) {
+    if (error instanceof HistoricoRequestError || error instanceof PlantaScopeError) {
       return res.status(error.statusCode).json({ error: error.message, code: error.code });
     }
     logger.error({ err: error, contexto }, `[HistoricoController] ${contexto}:`);
@@ -102,7 +94,7 @@ export class HistoricoController {
           return res.status(400).json({ error: 'O setor informado não foi encontrado.', code: 'SETOR_INVALIDO' });
         }
         if (escopo.plantaId && setor.plantaId !== escopo.plantaId) {
-          return res.status(403).json({ error: 'O setor informado está fora do escopo autorizado.', code: 'SETOR_FORA_DO_ESCOPO' });
+          throw new PlantaScopeError('O setor informado está fora do escopo autorizado.');
         }
       }
 

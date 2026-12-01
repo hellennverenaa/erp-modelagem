@@ -5,6 +5,7 @@ import { AppDataSource } from '../config/database';
 import { DossieModelo, DossieStatus } from '../entities/DossieModelo';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { triggerGeracaoDossie } from '../services/dossie.service';
+import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   DossieIdParam,
@@ -41,6 +42,7 @@ export class DossieController {
       if (!testOrder) {
         return res.status(404).json({ error: 'Ordem de Teste não encontrada.', code: 'ORDEM_TESTE_NOT_FOUND' });
       }
+      assertPlantaAccess(req, testOrder.plantaId);
 
       const dossieRepo = AppDataSource.getRepository(DossieModelo);
       let dossie = await dossieRepo.findOne({ where: { ordemTesteId } });
@@ -80,6 +82,9 @@ export class DossieController {
         updatedAt: dossie.updatedAt,
       });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',
@@ -102,11 +107,15 @@ export class DossieController {
         (res.locals?.validated?.params as DossieIdParam | undefined) ??
         dossieIdParamSchema.parse(req.params ?? {});
       const dossieRepo = AppDataSource.getRepository(DossieModelo);
-      const dossie = await dossieRepo.findOne({ where: { id } });
+      const dossie = await dossieRepo.findOne({
+        where: { id },
+        relations: { ordemTeste: true },
+      });
 
       if (!dossie) {
         return res.status(404).json({ error: 'Dossiê não encontrado.', code: 'DOSSIE_NOT_FOUND' });
       }
+      assertPlantaAccess(req, dossie.ordemTeste?.plantaId);
 
       return res.json({
         id: dossie.id,
@@ -119,6 +128,9 @@ export class DossieController {
         updatedAt: dossie.updatedAt,
       });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',
@@ -141,11 +153,15 @@ export class DossieController {
         (res.locals?.validated?.params as DossieIdParam | undefined) ??
         dossieIdParamSchema.parse(req.params ?? {});
       const dossieRepo = AppDataSource.getRepository(DossieModelo);
-      const dossie = await dossieRepo.findOne({ where: { id } });
+      const dossie = await dossieRepo.findOne({
+        where: { id },
+        relations: { ordemTeste: true },
+      });
 
       if (!dossie || !dossie.caminhoPdf) {
         return res.status(404).json({ error: 'Dossiê ou arquivo PDF ainda não disponível.', code: 'PDF_NOT_FOUND' });
       }
+      assertPlantaAccess(req, dossie.ordemTeste?.plantaId);
 
       if (!fs.existsSync(dossie.caminhoPdf)) {
         return res.status(404).json({ error: 'Arquivo físico do PDF não localizado no servidor.', code: 'FILE_NOT_FOUND' });
@@ -155,6 +171,9 @@ export class DossieController {
       res.setHeader('Content-Disposition', `attachment; filename=dossie_${dossie.ordemTesteId}.pdf`);
       return res.sendFile(dossie.caminhoPdf);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',

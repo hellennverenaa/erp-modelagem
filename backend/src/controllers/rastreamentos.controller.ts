@@ -6,6 +6,7 @@ import { TrackingDomainError } from '../services/tracking-state-machine.service'
 import { FechamentoEncadeadoBloqueadoError } from '../services/transferencia-fluxo.service';
 import { rastreamentoOperacaoService } from '../services/rastreamento-operacao.service';
 import { logger } from '../config/logger';
+import { PlantaScopeError } from '../middlewares/planta-scope';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -83,7 +84,7 @@ function responderErroDominio(res: Response, error: unknown, req: Request, conte
     });
   }
 
-  if (error instanceof TrackingDomainError) {
+  if (error instanceof TrackingDomainError || error instanceof PlantaScopeError) {
     return res.status(error.statusCode).json({
       error: error.message,
       code: error.code,
@@ -131,6 +132,7 @@ export class RastreamentosController {
         estacaoId,
         codigoTicket,
         operadorId,
+        user: req.user,
       });
 
       return res.status(statusHttp).json({
@@ -179,6 +181,7 @@ export class RastreamentosController {
         pecaId,
         codigoTicket,
         operadorId,
+        user: req.user,
       });
 
       if (isSetorHandoffAutomatico && handoffResult?.aguardandoParalelos) {
@@ -206,7 +209,7 @@ export class RastreamentosController {
     }
 
     try {
-      const resultado = await rastreamentoOperacaoService.buscarHistoricoOrdem(ordemTesteId);
+      const resultado = await rastreamentoOperacaoService.buscarHistoricoOrdem(ordemTesteId, req.user);
       return res.status(200).json(resultado);
     } catch (error) {
       return responderErroDominio(res, error, req, 'getHistorico', 'Erro interno ao buscar histórico de rastreamento.');
@@ -231,6 +234,7 @@ export class RastreamentosController {
       const resultado = await rastreamentoOperacaoService.executarTransferencia({
         ...parseResult.data,
         observacao: parseResult.data.observacao ?? undefined,
+        user: req.user,
       });
 
       return res.status(200).json({
@@ -267,6 +271,7 @@ export class RastreamentosController {
       const resultado = await rastreamentoOperacaoService.executarConclusaoUltimoSetor({
         ...parseResult.data,
         observacao: parseResult.data.observacao ?? undefined,
+        user: req.user,
       });
 
       return res.status(200).json({
@@ -303,6 +308,7 @@ export class RastreamentosController {
       const resultado = await rastreamentoOperacaoService.executarReaberturaSetor({
         ...parseResult.data,
         ipAddress: req.ip || null,
+        user: req.user,
       });
 
       return res.status(200).json({
@@ -321,7 +327,7 @@ export class RastreamentosController {
     }
 
     try {
-      const estado = await rastreamentoOperacaoService.buscarEstadoFluxoOrdem(String(ordemTesteId));
+      const estado = await rastreamentoOperacaoService.buscarEstadoFluxoOrdem(String(ordemTesteId), req.user);
       return res.json(estado);
     } catch (error) {
       return responderErroDominio(res, error, req, 'getEstadoFluxoOrdem', 'Erro interno ao consultar estado de fluxo da ordem.');
