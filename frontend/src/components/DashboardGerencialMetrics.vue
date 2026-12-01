@@ -1,55 +1,222 @@
 <script setup lang="ts">
-import { computed, ref, toRefs, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  Activity,
+  AlertTriangle,
+  BarChart3,
   Check,
+  Gauge,
   Image as ImageIcon,
+  Layers,
   RotateCcw,
-  ShieldCheck
+  ShieldCheck,
+  Timer
 } from '@lucide/vue'
-import type { GargaloItem, KpiAData, KpiCData, KpiDData } from '../types/dashboardGerencial'
+import type {
+  FpySetor,
+  GargaloItem,
+  KpiAData,
+  KpiCData,
+  KpiDData,
+  LeadTimeItem,
+  RetrabalhoSetor
+} from '../types/dashboardGerencial'
 
 const props = defineProps<{
-  kpiA: KpiAData
-  kpiB: GargaloItem[]
-  kpiC: KpiCData
-  kpiD: KpiDData
-  formatHour: (value: number | null | undefined) => string
-  formatDate: (value: string) => string
+  kpiA?: KpiAData | null
+  kpiB?: GargaloItem[] | null
+  kpiC?: KpiCData | null
+  kpiD?: KpiDData | null
+  formatHour?: (value: number | null | undefined) => string
+  formatDate?: (value: string) => string
 }>()
-const { kpiA, kpiB, kpiC, kpiD, formatHour, formatDate } = toRefs(props)
+
 const pinnedPointIndex = ref<number | null>(null)
 const hoveredPointIndex = ref<number | null>(null)
 const leadTimeNumberFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
+const FPY_META_PERCENTUAL = 95
 
 const emit = defineEmits<{
   (event: 'abrir-galeria', fotos: string[]): void
 }>()
 
-watch(() => props.kpiA.grafico.length, () => {
+function toSafeNumber(value: unknown, fallback = 0): number {
+  if (value === null || value === undefined || value === '') return fallback
+  const num = Number(value)
+  return Number.isFinite(num) ? num : fallback
+}
+
+function toSafeNonNegative(value: unknown): number {
+  return Math.max(0, toSafeNumber(value, 0))
+}
+
+function safeFormatHour(value: number | null | undefined): string {
+  const safeVal = toSafeNonNegative(value)
+  if (typeof props.formatHour === 'function') {
+    return props.formatHour(safeVal)
+  }
+  if (safeVal === 0) return '0min'
+  const h = Math.floor(safeVal)
+  const m = Math.round((safeVal - h) * 60)
+  return h === 0 ? `${m}min` : `${h}h ${m}min`
+}
+
+function safeFormatDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  if (typeof props.formatDate === 'function') {
+    return props.formatDate(value) || '—'
+  }
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return '—'
+  return parsed.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' })
+}
+
+const safeTotalOrdensAtivas = computed(() => toSafeNonNegative(props.kpiA?.totalOrdensAtivas))
+const safeMediaCaixaTeste = computed(() => toSafeNonNegative(props.kpiA?.mediaCaixaTeste))
+const safeMediaLotePrincipal = computed(() => toSafeNonNegative(props.kpiA?.mediaLotePrincipal))
+
+const safeGrafico = computed<LeadTimeItem[]>(() => {
+  const rawList = Array.isArray(props.kpiA?.grafico) ? props.kpiA.grafico : []
+  return rawList
+    .filter((item): item is LeadTimeItem => Boolean(item && typeof item === 'object'))
+    .map(item => ({
+      codigoBarras: String(item?.codigoBarras ?? ''),
+      tipoLote: String(item?.tipoLote ?? ''),
+      leadTimeHoras: toSafeNonNegative(item?.leadTimeHoras),
+      modelo: String(item?.modelo ?? ''),
+      marca: String(item?.marca ?? ''),
+      dataInicio: String(item?.dataInicio ?? '')
+    }))
+})
+
+const safeKpiB = computed<GargaloItem[]>(() => {
+  const rawList = Array.isArray(props.kpiB) ? props.kpiB : []
+  return rawList
+    .filter((item): item is GargaloItem => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item?.id ?? `oc-${idx}`),
+      titulo: String(item?.titulo ?? 'Ocorrência sem título'),
+      descricao: String(item?.descricao ?? ''),
+      tipoOcorrencia: String(item?.tipoOcorrencia ?? ''),
+      gravidade: String(item?.gravidade ?? 'BAIXA'),
+      status: String(item?.status ?? ''),
+      dataOcorrencia: String(item?.dataOcorrencia ?? ''),
+      setorId: String(item?.setorId ?? ''),
+      setor: String(item?.setor ?? 'N/A'),
+      plantaId: item?.plantaId ?? null,
+      planta: String(item?.planta ?? 'N/A'),
+      reportadoPor: String(item?.reportadoPor ?? 'N/A'),
+      totalFotos: toSafeNonNegative(item?.totalFotos),
+      fotos: Array.isArray(item?.fotos) ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0) : []
+    }))
+})
+
+const safeKpiC = computed<KpiCData>(() => {
+  const rawFpy = props.kpiC?.fpyGlobal
+  const fpyGlobal = rawFpy === null || rawFpy === undefined ? null : toSafeNumber(rawFpy, 0)
+  const totalInspecoes = toSafeNonNegative(props.kpiC?.totalInspecoes)
+  const rawSetores = Array.isArray(props.kpiC?.setores) ? props.kpiC.setores : []
+  const setores: FpySetor[] = rawSetores
+    .filter((s): s is FpySetor => Boolean(s && typeof s === 'object'))
+    .map(s => ({
+      setorId: String(s?.setorId ?? ''),
+      setor: String(s?.setor ?? 'N/A'),
+      plantaId: String(s?.plantaId ?? ''),
+      planta: String(s?.planta ?? 'N/A'),
+      totalInspecoes: toSafeNonNegative(s?.totalInspecoes),
+      aprovadasPrimeira: toSafeNonNegative(s?.aprovadasPrimeira),
+      fpyPercentual: Math.min(100, toSafeNonNegative(s?.fpyPercentual))
+    }))
+
+  return { fpyGlobal, totalInspecoes, setores }
+})
+
+const safeKpiD = computed<KpiDData>(() => {
+  const totalRetrabalhos = toSafeNonNegative(props.kpiD?.totalRetrabalhos)
+  const rawSetores = Array.isArray(props.kpiD?.setores) ? props.kpiD.setores : []
+  const setores: RetrabalhoSetor[] = rawSetores
+    .filter((d): d is RetrabalhoSetor => Boolean(d && typeof d === 'object'))
+    .map(d => ({
+      setorId: String(d?.setorId ?? ''),
+      setorOrigem: String(d?.setorOrigem ?? 'N/A'),
+      plantaId: String(d?.plantaId ?? ''),
+      planta: String(d?.planta ?? 'N/A'),
+      totalRetrabalhos: toSafeNonNegative(d?.totalRetrabalhos),
+      tempoMedioMin: d?.tempoMedioMin === null || d?.tempoMedioMin === undefined ? null : toSafeNonNegative(d.tempoMedioMin),
+      tiposDivergencia: String(d?.tiposDivergencia ?? ''),
+      percentualDoTotal: Math.min(100, toSafeNonNegative(d?.percentualDoTotal))
+    }))
+
+  return { totalRetrabalhos, setores }
+})
+
+const leadTimeMaxValue = computed(() => {
+  if (safeGrafico.value.length === 0) return 0
+  return Math.max(...safeGrafico.value.map(item => item.leadTimeHoras), 0)
+})
+
+const leadTimeChartItems = computed(() => {
+  const maxVal = leadTimeMaxValue.value
+  const scaledMax = maxVal > 0 ? Math.sqrt(maxVal) : 0
+  return safeGrafico.value.map((item, index) => {
+    const horas = item.leadTimeHoras
+    const altura = horas > 0 && scaledMax > 0
+      ? Math.min(100, Math.max(18, (Math.sqrt(horas) / scaledMax) * 100))
+      : 0
+    return {
+      item,
+      index,
+      altura,
+      cor: corMarca(item.marca),
+      gradiente: gradienteMarca(item.marca)
+    }
+  })
+})
+
+const wipBreakdownText = computed(() => {
+  if (safeGrafico.value.length === 0) return ''
+  let principal = 0
+  let piloto = 0
+  for (const item of safeGrafico.value) {
+    if (item.tipoLote === 'CAIXA_TESTE') piloto += 1
+    else principal += 1
+  }
+  return `${principal} Lote Principal · ${piloto} Piloto`
+})
+
+const caixaVsPrincipalPct = computed(() => {
+  if (safeMediaLotePrincipal.value <= 0) return 0
+  return Math.min(100, Math.round((safeMediaCaixaTeste.value / safeMediaLotePrincipal.value) * 100))
+})
+
+const temOutlierLeadTime = computed(() => leadTimeMaxValue.value >= 1000 || safeMediaLotePrincipal.value >= 1000)
+
+watch(() => safeGrafico.value.length, () => {
   pinnedPointIndex.value = null
   hoveredPointIndex.value = null
 })
 
 const activePointIndex = computed(() => {
-  if (props.kpiA.grafico.length === 0) return null
-  if (pinnedPointIndex.value !== null && pinnedPointIndex.value < props.kpiA.grafico.length) {
+  const list = safeGrafico.value
+  if (list.length === 0) return null
+  if (pinnedPointIndex.value !== null && pinnedPointIndex.value >= 0 && pinnedPointIndex.value < list.length) {
     return pinnedPointIndex.value
   }
-  if (hoveredPointIndex.value !== null && hoveredPointIndex.value < props.kpiA.grafico.length) {
+  if (hoveredPointIndex.value !== null && hoveredPointIndex.value >= 0 && hoveredPointIndex.value < list.length) {
     return hoveredPointIndex.value
   }
-  return 0
+  return leadTimeChartItems.value[0]?.index ?? 0
 })
 
 const pinnedLeadTime = computed(() => {
   const index = pinnedPointIndex.value
-  return index === null ? null : props.kpiA.grafico[index] ?? null
+  if (index === null || index < 0 || index >= safeGrafico.value.length) return null
+  return safeGrafico.value[index] ?? null
 })
 
 const activeLeadTime = computed(() => {
   const index = activePointIndex.value
-  return index === null ? null : props.kpiA.grafico[index] ?? null
+  if (index === null || index < 0 || index >= safeGrafico.value.length) return null
+  return safeGrafico.value[index] ?? null
 })
 
 function togglePinPoint(index: number) {
@@ -62,55 +229,53 @@ function clearHoveredPoint(index: number) {
   }
 }
 
-const leadTimeMaxValue = computed(() => Math.max(...props.kpiA.grafico.map(item => item.leadTimeHoras), 0))
-const leadTimeChartItems = computed(() => props.kpiA.grafico.map((item, index) => ({
-  item,
-  index,
-  altura: leadTimeMaxValue.value > 0
-    ? Math.max(0, (item.leadTimeHoras / leadTimeMaxValue.value) * 100)
-    : 0,
-  cor: corMarca(item.marca)
-})))
-const FPY_META_PERCENTUAL = 95
 const legendasMarcas = [
   { label: 'Nike', cor: '#DC2626' },
   { label: 'Fila', cor: '#2563EB' },
   { label: 'Outras marcas', cor: '#64748B' }
 ] as const
 
-const fpySemDados = computed(() => props.kpiC.fpyGlobal === null && props.kpiC.totalInspecoes === 0)
+const fpySemDados = computed(() => safeKpiC.value.fpyGlobal === null && safeKpiC.value.totalInspecoes === 0)
 
-function larguraLeadTime(value: number) {
-  const maxValue = Math.max(props.kpiA.mediaCaixaTeste, props.kpiA.mediaLotePrincipal, 0)
+function larguraLeadTime(value: number | null | undefined) {
+  const safeVal = toSafeNonNegative(value)
+  const maxValue = Math.max(safeMediaCaixaTeste.value, safeMediaLotePrincipal.value, 0)
   if (maxValue <= 0) return 0
-  return Math.min(100, Math.max(0, (value / maxValue) * 100))
+  return Math.min(100, Math.max(0, (safeVal / maxValue) * 100))
 }
 
-function rotuloLeadTime(value: number) {
-  return leadTimeNumberFormatter.format(value) + 'h'
+function rotuloLeadTime(value: number | null | undefined) {
+  return leadTimeNumberFormatter.format(toSafeNonNegative(value)) + 'h'
 }
 
-function corMarca(marca: string) {
-  const nome = (marca || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
+function corMarca(marca: string | null | undefined) {
+  const nome = (marca ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
   if (nome.includes('NIKE')) return '#DC2626'
   if (nome.includes('FILA')) return '#2563EB'
   return '#64748B'
 }
 
-function rotuloTipoLote(tipoLote: string) {
+function gradienteMarca(marca: string | null | undefined) {
+  const nome = (marca ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
+  if (nome.includes('NIKE')) return 'linear-gradient(180deg, #EF4444 0%, #B91C1C 100%)'
+  if (nome.includes('FILA')) return 'linear-gradient(180deg, #3B82F6 0%, #1D4ED8 100%)'
+  return 'linear-gradient(180deg, #64748B 0%, #475569 100%)'
+}
+
+function rotuloTipoLote(tipoLote: string | null | undefined) {
   if (tipoLote === 'LOTE_PRINCIPAL') return 'Lote Principal'
   if (tipoLote === 'CAIXA_TESTE') return 'Caixa Teste'
   return tipoLote || 'Tipo de lote não informado'
 }
 
-function normalizarGravidade(gravidade: string): string {
+function normalizarGravidade(gravidade: string | null | undefined): string {
   return (gravidade || 'BAIXA')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
 }
 
-function pesoGravidade(gravidade: string): number {
+function pesoGravidade(gravidade: string | null | undefined): number {
   switch (normalizarGravidade(gravidade)) {
     case 'CRITICA':
       return 4
@@ -123,7 +288,7 @@ function pesoGravidade(gravidade: string): number {
   }
 }
 
-function classeBarraGravidade(gravidade: string): string {
+function classeBarraGravidade(gravidade: string | null | undefined): string {
   switch (normalizarGravidade(gravidade)) {
     case 'CRITICA':
       return 'bg-rose-500'
@@ -136,12 +301,15 @@ function classeBarraGravidade(gravidade: string): string {
   }
 }
 
-function resumoGargalosPorSetorEGravidade() {
+const resumoGargalosPorSetorEGravidade = computed(() => {
+  const itens = safeKpiB.value
+  if (itens.length === 0) return []
+
   const maiorGravidadePorSetor = new Map<string, string>()
 
-  props.kpiB.forEach(item => {
+  itens.forEach(item => {
     const setor = item.setor || 'N/A'
-    const chaveSetor = (item.setorId || setor) + '|' + (item.plantaId || '')
+    const chaveSetor = `${item.setorId || setor}|${item.plantaId || ''}`
     const gravidade = (item.gravidade || 'BAIXA').toUpperCase()
     const atual = maiorGravidadePorSetor.get(chaveSetor)
 
@@ -152,12 +320,12 @@ function resumoGargalosPorSetorEGravidade() {
 
   const agrupados = new Map<string, { setorId: string; setor: string; planta: string; gravidade: string; maiorGravidadeSetor: string; quantidade: number }>()
 
-  props.kpiB.forEach(item => {
+  itens.forEach(item => {
     const setor = item.setor || 'N/A'
     const planta = item.planta || 'N/A'
     const gravidade = (item.gravidade || 'BAIXA').toUpperCase()
-    const chaveSetor = (item.setorId || setor) + '|' + (item.plantaId || '')
-    const chave = chaveSetor + '|' + gravidade
+    const chaveSetor = `${item.setorId || setor}|${item.plantaId || ''}`
+    const chave = `${chaveSetor}|${gravidade}`
     const atual = agrupados.get(chave)
 
     if (atual) atual.quantidade += 1
@@ -176,320 +344,473 @@ function resumoGargalosPorSetorEGravidade() {
   return [...agrupados.values()].sort(
     (a, b) => b.quantidade - a.quantidade || pesoGravidade(b.maiorGravidadeSetor) - pesoGravidade(a.maiorGravidadeSetor)
   )
-}
+})
 
-function classeGravidade(gravidade: string) {
-  switch (gravidade.toUpperCase()) {
+function classeGravidade(gravidade: string | null | undefined) {
+  switch (normalizarGravidade(gravidade)) {
     case 'CRITICA':
-    case 'CRÍTICA':
       return 'bg-rose-50 text-rose-700 border-rose-200'
     case 'ALTA':
       return 'bg-orange-50 text-orange-700 border-orange-200'
     case 'MEDIA':
-    case 'MÉDIA':
       return 'bg-amber-50 text-amber-700 border-amber-200'
     default:
       return 'bg-slate-100 text-slate-600 border-slate-200'
   }
 }
-
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-12">
-    <!-- 3 KPIs principais · sem espaço vazio em tablets -->
-    <div class="grid grid-cols-1 gap-5 md:col-span-2 md:grid-cols-3 lg:col-span-12">
-      <!-- KPI A · WIP -->
-      <section class="flex min-h-[210px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated" aria-label="WIP total">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <p class="text-xs font-semibold text-slate-700">WIP Total</p>
-            <p class="mt-1 text-[11px] text-slate-600">Ordens ativas no filtro selecionado</p>
-          </div>
-          <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">Em acompanhamento</span>
-        </div>
-        <div class="mt-5 text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ kpiA.totalOrdensAtivas }}</div>
-        <div class="mt-auto flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
-          <p class="text-[11px] leading-snug text-slate-600">Ordens ativas nas plantas, setores e datas selecionados</p>
-          <span class="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-indigo-700">
-            <span class="relative flex h-2 w-2">
-              <span v-if="kpiA.totalOrdensAtivas > 0" class="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-400 opacity-60"></span>
-              <span class="relative inline-flex h-2 w-2 rounded-full" :class="kpiA.totalOrdensAtivas > 0 ? 'bg-indigo-600' : 'bg-slate-400'"></span>
+  <div class="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-12">
+    <!-- ROW 1 · 3 KPI Cards Superiores -->
+    <div class="grid grid-cols-1 gap-3.5 md:col-span-2 md:grid-cols-3 lg:col-span-12">
+      <!-- KPI 1: WIP Total -->
+      <section
+        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        aria-label="WIP Total"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-600/15">
+              <Layers :size="14" aria-hidden="true" />
             </span>
-            {{ kpiA.totalOrdensAtivas > 0 ? 'Fluxo ativo' : 'Sem ordens ativas' }}
+            <span class="text-xs font-medium text-slate-600">WIP Total</span>
+          </div>
+          <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+            Em acompanhamento
           </span>
         </div>
+
+        <div class="mt-3 flex items-baseline justify-between gap-3">
+          <span class="num-exec text-[32px] font-bold leading-none tracking-[-0.03em] text-slate-950">
+            {{ safeTotalOrdensAtivas }}
+          </span>
+          <span v-if="wipBreakdownText" class="num-exec text-xs font-medium text-slate-500">
+            {{ wipBreakdownText }}
+          </span>
+        </div>
+
+        <div class="mt-3 flex items-center gap-2 border-t border-slate-100 pt-2.5 text-[11px] font-medium text-slate-500">
+          <span class="relative flex h-2 w-2 shrink-0">
+            <span
+              v-if="safeTotalOrdensAtivas > 0"
+              class="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-65"
+            ></span>
+            <span
+              class="relative inline-flex h-2 w-2 rounded-full"
+              :class="safeTotalOrdensAtivas > 0 ? 'bg-blue-600' : 'bg-slate-400'"
+            ></span>
+          </span>
+          <span>{{ safeTotalOrdensAtivas > 0 ? 'Ordens ativas no escopo atual' : 'Sem ordens ativas no escopo atual' }}</span>
+        </div>
       </section>
 
-      <!-- KPI A · Lead Time Caixa Teste -->
-      <section class="flex min-h-[210px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated" aria-label="Lead time da Caixa Teste">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <p class="text-xs font-semibold text-slate-700">Lead Time · Caixa Teste</p>
-            <p class="mt-1 text-[11px] leading-snug text-slate-600">Tempo médio de validação do modelo piloto</p>
+      <!-- KPI 2: Lead Time Caixa Teste -->
+      <section
+        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        aria-label="Lead Time Caixa Teste"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-600/15">
+              <Timer :size="14" aria-hidden="true" />
+            </span>
+            <span class="text-xs font-medium text-slate-600">Lead Time · Caixa Teste</span>
           </div>
-          <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">Lote Piloto</span>
+          <span class="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 ring-1 ring-sky-600/15">
+            Lote Piloto
+          </span>
         </div>
-        <div class="mt-5 text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ formatHour(kpiA.mediaCaixaTeste) }}</div>
-        <div class="mt-auto pt-5">
-          <div class="h-2 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
-            <div class="h-full rounded-full bg-indigo-600 transition-all duration-500" :style="{ width: larguraLeadTime(kpiA.mediaCaixaTeste) + '%' }"></div>
+
+        <div class="mt-3 flex items-baseline justify-between gap-3">
+          <div class="num-exec text-[32px] font-bold leading-none tracking-[-0.03em] text-slate-950">
+            {{ safeFormatHour(safeMediaCaixaTeste) }}
           </div>
-          <p class="mt-2 text-[11px] leading-snug text-slate-600">Média de até 5 caixas piloto mais recentes em acompanhamento</p>
+          <span class="num-exec text-xs font-medium text-slate-500">
+            {{ caixaVsPrincipalPct }}% do ciclo principal
+          </span>
+        </div>
+
+        <div class="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5">
+          <div class="h-1.5 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
+            <div
+              class="h-full rounded-full bg-gradient-to-r from-sky-400 to-sky-600 transition-all duration-300"
+              :style="{ width: larguraLeadTime(safeMediaCaixaTeste) + '%' }"
+            ></div>
+          </div>
+          <p class="text-[11px] font-medium text-slate-500">Média dos últimos 5 lotes piloto</p>
         </div>
       </section>
 
-      <!-- KPI A · Lead Time Lote Principal -->
-      <section class="flex min-h-[210px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated" aria-label="Lead time do Lote Principal">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <p class="text-xs font-semibold text-slate-700">Lead Time · Lote Principal</p>
-            <p class="mt-1 text-[11px] leading-snug text-slate-600">Tempo médio do lote principal no fluxo de produção</p>
+      <!-- KPI 3: Lead Time Lote Principal -->
+      <section
+        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        aria-label="Lead Time Lote Principal"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 ring-1 ring-slate-900/10">
+              <Gauge :size="14" aria-hidden="true" />
+            </span>
+            <span class="text-xs font-medium text-slate-600">Lead Time · Lote Principal</span>
           </div>
-          <span class="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">Produção em Escala</span>
+          <span class="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/15">
+            Produção em Escala
+          </span>
         </div>
-        <div class="mt-5 text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ formatHour(kpiA.mediaLotePrincipal) }}</div>
-        <div class="mt-auto pt-5">
-          <div class="h-2 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
-            <div class="h-full rounded-full bg-indigo-600 transition-all duration-500" :style="{ width: larguraLeadTime(kpiA.mediaLotePrincipal) + '%' }"></div>
+
+        <div class="mt-3 flex items-baseline justify-between gap-3">
+          <div class="num-exec text-[32px] font-bold leading-none tracking-[-0.03em] text-slate-950">
+            {{ safeFormatHour(safeMediaLotePrincipal) }}
           </div>
-          <p class="mt-2 text-[11px] leading-snug text-slate-600">Média de até 5 lotes principais mais recentes em acompanhamento</p>
+          <span
+            v-if="safeMediaLotePrincipal > 0"
+            class="rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1"
+            :class="temOutlierLeadTime
+              ? 'bg-amber-50 text-amber-700 ring-amber-600/20'
+              : 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'"
+          >
+            {{ temOutlierLeadTime ? 'Outlier ativo' : 'Dentro da faixa' }}
+          </span>
+        </div>
+
+        <div class="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5">
+          <div class="h-1.5 overflow-hidden rounded-full bg-slate-100" aria-label="Comparação visual entre os tempos médios dos dois tipos de lote">
+            <div
+              class="h-full rounded-full bg-gradient-to-r from-blue-500 to-blue-700 transition-all duration-300"
+              :style="{ width: larguraLeadTime(safeMediaLotePrincipal) + '%' }"
+            ></div>
+          </div>
+          <p class="text-[11px] font-medium text-slate-500">Média dos últimos 5 lotes principais</p>
         </div>
       </section>
     </div>
 
-    <!-- Lead Time · 8 colunas -->
-    <section class="md:col-span-2 lg:col-span-8 rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
-      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+    <!-- ROW 2 LEFT (8 cols): Variação do Lead Time -->
+    <section
+      class="flex flex-col rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-2 lg:col-span-8"
+      aria-label="Variação do Lead Time"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
         <div>
-          <div class="flex items-center gap-2 text-indigo-700">
-            <Activity :size="16" />
-            <span class="text-[11px] font-semibold uppercase tracking-[0.12em]">Acompanhamento da produção</span>
+          <div class="flex items-center gap-2">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-600/15">
+              <BarChart3 :size="16" aria-hidden="true" />
+            </span>
+            <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Variação do Lead Time</h2>
           </div>
-          <h2 class="mt-1 text-lg font-semibold tracking-tight text-content-primary">Variação do Lead Time</h2>
-          <p class="mt-1 max-w-2xl text-xs leading-snug text-slate-600">Compare o tempo do Lote Principal mais recente de cada modelo em acompanhamento</p>
+          <p class="mt-1 text-xs text-slate-500">
+            Compare o ciclo do Lote Principal mais recente de cada modelo em acompanhamento
+          </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2.5">
-          <div class="flex flex-wrap items-center gap-3 rounded-full border border-border-subtle bg-slate-50 px-3 py-1" aria-label="Legenda de cores por marca">
+
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3 py-1.5" aria-label="Legenda por marca">
             <span
               v-for="legenda in legendasMarcas"
               :key="legenda.label"
-              class="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700"
+              class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"
             >
-              <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: legenda.cor }" aria-hidden="true"></span>
+              <span class="h-2.5 w-2.5 rounded-sm" :style="{ backgroundColor: legenda.cor }" aria-hidden="true"></span>
               {{ legenda.label }}
             </span>
           </div>
-          <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">{{ kpiA.grafico.length }} {{ kpiA.grafico.length === 1 ? 'modelo' : 'modelos' }}</span>
+          <span class="num-exec rounded-lg border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+            Escala √
+          </span>
+          <span class="num-exec rounded-lg border border-slate-200/80 bg-[#f6f8fc] px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+            {{ safeGrafico.length }} {{ safeGrafico.length === 1 ? 'modelo' : 'modelos' }}
+          </span>
         </div>
       </div>
 
-      <div v-if="kpiA.grafico.length > 0" class="pt-4">
-        <div class="overflow-x-auto pb-2">
-          <ul
-            class="grid w-full gap-2 sm:gap-3"
-            :style="{ gridTemplateColumns: 'repeat(' + leadTimeChartItems.length + ', minmax(64px, 1fr))' }"
-            aria-label="Lead time por modelo"
-            @mouseleave="hoveredPointIndex = null"
-          >
-            <li
-              v-for="point in leadTimeChartItems"
-              :key="point.item.codigoBarras + '-' + point.index"
-              class="min-w-0"
+      <div v-if="leadTimeChartItems.length > 0" class="relative mt-3 flex-1">
+        <div class="overflow-x-auto pb-1">
+          <div class="relative min-w-[540px]">
+            <!-- Subtle horizontal reference grid behind bars -->
+            <div class="pointer-events-none absolute inset-x-2 top-[60px] flex h-[152px] flex-col justify-between" aria-hidden="true">
+              <div class="border-t border-dashed border-slate-200"></div>
+              <div class="border-t border-dashed border-slate-200/75"></div>
+              <div class="border-t border-dashed border-slate-200/75"></div>
+              <div class="border-t border-slate-300"></div>
+            </div>
+
+            <ul
+              class="relative z-10 grid w-full gap-2"
+              :style="{ gridTemplateColumns: 'repeat(' + leadTimeChartItems.length + ', minmax(104px, 1fr))' }"
+              aria-label="Lead time por modelo"
+              @mouseleave="hoveredPointIndex = null"
             >
-              <button
-                type="button"
-                class="flex min-h-[270px] w-full min-w-0 flex-col items-center rounded-lg border px-1.5 pb-2 pt-1 text-center transition-colors active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 sm:px-2"
-                :class="pinnedPointIndex === point.index
-                  ? 'border-indigo-300 bg-indigo-50/70'
-                  : activePointIndex === point.index
-                    ? 'border-indigo-200 bg-indigo-50/40'
-                    : hoveredPointIndex === point.index
-                      ? 'border-border-subtle bg-slate-50'
-                      : 'border-transparent bg-surface-card hover:border-border-subtle hover:bg-slate-50'"
-                :aria-pressed="pinnedPointIndex === point.index"
-                :aria-label="(pinnedPointIndex === point.index ? 'Desafixar modelo ' : 'Fixar modelo ') + (point.item.modelo || 'não informado') + ', marca ' + (point.item.marca || 'não informada') + ', Lead Time ' + rotuloLeadTime(point.item.leadTimeHoras)"
-                @mouseenter="hoveredPointIndex = point.index"
-                @mouseleave="clearHoveredPoint(point.index)"
-                @focus="hoveredPointIndex = point.index"
-                @blur="clearHoveredPoint(point.index)"
-                @click="togglePinPoint(point.index)"
+              <li
+                v-for="point in leadTimeChartItems"
+                :key="(point.item.codigoBarras || 'item') + '-' + point.index"
+                class="min-w-0"
               >
-                <div class="relative h-48 w-full shrink-0" aria-hidden="true">
-                  <div class="absolute inset-x-0 bottom-0 top-[60px] flex items-end justify-center border-b border-slate-200">
-                    <span
-                      class="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] font-semibold text-slate-700 tabular-nums"
-                      :style="{ bottom: 'calc(' + point.altura + '% + 31px)' }"
-                    >{{ rotuloLeadTime(point.item.leadTimeHoras) }}</span>
-                    <svg
-                      viewBox="0 0 48 36"
-                      class="absolute left-1/2 h-6 w-8 -translate-x-1/2"
-                      :style="{ bottom: 'calc(' + point.altura + '% + 3px)', color: point.cor }"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <path d="m10.2 20.7 3.2-7.1a2.2 2.2 0 0 1 3.1-.9l5.1 3.2 5 4.1c1.3 1.1 3 1.7 4.7 1.7h7.1a4.2 4.2 0 0 1 4.2 4.2v1.4c0 1.4-1.1 2.5-2.5 2.5H9.3a5.2 5.2 0 0 1-3.7-8.9l4.6-4.6Z" fill="currentColor" />
-                      <path d="m17.4 14.3 4.6 2.9m-6.2.2 4.6 2.8m-6.2.2 4.6 2.8M8.4 27.8h32.7" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
-                    </svg>
-                    <div
-                      class="w-7 rounded-t-md transition-all duration-500 sm:w-9"
-                      :style="{ height: Math.max(point.item.leadTimeHoras > 0 ? 2 : 0, point.altura) + '%', backgroundColor: point.cor }"
-                    ></div>
+                <button
+                  type="button"
+                  class="leadtime-col-btn flex w-full min-w-0 flex-col items-center rounded-xl border px-1.5 pb-2.5 pt-1.5 text-center transition-all active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
+                  :class="pinnedPointIndex === point.index || activePointIndex === point.index
+                    ? 'border-blue-400 bg-gradient-to-b from-blue-50/90 to-blue-100/45 shadow-[0_4px_14px_-4px_rgba(37,99,235,0.22)]'
+                    : hoveredPointIndex === point.index
+                      ? 'border-slate-200 bg-slate-50/90'
+                      : 'border-transparent bg-transparent hover:border-slate-200 hover:bg-slate-50/90'"
+                  :aria-pressed="pinnedPointIndex === point.index || activePointIndex === point.index"
+                  :aria-label="(pinnedPointIndex === point.index ? 'Desafixar modelo ' : 'Fixar modelo ') + (point.item.modelo || 'não informado') + ', marca ' + (point.item.marca || 'não informada') + ', Lead Time ' + rotuloLeadTime(point.item.leadTimeHoras)"
+                  @mouseenter="hoveredPointIndex = point.index"
+                  @mouseleave="clearHoveredPoint(point.index)"
+                  @focus="hoveredPointIndex = point.index"
+                  @blur="clearHoveredPoint(point.index)"
+                  @click="togglePinPoint(point.index)"
+                >
+                  <!-- Bar plot area (212px total: 60px top room + 152px plot height) -->
+                  <div class="relative h-[212px] w-full shrink-0" aria-hidden="true">
+                    <div class="absolute inset-x-0 bottom-0 top-[60px] flex items-end justify-center">
+                      <span
+                        class="num-exec absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-200/90 bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-800 shadow-sm"
+                        :style="{ bottom: 'calc(' + point.altura + '% + 32px)' }"
+                      >{{ rotuloLeadTime(point.item.leadTimeHoras) }}</span>
+                      <div
+                        class="leadtime-sneaker-wrap absolute left-1/2 -translate-x-1/2"
+                        :style="{ bottom: 'calc(' + point.altura + '% + 4px)' }"
+                      >
+                        <svg
+                          viewBox="0 0 48 36"
+                          class="leadtime-shoe-icon h-6 w-8 shrink-0 drop-shadow-sm"
+                          :style="{ color: point.cor }"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path d="m10.2 20.7 3.2-7.1a2.2 2.2 0 0 1 3.1-.9l5.1 3.2 5 4.1c1.3 1.1 3 1.7 4.7 1.7h7.1a4.2 4.2 0 0 1 4.2 4.2v1.4c0 1.4-1.1 2.5-2.5 2.5H9.3a5.2 5.2 0 0 1-3.7-8.9l4.6-4.6Z" fill="currentColor" />
+                          <path d="m17.4 14.3 4.6 2.9m-6.2.2 4.6 2.8m-6.2.2 4.6 2.8M8.4 27.8h32.7" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+                        </svg>
+                      </div>
+                      <div
+                        class="leadtime-bar leadtime-bar-fill w-9 rounded-t-lg transition-all duration-300"
+                        :style="{ height: point.altura + '%', background: point.gradiente }"
+                      ></div>
+                    </div>
                   </div>
-                </div>
-                <p class="mt-2 w-full truncate text-[11px] font-semibold text-slate-800" :title="point.item.modelo || 'Modelo não informado'">{{ point.item.modelo || 'Modelo não informado' }}</p>
-                <p class="w-full truncate text-[11px] font-medium" :style="{ color: point.cor }" :title="point.item.marca || 'Marca não informada'">{{ point.item.marca || 'Marca não informada' }}</p>
-              </button>
-            </li>
-          </ul>
+                  <p
+                    class="mt-2.5 min-h-[2rem] w-full line-clamp-2 break-words px-0.5 text-center text-[11px] font-semibold leading-[1.3] text-slate-900"
+                    :title="point.item.modelo || 'Modelo não informado'"
+                  >{{ point.item.modelo || 'Modelo não informado' }}</p>
+                  <p
+                    class="mt-0.5 w-full truncate text-center text-[11px] font-semibold"
+                    :style="{ color: point.cor }"
+                    :title="point.item.marca || 'Marca não informada'"
+                  >{{ point.item.marca || 'Marca não informada' }}</p>
+                </button>
+              </li>
+            </ul>
+          </div>
         </div>
       </div>
-      <div v-else class="flex min-h-52 flex-col items-center justify-center gap-2 text-center">
-        <Activity :size="20" class="text-slate-400" />
+      <div v-else class="flex min-h-52 flex-1 flex-col items-center justify-center gap-2 text-center">
+        <BarChart3 :size="20" class="text-slate-400" aria-hidden="true" />
         <p class="text-sm font-medium text-slate-600">Ainda não há modelos com Lote Principal em acompanhamento.</p>
       </div>
 
       <p class="sr-only" aria-live="polite">
         {{ pinnedLeadTime ? `Modelo fixado: ${pinnedLeadTime.modelo || 'não informado'}, Lead Time ${rotuloLeadTime(pinnedLeadTime.leadTimeHoras)}` : '' }}
       </p>
-      <article v-if="activeLeadTime" class="mt-4 rounded-card border border-indigo-100 bg-indigo-50/50 p-4" aria-label="Detalhes do modelo selecionado">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0">
-            <p class="text-[11px] font-semibold uppercase tracking-[0.1em] text-indigo-700">Modelo selecionado</p>
-            <h3 class="mt-1 truncate text-sm font-semibold text-content-primary">
-              {{ activeLeadTime.modelo || 'Modelo não informado' }}
-              <span v-if="activeLeadTime.marca" class="font-medium text-slate-600">· {{ activeLeadTime.marca }}</span>
-            </h3>
-          </div>
-          <span class="shrink-0 rounded-full border border-indigo-100 bg-surface-card px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
+
+      <!-- Rodapé compacto escuro de detalhes -->
+      <footer
+        v-if="activeLeadTime"
+        class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-[#0f172a] px-4 py-2.5 text-xs text-slate-200 shadow-sm"
+        aria-label="Detalhes do modelo selecionado"
+      >
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <span class="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">Selecionado</span>
+          <span class="font-semibold text-white">{{ activeLeadTime.modelo || 'Modelo não informado' }}</span>
+          <span
+            v-if="activeLeadTime.marca"
+            class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 ring-1 ring-slate-700"
+          >
+            <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: corMarca(activeLeadTime.marca) }" aria-hidden="true"></span>
+            {{ activeLeadTime.marca }}
+          </span>
+          <span class="rounded-full bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-slate-700">
             {{ rotuloTipoLote(activeLeadTime.tipoLote) }}
           </span>
+          <span
+            v-if="activeLeadTime.leadTimeHoras >= 1000"
+            class="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-400/30"
+          >
+            Outlier · Escala √
+          </span>
         </div>
-        <div class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-          <div class="min-w-0">
-            <p class="text-[11px] font-medium text-slate-600">Código / OP</p>
-            <p class="mt-0.5 truncate text-xs font-semibold text-slate-800 tabular-nums" :title="activeLeadTime.codigoBarras">{{ activeLeadTime.codigoBarras || 'Não informado' }}</p>
-          </div>
-          <div>
-            <p class="text-[11px] font-medium text-slate-600">Tempo de ciclo</p>
-            <p class="mt-0.5 text-xs font-semibold text-slate-800 tabular-nums">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</p>
-          </div>
-          <div>
-            <p class="text-[11px] font-medium text-slate-600">Início do ciclo</p>
-            <p class="mt-0.5 text-xs font-semibold text-slate-800 tabular-nums">{{ formatDate(activeLeadTime.dataInicio) }}</p>
-          </div>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+          <span>OP: <strong class="font-mono font-semibold text-slate-100">{{ activeLeadTime.codigoBarras || 'Não informado' }}</strong></span>
+          <span>Ciclo: <strong class="num-exec font-semibold text-white">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</strong></span>
+          <span>Início: <strong class="font-mono font-medium text-slate-200">{{ safeFormatDate(activeLeadTime.dataInicio) }}</strong></span>
         </div>
-      </article>
+      </footer>
     </section>
 
-    <!-- Saúde Operacional · 4 colunas -->
-    <section class="md:col-span-2 lg:col-span-4 rounded-card border border-border-subtle bg-surface-card shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
-      <header class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-        <div>
-          <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-indigo-700">Visão de fábrica</p>
-          <h2 class="mt-1 text-base font-semibold tracking-tight text-content-primary">Saúde Operacional</h2>
+    <!-- ROW 2 RIGHT (4 cols): Saúde Operacional -->
+    <section
+      class="flex flex-col rounded-xl border border-slate-200/90 bg-white shadow-sm transition-all duration-200 hover:border-blue-600/25 md:col-span-2 lg:col-span-4"
+      aria-label="Saúde Operacional"
+    >
+      <header class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+        <div class="flex items-center gap-2">
+          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 ring-1 ring-amber-600/20">
+            <AlertTriangle :size="16" aria-hidden="true" />
+          </span>
+          <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Saúde Operacional</h2>
         </div>
-        <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 tabular-nums">{{ kpiB.length }} ativos</span>
+        <span class="num-exec rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-600/20">
+          {{ safeKpiB.length }} {{ safeKpiB.length === 1 ? 'ativa' : 'ativas' }}
+        </span>
       </header>
 
-      <div class="divide-y divide-slate-200/80">
-        <section class="p-5">
-          <div class="mb-3 flex items-center justify-between gap-2">
-            <h3 class="text-xs font-semibold text-slate-800">Gargalos Operacionais</h3>
-            <span class="text-[11px] font-medium text-slate-600 tabular-nums">{{ kpiB.length }} ocorr.</span>
-          </div>
+      <div class="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:p-5 sm:pt-3.5">
+        <p v-if="safeKpiB.length === 0" class="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
+          <Check :size="14" class="shrink-0" aria-hidden="true" />
+          Nenhuma ocorrência aberta no período e escopo selecionados.
+        </p>
 
-          <p v-if="kpiB.length === 0" class="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
-            <Check :size="14" class="shrink-0" />
-            Nenhuma ocorrência aberta no período e escopo selecionados.
-          </p>
-          <div v-else>
-            <div class="mb-3 space-y-2">
-              <div v-for="grupo in resumoGargalosPorSetorEGravidade()" :key="grupo.setorId + grupo.planta + grupo.gravidade" class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
-                <div class="flex min-w-0 items-center gap-2">
+        <template v-else>
+          <!-- Barras compactas de gravidade por setor -->
+          <div class="shrink-0 space-y-2 border-b border-slate-100 pb-3">
+            <div
+              v-for="grupo in resumoGargalosPorSetorEGravidade"
+              :key="grupo.setorId + grupo.planta + grupo.gravidade"
+              class="space-y-1"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-1.5">
                   <span class="truncate text-[11px] font-medium text-slate-700">{{ grupo.setor }} · {{ grupo.planta }}</span>
-                  <span class="shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase leading-none" :class="classeGravidade(grupo.gravidade)">{{ grupo.gravidade }}</span>
+                  <span class="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none" :class="classeGravidade(grupo.gravidade)">
+                    {{ grupo.gravidade }}
+                  </span>
                 </div>
-                <span class="text-[11px] font-semibold text-slate-700 tabular-nums">{{ grupo.quantidade }}</span>
-                <div class="col-span-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                  <div class="h-full rounded-full transition-all duration-300" :class="classeBarraGravidade(grupo.maiorGravidadeSetor)" :style="{ width: (grupo.quantidade / Math.max(1, kpiB.length) * 100) + '%' }"></div>
-                </div>
+                <span class="num-exec text-[11px] font-bold text-slate-800">{{ grupo.quantidade }}</span>
+              </div>
+              <div class="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  :class="classeBarraGravidade(grupo.maiorGravidadeSetor)"
+                  :style="{ width: (grupo.quantidade / Math.max(1, safeKpiB.length) * 100) + '%' }"
+                ></div>
               </div>
             </div>
-
-            <div class="max-h-56 space-y-2 overflow-y-auto pr-1">
-              <article v-for="oc in kpiB" :key="oc.id" class="rounded-lg border border-border-subtle p-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase leading-none" :class="classeGravidade(oc.gravidade)">{{ oc.gravidade }}</span>
-                      <span class="truncate text-[11px] font-semibold uppercase text-slate-600">{{ oc.setor }} · {{ oc.planta }}</span>
-                      <span class="text-[11px] text-slate-600">{{ formatDate(oc.dataOcorrencia) }}</span>
-                    </div>
-                    <h4 class="mt-1 truncate text-xs font-semibold text-slate-800" :title="oc.titulo">{{ oc.titulo }}</h4>
-                    <p class="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-600" :title="oc.descricao">{{ oc.descricao }}</p>
-                    <p class="mt-1 text-[11px] text-slate-600">Reportado por {{ oc.reportadoPor }}</p>
-                  </div>
-                  <button
-                    v-if="oc.fotos && oc.fotos.length > 0"
-                    type="button"
-                    class="inline-flex shrink-0 items-center gap-1 rounded-control border border-border-subtle bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
-                    @click="emit('abrir-galeria', oc.fotos)"
-                    :aria-label="'Abrir ' + (oc.totalFotos || oc.fotos.length) + ' fotos da ocorrência'"
-                    :title="'Abrir galeria · ' + (oc.totalFotos || oc.fotos.length) + ' fotos'"
-                  >
-                    <ImageIcon :size="12" />
-                    {{ oc.totalFotos || oc.fotos.length }}
-                  </button>
-                </div>
-              </article>
-            </div>
           </div>
-        </section>
 
+          <!-- Lista de ocorrências -->
+          <div class="max-h-64 flex-1 space-y-2 overflow-y-auto pr-1">
+            <article
+              v-for="oc in safeKpiB"
+              :key="oc.id"
+              class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] p-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <span class="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none" :class="classeGravidade(oc?.gravidade)">
+                    {{ oc?.gravidade || 'BAIXA' }}
+                  </span>
+                  <span class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    {{ oc?.setor || 'N/A' }} · {{ oc?.planta || 'N/A' }}
+                  </span>
+                </div>
+                <span class="font-mono shrink-0 text-[10px] font-medium text-slate-400">{{ safeFormatDate(oc?.dataOcorrencia) }}</span>
+              </div>
+              <h3 class="mt-1.5 truncate text-xs font-semibold text-slate-900" :title="oc?.titulo">
+                {{ oc?.titulo || 'Ocorrência sem título' }}
+              </h3>
+              <p v-if="oc?.descricao" class="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500" :title="oc.descricao">
+                {{ oc.descricao }}
+              </p>
+              <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                <span>Reportado por <strong class="font-semibold text-slate-700">{{ oc?.reportadoPor || 'N/A' }}</strong></span>
+                <button
+                  v-if="(oc?.fotos?.length ?? 0) > 0"
+                  type="button"
+                  class="num-exec inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                  @click="emit('abrir-galeria', oc.fotos)"
+                  :aria-label="'Abrir ' + (oc.totalFotos || oc.fotos.length) + ' fotos da ocorrência'"
+                  :title="'Abrir galeria · ' + (oc.totalFotos || oc.fotos.length) + ' fotos'"
+                >
+                  <ImageIcon :size="12" aria-hidden="true" />
+                  {{ oc.totalFotos || oc.fotos.length }}
+                </button>
+              </div>
+            </article>
+          </div>
+        </template>
       </div>
     </section>
 
-    <!-- FPY · 5 colunas -->
-    <section class="md:col-span-1 lg:col-span-5 flex min-h-[315px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
-      <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+    <!-- ROW 3 LEFT (5 cols): First Pass Yield (FPY) -->
+    <section
+      class="flex min-h-[315px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-1 lg:col-span-5"
+      aria-label="First Pass Yield"
+    >
+      <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            <ShieldCheck :size="18" />
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-600/15">
+            <ShieldCheck :size="16" aria-hidden="true" />
           </div>
           <div>
-            <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-700">Qualidade fabril</p>
-            <h2 class="mt-1 text-base font-semibold tracking-tight text-content-primary">First Pass Yield (FPY)</h2>
-            <p class="mt-1 max-w-xs text-[11px] leading-snug text-slate-600">Percentual de inspeções de saída com resultado aprovado</p>
+            <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">First Pass Yield (FPY)</h2>
+            <p class="text-[11px] text-slate-500">Aprovação de saída na primeira inspeção</p>
           </div>
         </div>
-        <span class="rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600">Ciclo monitorado</span>
+        <span
+          class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1"
+          :class="fpySemDados
+            ? 'bg-slate-50 text-slate-600 ring-slate-200'
+            : safeKpiC.fpyGlobal === 0 && safeKpiC.totalInspecoes > 0
+              ? 'bg-rose-50 text-rose-700 ring-rose-600/20'
+              : safeKpiC.fpyGlobal !== null && safeKpiC.fpyGlobal < FPY_META_PERCENTUAL
+                ? 'bg-amber-50 text-amber-800 ring-amber-600/20'
+                : 'bg-emerald-50 text-emerald-800 ring-emerald-600/20'"
+        >
+          {{ fpySemDados
+            ? 'Sem dados'
+            : safeKpiC.fpyGlobal === 0 && safeKpiC.totalInspecoes > 0
+              ? '0% de aprovação'
+              : safeKpiC.fpyGlobal !== null && safeKpiC.fpyGlobal < FPY_META_PERCENTUAL
+                ? 'Abaixo da meta'
+                : 'Na meta' }}
+        </span>
       </header>
 
-      <div class="grid flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 py-3 sm:gap-4">
+      <div class="grid flex-1 grid-cols-1 items-center gap-3 py-3 sm:grid-cols-[195px_1fr]">
         <div class="flex min-w-0 flex-col items-center justify-center">
-          <svg viewBox="0 0 200 120" class="w-full max-w-[210px]" role="img" :aria-label="fpySemDados ? 'FPY sem dados no ciclo' : `Medidor semicircular de FPY com meta de ${FPY_META_PERCENTUAL}%`">
+          <svg
+            viewBox="0 0 200 116"
+            class="w-full max-w-[195px]"
+            role="img"
+            :aria-label="fpySemDados ? 'FPY sem dados no ciclo' : `Medidor semicircular de FPY com meta de ${FPY_META_PERCENTUAL}%`"
+          >
+            <defs>
+              <linearGradient id="fpyArcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#10B981" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+            </defs>
             <path
               d="M 18 98 A 82 82 0 0 1 182 98"
               fill="none"
               stroke="#E2E8F0"
-              stroke-width="12"
+              stroke-width="13"
               stroke-linecap="round"
               :stroke-dasharray="fpySemDados ? '3 6' : 'none'"
             />
             <path
-              v-if="kpiC.fpyGlobal !== null && kpiC.totalInspecoes > 0"
+              v-if="safeKpiC.fpyGlobal !== null && safeKpiC.totalInspecoes > 0"
               d="M 18 98 A 82 82 0 0 1 182 98"
               fill="none"
-              stroke="#10B981"
-              stroke-width="12"
+              stroke="url(#fpyArcGrad)"
+              stroke-width="13"
               stroke-linecap="round"
               pathLength="100"
               stroke-dasharray="100"
-              :stroke-dashoffset="100 - Math.min(100, Math.max(0, kpiC.fpyGlobal))"
+              :stroke-dashoffset="100 - Math.min(100, Math.max(0, safeKpiC.fpyGlobal))"
             />
-            <circle v-if="kpiC.fpyGlobal === 0 && kpiC.totalInspecoes > 0" cx="18" cy="98" r="5" fill="#E11D48" />
-            <!-- Marcador visual da meta de 95% -->
+            <circle v-if="safeKpiC.fpyGlobal === 0 && safeKpiC.totalInspecoes > 0" cx="18" cy="98" r="5" fill="#E11D48" />
             <line
               x1="172.1"
               y1="86.6"
@@ -501,93 +822,96 @@ function classeGravidade(gravidade: string) {
             >
               <title>Meta de referência: {{ FPY_META_PERCENTUAL }}%</title>
             </line>
-            <text x="100" y="82" text-anchor="middle" fill="#0F172A" font-size="27" font-weight="700" class="tabular-nums">
-              {{ kpiC.fpyGlobal === null ? '—' : kpiC.fpyGlobal + '%' }}
+            <text
+              x="100"
+              y="80"
+              text-anchor="middle"
+              fill="#0F172A"
+              font-size="28"
+              font-weight="700"
+              letter-spacing="-0.03em"
+              class="num-exec"
+            >
+              {{ safeKpiC.fpyGlobal === null ? '—' : safeKpiC.fpyGlobal + '%' }}
             </text>
-            <text x="100" y="102" text-anchor="middle" fill="#475569" font-size="11" font-weight="600">FPY GLOBAL</text>
+            <text x="100" y="100" text-anchor="middle" fill="#64748B" font-size="10" font-weight="600" letter-spacing="0.06em">
+              FPY GLOBAL
+            </text>
           </svg>
-          <span class="mt-1 inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 tabular-nums">
+          <span class="num-exec mt-0.5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-[#f6f8fc] px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
             <span class="h-2.5 w-0.5 rounded-full bg-slate-900" aria-hidden="true"></span>
             Meta: {{ FPY_META_PERCENTUAL }}%
           </span>
         </div>
 
-        <div class="min-w-0 space-y-2">
-          <span
-            class="inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-tight"
-            :class="fpySemDados
-              ? 'border-border-subtle bg-slate-50 text-slate-600'
-              : kpiC.fpyGlobal === 0 && kpiC.totalInspecoes > 0
-                ? 'border-rose-200 bg-rose-50 text-rose-700'
-                : kpiC.fpyGlobal === null
-                  ? 'border-border-subtle bg-slate-50 text-slate-600'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'"
-          >
-            {{ fpySemDados
-              ? 'Sem dados no ciclo'
-              : kpiC.fpyGlobal === 0 && kpiC.totalInspecoes > 0
-                ? '0% de aprovação'
-                : kpiC.fpyGlobal === null
-                  ? 'Percentual indisponível'
-                  : 'Indicador calculado' }}
-          </span>
-          <div>
-            <p class="text-2xl font-bold tracking-tight text-content-primary tabular-nums">{{ kpiC.totalInspecoes }}</p>
-            <p class="text-[11px] leading-snug text-slate-600">{{ kpiC.totalInspecoes === 1 ? 'inspeção de saída registrada' : 'inspeções de saída registradas' }}</p>
+        <div class="min-w-0 space-y-2.5">
+          <div class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3.5 py-2.5">
+            <p class="text-[11px] font-medium text-slate-500">
+              {{ safeKpiC.totalInspecoes === 1 ? 'Inspeção de saída registrada' : 'Inspeções de saída consideradas' }}
+            </p>
+            <div class="mt-1 flex items-baseline gap-2">
+              <span class="num-exec text-2xl font-bold tracking-tight text-slate-950">{{ safeKpiC.totalInspecoes }}</span>
+            </div>
           </div>
-          <p class="text-[11px] leading-snug text-slate-600">
+          <p class="text-[11px] leading-relaxed text-slate-500">
             {{ fpySemDados ? 'Ainda não há inspeções de saída de setor registradas.' : 'Unidade: inspeção. A regra atual também contabiliza Aprovado com Concessão como aprovado.' }}
           </p>
         </div>
       </div>
 
-      <div class="border-t border-slate-100 pt-4">
-        <div v-if="kpiC.setores.length > 0" class="max-h-24 space-y-2.5 overflow-y-auto pr-1">
-          <div v-for="item in kpiC.setores" :key="item.setorId || item.setor">
-            <div class="flex items-center justify-between gap-3">
-              <span class="truncate text-[11px] font-semibold text-slate-700">{{ item.setor }} · {{ item.planta }}</span>
-              <span class="shrink-0 text-[11px] font-semibold text-slate-700 tabular-nums">{{ item.fpyPercentual }}%</span>
+      <div class="border-t border-slate-100 pt-3">
+        <div v-if="safeKpiC.setores.length > 0" class="max-h-28 space-y-2 overflow-y-auto pr-1">
+          <div v-for="item in safeKpiC.setores" :key="item.setorId || item.setor">
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+              <span class="truncate font-medium text-slate-700">{{ item.setor }} · {{ item.planta }}</span>
+              <span class="num-exec shrink-0 font-semibold text-slate-900">
+                {{ item.fpyPercentual }}%
+                <span class="font-normal text-slate-400">({{ item.aprovadasPrimeira }}/{{ item.totalInspecoes }})</span>
+              </span>
             </div>
-            <div class="relative mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-              <div class="h-full rounded-full bg-emerald-500" :style="{ width: Math.min(100, Math.max(0, item.fpyPercentual)) + '%' }"></div>
+            <div class="relative mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+              <div
+                class="h-full rounded-full"
+                :class="item.fpyPercentual >= FPY_META_PERCENTUAL ? 'bg-emerald-500' : 'bg-amber-500'"
+                :style="{ width: Math.min(100, Math.max(0, item.fpyPercentual)) + '%' }"
+              ></div>
               <span
-                class="absolute inset-y-0 w-0.5 bg-slate-800/70"
+                class="absolute inset-y-0 w-0.5 bg-slate-900/75"
                 :style="{ left: FPY_META_PERCENTUAL + '%' }"
                 aria-hidden="true"
                 :title="`Meta: ${FPY_META_PERCENTUAL}%`"
               ></span>
             </div>
-            <p class="mt-1 text-[11px] text-slate-600 tabular-nums">
-              {{ item.aprovadasPrimeira }} aprovadas · {{ item.totalInspecoes }} inspeções consideradas
-            </p>
           </div>
         </div>
-        <p v-else class="text-[11px] text-slate-600">Sem detalhamento por setor na resposta atual.</p>
+        <p v-else class="text-[11px] text-slate-500">Aguardando registros de inspeção por setor</p>
       </div>
     </section>
 
-    <!-- Retrabalho · 7 colunas -->
-    <section class="md:col-span-1 lg:col-span-7 flex min-h-[315px] flex-col rounded-card border border-border-subtle bg-surface-card p-5 shadow-card transition-all duration-200 hover:border-border-default hover:shadow-elevated">
-      <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+    <!-- ROW 3 RIGHT (7 cols): Distribuição dos retrabalhos por setor de origem -->
+    <section
+      class="flex min-h-[315px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-1 lg:col-span-7"
+      aria-label="Distribuição dos retrabalhos por setor de origem"
+    >
+      <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-700">
-            <RotateCcw :size="17" />
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-600 ring-1 ring-orange-600/15">
+            <RotateCcw :size="16" aria-hidden="true" />
           </div>
           <div>
-            <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-orange-700">Histórico acumulado</p>
-            <h2 class="mt-1 text-base font-semibold tracking-tight text-content-primary">Distribuição dos retrabalhos por setor de origem</h2>
-            <p class="mt-1 max-w-xl text-[11px] leading-snug text-slate-600">Setores que originaram defeitos ou necessidade de refazer a peça</p>
+            <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Distribuição dos retrabalhos por setor de origem</h2>
+            <p class="text-[11px] text-slate-500">Setores que originaram defeitos ou necessidade de refazer a peça</p>
           </div>
         </div>
-        <span class="shrink-0 rounded-full border border-border-subtle bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 tabular-nums">
-          {{ kpiD.totalRetrabalhos }} {{ kpiD.totalRetrabalhos === 1 ? 'caso' : 'casos' }}
+        <span class="num-exec shrink-0 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800 ring-1 ring-orange-600/20">
+          {{ safeKpiD.totalRetrabalhos }} {{ safeKpiD.totalRetrabalhos === 1 ? 'caso' : 'casos' }}
         </span>
       </header>
 
-      <div v-if="kpiD.totalRetrabalhos === 0" class="mt-4 flex flex-1 flex-col justify-center gap-4">
-        <div class="flex items-center gap-3 rounded-lg border border-emerald-100 bg-emerald-50/70 px-4 py-3">
-          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-card text-emerald-700 ring-1 ring-emerald-100">
-            <Check :size="17" />
+      <div v-if="safeKpiD.totalRetrabalhos === 0" class="my-3 flex flex-1 flex-col justify-center gap-3.5">
+        <div class="flex items-center gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 px-4 py-3">
+          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-emerald-700 ring-1 ring-emerald-100">
+            <Check :size="17" aria-hidden="true" />
           </span>
           <div>
             <p class="text-xs font-semibold text-emerald-800">Monitoramento estável</p>
@@ -595,45 +919,77 @@ function classeGravidade(gravidade: string) {
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
-          <div class="rounded-lg border border-border-subtle bg-slate-50/70 px-4 py-3">
-            <p class="text-[11px] font-medium text-slate-600">Ocorrências</p>
-            <p class="mt-1 text-2xl font-bold tracking-tight text-content-primary tabular-nums">0</p>
-            <p class="text-[11px] text-slate-600">registradas</p>
+          <div class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-4 py-3">
+            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Ocorrências</p>
+            <p class="num-exec mt-1 text-2xl font-bold tracking-tight text-slate-900">0</p>
+            <p class="text-[11px] text-slate-500">registradas</p>
           </div>
-          <div class="rounded-lg border border-border-subtle bg-slate-50/70 px-4 py-3">
-            <p class="text-[11px] font-medium text-slate-600">Reprocessamento</p>
-            <p class="mt-1 text-2xl font-bold tracking-tight text-content-primary tabular-nums">0 <span class="text-sm font-semibold text-slate-600">min</span></p>
-            <p class="text-[11px] text-slate-600">sem casos registrados</p>
+          <div class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-4 py-3">
+            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Reprocessamento</p>
+            <p class="num-exec mt-1 text-2xl font-bold tracking-tight text-slate-900">0 <span class="text-sm font-semibold text-slate-500">min</span></p>
+            <p class="text-[11px] text-slate-500">sem casos registrados</p>
           </div>
         </div>
         <div class="h-1.5 overflow-hidden rounded-full bg-emerald-100" aria-label="Nenhum retrabalho registrado">
           <div class="h-full w-full rounded-full bg-emerald-500/70"></div>
         </div>
       </div>
-      <div v-else-if="kpiD.setores.length > 0" class="mt-4 max-h-[340px] flex-1 space-y-4 overflow-y-auto pr-1">
-        <div v-for="item in kpiD.setores" :key="item.setorId || item.setorOrigem">
-          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <span class="text-xs font-semibold text-slate-800">{{ item.setorOrigem }} · {{ item.planta }}</span>
-            <span class="text-[11px] font-semibold text-orange-700 tabular-nums">
+
+      <div v-else-if="safeKpiD.setores.length > 0" class="my-3 max-h-[340px] flex-1 space-y-2.5 overflow-y-auto pr-1">
+        <div
+          v-for="item in safeKpiD.setores"
+          :key="item.setorId || item.setorOrigem"
+          class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3.5 py-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-900">
+              {{ item.setorOrigem }} <span class="font-normal text-slate-500">· {{ item.planta }}</span>
+            </span>
+            <span class="num-exec text-[11px] font-semibold text-orange-700">
               {{ item.totalRetrabalhos }} {{ item.totalRetrabalhos === 1 ? 'caso' : 'casos' }} · {{ item.percentualDoTotal }}% do total
             </span>
           </div>
-          <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
-            <div class="h-full rounded-full bg-orange-400 transition-all" :style="{ width: Math.min(100, Math.max(0, item.percentualDoTotal)) + '%' }"></div>
+          <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-200/80">
+            <div
+              class="h-full rounded-full bg-gradient-to-r from-orange-400 to-orange-500 transition-all duration-300"
+              :style="{ width: Math.min(100, Math.max(0, item.percentualDoTotal)) + '%' }"
+            ></div>
           </div>
-          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-            <span class="tabular-nums">
+          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span class="num-exec">
               Tempo médio:
-              <template v-if="item.tempoMedioMin === null">indisponível</template>
-              <template v-else>{{ item.tempoMedioMin }} min</template>
+              <strong class="font-semibold text-slate-800">
+                <template v-if="item.tempoMedioMin === null">indisponível</template>
+                <template v-else>{{ item.tempoMedioMin }} min</template>
+              </strong>
             </span>
             <span v-if="item.tiposDivergencia" class="max-w-[70%] truncate text-right" :title="item.tiposDivergencia">{{ item.tiposDivergencia }}</span>
           </div>
         </div>
       </div>
-      <p v-else class="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-[11px] text-slate-600">
+
+      <p v-else class="mt-4 rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-4 py-3 text-[11px] text-slate-600">
         Há casos registrados sem detalhamento por setor na resposta atual.
       </p>
     </section>
   </div>
 </template>
+
+<style scoped>
+.leadtime-bar-fill {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 10px -2px rgba(15, 23, 42, 0.14);
+}
+
+.leadtime-sneaker-wrap {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.leadtime-col-btn:hover .leadtime-bar-fill {
+  filter: brightness(1.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 8px 18px -4px rgba(15, 23, 42, 0.22);
+}
+
+.leadtime-col-btn:hover .leadtime-sneaker-wrap {
+  transform: translate(-50%, -2px);
+}
+</style>

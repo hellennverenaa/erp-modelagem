@@ -1059,8 +1059,14 @@ onBeforeUnmount(() => {
 .main-content {
   min-width: 0;
   flex: 1 1 auto;
-  padding: 1.5rem;
+  padding: 1rem 1.5rem 1.5rem;
   overflow: auto;
+}
+
+@media (min-width: 768px) {
+  .main-content {
+    padding-top: 1.25rem;
+  }
 }
 
 .main-content--full-bleed {
