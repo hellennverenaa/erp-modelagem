@@ -35,6 +35,11 @@ const {
   categorias,
   plantas,
   setores,
+  setoresVisiveis,
+  isAdminAutomacao,
+  plantaFiltroSetores,
+  slaDrafts,
+  savingSetorSlaId,
   searchFluxo,
   searchHistorico,
   selectedCategoriaSlug,
@@ -56,6 +61,10 @@ const {
   historicoFiltrado,
   carregarTodosDados,
   formatarValorVisual,
+  formatarSlaMinutos,
+  updateSlaDraft,
+  getSlaDraftTotal,
+  salvarSlaSetor,
   abrirModalEdicao,
   fecharModalEdicao,
   salvarEdicaoConfiguracao,
@@ -292,9 +301,20 @@ const {
 
           <!-- Coluna 2: Setores -->
           <div class="panel-section">
-            <div class="section-title-wrap">
-              <Workflow :size="18" />
-              <h3>Setores da Linha de Produção</h3>
+            <div class="section-title-wrap" style="justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <Workflow :size="18" />
+                <h3>Setores da Linha de Produção ({{ setoresVisiveis.length }})</h3>
+              </div>
+              <select
+                v-if="isAdminAutomacao && plantas.length > 1"
+                v-model="plantaFiltroSetores"
+                aria-label="Filtrar setores por planta"
+                class="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700"
+              >
+                <option value="">Todas as plantas</option>
+                <option v-for="p in plantas" :key="p.id" :value="p.id">{{ p.nome }}</option>
+              </select>
             </div>
             <div class="table-container">
               <table class="data-table">
@@ -303,16 +323,55 @@ const {
                     <th style="width: 60px;">Ordem</th>
                     <th>Setor</th>
                     <th>Tipo</th>
+                    <th>SLA Padrão (h / min)</th>
                     <th style="width: 80px; text-align: center;">Condicional</th>
                     <th style="width: 90px; text-align: center;">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="s in setores" :key="s.id">
+                  <tr v-for="s in setoresVisiveis" :key="s.id">
                     <td class="font-mono text-center font-bold text-slate-700">#{{ s.ordemFluxo }}</td>
                     <td class="font-medium text-slate-800">{{ s.nome }}</td>
                     <td>
                       <span class="sub-pill">{{ s.tipoOpcaoLabel || s.tipoOpcaoValor || '-' }}</span>
+                    </td>
+                    <td>
+                      <div class="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          max="168"
+                          class="w-12 rounded border border-slate-300 px-1.5 py-1 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums"
+                          :value="slaDrafts[s.id]?.horas ?? 8"
+                          :disabled="!podeEditar || savingSetorSlaId === s.id"
+                          :aria-label="`Horas SLA padrão de ${s.nome}`"
+                          @input="updateSlaDraft(s.id, 'horas', ($event.target as HTMLInputElement).value)"
+                        />
+                        <span class="text-xs text-slate-500">h</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="59"
+                          class="w-12 rounded border border-slate-300 px-1.5 py-1 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums"
+                          :value="slaDrafts[s.id]?.minutos ?? 0"
+                          :disabled="!podeEditar || savingSetorSlaId === s.id"
+                          :aria-label="`Minutos SLA padrão de ${s.nome}`"
+                          @input="updateSlaDraft(s.id, 'minutos', ($event.target as HTMLInputElement).value)"
+                        />
+                        <span class="text-xs text-slate-500">m</span>
+                        <span class="ml-1 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                          ({{ formatarSlaMinutos(s.slaPadraoMin) }})
+                        </span>
+                        <button
+                          v-if="podeEditar && getSlaDraftTotal(s.id) !== (s.slaPadraoMin || 480)"
+                          type="button"
+                          class="ml-1 rounded bg-brand-primary px-2 py-1 text-[11px] font-bold text-white hover:bg-brand-primary-hover disabled:opacity-50"
+                          :disabled="savingSetorSlaId === s.id"
+                          @click="salvarSlaSetor(s)"
+                        >
+                          {{ savingSetorSlaId === s.id ? '...' : 'Salvar' }}
+                        </button>
+                      </div>
                     </td>
                     <td style="text-align: center;">
                       <span v-if="s.isCondicional" class="badge-tag-amber">Condicional</span>
@@ -651,10 +710,8 @@ const {
 .config-root {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
-  max-width: 90rem;
-  margin: 0 auto;
-  padding: 0.5rem;
+  gap: 1rem;
+  width: 100%;
 }
 
 /* Header */
@@ -672,13 +729,13 @@ const {
 .header-icon-wrap {
   width: 3rem;
   height: 3rem;
-  background: #0f172a;
-  color: #38bdf8;
+  background: #1d4ed8;
+  color: #ffffff;
   border-radius: 0.75rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 4px 6px -1px rgba(29, 78, 216, 0.2);
 }
 .header-title {
   font-size: 1.5rem;
@@ -1213,8 +1270,8 @@ const {
   transition: all 0.2s;
 }
 .cat-tab-btn.active {
-  background: #0f172a;
-  border-color: #0f172a;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
   color: #ffffff;
 }
 .cat-count {

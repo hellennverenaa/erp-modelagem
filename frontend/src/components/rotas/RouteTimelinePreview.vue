@@ -142,9 +142,9 @@ const emit = defineEmits<{
                   class="badge badge--flutuante"
                   style="
                     font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
+                    background: #eff6ff;
+                    border-color: #bfdbfe;
+                    color: #1d4ed8;
                   "
                 >
                   Atom
@@ -154,9 +154,9 @@ const emit = defineEmits<{
                   class="badge badge--flutuante"
                   style="
                     font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
+                    background: #eff6ff;
+                    border-color: #bfdbfe;
+                    color: #1d4ed8;
                   "
                 >
                   CN
@@ -166,9 +166,9 @@ const emit = defineEmits<{
                   class="badge badge--flutuante"
                   style="
                     font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
+                    background: #eff6ff;
+                    border-color: #bfdbfe;
+                    color: #1d4ed8;
                   "
                 >
                   Couro
@@ -178,9 +178,9 @@ const emit = defineEmits<{
                   class="badge badge--flutuante"
                   style="
                     font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
+                    background: #eff6ff;
+                    border-color: #bfdbfe;
+                    color: #1d4ed8;
                   "
                 >
                   Laser

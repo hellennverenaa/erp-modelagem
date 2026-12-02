@@ -10,6 +10,7 @@ import {
   type SetorItem,
 } from '../api/configuracoes-sistema.service'
 import { authStore } from '../api/auth.store'
+import { configStore } from '../api/config.store'
 
 export type ConfigTabId =
   | 'geral'
@@ -48,6 +49,23 @@ export function formatarValorVisual(valor: any): string {
   return String(valor)
 }
 
+export function formatarSlaMinutos(min?: number | null): string {
+  const safe = Math.max(1, Math.round(Number(min) || 480))
+  const h = Math.floor(safe / 60)
+  const m = safe % 60
+  if (h > 0 && m > 0) return `${h}h ${String(m).padStart(2, '0')}m`
+  if (h > 0) return `${h}h`
+  return `${m}m`
+}
+
+export function splitSlaMinutos(min?: number | null): { horas: number; minutos: number } {
+  const safe = Math.max(1, Math.round(Number(min) || 480))
+  return {
+    horas: Math.floor(safe / 60),
+    minutos: safe % 60,
+  }
+}
+
 export function useConfiguracoesSistema() {
   const activeTab = ref<ConfigTabId>('geral')
   const loading = ref(true)
@@ -65,6 +83,17 @@ export function useConfiguracoesSistema() {
   const searchFluxo = ref('')
   const searchHistorico = ref('')
   const selectedCategoriaSlug = ref<string>('subsetor_corte')
+  const plantaFiltroSetores = ref('')
+  const slaDrafts = ref<Record<string, { horas: number; minutos: number }>>({})
+  const savingSetorSlaId = ref<string | null>(null)
+
+  const isAdminAutomacao = computed(() => authStore.isAdminAutomacao.value)
+  const setoresVisiveis = computed(() => {
+    if (isAdminAutomacao.value && plantaFiltroSetores.value) {
+      return setores.value.filter((s) => s.plantaId === plantaFiltroSetores.value)
+    }
+    return setores.value
+  })
 
   const showEditModal = ref(false)
   const editingConfig = ref<ConfiguracaoSistemaItem | null>(null)
@@ -112,6 +141,11 @@ export function useConfiguracoesSistema() {
       categorias.value = categoriasRes
       plantas.value = plantasRes
       setores.value = setoresRes
+      const drafts: Record<string, { horas: number; minutos: number }> = {}
+      for (const s of setoresRes) {
+        drafts[s.id] = splitSlaMinutos(s.slaPadraoMin)
+      }
+      slaDrafts.value = drafts
       historico.value = histRes
 
       if (categorias.value.length > 0 && !selectedCategoriaSlug.value) {
@@ -271,6 +305,50 @@ export function useConfiguracoesSistema() {
     }
   }
 
+  function updateSlaDraft(setorId: string, field: 'horas' | 'minutos', rawVal: string) {
+    const current = slaDrafts.value[setorId] || { horas: 8, minutos: 0 }
+    const num = Math.max(0, Math.round(Number(rawVal) || 0))
+    slaDrafts.value = {
+      ...slaDrafts.value,
+      [setorId]: {
+        horas: field === 'horas' ? Math.min(168, num) : current.horas,
+        minutos: field === 'minutos' ? Math.min(59, num) : current.minutos,
+      },
+    }
+  }
+
+  function getSlaDraftTotal(setorId: string): number {
+    const d = slaDrafts.value[setorId]
+    if (!d) return 480
+    return d.horas * 60 + d.minutos
+  }
+
+  async function salvarSlaSetor(setor: SetorItem) {
+    if (!podeEditar.value || savingSetorSlaId.value) return
+    const totalMin = getSlaDraftTotal(setor.id)
+    if (totalMin < 1 || totalMin > 10080) {
+      addToast('error', 'O SLA padrão deve ficar entre 1 minuto e 168 horas (10080 min).')
+      return
+    }
+    savingSetorSlaId.value = setor.id
+    try {
+      const res = await configuracoesSistemaService.atualizarSetor(setor.id, {
+        slaPadraoMin: totalMin,
+      })
+      setor.slaPadraoMin = res.setor?.slaPadraoMin ?? totalMin
+      slaDrafts.value = {
+        ...slaDrafts.value,
+        [setor.id]: splitSlaMinutos(setor.slaPadraoMin),
+      }
+      configStore.invalidateSetores()
+      addToast('success', `SLA padrão de "${setor.nome}" atualizado para ${formatarSlaMinutos(setor.slaPadraoMin)}.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Falha ao atualizar SLA padrão do setor.')
+    } finally {
+      savingSetorSlaId.value = null
+    }
+  }
+
   async function toggleFlagTransicao(
     transicao: TransicaoFluxoItem,
     campo: 'ativo' | 'exigeChecklist' | 'bloqueiaSeDivergencia'
@@ -359,6 +437,11 @@ export function useConfiguracoesSistema() {
     categorias,
     plantas,
     setores,
+    setoresVisiveis,
+    isAdminAutomacao,
+    plantaFiltroSetores,
+    slaDrafts,
+    savingSetorSlaId,
     searchFluxo,
     searchHistorico,
     selectedCategoriaSlug,
@@ -381,6 +464,10 @@ export function useConfiguracoesSistema() {
     carregarTodosDados,
     formatarData: formatarDataAuditoria,
     formatarValorVisual,
+    formatarSlaMinutos,
+    updateSlaDraft,
+    getSlaDraftTotal,
+    salvarSlaSetor,
     abrirModalEdicao,
     fecharModalEdicao,
     salvarEdicaoConfiguracao,

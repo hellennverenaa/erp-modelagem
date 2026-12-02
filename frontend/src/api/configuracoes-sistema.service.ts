@@ -91,6 +91,7 @@ export interface SetorItem {
   tipoOpcaoLabel?: string | null
   ordemFluxo: number
   isCondicional: boolean
+  slaPadraoMin: number
   ativo: boolean
   createdAt: string
 }
@@ -198,7 +199,7 @@ export const configuracoesSistemaService = {
 
   async atualizarSetor(
     id: string,
-    payload: Partial<Pick<SetorItem, 'nome' | 'ordemFluxo' | 'isCondicional' | 'ativo'>>
+    payload: Partial<Pick<SetorItem, 'nome' | 'ordemFluxo' | 'isCondicional' | 'ativo' | 'slaPadraoMin'>>
   ): Promise<{ mensagem: string; setor: SetorItem }> {
     const { data } = await api.patch<{ mensagem: string; setor: SetorItem }>(
       `/admin/setores/${encodeURIComponent(id)}`,

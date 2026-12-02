@@ -244,6 +244,7 @@ export function useRouteBuilder(
   const setoresData = ref<any[]>([])
   const plantas = ref<any[]>([])
   const selectedPlantaId = ref('')
+  const podeTrocarPlanta = computed(() => authStore.isAdminAutomacao.value)
   const plantaEfetivaId = computed(() => props.plantaId || selectedPlantaId.value)
   const plantaSelecionadaNome = computed(
     () => plantas.value.find((planta) => planta.id === plantaEfetivaId.value)?.nome || 'planta pendente',
@@ -333,7 +334,7 @@ export function useRouteBuilder(
         configStore.getPlantas(force),
       ])
       setoresData.value = setoresDataList || []
-      const podeAcessarTodas = authStore.hasPermission('ACESSAR_TODAS_PLANTAS')
+      const podeAcessarTodas = authStore.isAdminAutomacao.value
       const plantaUsuario = authStore.user.value?.plantaId
       plantas.value = (plantasDataList || []).filter(
         (planta: any) => planta.ativo && (podeAcessarTodas || planta.id === plantaUsuario),
@@ -385,7 +386,8 @@ export function useRouteBuilder(
   function getSlaConfigForBlock(block: RouteBlock | string): SlaConfig {
     const sId = getSetorIdForBlock(block)
     if (!sectorSlaConfigMap.value[sId]) {
-      const rawMin = sectorSlaMap.value[sId] ?? 120
+      const setorPadrao = setoresData.value.find((item) => item.id === sId)?.slaPadraoMin
+      const rawMin = sectorSlaMap.value[sId] ?? setorPadrao ?? 120
       let valor = rawMin
       let unidade: SlaUnit = 'min'
       if (rawMin % 1440 === 0 && rawMin >= 1440) {
@@ -1104,6 +1106,7 @@ export function useRouteBuilder(
 
   return {
     podeSalvarRota,
+    podeTrocarPlanta,
     plantas,
     selectedPlantaId,
     plantaEfetivaId,

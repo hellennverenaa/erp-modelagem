@@ -57,6 +57,7 @@ export interface Setor {
   nome: string
   tipo?: string
   plantaId?: string
+  slaPadraoMin?: number
   ativo?: boolean
 }
 
