@@ -1,7 +1,7 @@
 import { computed, onMounted, ref } from 'vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
-import { configStore } from '../api/config.store'
+import { configStore, type Planta } from '../api/config.store'
 import { toDateInputValue } from '../utils/date'
 
 export interface Marca {
@@ -78,10 +78,12 @@ export function getModeloStatusBadge(s: string) {
 export function useGestaoModelos() {
   const modelos = ref<Modelo[]>([])
   const marcas = ref<Marca[]>([])
+  const plantas = ref<Planta[]>([])
 
   const loading = ref(true)
   const loadingCreate = ref(false)
   const showModal = ref(false)
+  const showImportModal = ref(false)
   const showBrandManager = ref(false)
   const modalStep = ref(1)
   const editingModeloId = ref('')
@@ -115,6 +117,9 @@ export function useGestaoModelos() {
   })
 
   const podeEditarCatalogo = computed(() => authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS'))
+  const podeImportarFichaTecnica = computed(
+    () => authStore.isAdminAutomacao.value || authStore.hasPermission('ADMINISTRAR_MODELOS'),
+  )
 
   const stats = computed(() => ({
     total: modelos.value.length,
@@ -357,6 +362,35 @@ export function useGestaoModelos() {
     editingModeloId.value = ''
   }
 
+  async function openImportModal() {
+    showImportModal.value = true
+    try {
+      const [maqList, plantasList] = await Promise.all([
+        configStore.getMaquinasCorte(),
+        configStore.getPlantas(),
+      ])
+      maquinasCorte.value = maqList
+      plantas.value = plantasList
+    } catch {
+      addToast('error', 'Erro ao carregar dados auxiliares para importação.')
+    }
+  }
+
+  async function handleFichaTecnicaImported(result: {
+    operacao: 'CRIADO' | 'ATUALIZADO'
+    modelo: { nome: string; codigoProduto: string }
+    totalPecas: number
+    totalEtapasRota: number
+  }) {
+    configStore.invalidateModelos()
+    await fetchModelos(true)
+    const acao = result.operacao === 'CRIADO' ? 'importado' : 'atualizado'
+    addToast(
+      'success',
+      `Modelo ${result.modelo.codigoProduto} (${result.modelo.nome}) ${acao} com ${result.totalPecas} peças e ${result.totalEtapasRota} etapas de rota.`,
+    )
+  }
+
   onMounted(async () => {
     await Promise.all([fetchModelos(), fetchMarcas()])
   })
@@ -364,9 +398,11 @@ export function useGestaoModelos() {
   return {
     modelos,
     marcas,
+    plantas,
     loading,
     loadingCreate,
     showModal,
+    showImportModal,
     showBrandManager,
     modalStep,
     editingModeloId,
@@ -381,9 +417,11 @@ export function useGestaoModelos() {
     showAutocomplete,
     filteredModelos,
     podeEditarCatalogo,
+    podeImportarFichaTecnica,
     stats,
     filteredCatalogo,
     getStatusBadge: getModeloStatusBadge,
+    addToast,
     sanitizeCodigoProduto,
     fetchModelos,
     handleMarcaCreated,
@@ -394,6 +432,8 @@ export function useGestaoModelos() {
     removePeca,
     handleCreateModelo,
     openModal,
+    openImportModal,
+    handleFichaTecnicaImported,
     openEditPecas,
     closeModal,
   }

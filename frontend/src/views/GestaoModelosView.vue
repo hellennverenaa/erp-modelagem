@@ -9,10 +9,12 @@ import {
   Tag,
   Calendar,
   Scissors,
+  Upload,
 } from '@lucide/vue'
 import { authStore } from '../api/auth.store'
 import { formatDate, formatDateOnly } from '../utils/date'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
+import FichaTecnicaImportModal from '../components/modelos/FichaTecnicaImportModal.vue'
 import ModeloWizardModal from '../components/modelos/ModeloWizardModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
@@ -21,9 +23,11 @@ import { useGestaoModelos } from '../composables/useGestaoModelos'
 
 const {
   marcas,
+  plantas,
   loading,
   loadingCreate,
   showModal,
+  showImportModal,
   showBrandManager,
   modalStep,
   editingModeloId,
@@ -38,8 +42,10 @@ const {
   showAutocomplete,
   filteredModelos,
   podeEditarCatalogo,
+  podeImportarFichaTecnica,
   stats,
   filteredCatalogo,
+  addToast,
   sanitizeCodigoProduto,
   fetchModelos,
   handleMarcaCreated,
@@ -50,6 +56,8 @@ const {
   removePeca,
   handleCreateModelo,
   openModal,
+  openImportModal,
+  handleFichaTecnicaImported,
   openEditPecas,
   closeModal,
 } = useGestaoModelos()
@@ -93,6 +101,16 @@ const {
           aria-label="Recarregar modelos"
         >
           <RefreshCw :size="15" :class="{ 'spin-anim': loading }" aria-hidden="true" />
+        </button>
+        <button
+          id="btn-importar-ficha-tecnica"
+          v-if="podeImportarFichaTecnica"
+          type="button"
+          class="btn-outline"
+          @click="openImportModal"
+        >
+          <Upload :size="15" aria-hidden="true" />
+          <span>Importar Ficha Técnica (ERP)</span>
         </button>
         <button
           id="btn-novo-modelo"
@@ -253,6 +271,15 @@ const {
       @submit="handleCreateModelo"
     />
 
+    <FichaTecnicaImportModal
+      v-model="showImportModal"
+      :marcas="marcas"
+      :maquinas-corte="maquinasCorte"
+      :plantas="plantas"
+      @imported="handleFichaTecnicaImported"
+      @error="(msg) => addToast('error', msg)"
+    />
+
     <BrandManagerModal
       v-if="showBrandManager"
       @close="showBrandManager = false"
@@ -273,7 +300,8 @@ const {
 .gm-root {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
+  width: 100%;
   min-height: 100%;
   font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
 }
@@ -294,14 +322,14 @@ const {
 .page-icon-wrap {
   width: 2.5rem;
   height: 2.5rem;
-  background: #0f172a;
+  background: #1d4ed8;
   border-radius: 0.625rem;
   display: flex;
   align-items: center;
   justify-content: center;
   color: #fff;
   flex-shrink: 0;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+  box-shadow: 0 2px 6px rgba(29, 78, 216, 0.25);
 }
 .gm-title {
   font-size: 1.25rem;
@@ -334,17 +362,17 @@ const {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #0f172a;
+  background: #1d4ed8;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   transition: background 0.2s, transform 0.15s;
   white-space: nowrap;
 }
-.btn-primary:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1e40af; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn-primary:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }
+.btn-primary:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 
 .btn-outline {
   display: inline-flex;
@@ -424,7 +452,7 @@ const {
   transition: border-color 0.15s, box-shadow 0.15s;
   box-sizing: border-box;
 }
-.search-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
+.search-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.18); }
 .search-input::placeholder { color: #94a3b8; }
 
 /* ─── Table Card ───────────────────────────────────── */
@@ -509,16 +537,16 @@ const {
   white-space: nowrap;
 }
 .pecas-pill {
-  background: #0f172a;
-  color: #ffffff;
-  border-color: #0f172a;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
 }
 
 /* Badges */
 .badge { display: inline-block; padding: 0.2rem 0.625rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
-.badge--green { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+.badge--green { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
 .badge--red   { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
-.badge--blue  { background: #0f172a; color: #ffffff; }
+.badge--blue  { background: #1d4ed8; color: #ffffff; }
 .badge--slate { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
 
 /* Footer */
@@ -563,7 +591,7 @@ const {
 .modal-icon-wrap {
   width: 2.25rem;
   height: 2.25rem;
-  background: #0f172a;
+  background: #1d4ed8;
   border-radius: 0.5rem;
   display: flex;
   align-items: center;
@@ -627,8 +655,8 @@ const {
   box-sizing: border-box;
 }
 .form-select { padding-right: 2.25rem; appearance: none; cursor: pointer; }
-.form-select:focus, .form-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
-.form-select--error, .form-input--error { border-color: #0f172a; }
+.form-select:focus, .form-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.16); }
+.form-select--error, .form-input--error { border-color: #dc2626; }
 .form-input::placeholder { color: #94a3b8; }
 
 .select-chevron { position: absolute; right: 0.75rem; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
@@ -647,7 +675,7 @@ const {
   border-radius: 0.5rem;
   outline: none;
 }
-.ac-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
+.ac-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.16); }
 
 .ac-dropdown {
   position: absolute;
@@ -674,8 +702,9 @@ const {
 .ac-item:hover { background: #f8fafc; }
 .ac-badge {
   padding: 0.15rem 0.4rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;
@@ -728,8 +757,9 @@ const {
 .peca-row td { padding: 0.5rem 0.625rem; border-bottom: 1px solid #f1f5f9; }
 .peca-badge {
   padding: 0.15rem 0.4rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;

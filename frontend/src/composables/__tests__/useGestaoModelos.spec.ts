@@ -6,9 +6,11 @@ const {
   apiPostMock,
   apiPutMock,
   hasPermissionMock,
+  isAdminAutomacaoMock,
   getCatalogoModelosMock,
   getMarcasMock,
   getMaquinasCorteMock,
+  getPlantasMock,
   invalidateModelosMock,
   invalidateMarcasMock,
 } = vi.hoisted(() => ({
@@ -16,9 +18,11 @@ const {
   apiPostMock: vi.fn(),
   apiPutMock: vi.fn(),
   hasPermissionMock: vi.fn(),
+  isAdminAutomacaoMock: { value: false },
   getCatalogoModelosMock: vi.fn(),
   getMarcasMock: vi.fn(),
   getMaquinasCorteMock: vi.fn(),
+  getPlantasMock: vi.fn(),
   invalidateModelosMock: vi.fn(),
   invalidateMarcasMock: vi.fn(),
 }))
@@ -33,6 +37,7 @@ vi.mock('../../api/axios', () => ({
 
 vi.mock('../../api/auth.store', () => ({
   authStore: {
+    isAdminAutomacao: isAdminAutomacaoMock,
     hasPermission: hasPermissionMock,
   },
 }))
@@ -42,6 +47,7 @@ vi.mock('../../api/config.store', () => ({
     getCatalogoModelos: getCatalogoModelosMock,
     getMarcas: getMarcasMock,
     getMaquinasCorte: getMaquinasCorteMock,
+    getPlantas: getPlantasMock,
     invalidateModelos: invalidateModelosMock,
     invalidateMarcas: invalidateMarcasMock,
   },
@@ -128,10 +134,12 @@ async function flushPromises() {
 describe('useGestaoModelos', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    isAdminAutomacaoMock.value = false
     hasPermissionMock.mockReturnValue(true)
     getCatalogoModelosMock.mockResolvedValue(modelosFixture)
     getMarcasMock.mockResolvedValue(marcasFixture)
     getMaquinasCorteMock.mockResolvedValue([{ id: 'maq-1', label: 'Balancim 01', valor: 'BAL-01' }])
+    getPlantasMock.mockResolvedValue([{ id: 'planta-1', nome: 'Planta 1' }])
     apiGetMock.mockResolvedValue({ data: catalogoFixture })
   })
 
