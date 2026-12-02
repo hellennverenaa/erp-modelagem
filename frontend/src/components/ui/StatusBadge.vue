@@ -122,12 +122,12 @@ const VARIANT_CLASSES: Record<StatusVariant, { pill: string; dot: string }> = {
     dot: 'bg-status-info-dot',
   },
   purple: {
-    pill: 'bg-status-purple-bg text-status-purple-text border-status-purple-border',
-    dot: 'bg-status-purple-dot',
+    pill: 'bg-sky-50 text-sky-700 border-sky-200',
+    dot: 'bg-sky-600',
   },
   indigo: {
-    pill: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-    dot: 'bg-indigo-500',
+    pill: 'bg-blue-50 text-blue-700 border-blue-200',
+    dot: 'bg-blue-600',
   },
   orange: {
     pill: 'bg-orange-50 text-orange-700 border-orange-200',

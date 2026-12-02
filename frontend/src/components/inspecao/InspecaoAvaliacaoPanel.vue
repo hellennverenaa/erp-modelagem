@@ -43,16 +43,16 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section class="p-6 rounded-2xl bg-white border border-indigo-100 shadow-sm relative overflow-hidden space-y-6">
-    <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 via-indigo-600 to-indigo-800"></div>
+  <section class="p-6 rounded-2xl bg-white border border-blue-100 shadow-sm relative overflow-hidden space-y-6">
+    <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-brand-primary to-blue-800"></div>
 
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
       <div class="flex items-center gap-3.5">
-        <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center flex-shrink-0">
+        <div class="w-10 h-10 rounded-xl bg-blue-50 text-brand-primary border border-blue-100 flex items-center justify-center flex-shrink-0">
           <Box :size="20" />
         </div>
         <div>
-          <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Ordem de Teste Ativa</span>
+          <span class="text-[10px] font-bold uppercase tracking-wider text-brand-primary">Ordem de Teste Ativa</span>
           <h2 class="text-lg font-bold text-slate-900 tracking-tight font-mono">{{ opAgrupadaAtiva.codigoBarras }}</h2>
         </div>
       </div>
@@ -61,7 +61,7 @@ const emit = defineEmits<{
         <span class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
           {{ opAgrupadaAtiva.quantidadePares }} Pares
         </span>
-        <span class="px-3 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+        <span class="px-3 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
           {{ opAgrupadaAtiva.items.length }} etapa(s)
         </span>
         <button
@@ -76,20 +76,20 @@ const emit = defineEmits<{
     </div>
 
     <!-- CONTEXTO DESTACADO DAS MÁQUINAS/SUBSETORES EM AVALIAÇÃO -->
-    <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
+    <div class="p-4 rounded-xl bg-blue-50/80 border border-blue-200 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-lg bg-indigo-500/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center flex-shrink-0">
+        <div class="w-10 h-10 rounded-lg bg-brand-primary text-white flex items-center justify-center flex-shrink-0">
           <MapPin :size="20" />
         </div>
         <div>
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Etapa(s) em Avaliação de Qualidade</span>
-          <span class="text-sm font-bold text-white tracking-wide flex items-center gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Etapa(s) em Avaliação de Qualidade</span>
+          <span class="text-sm font-bold text-slate-900 tracking-wide flex items-center gap-1.5">
             <span>Avaliando:</span>
-            <span class="text-indigo-400 uppercase font-extrabold">{{ opAgrupadaAtiva.maquinasSetoresNomes.join(', ') }}</span>
+            <span class="text-brand-primary uppercase font-extrabold">{{ opAgrupadaAtiva.maquinasSetoresNomes.join(', ') }}</span>
           </span>
         </div>
       </div>
-      <span class="self-start sm:self-auto px-2.5 py-1 rounded-md bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 font-mono text-[11px] font-bold">
+      <span class="self-start sm:self-auto px-2.5 py-1 rounded-md bg-white border border-blue-200 text-brand-primary font-mono text-[11px] font-bold">
         {{ opAgrupadaAtiva.items.length }} Etapa(s) — Pancada Única
       </span>
     </div>
@@ -219,7 +219,7 @@ const emit = defineEmits<{
           id="obs-geral-inspecao"
           :value="observacaoDivergencia"
           rows="2"
-          class="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition resize-none"
+          class="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary transition resize-none"
           placeholder="Digite observações relevantes ou condições de concessão técnica..."
           @input="emit('update:observacaoDivergencia', ($event.target as HTMLTextAreaElement).value)"
         ></textarea>

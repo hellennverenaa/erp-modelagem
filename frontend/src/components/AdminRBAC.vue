@@ -250,7 +250,7 @@ const {
                     </small>
                   </div>
                   <details class="mt-2">
-                    <summary class="cursor-pointer text-xs font-semibold text-indigo-700 hover:underline">
+                    <summary class="cursor-pointer text-xs font-semibold text-brand-primary hover:underline">
                       Ver dados alterados
                     </summary>
                     <pre class="mt-2 overflow-x-auto rounded-md border border-slate-200 bg-white p-3 text-[11px] text-slate-700">Antes: {{ JSON.stringify(entry.dadosAnteriores, null, 2) }}
@@ -340,14 +340,14 @@ Depois: {{ JSON.stringify(entry.dadosNovos, null, 2) }}</pre>
 }
 
 .rbac-container {
-  --rbac-primary: #1e40af;
+  --rbac-primary: #1d4ed8;
   --rbac-ink: #0f172a;
   --rbac-muted: #64748b;
   --rbac-line: #dbe4ef;
   --rbac-surface: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1rem;
   width: 100%;
 }
 
@@ -1153,8 +1153,8 @@ Depois: {{ JSON.stringify(entry.dadosNovos, null, 2) }}</pre>
 }
 
 .matrix-toggle--active {
-  background-color: #0f172a;
-  border-color: #0f172a;
+  background-color: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .matrix-toggle-thumb {
@@ -1556,8 +1556,8 @@ Depois: {{ JSON.stringify(entry.dadosNovos, null, 2) }}</pre>
 }
 
 .btn-save {
-  background: #0f172a;
-  border: 1px solid #0f172a;
+  background: #1d4ed8;
+  border: 1px solid #1d4ed8;
   color: #ffffff;
   padding: 0.5rem 1rem;
   border-radius: 0.375rem;

@@ -3,6 +3,7 @@ import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { io } from 'socket.io-client'
 import api, { getApiOrigin, getApiSocketPath } from '../api/axios'
+import { authStore } from '../api/auth.store'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
 import type { DashboardFilterOptions, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, RetrabalhoSetor } from '../types/dashboardGerencial'
 import {
@@ -406,7 +407,7 @@ onUnmounted(() => {
 
 <template>
   <div class="tc-root min-h-full w-full bg-[#edf1f7] pb-6 text-slate-900 antialiased selection:bg-blue-700 selection:text-white">
-    <div class="mx-auto w-full max-w-[1720px] space-y-3.5 px-3.5 py-3 sm:px-5 sm:py-3.5">
+    <div class="w-full space-y-4 px-6 py-4">
 
       <!-- Cabeçalho executivo escuro integrado -->
       <header class="command-bar rounded-2xl px-4 py-3.5 text-slate-100 sm:px-5">
@@ -434,7 +435,7 @@ onUnmounted(() => {
                 type="button"
                 class="rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all active:scale-[0.97]"
                 :class="presetPeriodoAtivo === preset.id
-                  ? 'border-blue-300/35 bg-blue-600 text-white shadow-[0_2px_8px_rgba(37,99,235,0.4)]'
+                  ? 'border-blue-300/35 bg-brand-primary text-white shadow-[0_2px_8px_rgba(29,78,216,0.4)]'
                   : 'border-transparent text-slate-300 hover:text-white'"
                 :aria-pressed="presetPeriodoAtivo === preset.id"
                 @click="aplicarPresetPeriodo(preset.id)"
@@ -505,7 +506,7 @@ onUnmounted(() => {
           class="mt-3 border-t border-slate-700/70 pt-3"
         >
           <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
-            <label v-if="opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[11px] font-medium text-slate-300">
+            <label v-if="authStore.isAdminAutomacao.value && opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[11px] font-medium text-slate-300">
               Planta
               <select
                 v-model="filtros.plantaId"

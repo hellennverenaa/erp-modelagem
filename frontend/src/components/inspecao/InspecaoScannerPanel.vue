@@ -30,7 +30,7 @@ defineExpose({ focusInput })
   <section class="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
     <div class="flex items-center justify-between">
       <label for="op-scanner-input" class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-        <Search :size="16" class="text-indigo-600" />
+        <Search :size="16" class="text-brand-primary" />
         <span>Identificação do Lote / Ordem de Teste</span>
       </label>
       <span class="text-[11px] font-medium text-slate-500">Bipe o código de barras, pesquise a OP ou use a Câmera</span>
@@ -43,7 +43,7 @@ defineExpose({ focusInput })
           ref="inputRef"
           :value="codigoLeitura"
           type="text"
-          class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl pl-4 pr-10 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition"
+          class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl pl-4 pr-10 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-primary/20 focus:border-brand-primary transition"
           placeholder="Bipe ou digite a OP (ex: OP-2026-001)..."
           @input="emit('update:codigoLeitura', ($event.target as HTMLInputElement).value)"
           @keydown.enter.prevent="emit('buscar')"
@@ -60,7 +60,7 @@ defineExpose({ focusInput })
 
       <button
         type="button"
-        class="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 font-semibold text-white text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+        class="px-5 py-3 rounded-xl bg-brand-primary hover:bg-brand-primary-hover font-semibold text-white text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
         @click="emit('buscar')"
       >
         <Search :size="16" />
@@ -72,7 +72,7 @@ defineExpose({ focusInput })
         class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer border border-slate-200"
         @click="emit('iniciar-camera')"
       >
-        <Camera :size="16" class="text-indigo-600" />
+        <Camera :size="16" class="text-brand-primary" />
         <span>Câmera</span>
       </button>
     </div>
@@ -83,7 +83,7 @@ defineExpose({ focusInput })
         <p class="text-[11px] font-semibold text-slate-500">
           Fila de Inspeção de Qualidade ({{ opsPendentesAgrupadas.length }} OP(s) aguardando liberação):
         </p>
-        <span class="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100 uppercase tracking-wider">
+        <span class="text-[10px] font-bold text-brand-primary bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 uppercase tracking-wider">
           Gate Agrupado por OP
         </span>
       </div>
@@ -93,23 +93,23 @@ defineExpose({ focusInput })
           v-for="grupo in opsPendentesAgrupadas"
           :key="grupo.codigoBarras"
           type="button"
-          class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-indigo-50/60 hover:border-indigo-300 text-left transition flex items-center justify-between group cursor-pointer"
+          class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 hover:border-blue-300 text-left transition flex items-center justify-between group cursor-pointer"
           @click="emit('selecionar-op', grupo)"
         >
           <div>
-            <span class="text-xs font-bold text-slate-800 group-hover:text-indigo-900 block font-mono">
+            <span class="text-xs font-bold text-slate-800 group-hover:text-blue-900 block font-mono">
               {{ grupo.codigoBarras }}
             </span>
             <span class="text-[11px] text-slate-500 font-medium block">
               {{ grupo.modeloNome }}
             </span>
-            <span class="text-[10px] text-indigo-600 font-semibold flex items-center gap-1 mt-1">
-              <MapPin :size="11" class="text-indigo-500 flex-shrink-0" />
+            <span class="text-[10px] text-brand-primary font-semibold flex items-center gap-1 mt-1">
+              <MapPin :size="11" class="text-blue-500 flex-shrink-0" />
               <span>{{ grupo.maquinasSetoresNomes.join(', ') }}</span>
             </span>
           </div>
           <div class="text-right">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-100 border border-indigo-200 text-indigo-800 block mb-1">
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-100 border border-blue-200 text-blue-800 block mb-1">
               {{ grupo.items.length }} etapa(s)
             </span>
             <span class="text-[10px] text-slate-500 font-medium">

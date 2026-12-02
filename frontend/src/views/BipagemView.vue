@@ -893,7 +893,7 @@ onMounted(async () => {
               <span>Caixa Teste</span>
             </button>
           </div>
-          <span v-if="codigoTicketAtivo" class="field-hint text-indigo-700 mt-2 block font-medium">
+          <span v-if="codigoTicketAtivo" class="field-hint text-brand-primary mt-2 block font-medium">
             O ticket identificou automaticamente o setor e o fluxo {{ tipoLote === 'CAIXA_TESTE' ? 'Caixa Teste' : 'Lote Principal' }}.
           </span>
         </div>
@@ -1486,12 +1486,12 @@ onMounted(async () => {
 }
 
 .btn-action--final {
-  background: linear-gradient(135deg, #3730a3, #4f46e5);
+  background: linear-gradient(135deg, #1d4ed8, #1e40af);
   color: #ffffff;
 }
 
 .btn-action--final:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(79, 70, 229, 0.3);
+  box-shadow: 0 6px 20px rgba(29, 78, 216, 0.3);
 }
 
 .btn-action-text {

@@ -512,9 +512,8 @@ onUnmounted(() => {
 .cat-root {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  max-width: 80rem;
-  margin: 0 auto;
+  gap: 1rem;
+  width: 100%;
 }
 
 .cat-header {
@@ -531,7 +530,7 @@ onUnmounted(() => {
 .page-icon-wrap {
   width: 2.5rem;
   height: 2.5rem;
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   border-radius: 0.5rem;
   display: flex;
@@ -582,8 +581,8 @@ onUnmounted(() => {
   outline: none;
 }
 .search-input:focus {
-  border-color: #0f172a;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.1);
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.18);
 }
 .btn-clear-search {
   position: absolute;
@@ -652,8 +651,9 @@ onUnmounted(() => {
 .badge-number {
   display: inline-block;
   padding: 0.25rem 0.625rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;
@@ -791,7 +791,7 @@ onUnmounted(() => {
 .modal-icon-wrap {
   width: 2rem;
   height: 2rem;
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   border-radius: 0.375rem;
   display: flex;
@@ -846,15 +846,15 @@ onUnmounted(() => {
   outline: none;
 }
 .form-input:focus, .form-textarea:focus {
-  border-color: #0f172a;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.1);
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16);
 }
 .form-input--error {
-  border-color: #000000;
+  border-color: #dc2626;
 }
 .form-error {
   font-size: 0.75rem;
-  color: #000000;
+  color: #dc2626;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -871,7 +871,7 @@ onUnmounted(() => {
 
 /* Buttons */
 .btn-primary {
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   border: none;
   padding: 0.5rem 1rem;
@@ -882,9 +882,10 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  transition: background 0.15s;
 }
 .btn-primary:hover {
-  background: #1e293b;
+  background: #1e40af;
 }
 .btn-ghost, .btn-outline {
   background: #ffffff;

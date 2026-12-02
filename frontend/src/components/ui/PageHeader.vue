@@ -36,7 +36,7 @@ withDefaults(
 </script>
 
 <template>
-  <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 mb-3.5 border-b border-slate-200/80">
+  <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-200/80">
     <div class="min-w-0 flex-1">
       <nav
         v-if="breadcrumbs.length > 0"

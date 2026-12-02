@@ -5,7 +5,6 @@ import {
   Plus,
   RefreshCw,
   Package,
-  AlertCircle,
   CheckCircle2,
   XCircle,
   BarChart3,
@@ -133,7 +132,6 @@ const stats = computed(() => ({
     (o) => !['APROVADO', 'REPROVADO', 'LIBERADO_PRODUCAO'].includes(o.status)
   ).length,
   aprovados: ordens.value.filter((o) => o.status === 'APROVADO' || o.status === 'LIBERADO_PRODUCAO').length,
-  alta: ordens.value.filter((o) => o.prioridadePcp === 'ALTA').length,
 }))
 
 // ─── Controles de Busca e Paginação ────────────────────────────
@@ -310,13 +308,6 @@ onUnmounted(() => {
           <span class="kpi-lbl">Aprovadas</span>
         </div>
       </div>
-      <div class="kpi-card">
-        <AlertCircle :size="18" class="kpi-icon kpi-icon--red" aria-hidden="true" />
-        <div class="kpi-data">
-          <span class="kpi-val">{{ stats.alta }}</span>
-          <span class="kpi-lbl">Prioridade Alta</span>
-        </div>
-      </div>
     </section>
 
     <!-- ── TOOLBAR ────────────────────────────────────────── -->
@@ -359,7 +350,6 @@ onUnmounted(() => {
             <tr>
               <th scope="col">Código de Barras</th>
               <th scope="col">ID do Modelo</th>
-              <th scope="col" class="text-center">Prioridade PCP</th>
               <th scope="col" class="text-center">Status</th>
               <th scope="col" class="text-center">Liberado</th>
               <th scope="col">Criado em</th>
@@ -384,9 +374,6 @@ onUnmounted(() => {
                   <strong class="model-name-text">{{ getModeloNome(ordem.modeloId) }}</strong>
                   <span class="model-ref-sub">Ref: {{ getModeloReferencia(ordem.modeloId) }}</span>
                 </div>
-              </td>
-              <td class="text-center">
-                <StatusBadge :status="ordem.prioridadePcp" size="xs" />
               </td>
               <td class="text-center">
                 <StatusBadge :status="ordem.status" size="xs" />
@@ -534,7 +521,8 @@ onUnmounted(() => {
 .go-root {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
+  width: 100%;
   min-height: 100%;
   font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
 }
@@ -600,7 +588,7 @@ onUnmounted(() => {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #0f172a;
+  background: #1d4ed8;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
@@ -608,10 +596,10 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.btn-primary:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1e40af; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn-primary:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.btn-primary:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 
 .btn-outline {
   display: inline-flex;
@@ -652,7 +640,7 @@ onUnmounted(() => {
 /* ─── KPI Strip ────────────────────────────────────── */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 0.875rem;
 }
 
@@ -894,8 +882,8 @@ onUnmounted(() => {
 .badge--amber  { background: #fef3c7; color: #b45309; }
 .badge--orange { background: #ffedd5; color: #c2410c; }
 .badge--blue   { background: #dbeafe; color: #1d4ed8; }
-.badge--indigo { background: #e0e7ff; color: #4338ca; }
-.badge--violet { background: #ede9fe; color: #6d28d9; }
+.badge--indigo { background: #eff6ff; color: #1d4ed8; }
+.badge--violet { background: #e0f2fe; color: #0369a1; }
 .badge--slate  { background: #f1f5f9; color: #475569; }
 
 /* Liberado dot indicator */

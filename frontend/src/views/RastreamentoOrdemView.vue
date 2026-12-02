@@ -395,7 +395,7 @@ const {
     </div>
 
     <!-- MODO PADRÃO (DASHBOARD LIGHT MODE) -->
-    <div v-else class="mx-auto w-full max-w-[1780px] space-y-5 px-4 py-4 sm:px-6 sm:py-5">
+    <div v-else class="w-full space-y-4 px-6 py-4">
       <!-- Header Claro -->
       <PageHeader
         title="Rastreamento de Produção"
@@ -405,7 +405,7 @@ const {
         <template #actions>
           <button
             @click="isTvMode = true"
-            class="inline-flex h-9 items-center gap-2 rounded-control bg-zinc-900 px-4 text-xs font-semibold text-white shadow-card transition-colors hover:bg-zinc-800 cursor-pointer"
+            class="btn-primary"
             type="button"
           >
             <Maximize :size="14" aria-hidden="true" />
