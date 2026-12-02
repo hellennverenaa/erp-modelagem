@@ -31,7 +31,7 @@ defineEmits<{
         <div>
           <span class="queue-code">{{ ordem.codigoBarras }}</span>
           <h2>{{ ordem.modelo?.nome || 'Modelo sem nome' }}</h2>
-          <p>Código {{ ordem.modelo?.codigoProduto || '—' }} · {{ ordem.planta?.nome || 'Planta' }} · Prioridade {{ ordem.prioridadePcp }}</p>
+          <p>Código {{ ordem.modelo?.codigoProduto || '—' }} · {{ ordem.planta?.nome || 'Planta' }}</p>
         </div>
         <button type="button" class="btn-primary" @click="$emit('selecionar', ordem)">
           Configurar <ArrowRight :size="15" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertCircle, ArrowRight, Loader2 } from '@lucide/vue'
+import { AlertCircle, ArrowRight, FileSpreadsheet, Loader2 } from '@lucide/vue'
 import type { FormModeloState, Marca, Modelo } from '../../composables/useWizardCriacaoTeste'
 
 const props = defineProps<{
@@ -9,6 +9,7 @@ const props = defineProps<{
   selectedExistingModelId: string
   loadingModelo: boolean
   podeCriarPcp: boolean
+  podeAdministrarModelos: boolean
   formModelo: FormModeloState
   marcas: Marca[]
   selectedInactiveBrandName: string
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   'clear-inactive-brand': []
   'selecionar-modelo': []
   'open-brand-manager': []
+  'open-import-modal': []
   submit: []
   cancelar: []
 }>()
@@ -45,14 +47,29 @@ function handleCodigoInput(event: Event) {
 <template>
   <section class="wiz-step-panel">
     <div class="wiz-panel-header">
-      <p class="eyebrow">PASSO 1 · PCP</p>
-      <h1 class="wiz-panel-title">Cadastro do modelo</h1>
-      <p class="wiz-panel-subtitle">Registre a identificação do modelo. A previsão de corte será informada no próximo passo, junto com a criação da ordem.</p>
+      <div class="wiz-panel-header-top">
+        <div>
+          <p class="eyebrow">PASSO 1 · PCP</p>
+          <h1 class="wiz-panel-title">Cadastro do modelo</h1>
+          <p class="wiz-panel-subtitle">Registre a identificação do modelo. A previsão de corte será informada no próximo passo, junto com a criação da ordem.</p>
+        </div>
+        <button
+          v-if="podeAdministrarModelos"
+          id="btn-wizard-importar-ficha-tecnica"
+          type="button"
+          class="btn-import-erp"
+          :disabled="loadingModelo"
+          @click="$emit('open-import-modal')"
+        >
+          <FileSpreadsheet :size="16" aria-hidden="true" />
+          <span>Importar Ficha Técnica (ERP)</span>
+        </button>
+      </div>
     </div>
     <div v-if="errorModelo" class="wiz-error-banner" role="alert"><AlertCircle :size="16" /><span>{{ errorModelo }}</span></div>
 
-    <details v-if="modelosDisponiveis.length && !activeModelId" class="existing-models">
-      <summary>Continuar com um modelo cadastrado sem ordem</summary>
+    <details v-if="modelosDisponiveis.length && !activeModelId" open class="existing-models">
+      <summary>Selecionar modelo importado / cadastrado sem ordem</summary>
       <div class="existing-model-row">
         <select
           :value="selectedExistingModelId"
@@ -67,7 +84,12 @@ function handleCodigoInput(event: Event) {
       </div>
     </details>
 
-    <form class="wiz-form" @submit.prevent="$emit('submit')">
+    <div v-if="!podeAdministrarModelos && !activeModelId" class="wiz-info-banner" role="note">
+      <AlertCircle :size="16" aria-hidden="true" />
+      <span>Selecione um modelo importado acima para abrir a ordem. O cadastro manual de novos modelos exige a permissão <strong>ADMINISTRAR_MODELOS</strong>.</span>
+    </div>
+
+    <form v-if="podeAdministrarModelos || activeModelId" class="wiz-form" @submit.prevent="$emit('submit')">
       <div class="form-grid">
         <div class="form-group">
           <div class="brand-label-row">
@@ -123,6 +145,10 @@ function handleCodigoInput(event: Event) {
 
 <style scoped>
 .wiz-panel-header { margin-bottom: 1.3rem; }
+.wiz-panel-header-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.btn-import-erp { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.55rem; border: 1px solid #2563eb; border-radius: .65rem; padding: .6rem 1rem; background: #2563eb; color: #fff; font: inherit; font-size: .78rem; font-weight: 750; cursor: pointer; flex-shrink: 0; transition: background .15s, border-color .15s, transform .15s; box-shadow: 0 2px 8px rgba(37, 99, 235, .2); }
+.btn-import-erp:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; transform: translateY(-1px); }
+.btn-import-erp:disabled { opacity: .55; cursor: not-allowed; }
 .wiz-panel-title { margin: .2rem 0 .35rem; color: #0f172a; font-size: 1.3rem; font-weight: 800; letter-spacing: -.035em; }
 .wiz-panel-subtitle { margin: 0; max-width: 58rem; color: #64748b; font-size: .88rem; line-height: 1.55; }
 .eyebrow { margin: 0; color: #1d4ed8; font-size: .65rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
@@ -146,6 +172,7 @@ function handleCodigoInput(event: Event) {
 .btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
 .btn-primary:disabled, .btn-secondary:disabled { opacity: .55; cursor: not-allowed; }
 .wiz-error-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid #fecaca; border-radius: .65rem; background: #fef2f2; color: #b91c1c; font-size: .8rem; }
+.wiz-info-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .8rem .95rem; border: 1px solid #cbd5e1; border-radius: .65rem; background: #f8fafc; color: #334155; font-size: .8rem; line-height: 1.45; }
 .existing-models { margin: 0 0 1.3rem; padding: .8rem .9rem; border: 1px solid #e2e8f0; border-radius: .7rem; background: #f8fafc; }
 .existing-models summary { color: #334155; font-size: .78rem; font-weight: 750; cursor: pointer; }
 .existing-model-row { display: flex; gap: .6rem; margin-top: .8rem; }

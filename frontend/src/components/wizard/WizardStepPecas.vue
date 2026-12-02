@@ -19,6 +19,7 @@ const props = defineProps<{
   catalogoPecas: CatalogoItem[]
   maquinasCorte: MaquinaOpcao[]
   pecasSelecionadas: PecaSelecionada[]
+  podeCadastrarPecasLivres: boolean
   loadingCatalogo: boolean
   loadingMaquinas: boolean
   loadingPecas: boolean
@@ -106,7 +107,12 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
       </div>
     </div>
 
-    <div ref="autocompleteContainerRef" class="pecas-autocomplete-container">
+    <div v-if="!podeCadastrarPecasLivres" class="pecas-locked-note" role="note">
+      <AlertCircle :size="15" aria-hidden="true" />
+      <span>Peças carregadas da Ficha Técnica oficial. Apenas usuários com permissão <strong>ADMINISTRAR_MODELOS</strong> podem adicionar ou remover peças manualmente.</span>
+    </div>
+
+    <div v-if="podeCadastrarPecasLivres" ref="autocompleteContainerRef" class="pecas-autocomplete-container">
       <label for="buscarPeca" class="form-label">Adicionar peça do catálogo</label>
       <div class="autocomplete-wrap">
         <Search :size="16" class="ac-icon" aria-hidden="true" />
@@ -188,6 +194,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
               </td>
               <td>
                 <button
+                  v-if="podeCadastrarPecasLivres"
                   type="button"
                   class="btn-remove-peca"
                   :disabled="!!peca.id"
@@ -240,6 +247,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 .btn-primary:disabled, .btn-secondary:disabled { opacity: .55; cursor: not-allowed; }
 .wiz-error-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid #fecaca; border-radius: .65rem; background: #fef2f2; color: #b91c1c; font-size: .8rem; }
 .caixa-choice { margin-bottom: 1.1rem; padding: .85rem 1rem; border: 1px solid #e2e8f0; border-radius: .75rem; background: #f8fafc; }
+.pecas-locked-note { display: flex; align-items: center; gap: .5rem; margin-bottom: 1rem; padding: .7rem .9rem; border: 1px solid #cbd5e1; border-radius: .65rem; background: #f8fafc; color: #334155; font-size: .78rem; }
 .choice-row { display: flex; gap: 1.2rem; }
 .choice-row label { display: inline-flex; align-items: center; gap: .45rem; color: #334155; font-size: .82rem; font-weight: 700; cursor: pointer; }
 .choice-row input { accent-color: #1d4ed8; }
@@ -252,7 +260,7 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 .ac-item { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 2.7rem; padding: .55rem .7rem; border: 0; border-bottom: 1px solid #f1f5f9; background: #fff; text-align: left; color: #1e293b; cursor: pointer; }
 .ac-item:hover, .ac-item.highlighted { background: #eff6ff; }
 .ac-empty { padding: .8rem; color: #64748b; font-size: .78rem; }
-.ac-badge, .peca-num-badge { display: inline-grid; min-width: 2.25rem; place-items: center; border-radius: .35rem; padding: .18rem .35rem; background: #0f172a; color: #fff; font: 750 .68rem ui-monospace, SFMono-Regular, monospace; }
+.ac-badge, .peca-num-badge { display: inline-grid; min-width: 2.25rem; place-items: center; border-radius: .35rem; padding: .18rem .35rem; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font: 750 .68rem ui-monospace, SFMono-Regular, monospace; }
 .ac-name { flex: 1; font-size: .8rem; font-weight: 650; }
 .ac-ref { color: #94a3b8; font-size: .68rem; }
 .pecas-selected-list { margin-top: 1rem; padding: 1rem; border: 1px solid #e2e8f0; border-radius: .8rem; background: #f8fafc; }
