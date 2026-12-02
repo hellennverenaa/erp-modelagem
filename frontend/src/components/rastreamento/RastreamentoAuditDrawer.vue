@@ -161,7 +161,7 @@ const emit = defineEmits<{
       <div class="pt-6 border-t border-zinc-200 mt-6">
         <button
           @click="emit('close')"
-          class="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
+          class="w-full py-2.5 bg-brand-primary hover:bg-brand-primary-hover text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
           type="button"
         >
           Fechar Painel de Auditoria

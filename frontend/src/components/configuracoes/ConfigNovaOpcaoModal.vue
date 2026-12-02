@@ -245,7 +245,7 @@ const emit = defineEmits<{
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 1rem;
-  background: #2563eb;
+  background: #1d4ed8;
   color: #ffffff;
   border: none;
   border-radius: 0.5rem;
@@ -255,7 +255,7 @@ const emit = defineEmits<{
   transition: background 0.2s;
 }
 .btn-primary:hover:not(:disabled) {
-  background: #1d4ed8;
+  background: #1e40af;
 }
 .btn-primary:disabled {
   opacity: 0.6;

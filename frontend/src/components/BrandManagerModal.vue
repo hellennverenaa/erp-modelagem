@@ -263,9 +263,11 @@ onMounted(carregarMarcas)
 .brand-form label { font-size: 0.78rem; font-weight: 700; color: #334155; }
 .brand-form-row { display: flex; gap: 0.5rem; }
 .brand-form input { min-width: 0; flex: 1; padding: 0.625rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.45rem; color: #0f172a; font: inherit; font-size: 0.85rem; }
-.brand-form input:focus { outline: 2px solid rgba(15, 23, 42, 0.18); border-color: #0f172a; }
+.brand-form input:focus { outline: 2px solid rgba(29, 78, 216, 0.18); border-color: #1d4ed8; }
 .brand-primary,
-.brand-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.625rem 0.8rem; border: 1px solid #0f172a; border-radius: 0.45rem; background: #0f172a; color: #fff; font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.brand-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.625rem 0.8rem; border: 1px solid #1d4ed8; border-radius: 0.45rem; background: #1d4ed8; color: #fff; font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background 0.15s, border-color 0.15s; }
+.brand-primary:hover:not(:disabled),
+.brand-secondary:hover:not(:disabled) { background: #1e40af; border-color: #1e40af; }
 .brand-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .brand-error { margin: 0; padding: 0.65rem 0.75rem; border: 1px solid #fecaca; border-radius: 0.45rem; background: #fef2f2; color: #b91c1c; font-size: 0.8rem; }
 .brand-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-top: 0.25rem; }

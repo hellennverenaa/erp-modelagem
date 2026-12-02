@@ -391,7 +391,7 @@ onUnmounted(() => {
 .modal-icon-wrap {
   width: 2.25rem;
   height: 2.25rem;
-  background: #0f172a;
+  background: #1d4ed8;
   border-radius: 0.5rem;
   display: flex;
   align-items: center;
@@ -446,8 +446,8 @@ onUnmounted(() => {
   box-sizing: border-box;
 }
 .form-select { padding-right: 2.25rem; appearance: none; cursor: pointer; }
-.form-select:focus, .form-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
-.form-select--error, .form-input--error { border-color: #0f172a; }
+.form-select:focus, .form-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.18); }
+.form-select--error, .form-input--error { border-color: #dc2626; }
 .form-input::placeholder { color: #94a3b8; }
 .select-chevron { position: absolute; right: 0.75rem; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
 .form-error { display: flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 600; color: #0f172a; }
@@ -462,7 +462,7 @@ onUnmounted(() => {
   border-radius: 0.5rem;
   outline: none;
 }
-.ac-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
+.ac-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.18); }
 .ac-dropdown {
   position: absolute;
   top: 100%;
@@ -488,8 +488,9 @@ onUnmounted(() => {
 .ac-item:hover { background: #f8fafc; }
 .ac-badge {
   padding: 0.15rem 0.4rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;
@@ -540,8 +541,9 @@ onUnmounted(() => {
 .peca-row td { padding: 0.5rem 0.625rem; border-bottom: 1px solid #f1f5f9; }
 .peca-badge {
   padding: 0.15rem 0.4rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;
@@ -583,14 +585,14 @@ onUnmounted(() => {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #0f172a;
+  background: #1d4ed8;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   transition: background 0.2s, transform 0.15s;
   white-space: nowrap;
 }
-.btn-primary:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1e40af; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-outline {

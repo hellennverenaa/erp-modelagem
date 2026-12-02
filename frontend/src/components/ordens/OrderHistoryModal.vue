@@ -311,7 +311,7 @@ function formatPermanencia(min: number | null) {
                   <div v-if="formatPermanencia(item.tempoPermanenciaMin)" class="tl-permanencia">
                     <Timer :size="12" class="tl-perm-icon" aria-hidden="true" />
                     <span class="tl-perm-label">Permanência Real:</span>
-                    <span class="tl-perm-val font-bold text-indigo-700">
+                    <span class="tl-perm-val font-bold text-brand-primary">
                       {{ formatPermanencia(item.tempoPermanenciaMin) }}
                     </span>
                   </div>
@@ -834,17 +834,17 @@ function formatPermanencia(min: number | null) {
   background: #eef2ff;
   border-radius: 0.375rem;
   padding: 0.25rem 0.5rem;
-  color: #3730a3;
+  color: #1e40af;
 }
 
 .tl-maquina-icon {
-  color: #6366f1;
+  color: #1d4ed8;
   flex-shrink: 0;
 }
 
 .tl-maquina-label {
   font-weight: 600;
-  color: #3730a3;
+  color: #1e40af;
 }
 
 .tl-maquina-val {

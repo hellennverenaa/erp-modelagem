@@ -237,7 +237,7 @@ function imprimirTodosTicketsSetor() {
               </div>
             </section>
 
-            <div class="mb-4 rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+            <div class="mb-4 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">
               A impressão completa reúne Lote Principal, Caixa Teste quando ativada e Corte em um PDF. O gabarito comporta 10 etiquetas por folha A4, em 2 colunas por 5 linhas, com início a 13 mm do topo.
             </div>
 
@@ -281,7 +281,7 @@ function imprimirTodosTicketsSetor() {
                 class="rounded-lg border border-slate-200 bg-white p-3"
               >
                 <div class="min-w-0">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-indigo-600">
+                  <p class="text-[10px] font-semibold uppercase tracking-wide text-brand-primary">
                     {{ ticket.tipoLote === 'CAIXA_TESTE' ? 'Caixa Teste' : 'Lote Principal' }} · Etapa {{ ticket.ordemEtapa }} · Rota v{{ ticket.rotaVersao }}
                   </p>
                   <h3 class="mt-0.5 truncate text-sm font-semibold text-slate-900">{{ ticket.setorNomeSnapshot }}</h3>
