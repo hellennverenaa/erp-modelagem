@@ -14,6 +14,7 @@ import { runWithPostCommit } from '../utils/post-commit';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 import { lockModelConfiguration } from './route-integrity.service';
+import { DEFAULT_SLA_PADRAO_MIN } from './setor.service';
 
 export class FichaTecnicaImportError extends Error {
   constructor(
@@ -105,7 +106,7 @@ export interface ImportarFichaTecnicaPreviaInput {
   };
   pecas: Array<{
     catalogoPecaId: string;
-    setorCorteOpcaoId: string;
+    setorCorteOpcaoId?: string | null;
     descricao?: string | null;
   }>;
   rota: Array<{
@@ -358,46 +359,34 @@ function extractCamadasByNumero(rows: Record<string, string>[]): Map<string, str
   return camadasPorNumero;
 }
 
-function suggestSubsetorCorte(
-  componentes: string[],
+const ROUTE_BUILDER_EXTRA_CUT_TYPES = new Set([
+  'CORTE_ATOM',
+  'CORTE_CN',
+  'CORTE_COURO',
+  'CORTE_LASER',
+]);
+
+function resolveDefaultSubsetorCorte(
+  opcoesCorte: ConfigOpcao[],
   opcoesPorValor: Map<string, ConfigOpcao>,
-  primeiraOpcaoFallback: ConfigOpcao,
-): { opcao: ConfigOpcao; usouDublagem: boolean } {
-  const joined = normalizeText(componentes.join(' '));
-  const usouDublagem =
-    joined.includes('DUBAHIA') ||
-    joined.includes('C/COLA') ||
-    joined.includes('C/ COLA') ||
-    joined.includes('FORRO C/ESP') ||
-    joined.includes('FORRO C/ ESP');
+): ConfigOpcao {
+  return opcoesPorValor.get('LECTRA') ?? opcoesCorte[0];
+}
 
-  if (usouDublagem) {
-    const dublagem = opcoesPorValor.get('DUBLAGEM');
-    if (dublagem) {
-      return { opcao: dublagem, usouDublagem: true };
-    }
-  }
-
-  if (joined.includes('LASER')) {
-    const laser = opcoesPorValor.get('LASER');
-    if (laser) {
-      return { opcao: laser, usouDublagem };
-    }
-  }
-
-  if (joined.includes('COURO')) {
-    const couro = opcoesPorValor.get('COURO');
-    if (couro) {
-      return { opcao: couro, usouDublagem };
-    }
-  }
-
-  const lectra = opcoesPorValor.get('LECTRA');
-  return { opcao: lectra ?? primeiraOpcaoFallback, usouDublagem };
+function resolveSectorSla(slaPadraoMin?: number | null): number {
+  return typeof slaPadraoMin === 'number' && Number.isFinite(slaPadraoMin) && slaPadraoMin > 0
+    ? slaPadraoMin
+    : DEFAULT_SLA_PADRAO_MIN;
 }
 
 function normalizeProcessName(rawProcess: string): string {
-  return normalizeText(rawProcess).replace(/\s*-\s*/g, '-');
+  return normalizeText(rawProcess)
+    .replace(/\s*-\s*/g, '-')
+    .replace(/\s*\/\s*/g, '/');
+}
+
+function isApoioProcess(procNorm: string): boolean {
+  return /(^|[^A-Z])(PREN|PRENSA|PRENSAGEM|FUSE|APOIO)([^A-Z]|$)/.test(procNorm);
 }
 
 function snapshotPecasModelo(pecas: Peca[]) {
@@ -595,7 +584,7 @@ export class FichaTecnicaImportService {
 
     const opcoesPorId = new Map(opcoesCorte.map((o) => [o.id, o]));
     const opcoesPorValor = new Map(opcoesCorte.map((o) => [normalizeText(o.valor), o]));
-    const primeiraOpcaoCorte = opcoesCorte[0];
+    const defaultOpcaoCorte = resolveDefaultSubsetorCorte(opcoesCorte, opcoesPorValor);
 
     const camadasPorNumero = extractCamadasByNumero(rows);
     const candidateNumbers = [...candidatosMap.keys()];
@@ -623,7 +612,6 @@ export class FichaTecnicaImportService {
     }
 
     const pecasPreview: FichaTecnicaPecaPreview[] = [];
-    let usouDublagem = false;
 
     for (const candidate of candidatosMap.values()) {
       const catalogoPeca = catalogoPorNumero.get(candidate.numero);
@@ -636,17 +624,9 @@ export class FichaTecnicaImportService {
         continue;
       }
 
-      const sugestao = suggestSubsetorCorte(candidate.componentes, opcoesPorValor, primeiraOpcaoCorte);
-      if (sugestao.usouDublagem) {
-        usouDublagem = true;
-      }
-
       const overrideOpcaoId =
         options.pecasOverrides?.[catalogoPeca.id] ?? options.pecasOverrides?.[candidate.numero];
-      const opcaoFinal = (overrideOpcaoId ? opcoesPorId.get(overrideOpcaoId) : undefined) ?? sugestao.opcao;
-      if (normalizeText(opcaoFinal.valor) === 'DUBLAGEM') {
-        usouDublagem = true;
-      }
+      const opcaoFinal = (overrideOpcaoId ? opcoesPorId.get(overrideOpcaoId) : undefined) ?? defaultOpcaoCorte;
 
       const camadas = camadasPorNumero.get(candidate.numero) ?? null;
       const descricaoBase = catalogoPeca.descricao ? catalogoPeca.descricao.trim() : null;
@@ -681,7 +661,6 @@ export class FichaTecnicaImportService {
       rows,
       options.plantaId,
       pecasPreview,
-      usouDublagem,
       options,
       alertas,
     );
@@ -726,7 +705,6 @@ export class FichaTecnicaImportService {
     rows: Record<string, string>[],
     plantaId: string,
     pecas: FichaTecnicaPecaPreview[],
-    usouDublagem: boolean,
     options: FichaTecnicaPreviewOptions,
     alertas: FichaTecnicaAlerta[],
   ): Promise<{
@@ -784,6 +762,7 @@ export class FichaTecnicaImportService {
     const incluirVulcanizado = options.incluirVulcanizado ?? detectedVulcanizado;
 
     const orderedProcesses = [...processMap.values()].sort((a, b) => a.seqMin - b.seqMin);
+    const hasSerigrafia = orderedProcesses.some((proc) => proc.processoNormalizado === 'SERIGRAFIA');
 
     const [setoresPlanta, tiposSetor] = await Promise.all([
       manager.getRepository(Setor).find({
@@ -812,65 +791,197 @@ export class FichaTecnicaImportService {
       setorPorNome.set(normalizeText(setor.nome), setor);
     }
 
-    const usedCutTypes = [
+    const extraCutTypes = [
       ...new Set(
-        pecas.map((p) => `CORTE_${normalizeText(p.setorCorteOpcaoValor).replace(/^CORTE_/, '')}`),
+        pecas
+          .map((p) => `CORTE_${normalizeText(p.setorCorteOpcaoValor).replace(/^CORTE_/, '')}`)
+          .filter((cutType) => ROUTE_BUILDER_EXTRA_CUT_TYPES.has(cutType)),
       ),
     ];
 
-    const routeDraft: Array<{ setor: Setor; setorTipo: string | null; origemProcesso: string }> = [];
+    interface RouteDraftItem {
+      setor: Setor;
+      setorTipo: string | null;
+      origemProcesso: string;
+      obrigatorio: boolean;
+      tipoExecucao: TipoExecucao;
+      bipagemApenasSaida: boolean;
+      parallelGroup?: string;
+    }
+
+    const routeDraft: RouteDraftItem[] = [];
     const addedSetorIds = new Set<string>();
 
-    const pushByTipo = (tipoKey: string, origemProcesso: string, warnIfMissing = true) => {
+    const buildDraftEntry = (
+      tipoKey: string,
+      origemProcesso: string,
+      opts?: {
+        warnIfMissing?: boolean;
+        obrigatorio?: boolean;
+        tipoExecucao?: TipoExecucao;
+        bipagemApenasSaida?: boolean;
+        parallelGroup?: string;
+      },
+    ): RouteDraftItem | null => {
       const setor = setorPorTipo.get(tipoKey);
       if (!setor) {
-        if (warnIfMissing) {
+        if (opts?.warnIfMissing ?? true) {
           alertas.push({
             tipo: 'SETOR_PLANTA_NAO_ENCONTRADO',
             mensagem: `Setor "${tipoKey}" não está cadastrado/ativo na planta selecionada.`,
             detalhes: { setorTipo: tipoKey, origemProcesso },
           });
         }
-        return;
+        return null;
       }
-      if (addedSetorIds.has(setor.id)) return;
+      if (addedSetorIds.has(setor.id)) return null;
       addedSetorIds.add(setor.id);
-      routeDraft.push({ setor, setorTipo: tipoValorPorId.get(setor.tipoOpcaoId) ?? tipoKey, origemProcesso });
+      return {
+        setor,
+        setorTipo: tipoValorPorId.get(setor.tipoOpcaoId) ?? tipoKey,
+        origemProcesso,
+        obrigatorio: opts?.obrigatorio ?? !setor.isCondicional,
+        tipoExecucao: opts?.tipoExecucao ?? TipoExecucao.SEQUENCIAL,
+        bipagemApenasSaida: opts?.bipagemApenasSaida ?? false,
+        parallelGroup: opts?.parallelGroup,
+      };
+    };
+
+    const pushByTipo = (
+      tipoKey: string,
+      origemProcesso: string,
+      opts?: {
+        warnIfMissing?: boolean;
+        obrigatorio?: boolean;
+        tipoExecucao?: TipoExecucao;
+        bipagemApenasSaida?: boolean;
+        parallelGroup?: string;
+      },
+    ) => {
+      const entry = buildDraftEntry(tipoKey, origemProcesso, opts);
+      if (entry) {
+        routeDraft.push(entry);
+      }
     };
 
     for (const proc of orderedProcesses) {
       const p = proc.processoNormalizado;
 
       if (p === 'CORTE') {
-        pushByTipo('ALMOXARIFADO_MODELAGEM', proc.processoOriginal);
-        pushByTipo('NAVALHA', proc.processoOriginal);
-        if (usouDublagem) {
-          pushByTipo('CORTE_DUBLAGEM', proc.processoOriginal);
+        // Bloco fixo Conferência Inicial (paralelo: Almoxarifado, Navalha e Telas quando Serigrafia ativa)
+        pushByTipo('ALMOXARIFADO_MODELAGEM', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.PARALELO,
+          parallelGroup: 'conferencia_inicial',
+        });
+        pushByTipo('NAVALHA', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.PARALELO,
+          parallelGroup: 'conferencia_inicial',
+        });
+        if (hasSerigrafia) {
+          pushByTipo('TELAS', proc.processoOriginal, {
+            warnIfMissing: false,
+            obrigatorio: true,
+            tipoExecucao: TipoExecucao.PARALELO,
+            parallelGroup: 'conferencia_inicial',
+          });
         }
-        for (const cutType of usedCutTypes) {
-          pushByTipo(cutType, proc.processoOriginal);
+
+        // Bloco Corte Automático seguindo padrão do Construtor de Rota (RouteBuilder.vue)
+        pushByTipo('CORTE_DUBLAGEM', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
+        pushByTipo('CORTE_PONTE', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.PARALELO,
+          parallelGroup: 'corte_maquinas',
+        });
+        pushByTipo('CORTE_LECTRA', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.PARALELO,
+          parallelGroup: 'corte_maquinas',
+        });
+        for (const cutType of extraCutTypes) {
+          pushByTipo(cutType, proc.processoOriginal, {
+            obrigatorio: true,
+            tipoExecucao: TipoExecucao.PARALELO,
+            parallelGroup: 'corte_maquinas',
+          });
         }
       } else if (p === 'SERIGRAFIA') {
-        pushByTipo('TELAS', proc.processoOriginal, false);
-        pushByTipo('SERIGRAFIA', proc.processoOriginal);
-      } else if (p === 'PREN/FUSE' || p === 'PRENSA' || p === 'FUSE' || p === 'APOIO') {
-        pushByTipo('APOIO', proc.processoOriginal);
+        if (!routeDraft.some((item) => item.setorTipo === 'TELAS')) {
+          const telasEntry = buildDraftEntry('TELAS', proc.processoOriginal, {
+            warnIfMissing: false,
+            obrigatorio: true,
+            tipoExecucao: TipoExecucao.PARALELO,
+            parallelGroup: 'conferencia_inicial',
+          });
+          if (telasEntry) {
+            let lastConfIdx = -1;
+            for (let i = 0; i < routeDraft.length; i++) {
+              if (routeDraft[i].parallelGroup === 'conferencia_inicial') {
+                lastConfIdx = i;
+              }
+            }
+            if (lastConfIdx >= 0) {
+              routeDraft.splice(lastConfIdx + 1, 0, telasEntry);
+            } else {
+              routeDraft.unshift(telasEntry);
+            }
+          }
+        }
+        pushByTipo('SERIGRAFIA', proc.processoOriginal, {
+          obrigatorio: false,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
+      } else if (isApoioProcess(p)) {
+        pushByTipo('APOIO', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+          bipagemApenasSaida: true,
+        });
       } else if (p === 'BORDADO') {
-        pushByTipo('BORDADO', proc.processoOriginal);
+        pushByTipo('BORDADO', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
       } else if (p === 'COSTURA PROGRAMADA') {
-        pushByTipo('COSTURA_PROGRAMADA', proc.processoOriginal);
+        pushByTipo('COSTURA_PROGRAMADA', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
       } else if (p === 'COSTURA') {
-        pushByTipo('COSTURA', proc.processoOriginal);
+        pushByTipo('COSTURA', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
       } else if (p === 'PRE-FABRICADO' || p === 'PRE FABRICADO') {
         if (incluirPreFabricado) {
-          pushByTipo('PRE_FABRICADO', proc.processoOriginal);
+          pushByTipo('PRE_FABRICADO', proc.processoOriginal, {
+            obrigatorio: true,
+            tipoExecucao: TipoExecucao.SEQUENCIAL,
+          });
         }
       } else if (p === 'VULCANIZADO' || p === 'VULCANIZACAO') {
         if (incluirVulcanizado) {
-          pushByTipo('VULCANIZADO', proc.processoOriginal);
+          pushByTipo('VULCANIZADO', proc.processoOriginal, {
+            obrigatorio: false,
+            tipoExecucao: TipoExecucao.PARALELO,
+            parallelGroup: 'montagem_vulcanizado',
+          });
         }
       } else if (p === 'MONTAGEM') {
-        pushByTipo('MONTAGEM', proc.processoOriginal);
+        pushByTipo('MONTAGEM', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
+      } else if (p === 'LABORATORIO') {
+        pushByTipo('LABORATORIO', proc.processoOriginal, {
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
       } else {
         const setorFallback = setorPorNome.get(p);
         if (setorFallback && !addedSetorIds.has(setorFallback.id)) {
@@ -879,60 +990,108 @@ export class FichaTecnicaImportService {
             setor: setorFallback,
             setorTipo: tipoValorPorId.get(setorFallback.tipoOpcaoId) ?? null,
             origemProcesso: proc.processoOriginal,
+            obrigatorio: !setorFallback.isCondicional,
+            tipoExecucao: TipoExecucao.SEQUENCIAL,
+            bipagemApenasSaida: false,
           });
         }
       }
     }
 
+    // Garante bloco fixo Apoio na rota caso exista na planta e não tenha vindo no CSV
+    const apoioEntry = buildDraftEntry('APOIO', 'APOIO (PADRAO)', {
+      warnIfMissing: false,
+      obrigatorio: true,
+      tipoExecucao: TipoExecucao.SEQUENCIAL,
+      bipagemApenasSaida: true,
+    });
+    if (apoioEntry) {
+      const posApoioIdx = routeDraft.findIndex((item) =>
+        ['BORDADO', 'COSTURA_PROGRAMADA', 'COSTURA', 'PRE_FABRICADO', 'MONTAGEM', 'LABORATORIO'].includes(
+          item.setorTipo || '',
+        ),
+      );
+      if (posApoioIdx >= 0) {
+        routeDraft.splice(posApoioIdx, 0, apoioEntry);
+      } else {
+        routeDraft.push(apoioEntry);
+      }
+    }
+
     // Garante Pré-Fabricado antes de Montagem quando solicitado/detectado
     if (incluirPreFabricado) {
-      const preFabSetor = setorPorTipo.get('PRE_FABRICADO');
-      if (preFabSetor && !addedSetorIds.has(preFabSetor.id)) {
-        addedSetorIds.add(preFabSetor.id);
-        const entry = {
-          setor: preFabSetor,
-          setorTipo: 'PRE_FABRICADO',
-          origemProcesso: 'PRE-FABRICADO (AUTO/FLAG)',
-        };
+      const preFabEntry = buildDraftEntry('PRE_FABRICADO', 'PRE-FABRICADO (AUTO/FLAG)', {
+        warnIfMissing: false,
+        obrigatorio: true,
+        tipoExecucao: TipoExecucao.SEQUENCIAL,
+      });
+      if (preFabEntry) {
         const montagemIdx = routeDraft.findIndex((item) => item.setorTipo === 'MONTAGEM');
         if (montagemIdx >= 0) {
-          routeDraft.splice(montagemIdx, 0, entry);
+          routeDraft.splice(montagemIdx, 0, preFabEntry);
         } else {
-          routeDraft.push(entry);
+          routeDraft.push(preFabEntry);
         }
       }
     }
 
-    // Garante Vulcanizado após Montagem quando solicitado/detectado
+    // Garante Vulcanizado paralelo à Montagem quando solicitado/detectado
     if (incluirVulcanizado) {
-      const vulcSetor = setorPorTipo.get('VULCANIZADO');
-      if (vulcSetor && !addedSetorIds.has(vulcSetor.id)) {
-        addedSetorIds.add(vulcSetor.id);
-        const entry = {
-          setor: vulcSetor,
-          setorTipo: 'VULCANIZADO',
-          origemProcesso: 'VULCANIZADO (AUTO/FLAG)',
-        };
+      const vulcEntry = buildDraftEntry('VULCANIZADO', 'VULCANIZADO (AUTO/FLAG)', {
+        warnIfMissing: false,
+        obrigatorio: false,
+        tipoExecucao: TipoExecucao.PARALELO,
+        parallelGroup: 'montagem_vulcanizado',
+      });
+      if (vulcEntry) {
         const montagemIdx = routeDraft.findIndex((item) => item.setorTipo === 'MONTAGEM');
         if (montagemIdx >= 0) {
-          routeDraft.splice(montagemIdx + 1, 0, entry);
+          routeDraft[montagemIdx].parallelGroup = 'montagem_vulcanizado';
+          routeDraft.splice(montagemIdx + 1, 0, vulcEntry);
         } else {
-          routeDraft.push(entry);
+          routeDraft.push(vulcEntry);
+        }
+      } else {
+        const montagemItem = routeDraft.find((item) => item.setorTipo === 'MONTAGEM');
+        const vulcItem = routeDraft.find((item) => item.setorTipo === 'VULCANIZADO');
+        if (montagemItem && vulcItem) {
+          montagemItem.parallelGroup = 'montagem_vulcanizado';
+          vulcItem.parallelGroup = 'montagem_vulcanizado';
+          vulcItem.tipoExecucao = TipoExecucao.PARALELO;
+          vulcItem.obrigatorio = false;
         }
       }
     }
 
-    const rotaSugerida: FichaTecnicaRotaEtapaPreview[] = routeDraft.map((item, idx) => ({
-      setorId: item.setor.id,
-      setorNome: item.setor.nome,
-      setorTipo: item.setorTipo,
-      ordem: idx + 1,
-      slaAlvoMin: options.slasPorSetor?.[item.setor.id] ?? item.setor.slaPadraoMin,
-      obrigatorio: !item.setor.isCondicional,
+    // Garante bloco fixo Laboratório ao final quando existir na planta
+    const labEntry = buildDraftEntry('LABORATORIO', 'LABORATORIO (PADRAO)', {
+      warnIfMissing: false,
+      obrigatorio: true,
       tipoExecucao: TipoExecucao.SEQUENCIAL,
-      bipagemApenasSaida: false,
-      origemProcesso: item.origemProcesso,
-    }));
+    });
+    if (labEntry) {
+      routeDraft.push(labEntry);
+    }
+
+    let currentOrdem = 0;
+    let lastGroup: string | undefined;
+    const rotaSugerida: FichaTecnicaRotaEtapaPreview[] = routeDraft.map((item) => {
+      if (!item.parallelGroup || item.parallelGroup !== lastGroup) {
+        currentOrdem++;
+      }
+      lastGroup = item.parallelGroup;
+      return {
+        setorId: item.setor.id,
+        setorNome: item.setor.nome,
+        setorTipo: item.setorTipo,
+        ordem: currentOrdem,
+        slaAlvoMin: options.slasPorSetor?.[item.setor.id] ?? resolveSectorSla(item.setor.slaPadraoMin),
+        obrigatorio: item.obrigatorio,
+        tipoExecucao: item.tipoExecucao,
+        bipagemApenasSaida: item.bipagemApenasSaida,
+        origemProcesso: item.origemProcesso,
+      };
+    });
 
     return { rotaSugerida, incluirPreFabricado, incluirVulcanizado };
   }
@@ -982,20 +1141,28 @@ export class FichaTecnicaImportService {
       throw new FichaTecnicaImportError(400, 'PECAS_DUPLICADAS', 'Não é permitido repetir a mesma peça do catálogo.');
     }
 
-    const opcoesCorteIds = [...new Set(input.pecas.map((p) => p.setorCorteOpcaoId))];
+    const opcoesCorteIds = [
+      ...new Set(input.pecas.map((p) => p.setorCorteOpcaoId).filter((id): id is string => Boolean(id))),
+    ];
+    const precisaSubsetorPadrao = input.pecas.some((p) => !p.setorCorteOpcaoId);
     const setorIds = [...new Set(input.rota.map((r) => r.setorId))];
+
+    const opcoesCorteQuery = manager
+      .getRepository(ConfigOpcao)
+      .createQueryBuilder('opcao')
+      .innerJoin('opcao.categoria', 'categoria')
+      .where('opcao.ativo = TRUE')
+      .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
+      .andWhere('categoria.ativo = TRUE')
+      .orderBy('opcao.ordem', 'ASC');
+
+    if (!precisaSubsetorPadrao && opcoesCorteIds.length > 0) {
+      opcoesCorteQuery.andWhere('opcao.id IN (:...opcoesCorteIds)', { opcoesCorteIds });
+    }
 
     const [catalogoPecas, opcoesCorte, setores] = await Promise.all([
       manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), ativo: true } }),
-      manager
-        .getRepository(ConfigOpcao)
-        .createQueryBuilder('opcao')
-        .innerJoin('opcao.categoria', 'categoria')
-        .where('opcao.id IN (:...opcoesCorteIds)', { opcoesCorteIds })
-        .andWhere('opcao.ativo = TRUE')
-        .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
-        .andWhere('categoria.ativo = TRUE')
-        .getMany(),
+      opcoesCorteQuery.getMany(),
       manager.getRepository(Setor).find({ where: { id: In(setorIds), ativo: true } }),
     ]);
 
@@ -1006,13 +1173,29 @@ export class FichaTecnicaImportService {
         'Uma ou mais peças informadas não pertencem ao catálogo oficial ativo.',
       );
     }
-    if (opcoesCorte.length !== opcoesCorteIds.length) {
+
+    const opcoesCortePorId = new Map(opcoesCorte.map((o) => [o.id, o]));
+    if (opcoesCorteIds.some((id) => !opcoesCortePorId.has(id))) {
       throw new FichaTecnicaImportError(
         400,
         'CUT_OPTIONS_INVALID',
         'Um ou mais sub-setores de corte informados são inválidos ou inativos.',
       );
     }
+
+    let defaultOpcaoCorteId: string | null = null;
+    if (precisaSubsetorPadrao) {
+      if (opcoesCorte.length === 0) {
+        throw new FichaTecnicaImportError(
+          500,
+          'SUBSETOR_CORTE_NOT_CONFIGURED',
+          'Nenhum sub-setor de corte ativo encontrado em config_opcoes.',
+        );
+      }
+      const opcoesPorValor = new Map(opcoesCorte.map((o) => [normalizeText(o.valor), o]));
+      defaultOpcaoCorteId = resolveDefaultSubsetorCorte(opcoesCorte, opcoesPorValor).id;
+    }
+
     if (setores.length !== setorIds.length) {
       throw new FichaTecnicaImportError(
         400,
@@ -1102,7 +1285,7 @@ export class FichaTecnicaImportService {
       entidade.catalogoPecaId = cat.id;
       entidade.nome = cat.nome.slice(0, 150);
       entidade.descricao = item.descricao !== undefined ? item.descricao : cat.descricao;
-      entidade.setorCorteOpcaoId = item.setorCorteOpcaoId;
+      entidade.setorCorteOpcaoId = item.setorCorteOpcaoId || defaultOpcaoCorteId!;
       return entidade;
     });
 
@@ -1146,14 +1329,17 @@ export class FichaTecnicaImportService {
     const setorPorId = new Map(setores.map((s) => [s.id, s]));
 
     const etapasOrdenadas = [...input.rota].sort((a, b) => a.ordem - b.ordem);
-    const rotasParaSalvar = etapasOrdenadas.map((etapa, idx) => {
+    const ordensDistintas = [...new Set(etapasOrdenadas.map((e) => e.ordem))];
+    const ordemNormalizadaPorOriginal = new Map(ordensDistintas.map((orig, idx) => [orig, idx + 1]));
+
+    const rotasParaSalvar = etapasOrdenadas.map((etapa) => {
       const setor = setorPorId.get(etapa.setorId)!;
       return rotaRepo.create({
         modeloId: modelo.id,
         plantaId: input.plantaId,
         setorId: setor.id,
-        ordem: idx + 1,
-        slaAlvoMin: etapa.slaAlvoMin ?? setor.slaPadraoMin,
+        ordem: ordemNormalizadaPorOriginal.get(etapa.ordem) ?? 1,
+        slaAlvoMin: etapa.slaAlvoMin ?? resolveSectorSla(setor.slaPadraoMin),
         obrigatorio: etapa.obrigatorio ?? !setor.isCondicional,
         tipoExecucao: etapa.tipoExecucao ?? TipoExecucao.SEQUENCIAL,
         bipagemApenasSaida: etapa.bipagemApenasSaida ?? false,

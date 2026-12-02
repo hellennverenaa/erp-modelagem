@@ -11,6 +11,7 @@ import {
   RBAC_SECTOR_ACTIONS,
 } from '../config/rbac.catalog';
 import {
+  DEFAULT_SLA_PADRAO_MIN,
   SETORES_OPERACIONAIS_PADRAO,
   garantirSetoresOperacionaisPlantas,
 } from '../services/setor.service';
@@ -38,7 +39,7 @@ export const DEFAULT_SYSTEM_CONFIGS = [
     chave: 'SLA_PADRAO_SETOR_MINUTOS',
     categoria: 'sla',
     tipo: 'number',
-    valor: 120,
+    valor: DEFAULT_SLA_PADRAO_MIN,
     descricao: 'Tempo padrão de SLA por etapa fabril em minutos',
   },
   {

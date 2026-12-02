@@ -3,8 +3,8 @@ import {
   resolveCatalogoPecasCsvPath,
   parseCatalogoPecasCsv,
 } from '../seeds/seedCatalogoPecas';
-import { UNIDADES_OFICIAIS } from '../bootstrap';
-import { SETORES_OPERACIONAIS_PADRAO } from '../../services/setor.service';
+import { DEFAULT_SYSTEM_CONFIGS, UNIDADES_OFICIAIS } from '../bootstrap';
+import { DEFAULT_SLA_PADRAO_MIN, SETORES_OPERACIONAIS_PADRAO } from '../../services/setor.service';
 
 describe('db:bootstrap & fixture canônica de peças', () => {
   it('resolve catalogo-pecas.csv e faz parsing das 969 peças únicas sem erros', () => {
@@ -38,11 +38,15 @@ describe('db:bootstrap & fixture canônica de peças', () => {
     expect(ativas[0].codigo).toBe('SEST');
   });
 
-  it('define SLA padrão realista (> 0) para todos os 19 setores operacionais', () => {
+  it('define SLA padrão de 24h (1440 min) para todos os 19 setores operacionais e configuração global', () => {
+    expect(DEFAULT_SLA_PADRAO_MIN).toBe(1440);
     expect(SETORES_OPERACIONAIS_PADRAO).toHaveLength(19);
     for (const setor of SETORES_OPERACIONAIS_PADRAO) {
       expect(Number.isInteger(setor.slaPadraoMin)).toBe(true);
-      expect(setor.slaPadraoMin).toBeGreaterThanOrEqual(60);
+      expect(setor.slaPadraoMin).toBe(1440);
     }
+
+    const slaGlobal = DEFAULT_SYSTEM_CONFIGS.find((c) => c.chave === 'SLA_PADRAO_SETOR_MINUTOS');
+    expect(slaGlobal?.valor).toBe(1440);
   });
 });

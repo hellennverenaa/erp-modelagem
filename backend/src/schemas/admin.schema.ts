@@ -310,7 +310,7 @@ export const importarFichaTecnicaJsonBodySchema = z
         z
           .object({
             catalogoPecaId: z.string().uuid(),
-            setorCorteOpcaoId: z.string().uuid(),
+            setorCorteOpcaoId: z.string().uuid().nullable().optional(),
             descricao: z.string().trim().max(1000).nullable().optional(),
           })
           .strict(),

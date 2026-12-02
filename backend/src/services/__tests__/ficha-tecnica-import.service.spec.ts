@@ -41,6 +41,13 @@ const MARCA_NIKE: Marca = { id: '01950f40-0000-7000-8000-000000000101', nome: 'N
 const MARCA_FILA: Marca = { id: '01950f40-0000-7000-8000-000000000102', nome: 'FILA', ativo: true } as Marca;
 const MARCA_UMBRO: Marca = { id: '01950f40-0000-7000-8000-000000000103', nome: 'UMBRO', ativo: true } as Marca;
 
+const SUBSETOR_PONTE = {
+  id: '01950f40-0000-7000-8000-000000000200',
+  valor: 'Ponte',
+  label: 'Ponte',
+  ordem: 0,
+  ativo: true,
+} as ConfigOpcao;
 const SUBSETOR_LECTRA = {
   id: '01950f40-0000-7000-8000-000000000201',
   valor: 'Lectra',
@@ -75,6 +82,7 @@ const TIPO_SETOR_OPCOES = [
   { id: 't-nav', valor: 'NAVALHA', label: 'Navalha', ativo: true },
   { id: 't-telas', valor: 'TELAS', label: 'Telas', ativo: true },
   { id: 't-dub', valor: 'CORTE_DUBLAGEM', label: 'Corte Dublagem', ativo: true },
+  { id: 't-ponte', valor: 'CORTE_PONTE', label: 'Corte Ponte', ativo: true },
   { id: 't-lectra', valor: 'CORTE_LECTRA', label: 'Corte Lectra', ativo: true },
   { id: 't-couro', valor: 'CORTE_COURO', label: 'Corte Couro', ativo: true },
   { id: 't-laser', valor: 'CORTE_LASER', label: 'Corte Laser', ativo: true },
@@ -86,6 +94,7 @@ const TIPO_SETOR_OPCOES = [
   { id: 't-prefab', valor: 'PRE_FABRICADO', label: 'Pré-Fabricado', ativo: true },
   { id: 't-mont', valor: 'MONTAGEM', label: 'Montagem', ativo: true },
   { id: 't-vulc', valor: 'VULCANIZADO', label: 'Vulcanizado', ativo: true },
+  { id: 't-lab', valor: 'LABORATORIO', label: 'Laboratório', ativo: true },
 ] as ConfigOpcao[];
 
 const SETORES_SEST: Setor[] = [
@@ -93,6 +102,7 @@ const SETORES_SEST: Setor[] = [
   { id: 's-nav', plantaId: PLANTA_SEST, nome: 'Navalha', tipoOpcaoId: 't-nav', ordemFluxo: 1, isCondicional: false, slaPadraoMin: 210, ativo: true },
   { id: 's-telas', plantaId: PLANTA_SEST, nome: 'Telas', tipoOpcaoId: 't-telas', ordemFluxo: 1, isCondicional: true, slaPadraoMin: 240, ativo: true },
   { id: 's-dub', plantaId: PLANTA_SEST, nome: 'Corte Dublagem', tipoOpcaoId: 't-dub', ordemFluxo: 4, isCondicional: false, slaPadraoMin: 180, ativo: true },
+  { id: 's-ponte', plantaId: PLANTA_SEST, nome: 'Corte Ponte', tipoOpcaoId: 't-ponte', ordemFluxo: 5, isCondicional: false, slaPadraoMin: 240, ativo: true },
   { id: 's-lectra', plantaId: PLANTA_SEST, nome: 'Corte Lectra', tipoOpcaoId: 't-lectra', ordemFluxo: 5, isCondicional: false, slaPadraoMin: 240, ativo: true },
   { id: 's-couro', plantaId: PLANTA_SEST, nome: 'Corte Couro', tipoOpcaoId: 't-couro', ordemFluxo: 5, isCondicional: true, slaPadraoMin: 260, ativo: true },
   { id: 's-laser', plantaId: PLANTA_SEST, nome: 'Corte Laser', tipoOpcaoId: 't-laser', ordemFluxo: 5, isCondicional: true, slaPadraoMin: 280, ativo: true },
@@ -104,6 +114,7 @@ const SETORES_SEST: Setor[] = [
   { id: 's-prefab', plantaId: PLANTA_SEST, nome: 'Pré-Fabricado', tipoOpcaoId: 't-prefab', ordemFluxo: 10, isCondicional: true, slaPadraoMin: 490, ativo: true },
   { id: 's-mont', plantaId: PLANTA_SEST, nome: 'Montagem', tipoOpcaoId: 't-mont', ordemFluxo: 11, isCondicional: false, slaPadraoMin: 530, ativo: true },
   { id: 's-vulc', plantaId: PLANTA_SEST, nome: 'Vulcanizado', tipoOpcaoId: 't-vulc', ordemFluxo: 11, isCondicional: true, slaPadraoMin: 460, ativo: true },
+  { id: 's-lab', plantaId: PLANTA_SEST, nome: 'Laboratório', tipoOpcaoId: 't-lab', ordemFluxo: 12, isCondicional: false, slaPadraoMin: 360, ativo: true },
 ] as Setor[];
 
 const CATALOGO_PECAS: CatalogoPeca[] = [
@@ -169,7 +180,19 @@ function createMockManager(overrides?: {
         };
       }
       if (entity === ConfigOpcao) {
+        const subsetores = [
+          SUBSETOR_PONTE,
+          SUBSETOR_LECTRA,
+          SUBSETOR_COURO,
+          SUBSETOR_LASER,
+          SUBSETOR_DUBLAGEM,
+        ].map((s) => ({ ...s, categoria: { slug: 'subsetor_corte', ativo: true } }));
         return {
+          find: vi.fn().mockImplementation(async ({ where }: any) => {
+            const ids: string[] | undefined = where?.id?._value;
+            const all = [...subsetores, ...TIPO_SETOR_OPCOES];
+            return ids ? all.filter((o) => ids.includes(o.id)) : all;
+          }),
           createQueryBuilder: vi.fn(() => {
             let slugFilter: string | null = null;
             let idsFilter: string[] | null = null;
@@ -181,13 +204,13 @@ function createMockManager(overrides?: {
                 return qb;
               }),
               andWhere: vi.fn((_sql: string, params: any) => {
+                if (params?.opcoesCorteIds) idsFilter = params.opcoesCorteIds;
                 if (params?.slug) slugFilter = params.slug;
                 return qb;
               }),
               orderBy: vi.fn().mockReturnThis(),
               getMany: vi.fn(async () => {
                 if (slugFilter === 'setor_tipo') return TIPO_SETOR_OPCOES;
-                const subsetores = [SUBSETOR_LECTRA, SUBSETOR_COURO, SUBSETOR_LASER, SUBSETOR_DUBLAGEM];
                 return idsFilter ? subsetores.filter((s) => idsFilter!.includes(s.id)) : subsetores;
               }),
             };
@@ -295,7 +318,7 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(rows[0].FIC_OBS).toContain('INFORMAÇÕES CORTE (CAMADAS)');
   });
 
-  it('processa CSV estilo Nike (múltiplas peças, bloco CAMADAS, sub-setores automáticos, PRC_SEQ e sem DISTRIBUICAO)', async () => {
+  it('processa CSV estilo Nike (múltiplas peças com sub-setor padrão desacoplado, bloco CAMADAS, PREN/FUSE -> Apoio, Corte Automático padrão e sem DISTRIBUICAO)', async () => {
     const csvNike = [
       'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
       'NK-9001;REF-9001;TENIS NIKE AIR ZOOM;AZUL/BRANCO;40;MONTAGEM;CABEDAL MONTAGEM;;',
@@ -330,35 +353,35 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(p026.nome).toBe('GASPEA-1');
     expect(p026.camadas).toBe('4 CAMADAS');
     expect(p026.descricao).toContain('Camadas: 4 CAMADAS');
-    expect(p026.setorCorteOpcaoId).toBe(SUBSETOR_COURO.id);
+    // Subida da ficha desacoplada de escolha manual/heurística por peça: recebe sub-setor padrão (Lectra)
+    expect(preview.pecas.every((p) => p.setorCorteOpcaoId === SUBSETOR_LECTRA.id)).toBe(true);
 
-    const p110 = preview.pecas.find((p) => p.numero === '110')!;
-    expect(p110.setorCorteOpcaoId).toBe(SUBSETOR_DUBLAGEM.id);
-
-    const p080 = preview.pecas.find((p) => p.numero === '080')!;
-    expect(p080.setorCorteOpcaoId).toBe(SUBSETOR_LASER.id);
-
-    // Rota ordenada por PRC_SEQ (20 -> 25 -> 30 -> 40), sem DISTRIBUICAO e com SLA do setor do banco
+    // Rota ordenada por PRC_SEQ (20 -> 25 -> 30 -> 40), sem DISTRIBUICAO e alinhada ao Construtor de Rota
     const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
     expect(tiposRota).not.toContain('DISTRIBUICAO');
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
       'CORTE_DUBLAGEM',
-      'CORTE_COURO',
-      'CORTE_LASER',
+      'CORTE_PONTE',
+      'CORTE_LECTRA',
       'APOIO',
       'COSTURA',
       'MONTAGEM',
+      'LABORATORIO',
     ]);
 
+    const etapaApoio = preview.rotaSugerida.find((r) => r.setorTipo === 'APOIO')!;
+    expect(etapaApoio.bipagemApenasSaida).toBe(true);
+    expect(etapaApoio.origemProcesso).toBe('PREN/FUSE');
+
     const etapaCostura = preview.rotaSugerida.find((r) => r.setorTipo === 'COSTURA')!;
-    expect(etapaCostura.slaAlvoMin).toBe(510); // SLA do banco, nunca 120 fixo
+    expect(etapaCostura.slaAlvoMin).toBe(510); // SLA do banco
     const etapaMontagem = preview.rotaSugerida.find((r) => r.setorTipo === 'MONTAGEM')!;
     expect(etapaMontagem.slaAlvoMin).toBe(530);
   });
 
-  it('processa CSV estilo Fila (apenas PÇ 2XXX sem camadas, ignora fitas na COSTURA e COSTURA PROGRAMADA)', async () => {
+  it('processa CSV estilo Fila (apenas PÇ 2XXX sem camadas, ignora fitas na COSTURA e inclui Telas com Serigrafia)', async () => {
     const csvFila = [
       'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
       'FL-2025;F01;TENIS FILA KR6;LARANJA;1;CORTE;GASPEA MESH;PÇ 2026;',
@@ -383,19 +406,24 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
-      'CORTE_LECTRA',
       'TELAS',
+      'CORTE_DUBLAGEM',
+      'CORTE_PONTE',
+      'CORTE_LECTRA',
       'SERIGRAFIA',
+      'APOIO',
       'COSTURA_PROGRAMADA',
       'COSTURA',
       'MONTAGEM',
+      'LABORATORIO',
     ]);
   });
 
-  it('inclui Pré-Fabricado e Vulcanizado via flags explícitas e aplica overrides de sub-setor e SLA', async () => {
+  it('inclui Pré-Fabricado e Vulcanizado via flags explícitas, aplica overrides de sub-setor/SLA e valida com routeIntegrity', async () => {
     const csvBase = [
       'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
       'UMB-10;U10;CHUTEIRA UMBRO PRO;PRETO;1;CORTE;CABEDAL;PÇ 2026;',
+      'UMB-10;U10;CHUTEIRA UMBRO PRO;PRETO;1;CORTE;SOLADO;PÇ 2050;',
       'UMB-10;U10;CHUTEIRA UMBRO PRO;PRETO;2;COSTURA;COSTURA;PÇ 2999;',
       'UMB-10;U10;CHUTEIRA UMBRO PRO;PRETO;3;MONTAGEM;MONTAGEM;;',
     ].join('\n');
@@ -407,25 +435,108 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       plantaId: PLANTA_SEST,
       incluirPreFabricado: true,
       incluirVulcanizado: true,
-      pecasOverrides: { '026': SUBSETOR_LASER.id },
+      pecasOverrides: { '026': SUBSETOR_PONTE.id, '050': SUBSETOR_LASER.id },
       slasPorSetor: { 's-mont': 720 },
     });
 
     expect(preview.incluirPreFabricado).toBe(true);
     expect(preview.incluirVulcanizado).toBe(true);
-    expect(preview.pecas[0].setorCorteOpcaoId).toBe(SUBSETOR_LASER.id);
+    expect(preview.pecas.find((p) => p.numero === '026')?.setorCorteOpcaoId).toBe(SUBSETOR_PONTE.id);
+    expect(preview.pecas.find((p) => p.numero === '050')?.setorCorteOpcaoId).toBe(SUBSETOR_LASER.id);
 
     const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
+      'CORTE_DUBLAGEM',
+      'CORTE_PONTE',
+      'CORTE_LECTRA',
       'CORTE_LASER',
+      'APOIO',
       'COSTURA',
       'PRE_FABRICADO',
       'MONTAGEM',
       'VULCANIZADO',
+      'LABORATORIO',
     ]);
     expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaAlvoMin).toBe(720);
+
+    // Quando ao menos uma peça está em Ponte e uma em Lectra, a rota gerada passa na validação estrita do routeIntegrity
+    const previewPonteLectra = await service.gerarPrevia(csvBase, {
+      plantaId: PLANTA_SEST,
+      pecasOverrides: { '026': SUBSETOR_PONTE.id },
+    });
+    await expect(
+      routeIntegrity.validateRouteIntegrity(
+        manager,
+        previewPonteLectra.rotaSugerida,
+        previewPonteLectra.pecas,
+        PLANTA_SEST,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('mapeia variações de PREN/FUSE (PREN, FUSE, PRENSA, PREN / FUSE, APOIO) para Apoio sem capturar Pré-Fabricado', async () => {
+    for (const proc of ['PREN/FUSE', 'PREN / FUSE', 'PREN', 'FUSE', 'PRENSA', 'APOIO']) {
+      const csv = [
+        'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+        `NK-PREN;REF-P;TENIS NIKE TESTE;PRETO;10;CORTE;CABEDAL;PÇ 2026;`,
+        `NK-PREN;REF-P;TENIS NIKE TESTE;PRETO;20;${proc};PROCESSO APOIO;;`,
+        `NK-PREN;REF-P;TENIS NIKE TESTE;PRETO;30;COSTURA;COSTURA;;`,
+        `NK-PREN;REF-P;TENIS NIKE TESTE;PRETO;40;MONTAGEM;MONTAGEM;;`,
+      ].join('\n');
+
+      const manager = createMockManager();
+      (AppDataSource as any).manager = manager;
+
+      const preview = await service.gerarPrevia(csv, { plantaId: PLANTA_SEST });
+      const apoioEtapas = preview.rotaSugerida.filter((r) => r.setorTipo === 'APOIO');
+      expect(apoioEtapas).toHaveLength(1);
+      expect(apoioEtapas[0].bipagemApenasSaida).toBe(true);
+      expect(apoioEtapas[0].origemProcesso).toBe(proc);
+    }
+  });
+
+  it('usa SLA padrão de 24h (1440 min) como fallback e aceita peças sem setorCorteOpcaoId na importação', async () => {
+    const setoresSemSla = SETORES_SEST.map((s) =>
+      s.id === 's-cost' || s.id === 's-mont' ? { ...s, slaPadraoMin: 0 } : s,
+    );
+    const manager = createMockManager({ setores: setoresSemSla });
+    (AppDataSource as any).manager = manager;
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(manager));
+
+    const csvBase = [
+      'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+      'NK-SLA;REF-SLA;TENIS NIKE SLA;PRETO;10;CORTE;CABEDAL;PÇ 2026;',
+      'NK-SLA;REF-SLA;TENIS NIKE SLA;PRETO;20;COSTURA;COSTURA;;',
+      'NK-SLA;REF-SLA;TENIS NIKE SLA;PRETO;30;MONTAGEM;MONTAGEM;;',
+    ].join('\n');
+
+    const preview = await service.gerarPrevia(csvBase, { plantaId: PLANTA_SEST });
+    expect(preview.rotaSugerida.find((r) => r.setorTipo === 'COSTURA')?.slaAlvoMin).toBe(1440);
+    expect(preview.rotaSugerida.find((r) => r.setorTipo === 'MONTAGEM')?.slaAlvoMin).toBe(1440);
+
+    await service.importarDePrevia(
+      {
+        plantaId: PLANTA_SEST,
+        marcaId: MARCA_NIKE.id,
+        modelo: { codigoProduto: 'NK-SLA', nome: 'TENIS NIKE SLA' },
+        pecas: [{ catalogoPecaId: 'cat-026' }],
+        rota: [
+          { setorId: 's-almox', ordem: 1, tipoExecucao: 'PARALELO' as any },
+          { setorId: 's-nav', ordem: 1, tipoExecucao: 'PARALELO' as any },
+          { setorId: 's-cost', ordem: 2 },
+        ],
+      },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
+
+    const txState = manager.__getResult();
+    expect(txState.savedPecas[0].setorCorteOpcaoId).toBe(SUBSETOR_LECTRA.id);
+    expect(txState.savedRotas[0].ordem).toBe(1);
+    expect(txState.savedRotas[1].ordem).toBe(1);
+    expect(txState.savedRotas[2].ordem).toBe(2);
+    expect(txState.savedRotas[2].slaAlvoMin).toBe(1440);
   });
 
   it('rejeita importação de prévia quando a rota contém setor de outra planta (isolamento de planta)', async () => {

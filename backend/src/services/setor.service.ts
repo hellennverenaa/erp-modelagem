@@ -13,26 +13,28 @@ export interface SetorConfigPadrao {
   slaPadraoMin: number;
 }
 
+export const DEFAULT_SLA_PADRAO_MIN = 1440;
+
 export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
-  { nome: 'Almoxarifado da Modelagem', tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, condicional: false, slaPadraoMin: 120 },
-  { nome: 'Navalha', tipo: 'NAVALHA', ordem: 1, condicional: false, slaPadraoMin: 240 },
-  { nome: 'Telas', tipo: 'TELAS', ordem: 1, condicional: true, slaPadraoMin: 240 },
-  { nome: 'Corte Dublagem', tipo: 'CORTE_DUBLAGEM', ordem: 4, condicional: false, slaPadraoMin: 180 },
-  { nome: 'Corte Ponte', tipo: 'CORTE_PONTE', ordem: 5, condicional: false, slaPadraoMin: 240 },
-  { nome: 'Corte Lectra', tipo: 'CORTE_LECTRA', ordem: 5, condicional: false, slaPadraoMin: 240 },
-  { nome: 'Corte Atom', tipo: 'CORTE_ATOM', ordem: 5, condicional: true, slaPadraoMin: 240 },
-  { nome: 'Corte CN', tipo: 'CORTE_CN', ordem: 5, condicional: true, slaPadraoMin: 240 },
-  { nome: 'Corte Couro', tipo: 'CORTE_COURO', ordem: 5, condicional: true, slaPadraoMin: 240 },
-  { nome: 'Corte Laser', tipo: 'CORTE_LASER', ordem: 5, condicional: true, slaPadraoMin: 240 },
-  { nome: 'Serigrafia', tipo: 'SERIGRAFIA', ordem: 6, condicional: true, slaPadraoMin: 480 },
-  { nome: 'Apoio', tipo: 'APOIO', ordem: 7, condicional: false, slaPadraoMin: 240 },
-  { nome: 'Bordado', tipo: 'BORDADO', ordem: 8, condicional: true, slaPadraoMin: 480 },
-  { nome: 'Costura Programada', tipo: 'COSTURA_PROGRAMADA', ordem: 8, condicional: true, slaPadraoMin: 480 },
-  { nome: 'Costura', tipo: 'COSTURA', ordem: 9, condicional: false, slaPadraoMin: 480 },
-  { nome: 'Pré-Fabricado', tipo: 'PRE_FABRICADO', ordem: 10, condicional: true, slaPadraoMin: 480 },
-  { nome: 'Montagem', tipo: 'MONTAGEM', ordem: 11, condicional: false, slaPadraoMin: 480 },
-  { nome: 'Vulcanizado', tipo: 'VULCANIZADO', ordem: 11, condicional: true, slaPadraoMin: 480 },
-  { nome: 'Laboratório', tipo: 'LABORATORIO', ordem: 12, condicional: false, slaPadraoMin: 360 },
+  { nome: 'Almoxarifado da Modelagem', tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Navalha', tipo: 'NAVALHA', ordem: 1, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Telas', tipo: 'TELAS', ordem: 1, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Dublagem', tipo: 'CORTE_DUBLAGEM', ordem: 4, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Ponte', tipo: 'CORTE_PONTE', ordem: 5, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Lectra', tipo: 'CORTE_LECTRA', ordem: 5, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Atom', tipo: 'CORTE_ATOM', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte CN', tipo: 'CORTE_CN', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Couro', tipo: 'CORTE_COURO', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Laser', tipo: 'CORTE_LASER', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Serigrafia', tipo: 'SERIGRAFIA', ordem: 6, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Apoio', tipo: 'APOIO', ordem: 7, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Bordado', tipo: 'BORDADO', ordem: 8, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Costura Programada', tipo: 'COSTURA_PROGRAMADA', ordem: 8, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Costura', tipo: 'COSTURA', ordem: 9, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Pré-Fabricado', tipo: 'PRE_FABRICADO', ordem: 10, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Montagem', tipo: 'MONTAGEM', ordem: 11, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Vulcanizado', tipo: 'VULCANIZADO', ordem: 11, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Laboratório', tipo: 'LABORATORIO', ordem: 12, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
 ] as const;
 
 /**
