@@ -18,7 +18,7 @@ import {
 import api, { isTransientApiFailure } from '../../api/axios'
 import { authStore } from '../../api/auth.store'
 import type { Planta } from '../../api/config.store'
-import type { Marca, MaquinaOpcao } from '../../composables/useGestaoModelos'
+import type { Marca } from '../../composables/useGestaoModelos'
 import { gerarUuidV4 } from '../../composables/useKioskQueue'
 
 export interface FichaTecnicaAlerta {
@@ -87,7 +87,6 @@ export interface FichaTecnicaImportResult {
 const props = defineProps<{
   modelValue: boolean
   marcas: Marca[]
-  maquinasCorte: MaquinaOpcao[]
   plantas: Planta[]
 }>()
 
@@ -117,7 +116,19 @@ const rotaEditable = ref<FichaTecnicaRotaEtapaPreview[]>([])
 const showPecasEditor = ref(false)
 const showRotaEditor = ref(false)
 const searchPeca = ref('')
-const bulkSetorCorteId = ref('')
+
+const DEFAULT_SLA_HORAS = 24
+const DEFAULT_SLA_MIN = DEFAULT_SLA_HORAS * 60
+const SLA_PRESETS_HORAS = [12, 24, 48] as const
+
+interface RotaEtapaAgrupada {
+  key: string
+  label: string
+  sublabel: string | null
+  setorIds: string[]
+  slaHoras: number
+  isParallel: boolean
+}
 
 let previewAbortController: AbortController | null = null
 let pendingIdempotencyKey: string | null = null
@@ -130,15 +141,175 @@ const activePlantaId = computed(
 
 const marcaIdentificada = computed(() => Boolean(preview.value?.marca?.id))
 
-const resumoSetoresCorte = computed(() => {
-  const counts = new Map<string, number>()
-  for (const peca of pecasEditable.value) {
-    const label = peca.setorCorteOpcaoLabel || 'Sem setor'
-    counts.set(label, (counts.get(label) || 0) + 1)
+function normalizeRouteKey(value: string | null | undefined): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase()
+}
+
+function resolveRouteGroupMeta(
+  etapa: FichaTecnicaRotaEtapaPreview,
+  hasTelas: boolean,
+): { key: string; label: string; sublabel: string | null; isParallel: boolean } {
+  const tipo = normalizeRouteKey(etapa.setorTipo)
+  const nome = normalizeRouteKey(etapa.setorNome)
+  const origem = normalizeRouteKey(etapa.origemProcesso)
+
+  if (
+    tipo === 'ALMOXARIFADO_MODELAGEM' ||
+    tipo === 'NAVALHA' ||
+    tipo === 'TELAS' ||
+    nome === 'ALMOXARIFADO DA MODELAGEM' ||
+    nome === 'NAVALHA' ||
+    nome === 'TELAS'
+  ) {
+    return {
+      key: 'conferencia-inicial',
+      label: 'Conferência Inicial',
+      sublabel: 'Almoxarifado · Navalha',
+      isParallel: false,
+    }
   }
-  return Array.from(counts.entries())
-    .map(([label, count]) => ({ label, count }))
-    .sort((a, b) => b.count - a.count)
+
+  if (
+    tipo === 'CORTE' ||
+    tipo === 'CORTE_DUBLAGEM' ||
+    tipo === 'CORTE_PONTE' ||
+    tipo === 'CORTE_LECTRA' ||
+    tipo === 'CORTE_ATOM' ||
+    tipo === 'CORTE_CN' ||
+    tipo === 'CORTE_COURO' ||
+    tipo === 'CORTE_LASER' ||
+    nome.startsWith('CORTE')
+  ) {
+    return {
+      key: 'corte-automatico',
+      label: 'Corte Automático',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'SERIGRAFIA' || nome === 'SERIGRAFIA') {
+    return {
+      key: 'serigrafia',
+      label: 'Serigrafia',
+      sublabel: hasTelas ? '+ Telas' : null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'APOIO' || nome === 'APOIO' || /(^|[^A-Z])(PREN|PRENSA|PRENSAGEM|FUSE|APOIO)([^A-Z]|$)/.test(origem)) {
+    return {
+      key: 'apoio',
+      label: 'Apoio',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'BORDADO' || nome === 'BORDADO') {
+    return {
+      key: 'bordado',
+      label: 'Bordado',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'COSTURA_PROGRAMADA' || nome === 'COSTURA PROGRAMADA') {
+    return {
+      key: 'costura-programada',
+      label: 'Costura Programada',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'COSTURA' || nome === 'COSTURA') {
+    return {
+      key: 'costura',
+      label: 'Costura',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'PRE_FABRICADO' || nome === 'PRE-FABRICADO' || nome === 'PRE FABRICADO') {
+    return {
+      key: 'pre-fabricado',
+      label: 'Pré-Fabricado',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'MONTAGEM' || nome === 'MONTAGEM') {
+    return {
+      key: 'montagem',
+      label: 'Montagem',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  if (tipo === 'VULCANIZADO' || nome === 'VULCANIZADO' || nome === 'VULCANIZACAO') {
+    return {
+      key: 'vulcanizado',
+      label: 'Vulcanizado',
+      sublabel: null,
+      isParallel: etapa.tipoExecucao === 'PARALELO',
+    }
+  }
+
+  if (tipo === 'LABORATORIO' || nome === 'LABORATORIO') {
+    return {
+      key: 'laboratorio',
+      label: 'Laboratório',
+      sublabel: null,
+      isParallel: false,
+    }
+  }
+
+  return {
+    key: `setor-${etapa.setorId}`,
+    label: etapa.setorNome,
+    sublabel: null,
+    isParallel: etapa.tipoExecucao === 'PARALELO',
+  }
+}
+
+const rotaAgrupada = computed<RotaEtapaAgrupada[]>(() => {
+  const hasTelas = rotaEditable.value.some(
+    (e) => normalizeRouteKey(e.setorTipo) === 'TELAS' || normalizeRouteKey(e.setorNome) === 'TELAS',
+  )
+  const groups = new Map<string, RotaEtapaAgrupada>()
+
+  for (const etapa of rotaEditable.value) {
+    const meta = resolveRouteGroupMeta(etapa, hasTelas)
+    const existing = groups.get(meta.key)
+    if (existing) {
+      existing.setorIds.push(etapa.setorId)
+    } else {
+      const slaHoras = Math.max(
+        1,
+        Math.min(168, Math.round((etapa.slaAlvoMin || DEFAULT_SLA_MIN) / 60)),
+      )
+      groups.set(meta.key, {
+        key: meta.key,
+        label: meta.label,
+        sublabel: meta.sublabel,
+        setorIds: [etapa.setorId],
+        slaHoras,
+        isParallel: meta.isParallel,
+      })
+    }
+  }
+
+  return Array.from(groups.values())
 })
 
 const filteredPecasEditable = computed(() => {
@@ -178,7 +349,6 @@ function resetState() {
   showPecasEditor.value = false
   showRotaEditor.value = false
   searchPeca.value = ''
-  bulkSetorCorteId.value = ''
   selectedPlantaId.value = authStore.user.value?.plantaId || props.plantas[0]?.id || ''
 }
 
@@ -217,59 +387,18 @@ watch(
   },
 )
 
-function formatSlaTotal(min: number): string {
-  const safe = Math.max(1, Math.min(10080, Math.round(min || 1)))
-  const h = Math.floor(safe / 60)
-  const m = safe % 60
-  if (h > 0 && m > 0) return `${h}h ${String(m).padStart(2, '0')}m`
-  if (h > 0) return `${h}h`
-  return `${m}m`
-}
-
-function getHoras(min: number): number {
-  return Math.floor(Math.max(1, min) / 60)
-}
-
-function getMinutos(min: number): number {
-  return Math.max(1, min) % 60
-}
-
-function updateEtapaSla(index: number, horasRaw: string, minutosRaw: string) {
-  const etapa = rotaEditable.value[index]
-  if (!etapa) return
-  const h = Math.max(0, Math.min(168, Number(horasRaw) || 0))
-  const m = Math.max(0, Math.min(59, Number(minutosRaw) || 0))
-  const total = Math.max(1, Math.min(10080, h * 60 + m))
-  etapa.slaAlvoMin = total
-}
-
-function selecionarSubsetorPecaPorId(catalogoPecaId: string, opcaoId: string) {
-  const peca = pecasEditable.value.find((p) => p.catalogoPecaId === catalogoPecaId)
-  const opcao = props.maquinasCorte.find((m) => m.id === opcaoId)
-  if (!peca || !opcao) return
-  peca.setorCorteOpcaoId = opcao.id
-  peca.setorCorteOpcaoValor = opcao.valor
-  peca.setorCorteOpcaoLabel = opcao.label
-}
-
-function aplicarSetorCorteATodas() {
-  const opcao = props.maquinasCorte.find((m) => m.id === bulkSetorCorteId.value)
-  if (!opcao) return
-  for (const peca of pecasEditable.value) {
-    peca.setorCorteOpcaoId = opcao.id
-    peca.setorCorteOpcaoValor = opcao.valor
-    peca.setorCorteOpcaoLabel = opcao.label
-  }
-}
-
-function buildOverridesMap(): Record<string, string> {
-  const map: Record<string, string> = {}
-  for (const p of pecasEditable.value) {
-    if (p.catalogoPecaId && p.setorCorteOpcaoId) {
-      map[p.catalogoPecaId] = p.setorCorteOpcaoId
+function updateGroupSlaHoras(setorIds: string[], horasRaw: number | string) {
+  const parsed = Number(horasRaw)
+  const horas =
+    Number.isFinite(parsed) && parsed > 0
+      ? Math.max(1, Math.min(168, Math.round(parsed)))
+      : 1
+  const slaMin = horas * 60
+  for (const etapa of rotaEditable.value) {
+    if (setorIds.includes(etapa.setorId)) {
+      etapa.slaAlvoMin = slaMin
     }
   }
-  return map
 }
 
 function buildSlasMap(): Record<string, number> {
@@ -286,6 +415,7 @@ async function requestPreview(file: File, preserveEdits = false) {
   previewAbortController?.abort()
   const controller = new AbortController()
   previewAbortController = controller
+  const previousSlas = preserveEdits ? buildSlasMap() : {}
 
   loadingPreview.value = true
   errorBanner.value = ''
@@ -300,13 +430,8 @@ async function requestPreview(file: File, preserveEdits = false) {
       if (selectedMarcaId.value) formData.append('marcaId', selectedMarcaId.value)
       formData.append('incluirPreFabricado', String(incluirPreFabricado.value))
       formData.append('incluirVulcanizado', String(incluirVulcanizado.value))
-      const overrides = buildOverridesMap()
-      if (Object.keys(overrides).length > 0) {
-        formData.append('pecasOverrides', JSON.stringify(overrides))
-      }
-      const slas = buildSlasMap()
-      if (Object.keys(slas).length > 0) {
-        formData.append('slasPorSetor', JSON.stringify(slas))
+      if (Object.keys(previousSlas).length > 0) {
+        formData.append('slasPorSetor', JSON.stringify(previousSlas))
       }
     }
 
@@ -326,7 +451,10 @@ async function requestPreview(file: File, preserveEdits = false) {
       selectedMarcaId.value = data.marca?.id || ''
     }
     pecasEditable.value = data.pecas.map((p) => ({ ...p }))
-    rotaEditable.value = data.rotaSugerida.map((r) => ({ ...r }))
+    rotaEditable.value = data.rotaSugerida.map((r) => ({
+      ...r,
+      slaAlvoMin: previousSlas[r.setorId] ?? DEFAULT_SLA_MIN,
+    }))
     step.value = 2
   } catch (err: any) {
     if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
@@ -354,7 +482,6 @@ function processFile(file: File | null | undefined) {
   showPecasEditor.value = false
   showRotaEditor.value = false
   searchPeca.value = ''
-  bulkSetorCorteId.value = ''
   void requestPreview(file, false)
 }
 
@@ -717,8 +844,8 @@ async function handleConfirmImport() {
                       {{ pecasEditable.length }}
                       {{
                         pecasEditable.length === 1
-                          ? 'peça encontrada automaticamente'
-                          : 'peças encontradas automaticamente'
+                          ? 'peça identificada e vinculada ao catálogo oficial'
+                          : 'peças identificadas e vinculadas ao catálogo oficial'
                       }}
                     </span>
                   </div>
@@ -729,15 +856,9 @@ async function handleConfirmImport() {
                 </div>
 
                 <template v-else>
-                  <div class="flex flex-wrap gap-1.5">
-                    <span
-                      v-for="item in resumoSetoresCorte"
-                      :key="item.label"
-                      class="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"
-                    >
-                      {{ item.label }}: <strong class="text-slate-900">{{ item.count }}</strong>
-                    </span>
-                  </div>
+                  <p class="text-xs text-slate-500 leading-relaxed">
+                    A definição da máquina de corte por peça poderá ser feita depois em Editar Peças.
+                  </p>
 
                   <button
                     type="button"
@@ -751,37 +872,10 @@ async function handleConfirmImport() {
                       aria-hidden="true"
                     />
                     <ChevronRight v-else :size="14" aria-hidden="true" />
-                    <span>Revisar ou alterar corte das peças (opcional)</span>
+                    <span>Ver peças encontradas (opcional)</span>
                   </button>
 
                   <div v-if="showPecasEditor" class="pt-3 border-t border-slate-100 space-y-3">
-                    <!-- Aplicar mesmo setor para todas -->
-                    <div class="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-2">
-                      <label class="block text-xs font-bold text-slate-700">
-                        Aplicar mesmo setor de corte para todas as peças
-                      </label>
-                      <div class="flex flex-col sm:flex-row gap-2">
-                        <select
-                          v-model="bulkSetorCorteId"
-                          class="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                          aria-label="Setor de corte para aplicar a todas as peças"
-                        >
-                          <option value="" disabled>Escolha um setor de corte...</option>
-                          <option v-for="op in maquinasCorte" :key="op.id" :value="op.id">
-                            {{ op.label }}
-                          </option>
-                        </select>
-                        <button
-                          type="button"
-                          :disabled="!bulkSetorCorteId"
-                          class="px-3 py-1.5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-                          @click="aplicarSetorCorteATodas"
-                        >
-                          Aplicar a todas
-                        </button>
-                      </div>
-                    </div>
-
                     <!-- Busca simples -->
                     <div class="relative">
                       <Search
@@ -797,7 +891,7 @@ async function handleConfirmImport() {
                       />
                     </div>
 
-                    <!-- Lista compacta com 1 select por peça -->
+                    <!-- Lista compacta somente leitura -->
                     <div class="max-h-60 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
                       <div
                         v-if="filteredPecasEditable.length === 0"
@@ -808,40 +902,22 @@ async function handleConfirmImport() {
                       <div
                         v-for="peca in filteredPecasEditable"
                         :key="peca.catalogoPecaId"
-                        class="px-3 py-2 flex items-center justify-between gap-3 bg-white"
+                        class="px-3 py-2 flex items-center gap-2 bg-white min-w-0"
                       >
-                        <div class="flex items-center gap-2 min-w-0">
-                          <span
-                            class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200/70 font-mono text-[11px] font-bold shrink-0"
-                          >
-                            {{ peca.numero }}
-                          </span>
-                          <div class="min-w-0">
-                            <span class="block text-xs font-semibold text-slate-900 truncate">
-                              {{ peca.nome }}
-                            </span>
-                            <span class="block text-[11px] text-slate-400">
-                              ERP {{ peca.codigoPecaErp }}
-                              <template v-if="peca.camadas"> · {{ peca.camadas }}</template>
-                            </span>
-                          </div>
-                        </div>
-
-                        <select
-                          :value="peca.setorCorteOpcaoId"
-                          :aria-label="`Setor de corte para ${peca.nome}`"
-                          class="w-40 shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                          @change="
-                            selecionarSubsetorPecaPorId(
-                              peca.catalogoPecaId,
-                              ($event.target as HTMLSelectElement).value,
-                            )
-                          "
+                        <span
+                          class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200/70 font-mono text-[11px] font-bold shrink-0"
                         >
-                          <option v-for="op in maquinasCorte" :key="op.id" :value="op.id">
-                            {{ op.label }}
-                          </option>
-                        </select>
+                          {{ peca.numero }}
+                        </span>
+                        <div class="min-w-0 flex-1">
+                          <span class="block text-xs font-semibold text-slate-900 truncate">
+                            {{ peca.nome }}
+                          </span>
+                          <span class="block text-[11px] text-slate-400">
+                            ERP {{ peca.codigoPecaErp }}
+                            <template v-if="peca.camadas"> · {{ peca.camadas }}</template>
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -853,7 +929,7 @@ async function handleConfirmImport() {
                 <div class="flex items-center justify-between gap-3">
                   <div class="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <Route :size="16" class="text-slate-600 shrink-0" aria-hidden="true" />
-                    <span>Rota de Produção ({{ rotaEditable.length }} etapas)</span>
+                    <span>Rota de Produção ({{ rotaAgrupada.length }} etapas)</span>
                   </div>
                   <span
                     v-if="loadingPreview"
@@ -864,20 +940,23 @@ async function handleConfirmImport() {
                   </span>
                 </div>
 
-                <div v-if="rotaEditable.length === 0" class="text-xs text-slate-500 py-1">
+                <div v-if="rotaAgrupada.length === 0" class="text-xs text-slate-500 py-1">
                   Nenhuma etapa de rota pôde ser gerada para a planta selecionada.
                 </div>
 
                 <template v-else>
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <template v-for="(etapa, idx) in rotaEditable" :key="`${etapa.setorId}-${idx}`">
+                    <template v-for="(grupo, idx) in rotaAgrupada" :key="grupo.key">
                       <span
-                        class="inline-flex items-center rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
+                        class="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
                       >
-                        {{ etapa.setorNome }}
+                        <span>{{ grupo.label }}</span>
+                        <span v-if="grupo.sublabel" class="text-[11px] font-medium text-slate-500">
+                          ({{ grupo.sublabel }})
+                        </span>
                       </span>
                       <ChevronRight
-                        v-if="idx < rotaEditable.length - 1"
+                        v-if="idx < rotaAgrupada.length - 1"
                         :size="13"
                         class="text-slate-400 shrink-0"
                         aria-hidden="true"
@@ -905,60 +984,62 @@ async function handleConfirmImport() {
                     class="pt-3 border-t border-slate-100 divide-y divide-slate-100"
                   >
                     <div
-                      v-for="(etapa, idx) in rotaEditable"
-                      :key="`edit-${etapa.setorId}-${idx}`"
-                      class="py-2.5 flex items-center justify-between gap-3"
+                      v-for="(grupo, idx) in rotaAgrupada"
+                      :key="`edit-${grupo.key}`"
+                      class="py-2.5 flex items-center justify-between gap-3 flex-wrap"
                     >
                       <div class="flex items-center gap-2 min-w-0">
                         <span class="text-xs font-mono font-bold text-slate-400 shrink-0">
-                          #{{ etapa.ordem }}
+                          #{{ idx + 1 }}
                         </span>
-                        <span class="text-xs font-semibold text-slate-900 truncate">
-                          {{ etapa.setorNome }}
-                        </span>
+                        <div class="min-w-0">
+                          <span class="text-xs font-semibold text-slate-900">
+                            {{ grupo.label }}
+                          </span>
+                          <span
+                            v-if="grupo.sublabel"
+                            class="ml-1.5 text-[11px] font-medium text-slate-500"
+                          >
+                            ({{ grupo.sublabel }})
+                          </span>
+                        </div>
                       </div>
 
                       <div class="flex items-center gap-1.5 shrink-0 text-xs text-slate-600">
+                        <div class="inline-flex items-center gap-1 mr-1">
+                          <button
+                            v-for="preset in SLA_PRESETS_HORAS"
+                            :key="preset"
+                            type="button"
+                            class="px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors"
+                            :class="
+                              grupo.slaHoras === preset
+                                ? 'bg-blue-50 border-blue-300 text-blue-700'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            "
+                            @click="updateGroupSlaHoras(grupo.setorIds, preset)"
+                          >
+                            {{ preset }}h
+                          </button>
+                        </div>
                         <Clock :size="13" class="text-slate-400" aria-hidden="true" />
                         <label class="inline-flex items-center gap-1">
                           <input
                             type="number"
-                            min="0"
+                            min="1"
                             max="168"
-                            class="w-12 rounded-md border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                            :value="getHoras(etapa.slaAlvoMin)"
-                            :aria-label="`Horas de SLA para ${etapa.setorNome}`"
+                            class="w-14 rounded-md border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
+                            :value="grupo.slaHoras"
+                            :aria-label="`Horas de SLA para ${grupo.label}`"
                             @input="
-                              updateEtapaSla(
-                                idx,
+                              updateGroupSlaHoras(
+                                grupo.setorIds,
                                 ($event.target as HTMLInputElement).value,
-                                String(getMinutos(etapa.slaAlvoMin)),
                               )
                             "
                           />
                           <span>h</span>
                         </label>
-                        <label class="inline-flex items-center gap-1">
-                          <input
-                            type="number"
-                            min="0"
-                            max="59"
-                            class="w-12 rounded-md border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                            :value="getMinutos(etapa.slaAlvoMin)"
-                            :aria-label="`Minutos de SLA para ${etapa.setorNome}`"
-                            @input="
-                              updateEtapaSla(
-                                idx,
-                                String(getHoras(etapa.slaAlvoMin)),
-                                ($event.target as HTMLInputElement).value,
-                              )
-                            "
-                          />
-                          <span>m</span>
-                        </label>
-                        <span class="w-14 text-right font-mono text-[11px] font-semibold text-slate-500">
-                          {{ formatSlaTotal(etapa.slaAlvoMin) }}
-                        </span>
                       </div>
                     </div>
                   </div>

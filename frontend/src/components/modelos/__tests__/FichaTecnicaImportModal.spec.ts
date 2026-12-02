@@ -30,14 +30,30 @@ const marcasMock = [
   { id: 'marca-2', nome: 'Adidas', ativo: true },
 ]
 
-const maquinasCorteMock = [
-  { id: 'op-lectra', valor: 'LECTRA', label: 'Lectra', ordem: 1, ativo: true },
-  { id: 'op-dublagem', valor: 'DUBLAGEM', label: 'Dublagem', ordem: 2, ativo: true },
-]
-
 const plantasMock = [
   { id: 'planta-1', nome: 'Planta Matriz', cidade: 'Ivoti', ativo: true },
 ]
+
+function makeEtapa(
+  setorId: string,
+  setorNome: string,
+  setorTipo: string | null,
+  ordem: number,
+  origemProcesso: string,
+  tipoExecucao: 'SEQUENCIAL' | 'PARALELO' = 'SEQUENCIAL',
+) {
+  return {
+    setorId,
+    setorNome,
+    setorTipo,
+    ordem,
+    slaAlvoMin: 120,
+    obrigatorio: true,
+    tipoExecucao,
+    bipagemApenasSaida: false,
+    origemProcesso,
+  }
+}
 
 function buildPreview(overrides: Partial<FichaTecnicaPreviewResult> = {}): FichaTecnicaPreviewResult {
   return {
@@ -76,31 +92,22 @@ function buildPreview(overrides: Partial<FichaTecnicaPreviewResult> = {}): Ficha
       },
     ],
     rotaSugerida: [
-      {
-        setorId: 'set-corte',
-        setorNome: 'Corte',
-        setorTipo: 'CORTE',
-        ordem: 1,
-        slaAlvoMin: 120,
-        obrigatorio: true,
-        tipoExecucao: 'SEQUENCIAL',
-        bipagemApenasSaida: false,
-        origemProcesso: 'CORTE',
-      },
-      {
-        setorId: 'set-costura',
-        setorNome: 'Costura',
-        setorTipo: 'COSTURA',
-        ordem: 2,
-        slaAlvoMin: 240,
-        obrigatorio: true,
-        tipoExecucao: 'SEQUENCIAL',
-        bipagemApenasSaida: false,
-        origemProcesso: 'COSTURA',
-      },
+      makeEtapa('set-almox', 'Almoxarifado da Modelagem', 'ALMOXARIFADO_MODELAGEM', 1, 'CORTE', 'PARALELO'),
+      makeEtapa('set-navalha', 'Navalha', 'NAVALHA', 1, 'CORTE', 'PARALELO'),
+      makeEtapa('set-telas', 'Telas', 'TELAS', 1, 'SERIGRAFIA', 'PARALELO'),
+      makeEtapa('set-dub', 'Corte Dublagem', 'CORTE_DUBLAGEM', 2, 'CORTE'),
+      makeEtapa('set-ponte', 'Corte Ponte', 'CORTE_PONTE', 3, 'CORTE', 'PARALELO'),
+      makeEtapa('set-lectra', 'Corte Lectra', 'CORTE_LECTRA', 3, 'CORTE', 'PARALELO'),
+      makeEtapa('set-serig', 'Serigrafia', 'SERIGRAFIA', 4, 'SERIGRAFIA'),
+      makeEtapa('set-apoio', 'Apoio', 'APOIO', 5, 'PRENSA'),
+      makeEtapa('set-cost-prog', 'Costura Programada', 'COSTURA_PROGRAMADA', 6, 'COSTURA PROGRAMADA'),
+      makeEtapa('set-costura', 'Costura', 'COSTURA', 7, 'COSTURA'),
+      makeEtapa('set-prefab', 'Pré-Fabricado', 'PRE_FABRICADO', 8, 'PRE-FABRICADO'),
+      makeEtapa('set-montagem', 'Montagem', 'MONTAGEM', 9, 'MONTAGEM'),
+      makeEtapa('set-vulc', 'Vulcanizado', 'VULCANIZADO', 9, 'VULCANIZADO', 'PARALELO'),
     ],
-    incluirPreFabricado: false,
-    incluirVulcanizado: false,
+    incluirPreFabricado: true,
+    incluirVulcanizado: true,
     alertas: [],
     ...overrides,
   }
@@ -119,7 +126,6 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
   const state = reactive({
     modelValue: true,
     marcas: marcasMock,
-    maquinasCorte: maquinasCorteMock,
     plantas: plantasMock,
     ...extraProps,
   })
@@ -139,7 +145,6 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
       <FichaTecnicaImportModal
         :model-value="state.modelValue"
         :marcas="state.marcas"
-        :maquinas-corte="state.maquinasCorte"
         :plantas="state.plantas"
         @update:model-value="onUpdate"
         @imported="onImported"
@@ -187,7 +192,7 @@ describe('FichaTecnicaImportModal', () => {
     cleanup = null
   })
 
-  it('transita do Passo 1 para o Passo 2 após preview e mantém seções de peças e rota recolhidas por padrão', async () => {
+  it('transita do Passo 1 para o Passo 2 após preview, exibe rota agrupada e mantém seções recolhidas por padrão', async () => {
     mockPost.mockResolvedValueOnce({ data: buildPreview() })
     const mounted = mountModal()
     cleanup = mounted.unmount
@@ -205,17 +210,31 @@ describe('FichaTecnicaImportModal', () => {
       }),
     )
 
-    expect(document.body.textContent).toContain('Passo 2 de 2')
-    expect(document.body.textContent).toContain('Conferência rápida')
-    expect(document.body.textContent).toContain('502698')
-    expect(document.body.textContent).toContain('AIR MAX TEST')
-    expect(document.body.textContent).toContain('2 peças encontradas automaticamente')
-    expect(document.body.textContent).toContain('Lectra: 1')
-    expect(document.body.textContent).toContain('Dublagem: 1')
+    const text = document.body.textContent || ''
+    expect(text).toContain('Passo 2 de 2')
+    expect(text).toContain('Conferência rápida')
+    expect(text).toContain('502698')
+    expect(text).toContain('AIR MAX TEST')
+    expect(text).toContain('2 peças identificadas e vinculadas ao catálogo oficial')
+    expect(text).toContain('A definição da máquina de corte por peça poderá ser feita depois em Editar Peças.')
+
+    // Rota agrupada com nomenclatura do RouteBuilder.vue (9 grupos a partir de 13 setores)
+    expect(text).toContain('Rota de Produção (9 etapas)')
+    expect(text).toContain('Conferência Inicial')
+    expect(text).toContain('Almoxarifado · Navalha')
+    expect(text).toContain('Corte Automático')
+    expect(text).toContain('Serigrafia')
+    expect(text).toContain('+ Telas')
+    expect(text).toContain('Apoio')
+    expect(text).toContain('Costura Programada')
+    expect(text).toContain('Costura')
+    expect(text).toContain('Pré-Fabricado')
+    expect(text).toContain('Montagem')
+    expect(text).toContain('Vulcanizado')
 
     // Marca identificada: não renderiza select de marca
     expect(document.body.querySelector('select[aria-label="Marca do modelo"]')).toBeNull()
-    expect(document.body.textContent).toContain('Nike')
+    expect(text).toContain('Nike')
 
     // Peças e rota recolhidas por padrão
     expect(document.body.querySelector('input[type="search"]')).toBeNull()
@@ -236,7 +255,7 @@ describe('FichaTecnicaImportModal', () => {
     expect(marcaSelect.value).toBe('')
   })
 
-  it('expande peças, aplica setor em massa, filtra por busca e usa 1 select por peça', async () => {
+  it('expande lista de peças somente leitura com busca local e sem seletores de máquina de corte', async () => {
     mockPost.mockResolvedValueOnce({ data: buildPreview() })
     const mounted = mountModal()
     cleanup = mounted.unmount
@@ -244,54 +263,28 @@ describe('FichaTecnicaImportModal', () => {
     await uploadCsvFile()
 
     const togglePecasBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Revisar ou alterar corte das peças'),
+      b.textContent?.includes('Ver peças encontradas (opcional)'),
     )
     expect(togglePecasBtn).toBeTruthy()
     togglePecasBtn!.click()
     await nextTick()
 
-    // Apenas 1 select por peça (sem parede de botões)
-    const gaspeaSelect = document.body.querySelector(
-      'select[aria-label="Setor de corte para GÁSPEA"]',
-    ) as HTMLSelectElement
-    const linguetaSelect = document.body.querySelector(
-      'select[aria-label="Setor de corte para LINGUETA"]',
-    ) as HTMLSelectElement
-    expect(gaspeaSelect).toBeTruthy()
-    expect(linguetaSelect).toBeTruthy()
-    expect(gaspeaSelect.value).toBe('op-lectra')
-    expect(linguetaSelect.value).toBe('op-dublagem')
-
-    // Aplicar setor em massa para todas as peças
-    const bulkSelect = document.body.querySelector(
-      'select[aria-label="Setor de corte para aplicar a todas as peças"]',
-    ) as HTMLSelectElement
-    bulkSelect.value = 'op-lectra'
-    bulkSelect.dispatchEvent(new Event('change'))
-    await nextTick()
-
-    const applyAllBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Aplicar a todas'),
-    )
-    applyAllBtn!.click()
-    await nextTick()
-
-    expect(linguetaSelect.value).toBe('op-lectra')
-    expect(document.body.textContent).toContain('Lectra: 2')
+    expect(document.body.textContent).toContain('GÁSPEA')
+    expect(document.body.textContent).toContain('LINGUETA')
+    expect(document.body.querySelectorAll('select').length).toBe(0)
 
     // Busca local por nome/número
     const searchInput = document.body.querySelector('input[type="search"]') as HTMLInputElement
+    expect(searchInput).toBeTruthy()
     searchInput.value = 'LINGUETA'
     searchInput.dispatchEvent(new Event('input'))
     await nextTick()
 
-    expect(document.body.querySelector('select[aria-label="Setor de corte para GÁSPEA"]')).toBeNull()
-    expect(
-      document.body.querySelector('select[aria-label="Setor de corte para LINGUETA"]'),
-    ).toBeTruthy()
+    expect(document.body.textContent).not.toContain('GÁSPEA')
+    expect(document.body.textContent).toContain('LINGUETA')
   })
 
-  it('expande tempos da rota opcionalmente e confirma importação com Idempotency-Key emitindo imported', async () => {
+  it('define padrão de 24h em todas as etapas, permite atalhos 12h/24h/48h e confirma importação com Idempotency-Key', async () => {
     const importResult: FichaTecnicaImportResult = {
       operacao: 'CRIADO',
       modelo: {
@@ -303,7 +296,7 @@ describe('FichaTecnicaImportModal', () => {
       },
       plantaId: 'planta-1',
       totalPecas: 2,
-      totalEtapasRota: 2,
+      totalEtapasRota: 13,
       rotaVersao: 1,
       alertas: [],
     }
@@ -323,7 +316,29 @@ describe('FichaTecnicaImportModal', () => {
     toggleRotaBtn!.click()
     await nextTick()
 
-    expect(document.body.querySelector('input[aria-label="Horas de SLA para Corte"]')).toBeTruthy()
+    const corteHorasInput = document.body.querySelector(
+      'input[aria-label="Horas de SLA para Corte Automático"]',
+    ) as HTMLInputElement
+    expect(corteHorasInput).toBeTruthy()
+    expect(corteHorasInput.value).toBe('24')
+
+    // Sem inputs de minutos
+    expect(document.body.querySelector('input[max="59"]')).toBeNull()
+
+    // Clicar no atalho 48h na linha de Corte Automático
+    const corteRow = corteHorasInput.closest('div.py-2\\.5') as HTMLElement
+    expect(corteRow).toBeTruthy()
+    const presetButtons = Array.from(corteRow.querySelectorAll('button')).map((b) =>
+      b.textContent?.trim(),
+    )
+    expect(presetButtons).toEqual(['12h', '24h', '48h'])
+
+    const btn48h = Array.from(corteRow.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '48h',
+    )
+    btn48h!.click()
+    await nextTick()
+    expect(corteHorasInput.value).toBe('48')
 
     const confirmBtn = document.body.querySelector(
       '#btn-confirmar-importacao-ctore002',
@@ -338,6 +353,12 @@ describe('FichaTecnicaImportModal', () => {
       expect.objectContaining({
         marcaId: 'marca-1',
         modelo: expect.objectContaining({ codigoProduto: '502698', nome: 'AIR MAX TEST' }),
+        rota: expect.arrayContaining([
+          expect.objectContaining({ setorId: 'set-dub', slaAlvoMin: 2880 }),
+          expect.objectContaining({ setorId: 'set-ponte', slaAlvoMin: 2880 }),
+          expect.objectContaining({ setorId: 'set-lectra', slaAlvoMin: 2880 }),
+          expect.objectContaining({ setorId: 'set-costura', slaAlvoMin: 1440 }),
+        ]),
       }),
       expect.objectContaining({
         headers: {

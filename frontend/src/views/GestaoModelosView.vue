@@ -274,7 +274,6 @@ const {
     <FichaTecnicaImportModal
       v-model="showImportModal"
       :marcas="marcas"
-      :maquinas-corte="maquinasCorte"
       :plantas="plantas"
       @imported="handleFichaTecnicaImported"
       @error="(msg) => addToast('error', msg)"
