@@ -61,6 +61,8 @@ export interface FichaTecnicaPreviewResult {
     existenteId: string | null
   }
   marca: { id: string; nome: string } | null
+  marcaInferidaNome?: string | null
+  marcaSeraCriadaAutomaticamente?: boolean
   pecas: FichaTecnicaPecaPreview[]
   rotaSugerida: FichaTecnicaRotaEtapaPreview[]
   incluirPreFabricado: boolean
@@ -77,6 +79,8 @@ export interface FichaTecnicaImportResult {
     marcaId: string
     marcaNome: string
   }
+  marcaCriadaAutomaticamente?: boolean
+  slasConfiguradosNaImportacao?: boolean
   plantaId: string
   totalPecas: number
   totalEtapasRota: number
@@ -117,12 +121,9 @@ const showPecasEditor = ref(false)
 const showRotaEditor = ref(false)
 const searchPeca = ref('')
 
-const DEFAULT_SLA_HORAS = 24
-const DEFAULT_SLA_MIN = DEFAULT_SLA_HORAS * 60
-const SLA_PRESETS_HORAS = [12, 24, 48] as const
-
 interface RotaEtapaAgrupada {
   key: string
+  ordem: number
   label: string
   sublabel: string | null
   setorIds: string[]
@@ -139,177 +140,40 @@ const activePlantaId = computed(
   () => selectedPlantaId.value || authStore.user.value?.plantaId || props.plantas[0]?.id || '',
 )
 
-const marcaIdentificada = computed(() => Boolean(preview.value?.marca?.id))
-
-function normalizeRouteKey(value: string | null | undefined): string {
-  return (value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toUpperCase()
-}
-
-function resolveRouteGroupMeta(
-  etapa: FichaTecnicaRotaEtapaPreview,
-  hasTelas: boolean,
-): { key: string; label: string; sublabel: string | null; isParallel: boolean } {
-  const tipo = normalizeRouteKey(etapa.setorTipo)
-  const nome = normalizeRouteKey(etapa.setorNome)
-  const origem = normalizeRouteKey(etapa.origemProcesso)
-
-  if (
-    tipo === 'ALMOXARIFADO_MODELAGEM' ||
-    tipo === 'NAVALHA' ||
-    tipo === 'TELAS' ||
-    nome === 'ALMOXARIFADO DA MODELAGEM' ||
-    nome === 'NAVALHA' ||
-    nome === 'TELAS'
-  ) {
-    return {
-      key: 'conferencia-inicial',
-      label: 'Conferência Inicial',
-      sublabel: 'Almoxarifado · Navalha',
-      isParallel: false,
-    }
-  }
-
-  if (
-    tipo === 'CORTE' ||
-    tipo === 'CORTE_DUBLAGEM' ||
-    tipo === 'CORTE_PONTE' ||
-    tipo === 'CORTE_LECTRA' ||
-    tipo === 'CORTE_ATOM' ||
-    tipo === 'CORTE_CN' ||
-    tipo === 'CORTE_COURO' ||
-    tipo === 'CORTE_LASER' ||
-    nome.startsWith('CORTE')
-  ) {
-    return {
-      key: 'corte-automatico',
-      label: 'Corte Automático',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'SERIGRAFIA' || nome === 'SERIGRAFIA') {
-    return {
-      key: 'serigrafia',
-      label: 'Serigrafia',
-      sublabel: hasTelas ? '+ Telas' : null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'APOIO' || nome === 'APOIO' || /(^|[^A-Z])(PREN|PRENSA|PRENSAGEM|FUSE|APOIO)([^A-Z]|$)/.test(origem)) {
-    return {
-      key: 'apoio',
-      label: 'Apoio',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'BORDADO' || nome === 'BORDADO') {
-    return {
-      key: 'bordado',
-      label: 'Bordado',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'COSTURA_PROGRAMADA' || nome === 'COSTURA PROGRAMADA') {
-    return {
-      key: 'costura-programada',
-      label: 'Costura Programada',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'COSTURA' || nome === 'COSTURA') {
-    return {
-      key: 'costura',
-      label: 'Costura',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'PRE_FABRICADO' || nome === 'PRE-FABRICADO' || nome === 'PRE FABRICADO') {
-    return {
-      key: 'pre-fabricado',
-      label: 'Pré-Fabricado',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'MONTAGEM' || nome === 'MONTAGEM') {
-    return {
-      key: 'montagem',
-      label: 'Montagem',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  if (tipo === 'VULCANIZADO' || nome === 'VULCANIZADO' || nome === 'VULCANIZACAO') {
-    return {
-      key: 'vulcanizado',
-      label: 'Vulcanizado',
-      sublabel: null,
-      isParallel: etapa.tipoExecucao === 'PARALELO',
-    }
-  }
-
-  if (tipo === 'LABORATORIO' || nome === 'LABORATORIO') {
-    return {
-      key: 'laboratorio',
-      label: 'Laboratório',
-      sublabel: null,
-      isParallel: false,
-    }
-  }
-
-  return {
-    key: `setor-${etapa.setorId}`,
-    label: etapa.setorNome,
-    sublabel: null,
-    isParallel: etapa.tipoExecucao === 'PARALELO',
-  }
-}
+const marcaSeraCriadaAutomaticamente = computed(() =>
+  Boolean(preview.value?.marcaSeraCriadaAutomaticamente && preview.value?.marcaInferidaNome),
+)
+const marcaIdentificada = computed(
+  () => Boolean(preview.value?.marca?.id) || marcaSeraCriadaAutomaticamente.value,
+)
 
 const rotaAgrupada = computed<RotaEtapaAgrupada[]>(() => {
-  const hasTelas = rotaEditable.value.some(
-    (e) => normalizeRouteKey(e.setorTipo) === 'TELAS' || normalizeRouteKey(e.setorNome) === 'TELAS',
-  )
-  const groups = new Map<string, RotaEtapaAgrupada>()
+  const etapasOrdenadas = [...rotaEditable.value].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
+  const groups = new Map<number, FichaTecnicaRotaEtapaPreview[]>()
 
-  for (const etapa of rotaEditable.value) {
-    const meta = resolveRouteGroupMeta(etapa, hasTelas)
-    const existing = groups.get(meta.key)
-    if (existing) {
-      existing.setorIds.push(etapa.setorId)
+  for (const etapa of etapasOrdenadas) {
+    const ordem = etapa.ordem ?? 0
+    const bucket = groups.get(ordem)
+    if (bucket) {
+      bucket.push(etapa)
     } else {
-      const slaHoras = Math.max(
-        1,
-        Math.min(168, Math.round((etapa.slaAlvoMin || DEFAULT_SLA_MIN) / 60)),
-      )
-      groups.set(meta.key, {
-        key: meta.key,
-        label: meta.label,
-        sublabel: meta.sublabel,
-        setorIds: [etapa.setorId],
-        slaHoras,
-        isParallel: meta.isParallel,
-      })
+      groups.set(ordem, [etapa])
     }
   }
 
-  return Array.from(groups.values())
+  return Array.from(groups.entries()).map(([ordem, etapas]) => {
+    const primeira = etapas[0]
+    const slaHoras = primeira?.slaAlvoMin ? Math.max(1, Math.round(primeira.slaAlvoMin / 60)) : 0
+    return {
+      key: `ordem-${ordem}`,
+      ordem,
+      label: etapas.map((e) => e.setorNome).join(' · '),
+      sublabel: etapas.length > 1 ? 'Em paralelo' : null,
+      setorIds: etapas.map((e) => e.setorId),
+      slaHoras,
+      isParallel: etapas.some((e) => e.tipoExecucao === 'PARALELO'),
+    }
+  })
 })
 
 const filteredPecasEditable = computed(() => {
@@ -325,7 +189,7 @@ const filteredPecasEditable = computed(() => {
 
 const canConfirm = computed(() => {
   if (!preview.value || loadingPreview.value || loadingImport.value) return false
-  if (!selectedMarcaId.value) return false
+  if (!selectedMarcaId.value && !marcaSeraCriadaAutomaticamente.value) return false
   if (pecasEditable.value.length === 0 || rotaEditable.value.length === 0) return false
   return true
 })
@@ -389,11 +253,9 @@ watch(
 
 function updateGroupSlaHoras(setorIds: string[], horasRaw: number | string) {
   const parsed = Number(horasRaw)
-  const horas =
-    Number.isFinite(parsed) && parsed > 0
-      ? Math.max(1, Math.min(168, Math.round(parsed)))
-      : 1
-  const slaMin = horas * 60
+  if (!Number.isFinite(parsed) || parsed <= 0) return
+  const horasInteiras = Math.max(1, Math.min(168, Math.round(parsed)))
+  const slaMin = horasInteiras * 60
   for (const etapa of rotaEditable.value) {
     if (setorIds.includes(etapa.setorId)) {
       etapa.slaAlvoMin = slaMin
@@ -453,7 +315,7 @@ async function requestPreview(file: File, preserveEdits = false) {
     pecasEditable.value = data.pecas.map((p) => ({ ...p }))
     rotaEditable.value = data.rotaSugerida.map((r) => ({
       ...r,
-      slaAlvoMin: previousSlas[r.setorId] ?? DEFAULT_SLA_MIN,
+      slaAlvoMin: previousSlas[r.setorId] ?? r.slaAlvoMin,
     }))
     step.value = 2
   } catch (err: any) {
@@ -513,7 +375,7 @@ function toggleVulcanizado() {
 async function handleConfirmImport() {
   if (!preview.value || loadingImport.value) return
 
-  if (!selectedMarcaId.value) {
+  if (!selectedMarcaId.value && !marcaSeraCriadaAutomaticamente.value) {
     errorBanner.value = 'Selecione a marca do modelo antes de confirmar a importação.'
     return
   }
@@ -527,7 +389,9 @@ async function handleConfirmImport() {
   try {
     const payload = {
       ...(activePlantaId.value ? { plantaId: activePlantaId.value } : {}),
-      marcaId: selectedMarcaId.value,
+      ...(selectedMarcaId.value
+        ? { marcaId: selectedMarcaId.value }
+        : { marcaInferidaNome: preview.value.marcaInferidaNome }),
       modelo: {
         codigoProduto: preview.value.modelo.codigoProduto,
         nome: preview.value.modelo.nome,
@@ -738,12 +602,20 @@ async function handleConfirmImport() {
                     <span class="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                       Marca
                     </span>
-                    <span
+                    <div
                       v-if="marcaIdentificada"
-                      class="block text-sm font-semibold text-slate-900 mt-0.5"
+                      class="mt-0.5 flex flex-wrap items-center gap-1.5"
                     >
-                      {{ preview.marca?.nome }}
-                    </span>
+                      <span class="text-sm font-semibold text-slate-900">
+                        {{ preview.marca?.nome || preview.marcaInferidaNome }}
+                      </span>
+                      <span
+                        v-if="marcaSeraCriadaAutomaticamente"
+                        class="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-700"
+                      >
+                        Nova marca — será cadastrada automaticamente
+                      </span>
+                    </div>
                     <select
                       v-else
                       v-model="selectedMarcaId"
@@ -857,7 +729,7 @@ async function handleConfirmImport() {
 
                 <template v-else>
                   <p class="text-xs text-slate-500 leading-relaxed">
-                    A definição da máquina de corte por peça poderá ser feita depois em Editar Peças.
+                    A definição da máquina de corte por peça será feita pela Modelagem na aba Modelagem · Pendências.
                   </p>
 
                   <button
@@ -964,6 +836,10 @@ async function handleConfirmImport() {
                     </template>
                   </div>
 
+                  <p class="text-xs text-slate-500 leading-relaxed">
+                    Os sub-setores definitivos de corte serão definidos pela Modelagem ao vincular as peças.
+                  </p>
+
                   <button
                     type="button"
                     class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-slate-900 transition-colors"
@@ -1006,29 +882,15 @@ async function handleConfirmImport() {
                       </div>
 
                       <div class="flex items-center gap-1.5 shrink-0 text-xs text-slate-600">
-                        <div class="inline-flex items-center gap-1 mr-1">
-                          <button
-                            v-for="preset in SLA_PRESETS_HORAS"
-                            :key="preset"
-                            type="button"
-                            class="px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors"
-                            :class="
-                              grupo.slaHoras === preset
-                                ? 'bg-blue-50 border-blue-300 text-blue-700'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                            "
-                            @click="updateGroupSlaHoras(grupo.setorIds, preset)"
-                          >
-                            {{ preset }}h
-                          </button>
-                        </div>
                         <Clock :size="13" class="text-slate-400" aria-hidden="true" />
                         <label class="inline-flex items-center gap-1">
                           <input
                             type="number"
                             min="1"
                             max="168"
-                            class="w-14 rounded-md border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
+                            step="1"
+                            inputmode="numeric"
+                            class="w-16 rounded-md border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
                             :value="grupo.slaHoras"
                             :aria-label="`Horas de SLA para ${grupo.label}`"
                             @input="

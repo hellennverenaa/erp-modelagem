@@ -56,6 +56,10 @@ export interface Setor {
   id: string
   nome: string
   tipo?: string
+  tipoOpcaoValor?: string | null
+  tipoOpcaoLabel?: string | null
+  ordemFluxo?: number
+  isCondicional?: boolean
   plantaId?: string
   slaPadraoMin?: number
   ativo?: boolean

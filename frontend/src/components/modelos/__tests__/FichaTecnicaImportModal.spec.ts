@@ -190,6 +190,7 @@ describe('FichaTecnicaImportModal', () => {
   afterEach(() => {
     cleanup?.()
     cleanup = null
+    document.body.innerHTML = ''
   })
 
   it('transita do Passo 1 para o Passo 2 após preview, exibe rota agrupada e mantém seções recolhidas por padrão', async () => {
@@ -216,21 +217,22 @@ describe('FichaTecnicaImportModal', () => {
     expect(text).toContain('502698')
     expect(text).toContain('AIR MAX TEST')
     expect(text).toContain('2 peças identificadas e vinculadas ao catálogo oficial')
-    expect(text).toContain('A definição da máquina de corte por peça poderá ser feita depois em Editar Peças.')
+    expect(text).toContain('A definição da máquina de corte por peça será feita pela Modelagem na aba Modelagem · Pendências.')
 
-    // Rota agrupada com nomenclatura do RouteBuilder.vue (9 grupos a partir de 13 setores)
+    // Rota agrupada dinamicamente por ordem (9 ordens a partir de 13 setores)
     expect(text).toContain('Rota de Produção (9 etapas)')
-    expect(text).toContain('Conferência Inicial')
-    expect(text).toContain('Almoxarifado · Navalha')
-    expect(text).toContain('Corte Automático')
+    expect(text).toContain('Almoxarifado da Modelagem · Navalha · Telas')
+    expect(text).toContain('Corte Dublagem')
+    expect(text).toContain('Corte Ponte · Corte Lectra')
     expect(text).toContain('Serigrafia')
-    expect(text).toContain('+ Telas')
     expect(text).toContain('Apoio')
     expect(text).toContain('Costura Programada')
     expect(text).toContain('Costura')
     expect(text).toContain('Pré-Fabricado')
-    expect(text).toContain('Montagem')
-    expect(text).toContain('Vulcanizado')
+    expect(text).toContain('Montagem · Vulcanizado')
+    expect(text).toContain(
+      'Os sub-setores definitivos de corte serão definidos pela Modelagem ao vincular as peças.',
+    )
 
     // Marca identificada: não renderiza select de marca
     expect(document.body.querySelector('select[aria-label="Marca do modelo"]')).toBeNull()
@@ -284,7 +286,7 @@ describe('FichaTecnicaImportModal', () => {
     expect(document.body.textContent).toContain('LINGUETA')
   })
 
-  it('define padrão de 24h em todas as etapas, permite atalhos 12h/24h/48h e confirma importação com Idempotency-Key', async () => {
+  it('preserva SLA real vindo da API sem hardcode e confirma importação com Idempotency-Key', async () => {
     const importResult: FichaTecnicaImportResult = {
       operacao: 'CRIADO',
       modelo: {
@@ -317,26 +319,20 @@ describe('FichaTecnicaImportModal', () => {
     await nextTick()
 
     const corteHorasInput = document.body.querySelector(
-      'input[aria-label="Horas de SLA para Corte Automático"]',
+      'input[aria-label="Horas de SLA para Corte Ponte · Corte Lectra"]',
     ) as HTMLInputElement
     expect(corteHorasInput).toBeTruthy()
-    expect(corteHorasInput.value).toBe('24')
+    expect(corteHorasInput.value).toBe('2')
+    expect(corteHorasInput.getAttribute('step')).toBe('1')
+    expect(corteHorasInput.getAttribute('min')).toBe('1')
 
-    // Sem inputs de minutos
+    // Sem inputs de minutos e sem botões de presets hardcoded
     expect(document.body.querySelector('input[max="59"]')).toBeNull()
-
-    // Clicar no atalho 48h na linha de Corte Automático
     const corteRow = corteHorasInput.closest('div.py-2\\.5') as HTMLElement
-    expect(corteRow).toBeTruthy()
-    const presetButtons = Array.from(corteRow.querySelectorAll('button')).map((b) =>
-      b.textContent?.trim(),
-    )
-    expect(presetButtons).toEqual(['12h', '24h', '48h'])
+    expect(corteRow.querySelectorAll('button')).toHaveLength(0)
 
-    const btn48h = Array.from(corteRow.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '48h',
-    )
-    btn48h!.click()
+    corteHorasInput.value = '48'
+    corteHorasInput.dispatchEvent(new Event('input'))
     await nextTick()
     expect(corteHorasInput.value).toBe('48')
 
@@ -354,10 +350,10 @@ describe('FichaTecnicaImportModal', () => {
         marcaId: 'marca-1',
         modelo: expect.objectContaining({ codigoProduto: '502698', nome: 'AIR MAX TEST' }),
         rota: expect.arrayContaining([
-          expect.objectContaining({ setorId: 'set-dub', slaAlvoMin: 2880 }),
+          expect.objectContaining({ setorId: 'set-dub', slaAlvoMin: 120 }),
           expect.objectContaining({ setorId: 'set-ponte', slaAlvoMin: 2880 }),
           expect.objectContaining({ setorId: 'set-lectra', slaAlvoMin: 2880 }),
-          expect.objectContaining({ setorId: 'set-costura', slaAlvoMin: 1440 }),
+          expect.objectContaining({ setorId: 'set-costura', slaAlvoMin: 120 }),
         ]),
       }),
       expect.objectContaining({
@@ -369,5 +365,63 @@ describe('FichaTecnicaImportModal', () => {
 
     expect(mounted.onImported).toHaveBeenCalledWith(importResult)
     expect(mounted.onUpdate).toHaveBeenCalledWith(false)
+  })
+
+  it('exibe selo de cadastro automático quando marcaSeraCriadaAutomaticamente é true e envia marcaInferidaNome', async () => {
+    const importResult: FichaTecnicaImportResult = {
+      operacao: 'CRIADO',
+      modelo: {
+        id: 'mod-2',
+        codigoProduto: '600100',
+        nome: 'TENIS ASICS GEL',
+        marcaId: 'marca-asics',
+        marcaNome: 'ASICS',
+      },
+      marcaCriadaAutomaticamente: true,
+      slasConfiguradosNaImportacao: true,
+      plantaId: 'planta-1',
+      totalPecas: 2,
+      totalEtapasRota: 13,
+      rotaVersao: 1,
+      alertas: [],
+    }
+
+    mockPost
+      .mockResolvedValueOnce({
+        data: buildPreview({
+          marca: null,
+          marcaInferidaNome: 'ASICS',
+          marcaSeraCriadaAutomaticamente: true,
+        }),
+      })
+      .mockResolvedValueOnce({ data: importResult })
+
+    const mounted = mountModal()
+    cleanup = mounted.unmount
+
+    await uploadCsvFile()
+    await flushPromises()
+
+    const text = document.body.textContent || ''
+    expect(text).toContain('ASICS')
+    expect(text).toContain('Nova marca — será cadastrada automaticamente')
+    expect(document.body.querySelector('select[aria-label="Marca do modelo"]')).toBeNull()
+
+    const confirmBtn = document.body.querySelector(
+      '#btn-confirmar-importacao-ctore002',
+    ) as HTMLButtonElement
+    expect(confirmBtn.disabled).toBe(false)
+    confirmBtn.click()
+    await flushPromises()
+
+    expect(mockPost).toHaveBeenNthCalledWith(
+      2,
+      '/admin/modelos/importar-ficha-tecnica',
+      expect.objectContaining({
+        marcaInferidaNome: 'ASICS',
+      }),
+      expect.any(Object),
+    )
+    expect(mounted.onImported).toHaveBeenCalledWith(importResult)
   })
 })

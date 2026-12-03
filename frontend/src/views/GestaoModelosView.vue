@@ -9,12 +9,10 @@ import {
   Tag,
   Calendar,
   Scissors,
-  Upload,
 } from '@lucide/vue'
 import { authStore } from '../api/auth.store'
 import { formatDate, formatDateOnly } from '../utils/date'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
-import FichaTecnicaImportModal from '../components/modelos/FichaTecnicaImportModal.vue'
 import ModeloWizardModal from '../components/modelos/ModeloWizardModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
@@ -23,11 +21,9 @@ import { useGestaoModelos } from '../composables/useGestaoModelos'
 
 const {
   marcas,
-  plantas,
   loading,
   loadingCreate,
   showModal,
-  showImportModal,
   showBrandManager,
   modalStep,
   editingModeloId,
@@ -42,10 +38,8 @@ const {
   showAutocomplete,
   filteredModelos,
   podeEditarCatalogo,
-  podeImportarFichaTecnica,
   stats,
   filteredCatalogo,
-  addToast,
   sanitizeCodigoProduto,
   fetchModelos,
   handleMarcaCreated,
@@ -56,8 +50,6 @@ const {
   removePeca,
   handleCreateModelo,
   openModal,
-  openImportModal,
-  handleFichaTecnicaImported,
   openEditPecas,
   closeModal,
 } = useGestaoModelos()
@@ -101,16 +93,6 @@ const {
           aria-label="Recarregar modelos"
         >
           <RefreshCw :size="15" :class="{ 'spin-anim': loading }" aria-hidden="true" />
-        </button>
-        <button
-          id="btn-importar-ficha-tecnica"
-          v-if="podeImportarFichaTecnica"
-          type="button"
-          class="btn-outline"
-          @click="openImportModal"
-        >
-          <Upload :size="15" aria-hidden="true" />
-          <span>Importar Ficha Técnica (ERP)</span>
         </button>
         <button
           id="btn-novo-modelo"
@@ -269,14 +251,6 @@ const {
       @vincular-peca="vincularPecaExistente"
       @remove-peca="removePeca"
       @submit="handleCreateModelo"
-    />
-
-    <FichaTecnicaImportModal
-      v-model="showImportModal"
-      :marcas="marcas"
-      :plantas="plantas"
-      @imported="handleFichaTecnicaImported"
-      @error="(msg) => addToast('error', msg)"
     />
 
     <BrandManagerModal
