@@ -923,7 +923,16 @@ export class LoteCommandService {
       .createQueryBuilder('opcao')
       .innerJoin('opcao.categoria', 'categoria')
       .where('opcao.valor IN (:...valores)', {
-        valores: [...CUT_MACHINE_TYPES, CORTE_DUBLAGEM_TYPE, 'ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'TELAS'],
+        valores: [
+          ...CUT_MACHINE_TYPES,
+          CORTE_DUBLAGEM_TYPE,
+          'ALMOXARIFADO_MODELAGEM',
+          'NAVALHA',
+          'TELAS',
+          'COSTURA',
+          'MONTAGEM',
+          'LABORATORIO',
+        ],
       })
       .andWhere('opcao.ativo = TRUE')
       .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
@@ -1029,7 +1038,6 @@ export class LoteCommandService {
         }));
     }
 
-    const firstCutIndex = baseStages.findIndex((s) => cutMachineTipoIds.has(s.setor.tipoOpcaoId));
     const nonCutStages = baseStages.filter((s) => !cutMachineTipoIds.has(s.setor.tipoOpcaoId));
 
     for (const stage of nonCutStages) {
@@ -1039,23 +1047,77 @@ export class LoteCommandService {
       }
     }
 
-    let cutOrdem: number;
-    let insertIndex: number;
-    let dublagemStageToInsert: SyncRouteStage | null = null;
-    let dublagemAdded = false;
+    const mandatoryOrder = ['ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'COSTURA', 'MONTAGEM', 'LABORATORIO'] as const;
+    const presentTipoIds = new Set(nonCutStages.map((s) => s.setor.tipoOpcaoId));
+    const missingMandatoryTipoIds = mandatoryOrder
+      .map((tipo) => tipoIdPorValor.get(tipo))
+      .filter((tipoId): tipoId is string => typeof tipoId === 'string' && tipoId.length > 0 && !presentTipoIds.has(tipoId));
 
-    if (firstCutIndex >= 0) {
-      cutOrdem = baseStages[firstCutIndex].ordem;
-      insertIndex = baseStages
-        .slice(0, firstCutIndex)
-        .filter((s) => !cutMachineTipoIds.has(s.setor.tipoOpcaoId)).length;
-    } else if (dublagemTipoId && nonCutStages.some((s) => s.setor.tipoOpcaoId === dublagemTipoId)) {
-      const dublagemIdx = nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === dublagemTipoId);
-      cutOrdem = nonCutStages[dublagemIdx].ordem + 1;
-      insertIndex = dublagemIdx + 1;
-      for (const stage of nonCutStages.slice(insertIndex)) {
-        stage.ordem += 1;
+    let mandatorySectorsAdded = false;
+    if (missingMandatoryTipoIds.length > 0) {
+      const setoresObrigatoriosBanco = await manager.getRepository(Setor).find({
+        where: { plantaId: atual.plantaId, tipoOpcaoId: In(missingMandatoryTipoIds), ativo: true },
+      });
+      const setorObrigatorioPorTipoId = new Map(setoresObrigatoriosBanco.map((s) => [s.tipoOpcaoId, s]));
+
+      const montagemTipoId = tipoIdPorValor.get('MONTAGEM');
+      const laboratorioTipoId = tipoIdPorValor.get('LABORATORIO');
+
+      const buildMandatoryStage = (setor: Setor, ordem: number, tipoExecucao: TipoExecucao): SyncRouteStage => {
+        const etapaAnterior = etapaAtualPorSetorId.get(setor.id);
+        const override = slasOverride?.[setor.id];
+        const slaAlvoMin =
+          override !== undefined && Number.isFinite(override)
+            ? override
+            : (etapaAnterior?.slaAlvoMin ?? resolveSectorSla(setor.slaPadraoMin));
+        return {
+          setorId: setor.id,
+          setor,
+          ordem,
+          slaAlvoMin,
+          obrigatorio: true,
+          tipoExecucao,
+          bipagemApenasSaida: false,
+        };
+      };
+
+      for (const tipo of mandatoryOrder) {
+        const tipoId = tipoIdPorValor.get(tipo);
+        if (!tipoId || presentTipoIds.has(tipoId)) continue;
+        const setor = setorObrigatorioPorTipoId.get(tipoId);
+        if (!setor) continue;
+
+        if (tipo === 'ALMOXARIFADO_MODELAGEM' || tipo === 'NAVALHA') {
+          let lastConfIdx = -1;
+          for (let i = 0; i < nonCutStages.length; i++) {
+            if (conferenciaInicialTipoIds.has(nonCutStages[i].setor.tipoOpcaoId)) {
+              lastConfIdx = i;
+            }
+          }
+          const confOrdem = lastConfIdx >= 0 ? nonCutStages[lastConfIdx].ordem : -200;
+          const stage = buildMandatoryStage(setor, confOrdem, TipoExecucao.PARALELO);
+          nonCutStages.splice(lastConfIdx >= 0 ? lastConfIdx + 1 : 0, 0, stage);
+        } else if (tipo === 'COSTURA') {
+          const montIdx = montagemTipoId ? nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === montagemTipoId) : -1;
+          const labIdx = laboratorioTipoId ? nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === laboratorioTipoId) : -1;
+          const targetIdx = montIdx >= 0 ? montIdx : labIdx >= 0 ? labIdx : nonCutStages.length;
+          nonCutStages.splice(targetIdx, 0, buildMandatoryStage(setor, -100, TipoExecucao.SEQUENCIAL));
+        } else if (tipo === 'MONTAGEM') {
+          const labIdx = laboratorioTipoId ? nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === laboratorioTipoId) : -1;
+          const targetIdx = labIdx >= 0 ? labIdx : nonCutStages.length;
+          nonCutStages.splice(targetIdx, 0, buildMandatoryStage(setor, -99, TipoExecucao.SEQUENCIAL));
+        } else if (tipo === 'LABORATORIO') {
+          nonCutStages.push(buildMandatoryStage(setor, -98, TipoExecucao.SEQUENCIAL));
+        }
+
+        presentTipoIds.add(tipoId);
+        mandatorySectorsAdded = true;
       }
+    }
+
+    let insertIndex: number;
+    if (dublagemTipoId && nonCutStages.some((s) => s.setor.tipoOpcaoId === dublagemTipoId)) {
+      insertIndex = nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === dublagemTipoId) + 1;
     } else {
       let lastConfIdx = -1;
       for (let i = 0; i < nonCutStages.length; i++) {
@@ -1064,41 +1126,25 @@ export class LoteCommandService {
         }
       }
       insertIndex = lastConfIdx >= 0 ? lastConfIdx + 1 : 0;
-      const baseOrdem = lastConfIdx >= 0 ? nonCutStages[lastConfIdx].ordem + 1 : 1;
-
-      const setorDublagem = dublagemTipoId
-        ? await manager.getRepository(Setor).findOne({
-            where: { plantaId: atual.plantaId, tipoOpcaoId: dublagemTipoId, ativo: true },
-          })
-        : null;
-
-      if (setorDublagem) {
-        const etapaDublagemExistente = etapaAtualPorSetorId.get(setorDublagem.id);
-        const overrideDublagem = slasOverride?.[setorDublagem.id];
-        dublagemStageToInsert = {
-          setorId: setorDublagem.id,
-          setor: setorDublagem,
-          ordem: baseOrdem,
-          slaAlvoMin:
-            overrideDublagem !== undefined && Number.isFinite(overrideDublagem)
-              ? overrideDublagem
-              : (etapaDublagemExistente?.slaAlvoMin ?? resolveSectorSla(setorDublagem.slaPadraoMin)),
-          obrigatorio: true,
-          tipoExecucao: TipoExecucao.SEQUENCIAL,
-          bipagemApenasSaida: false,
-        };
-        dublagemAdded = true;
-        cutOrdem = baseOrdem + 1;
-        for (const stage of nonCutStages.slice(insertIndex)) {
-          stage.ordem += 2;
-        }
-      } else {
-        cutOrdem = baseOrdem;
-        for (const stage of nonCutStages.slice(insertIndex)) {
-          stage.ordem += 1;
-        }
-      }
     }
+
+    const beforeCutStages = nonCutStages.slice(0, insertIndex);
+    const afterCutStages = nonCutStages.slice(insertIndex);
+
+    let currentOrdem = 0;
+    const assignSequentialGroups = (stages: SyncRouteStage[]) => {
+      let prevOriginalOrdem: number | null = null;
+      for (const stage of stages) {
+        if (prevOriginalOrdem === null || stage.ordem !== prevOriginalOrdem) {
+          currentOrdem++;
+          prevOriginalOrdem = stage.ordem;
+        }
+        stage.ordem = currentOrdem;
+      }
+    };
+
+    assignSequentialGroups(beforeCutStages);
+    const cutOrdem = ++currentOrdem;
 
     const targetCutStages: SyncRouteStage[] = targetCutSectors.map((setor) => {
       const etapaExistente = etapaAtualPorSetorId.get(setor.id);
@@ -1118,25 +1164,27 @@ export class LoteCommandService {
       };
     });
 
+    assignSequentialGroups(afterCutStages);
+
     const etapasSincronizadas: SyncRouteStage[] = [
-      ...nonCutStages.slice(0, insertIndex),
-      ...(dublagemStageToInsert ? [dublagemStageToInsert] : []),
+      ...beforeCutStages,
       ...targetCutStages,
-      ...nonCutStages.slice(insertIndex),
+      ...afterCutStages,
     ];
 
     await validateRouteIntegrity(manager, etapasSincronizadas, pecasAtuais, atual.plantaId);
 
-    const oldCutSetorIds = rotaAtual.etapas
-      .filter((e) => e.setor && cutMachineTipoIds.has(e.setor.tipoOpcaoId))
-      .map((e) => e.setorId)
-      .sort();
-    const newCutSetorIds = targetCutSectors.map((s) => s.id).sort();
-    const cutSectorsChanged =
-      oldCutSetorIds.length !== newCutSetorIds.length ||
-      oldCutSetorIds.some((id, idx) => id !== newCutSetorIds[idx]);
+    const estruturaAtual = [...rotaAtual.etapas]
+      .sort((a, b) => a.ordem - b.ordem || a.setorId.localeCompare(b.setorId))
+      .map((e) => `${e.setorId}:${e.ordem}:${e.tipoExecucao}`);
+    const estruturaNova = [...etapasSincronizadas]
+      .sort((a, b) => a.ordem - b.ordem || a.setorId.localeCompare(b.setorId))
+      .map((e) => `${e.setorId}:${e.ordem}:${e.tipoExecucao}`);
+    const routeStructureChanged =
+      estruturaAtual.length !== estruturaNova.length ||
+      estruturaAtual.some((item, idx) => item !== estruturaNova[idx]);
 
-    if (rotaOverride?.length || cutSectorsChanged || dublagemAdded) {
+    if (rotaOverride?.length || mandatorySectorsAdded || routeStructureChanged) {
       const rotaRepo = manager.getRepository(RotaModelo);
       const versaoAnteriorRaw = await rotaRepo
         .createQueryBuilder('rota')

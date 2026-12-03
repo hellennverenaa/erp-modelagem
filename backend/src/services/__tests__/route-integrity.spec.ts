@@ -202,6 +202,160 @@ describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Cor
       .toThrow(new RouteIntegrityError('Há peças vinculadas a um sub-setor de corte não suportado.'));
   });
 
+  it('deve validar com sucesso rota sem CORTE_DUBLAGEM e sem APOIO (apenas obrigatórios + corte em paralelo)', async () => {
+    const pecas: PecaCorteInput[] = [
+      { setorCorteOpcaoId: 'opt-couro' },
+      { setorCorteOpcaoId: 'opt-ponte' },
+      { setorCorteOpcaoId: 'opt-lectra' },
+    ];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-couro', valor: 'COURO', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+        { id: 'opt-ponte', valor: 'PONTE', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-couro', valor: 'CORTE_COURO' },
+        { id: 't-corte-ponte', valor: 'CORTE_PONTE' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+        { id: 't-lab', valor: 'LABORATORIO' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-3', plantaId: 'planta-1', tipoOpcaoId: 't-corte-couro', ativo: true },
+      { id: 's-4', plantaId: 'planta-1', tipoOpcaoId: 't-corte-ponte', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-8', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+
+    const rota: RotaEtapaInput[] = [
+      { setorId: 's-1', ordem: 1 },
+      { setorId: 's-2', ordem: 1 },
+      { setorId: 's-3', ordem: 2 },
+      { setorId: 's-4', ordem: 2 },
+      { setorId: 's-5', ordem: 2 },
+      { setorId: 's-6', ordem: 3 },
+      { setorId: 's-7', ordem: 4 },
+      { setorId: 's-8', ordem: 5 },
+    ];
+
+    await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
+      .resolves
+      .toBeUndefined();
+  });
+
+  it('deve rejeitar quando LABORATORIO estiver ausente na rota', async () => {
+    const pecas: PecaCorteInput[] = [{ setorCorteOpcaoId: 'opt-lectra' }];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-3', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-4', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+    const rota: RotaEtapaInput[] = setoresMock.map((s, idx) => ({ setorId: s.id, ordem: idx + 1 }));
+
+    await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
+      .rejects
+      .toThrow(new RouteIntegrityError('A rota está incompleta. Setores ausentes: LABORATORIO.'));
+  });
+
+  it('deve rejeitar se CORTE_DUBLAGEM estiver presente fora de posição (após sub-setor de corte)', async () => {
+    const pecas: PecaCorteInput[] = [{ setorCorteOpcaoId: 'opt-lectra' }];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-corte-dub', valor: 'CORTE_DUBLAGEM' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+        { id: 't-lab', valor: 'LABORATORIO' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-3', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-4', plantaId: 'planta-1', tipoOpcaoId: 't-corte-dub', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+    const rota: RotaEtapaInput[] = setoresMock.map((s, idx) => ({ setorId: s.id, ordem: idx + 1 }));
+
+    await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
+      .rejects
+      .toThrow(new RouteIntegrityError('O setor Corte Dublagem deve ser posicionado após a Conferência Inicial e antes dos sub-setores de corte.'));
+  });
+
+  it('deve rejeitar se APOIO estiver presente fora de posição (após COSTURA)', async () => {
+    const pecas: PecaCorteInput[] = [{ setorCorteOpcaoId: 'opt-lectra' }];
+
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce([
+        { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+        { id: 't-navalha', valor: 'NAVALHA' },
+        { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+        { id: 't-costura', valor: 'COSTURA' },
+        { id: 't-apoio', valor: 'APOIO' },
+        { id: 't-montagem', valor: 'MONTAGEM' },
+        { id: 't-lab', valor: 'LABORATORIO' },
+      ]);
+
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-3', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-4', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-apoio', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+    ];
+
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+    const rota: RotaEtapaInput[] = setoresMock.map((s, idx) => ({ setorId: s.id, ordem: idx + 1 }));
+
+    await expect(validateRouteIntegrity(mockManager, rota, pecas, 'planta-1'))
+      .rejects
+      .toThrow(new RouteIntegrityError('O setor Apoio deve ser posicionado após os sub-setores de corte e antes da Costura.'));
+  });
+
   it('deve validar com sucesso quando rota contiver todos os setores obrigatórios e corte compatível', async () => {
     const pecas: PecaCorteInput[] = [
       { setorCorteOpcaoId: 'opt-lectra' },

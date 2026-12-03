@@ -41,6 +41,8 @@ const {
   zoneEntreCosturaMontagem,
   zoneJuntoMontagem,
   zonePosMontagem,
+  toggleCorteDublagem,
+  toggleApoio,
   toggleSerigrafia,
   toggleVulcanizado,
   toggleCorteCN,
@@ -211,6 +213,8 @@ defineExpose({
     <div v-else class="rb-layout">
       <RouteTransitionRulesPanel
         :floating-available="floatingAvailable"
+        v-model:toggle-corte-dublagem="toggleCorteDublagem"
+        v-model:toggle-apoio="toggleApoio"
         v-model:toggle-serigrafia="toggleSerigrafia"
         v-model:toggle-vulcanizado="toggleVulcanizado"
         v-model:toggle-corte-c-n="toggleCorteCN"
@@ -225,6 +229,8 @@ defineExpose({
         :full-timeline="fullTimeline"
         :planta-selecionada-nome="plantaSelecionadaNome"
         :fixed-start-description="fixedStartDescription"
+        :toggle-corte-dublagem="toggleCorteDublagem"
+        :toggle-apoio="toggleApoio"
         :toggle-serigrafia="toggleSerigrafia"
         :toggle-vulcanizado="toggleVulcanizado"
         :is-dragging="isDragging"

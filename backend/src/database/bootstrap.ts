@@ -311,6 +311,21 @@ async function syncDefaultConfigs(manager: EntityManager): Promise<number> {
   return DEFAULT_SYSTEM_CONFIGS.length;
 }
 
+async function ensureConditionalSectors(manager: EntityManager): Promise<void> {
+  const schema = getSchemaName(manager);
+  await manager.query(
+    `UPDATE "${schema}"."setores" s
+     SET "is_condicional" = TRUE,
+         "updated_at" = NOW()
+     FROM "${schema}"."config_opcoes" co
+     INNER JOIN "${schema}"."config_categorias" cc ON cc."id" = co."categoria_id"
+     WHERE s."tipo_opcao_id" = co."id"
+       AND cc."slug" = 'setor_tipo'
+       AND UPPER(TRIM(co."valor")) IN ('CORTE_DUBLAGEM', 'APOIO')
+       AND s."is_condicional" = FALSE`,
+  );
+}
+
 /**
  * Executa o provisionamento idempotente e seguro para produção:
  * 1) Categorias/opções base e upsert das 6 unidades oficiais
@@ -325,6 +340,7 @@ export async function runBootstrap(dataSource: DataSource = AppDataSource): Prom
     await ensureConfigCategoriasEOpcoes(manager);
     const unidades = await upsertUnidadesOficiais(manager);
     await garantirSetoresOperacionaisPlantas(manager, undefined, { incluirInativas: true });
+    await ensureConditionalSectors(manager);
     const pecas = await syncCatalogoPecas(manager);
     const rbacItens = await syncRbacCatalogo(manager);
     const configsSistema = await syncDefaultConfigs(manager);

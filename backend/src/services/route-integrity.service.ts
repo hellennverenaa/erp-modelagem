@@ -38,8 +38,7 @@ export interface PredecessorBloqueador {
 }
 
 const REQUIRED_TYPES = [
-  'ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'CORTE_DUBLAGEM',
-  'APOIO', 'COSTURA', 'MONTAGEM', 'LABORATORIO',
+  'ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'COSTURA', 'MONTAGEM', 'LABORATORIO',
 ];
 const CUT_TYPES = new Set([
   'CORTE_PONTE', 'CORTE_LECTRA', 'CORTE_ATOM',
@@ -123,6 +122,45 @@ export async function validateRouteIntegrity(
   for (const tipo of CUT_TYPES) {
     if (tiposDaRota.has(tipo) !== tiposDasPecas.has(tipo)) {
       throw new RouteIntegrityError(`O sub-setor ${tipo} deve constar na rota somente quando tiver peças vinculadas.`);
+    }
+  }
+
+  const tipoPorSetorId = new Map(setores.map((setor) => [setor.id, tipoPorId.get(setor.tipoOpcaoId)]));
+  const almoxOrdens: number[] = [];
+  const navalhaOrdens: number[] = [];
+  const cutOrdens: number[] = [];
+  const dublagemOrdens: number[] = [];
+  const apoioOrdens: number[] = [];
+  const costuraOrdens: number[] = [];
+
+  for (const etapa of rota) {
+    const tipo = tipoPorSetorId.get(etapa.setorId);
+    if (!tipo) continue;
+    if (tipo === 'ALMOXARIFADO_MODELAGEM') almoxOrdens.push(etapa.ordem);
+    else if (tipo === 'NAVALHA') navalhaOrdens.push(etapa.ordem);
+    else if (CUT_TYPES.has(tipo)) cutOrdens.push(etapa.ordem);
+    else if (tipo === 'CORTE_DUBLAGEM') dublagemOrdens.push(etapa.ordem);
+    else if (tipo === 'APOIO') apoioOrdens.push(etapa.ordem);
+    else if (tipo === 'COSTURA') costuraOrdens.push(etapa.ordem);
+  }
+
+  if (dublagemOrdens.length > 0) {
+    const maxConfOrdem = Math.max(...almoxOrdens, ...navalhaOrdens);
+    const minCutOrdem = Math.min(...cutOrdens);
+    if (dublagemOrdens.some((ordem) => ordem <= maxConfOrdem || ordem >= minCutOrdem)) {
+      throw new RouteIntegrityError(
+        'O setor Corte Dublagem deve ser posicionado após a Conferência Inicial e antes dos sub-setores de corte.',
+      );
+    }
+  }
+
+  if (apoioOrdens.length > 0) {
+    const maxCutOrdem = Math.max(...cutOrdens);
+    const minCosturaOrdem = Math.min(...costuraOrdens);
+    if (apoioOrdens.some((ordem) => ordem <= maxCutOrdem || ordem >= minCosturaOrdem)) {
+      throw new RouteIntegrityError(
+        'O setor Apoio deve ser posicionado após os sub-setores de corte e antes da Costura.',
+      );
     }
   }
 }

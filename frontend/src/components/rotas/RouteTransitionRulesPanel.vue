@@ -3,10 +3,12 @@ import draggable from 'vuedraggable'
 import {
   Flame,
   GripVertical,
+  Layers,
   Scissors,
   Settings2,
   ToggleLeft,
   ToggleRight,
+  Wrench,
 } from '@lucide/vue'
 import {
   getBlockBg,
@@ -16,6 +18,8 @@ import {
 
 defineProps<{
   floatingAvailable: RouteBlock[]
+  toggleCorteDublagem: boolean
+  toggleApoio: boolean
   toggleSerigrafia: boolean
   toggleVulcanizado: boolean
   toggleCorteCN: boolean
@@ -32,6 +36,8 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
+  'update:toggleCorteDublagem': [value: boolean]
+  'update:toggleApoio': [value: boolean]
   'update:toggleSerigrafia': [value: boolean]
   'update:toggleVulcanizado': [value: boolean]
   'update:toggleCorteCN': [value: boolean]
@@ -101,6 +107,48 @@ const emit = defineEmits<{
         <Settings2 :size="14" aria-hidden="true" />
         Setores Condicionais
       </h2>
+
+      <div class="toggle-card">
+        <div class="toggle-info">
+          <Layers :size="16" style="color: #0284c7" aria-hidden="true" />
+          <div>
+            <span class="toggle-label">Corte Dublagem</span>
+            <span class="toggle-desc">Antes das máquinas de corte</span>
+          </div>
+        </div>
+        <button
+          class="toggle-btn"
+          :class="{ 'toggle-btn--on': toggleCorteDublagem }"
+          type="button"
+          :aria-pressed="toggleCorteDublagem"
+          aria-label="Ativar Corte Dublagem"
+          @click="emit('update:toggleCorteDublagem', !toggleCorteDublagem)"
+        >
+          <ToggleRight v-if="toggleCorteDublagem" :size="32" class="t-icon-on" />
+          <ToggleLeft v-else :size="32" class="t-icon-off" />
+        </button>
+      </div>
+
+      <div class="toggle-card">
+        <div class="toggle-info">
+          <Wrench :size="16" style="color: #0f172a" aria-hidden="true" />
+          <div>
+            <span class="toggle-label">Apoio</span>
+            <span class="toggle-desc">Suporte ao corte (PREN/FUSE)</span>
+          </div>
+        </div>
+        <button
+          class="toggle-btn"
+          :class="{ 'toggle-btn--on': toggleApoio }"
+          type="button"
+          :aria-pressed="toggleApoio"
+          aria-label="Ativar Apoio"
+          @click="emit('update:toggleApoio', !toggleApoio)"
+        >
+          <ToggleRight v-if="toggleApoio" :size="32" class="t-icon-on" />
+          <ToggleLeft v-else :size="32" class="t-icon-off" />
+        </button>
+      </div>
 
       <div class="toggle-card">
         <div class="toggle-info">

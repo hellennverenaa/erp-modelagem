@@ -526,6 +526,10 @@ function isApoioProcess(procNorm: string): boolean {
   return /(^|[^A-Z])(PREN|PRENSA|PRENSAGEM|FUSE|APOIO)([^A-Z]|$)/.test(procNorm);
 }
 
+function isDublagemComponent(compNorm: string): boolean {
+  return /(DUBAHIA|DUBLAD|DUBLAGEM|C\s*\/\s*COLA|C\s*\/\s*ESP)/.test(compNorm);
+}
+
 export class FichaTecnicaImportService {
   /**
    * Analisa o CSV bruto (CTORE002) e retorna a prévia estruturada sem persistir dados.
@@ -869,6 +873,7 @@ export class FichaTecnicaImportService {
     incluirVulcanizado: boolean;
   }> {
     const processMap = new Map<string, ProcessEntry>();
+    let detectedDublagem = false;
     let detectedPreFabricado = false;
     let detectedVulcanizado = false;
 
@@ -876,6 +881,10 @@ export class FichaTecnicaImportService {
       const rawProc = (row.CTO_NOMEPROCESSO || '').trim();
       const procNorm = normalizeProcessName(rawProc);
       const compNorm = normalizeText(row.CTO_NOMECOMPONENTE || '');
+
+      if (procNorm === 'CORTE' && isDublagemComponent(compNorm)) {
+        detectedDublagem = true;
+      }
 
       if (
         procNorm === 'PRE-FABRICADO' ||
@@ -1037,6 +1046,12 @@ export class FichaTecnicaImportService {
             parallelGroup: 'conferencia_inicial',
           });
         }
+        if (detectedDublagem) {
+          pushByTipo('CORTE_DUBLAGEM', proc.processoOriginal, {
+            obrigatorio: true,
+            tipoExecucao: TipoExecucao.SEQUENCIAL,
+          });
+        }
 
         // Etapa genérica/pendente de Corte Automático: os sub-setores reais serão definidos na Modelagem
         routeDraft.push({
@@ -1137,26 +1152,6 @@ export class FichaTecnicaImportService {
       }
     }
 
-    // Garante bloco fixo Apoio na rota caso exista na planta e não tenha vindo no CSV
-    const apoioEntry = buildDraftEntry('APOIO', 'APOIO (PADRAO)', {
-      warnIfMissing: false,
-      obrigatorio: true,
-      tipoExecucao: TipoExecucao.SEQUENCIAL,
-      bipagemApenasSaida: true,
-    });
-    if (apoioEntry) {
-      const posApoioIdx = routeDraft.findIndex((item) =>
-        ['BORDADO', 'COSTURA_PROGRAMADA', 'COSTURA', 'PRE_FABRICADO', 'MONTAGEM', 'LABORATORIO'].includes(
-          item.setorTipo || '',
-        ),
-      );
-      if (posApoioIdx >= 0) {
-        routeDraft.splice(posApoioIdx, 0, apoioEntry);
-      } else {
-        routeDraft.push(apoioEntry);
-      }
-    }
-
     // Garante Pré-Fabricado antes de Montagem quando solicitado/detectado
     if (incluirPreFabricado) {
       const preFabEntry = buildDraftEntry('PRE_FABRICADO', 'PRE-FABRICADO (AUTO/FLAG)', {
@@ -1202,14 +1197,22 @@ export class FichaTecnicaImportService {
       }
     }
 
-    // Garante bloco fixo Laboratório ao final quando existir na planta
-    const labEntry = buildDraftEntry('LABORATORIO', 'LABORATORIO (PADRAO)', {
-      warnIfMissing: false,
-      obrigatorio: true,
-      tipoExecucao: TipoExecucao.SEQUENCIAL,
-    });
-    if (labEntry) {
-      routeDraft.push(labEntry);
+    // Garante bloco obrigatório Laboratório ao final de toda rota gerada
+    const existingLabIdx = routeDraft.findIndex((item) => item.setorTipo === 'LABORATORIO');
+    if (existingLabIdx >= 0) {
+      const [existingLab] = routeDraft.splice(existingLabIdx, 1);
+      existingLab.obrigatorio = true;
+      existingLab.tipoExecucao = TipoExecucao.SEQUENCIAL;
+      routeDraft.push(existingLab);
+    } else {
+      const labEntry = buildDraftEntry('LABORATORIO', 'LABORATORIO (PADRAO)', {
+        warnIfMissing: true,
+        obrigatorio: true,
+        tipoExecucao: TipoExecucao.SEQUENCIAL,
+      });
+      if (labEntry) {
+        routeDraft.push(labEntry);
+      }
     }
 
     let currentOrdem = 0;

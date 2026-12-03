@@ -387,14 +387,15 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       ),
     ).toBe(true);
 
-    // Rota ordenada por PRC_SEQ (20 -> 25 -> 30 -> 40), sem DISTRIBUICAO e sem Corte Lectra/Dublagem inventados
+    // Rota ordenada por PRC_SEQ (20 -> 25 -> 30 -> 40), sem DISTRIBUICAO e sem Corte Lectra inventado;
+    // inclui CORTE_DUBLAGEM (por FORRO C/ESP DUBAHIA) e APOIO (por PREN/FUSE) + LABORATORIO obrigatório
     const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
     expect(tiposRota).not.toContain('DISTRIBUICAO');
     expect(tiposRota).not.toContain('CORTE_LECTRA');
-    expect(tiposRota).not.toContain('CORTE_DUBLAGEM');
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
+      'CORTE_DUBLAGEM',
       'CORTE_AUTOMATICO_PENDENTE',
       'APOIO',
       'COSTURA',
@@ -460,7 +461,6 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'TELAS',
       'CORTE_AUTOMATICO_PENDENTE',
       'SERIGRAFIA',
-      'APOIO',
       'COSTURA_PROGRAMADA',
       'COSTURA',
       'MONTAGEM',
@@ -497,7 +497,6 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
       'CORTE_AUTOMATICO_PENDENTE',
-      'APOIO',
       'COSTURA',
       'PRE_FABRICADO',
       'MONTAGEM',
@@ -793,5 +792,40 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
 
     expect(importadoDup.marcaCriadaAutomaticamente).toBe(false);
     expect(importadoDup.modelo.marcaId).toBe(importado.modelo.marcaId);
+  });
+
+  it('gera rota estilo Osklen com material simples sem APOIO, sem CORTE_DUBLAGEM e sem Corte Lectra, mas com LABORATORIO obrigatório', async () => {
+    const csvOsklen = [
+      'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+      'OSK-001;REF-OSK;TENIS OSKLEN RIVA COURO;BRANCO;10;CORTE;GASPEA COURO NATURAL;PÇ 2026;',
+      'OSK-001;REF-OSK;TENIS OSKLEN RIVA COURO;BRANCO;10;CORTE;FORRO COURO;PÇ 2110;',
+      'OSK-001;REF-OSK;TENIS OSKLEN RIVA COURO;BRANCO;20;COSTURA;COSTURA CABEDAL;;',
+      'OSK-001;REF-OSK;TENIS OSKLEN RIVA COURO;BRANCO;30;MONTAGEM;MONTAGEM FINAL;;',
+    ].join('\n');
+
+    const manager = createMockManager();
+    (AppDataSource as any).manager = manager;
+
+    const preview = await service.gerarPrevia(csvOsklen, { plantaId: PLANTA_SEST });
+
+    expect(preview.pecas.every((p) => p.setorCorteOpcaoId === null)).toBe(true);
+    const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
+    expect(tiposRota).toEqual([
+      'ALMOXARIFADO_MODELAGEM',
+      'NAVALHA',
+      'CORTE_AUTOMATICO_PENDENTE',
+      'COSTURA',
+      'MONTAGEM',
+      'LABORATORIO',
+    ]);
+    expect(tiposRota).not.toContain('APOIO');
+    expect(tiposRota).not.toContain('CORTE_DUBLAGEM');
+    expect(tiposRota).not.toContain('CORTE_LECTRA');
+
+    const etapaLab = preview.rotaSugerida.find((r) => r.setorTipo === 'LABORATORIO')!;
+    expect(etapaLab.setorId).toBe('s-lab');
+    expect(etapaLab.obrigatorio).toBe(true);
+    expect(etapaLab.slaPadraoMin).toBe(360);
+    expect(etapaLab.slaAlvoMin).toBe(360);
   });
 });

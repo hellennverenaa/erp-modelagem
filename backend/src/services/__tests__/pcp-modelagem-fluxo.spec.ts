@@ -70,18 +70,50 @@ const USER_MOD_ID = '33333333-3333-4333-8333-222222222222';
 
 const SUBSETOR_LECTRA = { id: '44444444-4444-4444-8444-111111111111', valor: 'LECTRA', label: 'Corte Lectra', ordem: 1, ativo: true };
 const SUBSETOR_PONTE = { id: '44444444-4444-4444-8444-222222222222', valor: 'PONTE', label: 'Corte Ponte', ordem: 2, ativo: true };
+const SUBSETOR_COURO = { id: '44444444-4444-4444-8444-333333333333', valor: 'COURO', label: 'Corte Couro', ordem: 3, ativo: true };
 
 const CAT_PECA_026 = { id: '55555555-5555-4555-8555-111111111111', numero: '026', nome: 'Gáspea', descricao: 'Cabedal', ativo: true };
 const CAT_PECA_027 = { id: '55555555-5555-4555-8555-222222222222', numero: '027', nome: 'Forro', descricao: 'Interno', ativo: true };
+const CAT_PECA_050 = { id: '55555555-5555-4555-8555-333333333333', numero: '050', nome: 'Lingueta', descricao: 'Lingueta', ativo: true };
 
+const SETOR_ALMOX = {
+  id: '66666666-6666-4666-8666-000000000010',
+  plantaId: PLANTA_SEST,
+  nome: 'Almoxarifado da Modelagem',
+  tipoOpcaoId: 't-almox',
+  ordemFluxo: 1,
+  isCondicional: false,
+  slaPadraoMin: 95,
+  ativo: true,
+};
+const SETOR_NAVALHA = {
+  id: '66666666-6666-4666-8666-000000000011',
+  plantaId: PLANTA_SEST,
+  nome: 'Navalha',
+  tipoOpcaoId: 't-nav',
+  ordemFluxo: 1,
+  isCondicional: false,
+  slaPadraoMin: 210,
+  ativo: true,
+};
 const SETOR_CORTE_DUBLAGEM = {
   id: '66666666-6666-4666-8666-000000000001',
   plantaId: PLANTA_SEST,
   nome: 'Corte Dublagem',
   tipoOpcaoId: 't-dub',
   ordemFluxo: 4,
-  isCondicional: false,
+  isCondicional: true,
   slaPadraoMin: 180,
+  ativo: true,
+};
+const SETOR_CORTE_COURO = {
+  id: '66666666-6666-4666-8666-000000000004',
+  plantaId: PLANTA_SEST,
+  nome: 'Corte Couro',
+  tipoOpcaoId: 't-couro',
+  ordemFluxo: 5,
+  isCondicional: true,
+  slaPadraoMin: 290,
   ativo: true,
 };
 const SETOR_CORTE_LECTRA = {
@@ -104,6 +136,16 @@ const SETOR_CORTE_PONTE = {
   slaPadraoMin: 260,
   ativo: true,
 };
+const SETOR_APOIO = {
+  id: '66666666-6666-4666-8666-000000000012',
+  plantaId: PLANTA_SEST,
+  nome: 'Apoio',
+  tipoOpcaoId: 't-apoio',
+  ordemFluxo: 7,
+  isCondicional: true,
+  slaPadraoMin: 250,
+  ativo: true,
+};
 const SETOR_COSTURA = {
   id: '66666666-6666-4666-8666-111111111111',
   plantaId: PLANTA_SEST,
@@ -122,6 +164,16 @@ const SETOR_MONTAGEM = {
   ordemFluxo: 11,
   isCondicional: false,
   slaPadraoMin: 530,
+  ativo: true,
+};
+const SETOR_LABORATORIO = {
+  id: '66666666-6666-4666-8666-333333333333',
+  plantaId: PLANTA_SEST,
+  nome: 'Laboratório',
+  tipoOpcaoId: 't-lab',
+  ordemFluxo: 12,
+  isCondicional: false,
+  slaPadraoMin: 360,
   ativo: true,
 };
 
@@ -232,14 +284,19 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
             getMany: vi.fn(async () => {
               if (slug === 'setor_tipo') {
                 return [
+                  { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM', ativo: true },
+                  { id: 't-nav', valor: 'NAVALHA', ativo: true },
                   { id: 't-dub', valor: 'CORTE_DUBLAGEM', ativo: true },
+                  { id: 't-couro', valor: 'CORTE_COURO', ativo: true },
                   { id: 't-lectra', valor: 'CORTE_LECTRA', ativo: true },
                   { id: 't-ponte', valor: 'CORTE_PONTE', ativo: true },
+                  { id: 't-apoio', valor: 'APOIO', ativo: true },
                   { id: 't-cost', valor: 'COSTURA', ativo: true },
                   { id: 't-mont', valor: 'MONTAGEM', ativo: true },
+                  { id: 't-lab', valor: 'LABORATORIO', ativo: true },
                 ];
               }
-              const subsetores = [SUBSETOR_LECTRA, SUBSETOR_PONTE];
+              const subsetores = [SUBSETOR_LECTRA, SUBSETOR_PONTE, SUBSETOR_COURO];
               return idsFilter ? subsetores.filter((s) => idsFilter!.includes(s.id)) : subsetores;
             }),
           };
@@ -257,15 +314,28 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
             };
           }
           if (entity === Modelo) return modeloRepo;
-          if (entity === CatalogoPeca) return { find: vi.fn(async () => [CAT_PECA_026, CAT_PECA_027]) };
+          if (entity === CatalogoPeca) {
+            const allCat = [CAT_PECA_026, CAT_PECA_027, CAT_PECA_050];
+            return {
+              find: vi.fn(async ({ where }: any = {}) => {
+                const vals: string[] | undefined = where?.numero?._value ?? where?.id?._value;
+                return vals ? allCat.filter((c) => vals.includes(c.numero) || vals.includes(c.id)) : allCat;
+              }),
+            };
+          }
           if (entity === ConfigOpcao) return configOpcaoRepo;
           if (entity === Setor) {
             const allSetores = [
+              SETOR_ALMOX,
+              SETOR_NAVALHA,
               SETOR_CORTE_DUBLAGEM,
+              SETOR_CORTE_COURO,
               SETOR_CORTE_LECTRA,
               SETOR_CORTE_PONTE,
+              SETOR_APOIO,
               SETOR_COSTURA,
               SETOR_MONTAGEM,
+              SETOR_LABORATORIO,
             ];
             return {
               findOne: vi.fn(async ({ where }: any = {}) => {
@@ -304,7 +374,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
 
     // 1. PCP gera prévia do CTORE002
     const preview = await fichaService.gerarPrevia(csvNike, { plantaId: PLANTA_SEST });
-    expect(preview.subsetoresCorte).toHaveLength(2);
+    expect(preview.subsetoresCorte).toHaveLength(3);
     expect(preview.rotaSugerida.find((r) => r.setorId === SETOR_COSTURA.id)?.slaPadraoMin).toBe(510);
     expect(preview.rotaSugerida.find((r) => r.setorId === SETOR_MONTAGEM.id)?.slaPadraoMin).toBe(530);
 
@@ -335,8 +405,8 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     );
 
     expect(importado.totalPecas).toBe(2);
-    // Na importação inicial, NÃO há Corte Lectra nem Corte Dublagem gravados na rota
-    expect(importado.totalEtapasRota).toBe(2);
+    // Na importação inicial sem PREN/FUSE nem material dublado: Almox + Navalha + Costura + Montagem + Laboratório (sem Lectra, Dublagem ou Apoio)
+    expect(importado.totalEtapasRota).toBe(5);
     expect(dbState.pecas.every((p) => p.setorCorteOpcaoId === null)).toBe(true);
     expect(dbState.pecas[0].descricao).toContain('Camadas: 2 CAMADAS');
 
@@ -368,7 +438,18 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
 
     // Prepara retorno de getPersistedModelRoute para a etapa de finalização da Modelagem
     const setorMap = new Map(
-      [SETOR_CORTE_DUBLAGEM, SETOR_CORTE_LECTRA, SETOR_CORTE_PONTE, SETOR_COSTURA, SETOR_MONTAGEM].map((s) => [s.id, s]),
+      [
+        SETOR_ALMOX,
+        SETOR_NAVALHA,
+        SETOR_CORTE_DUBLAGEM,
+        SETOR_CORTE_COURO,
+        SETOR_CORTE_LECTRA,
+        SETOR_CORTE_PONTE,
+        SETOR_APOIO,
+        SETOR_COSTURA,
+        SETOR_MONTAGEM,
+        SETOR_LABORATORIO,
+      ].map((s) => [s.id, s]),
     );
     (getPersistedModelRoute as any).mockImplementation(async () => ({
       versao: 1,
@@ -417,12 +498,22 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     expect(ordemLiberada.status).toBe(OrdemTesteStatus.AGUARDANDO_MATERIAL);
     expect(ordemLiberada.liberadoProducao).toBe(true);
     expect(ordemLiberada.slasPorSetor).toEqual({
-      [SETOR_CORTE_DUBLAGEM.id]: 180,
+      [SETOR_ALMOX.id]: 95,
+      [SETOR_NAVALHA.id]: 210,
       [SETOR_CORTE_PONTE.id]: 260,
       [SETOR_CORTE_LECTRA.id]: 240,
       [SETOR_COSTURA.id]: 5,
       [SETOR_MONTAGEM.id]: 530,
+      [SETOR_LABORATORIO.id]: 360,
     });
+    expect(ordemLiberada.rotaSnapshot?.etapas.map((e) => e.setorId)).not.toContain(SETOR_CORTE_DUBLAGEM.id);
+    expect(ordemLiberada.rotaSnapshot?.etapas.map((e) => e.setorId)).not.toContain(SETOR_APOIO.id);
+    const etapasCorteSnapshot = ordemLiberada.rotaSnapshot?.etapas.filter((e) =>
+      [SETOR_CORTE_PONTE.id, SETOR_CORTE_LECTRA.id].includes(e.setorId),
+    ) ?? [];
+    expect(etapasCorteSnapshot).toHaveLength(2);
+    expect(new Set(etapasCorteSnapshot.map((e) => e.ordem)).size).toBe(1);
+    expect(etapasCorteSnapshot.every((e) => e.tipoExecucao === TipoExecucao.PARALELO)).toBe(true);
     expect(ordemLiberada.rotaSnapshot?.slasPorSetor).toEqual(ordemLiberada.slasPorSetor);
     expect(garantirTicketsSetorDaOrdem).toHaveBeenCalledWith(manager, ordemLiberada);
     expect(cacheService.del).toHaveBeenCalledWith(`pecas:modelo:${importado.modelo.id}`);
@@ -636,5 +727,368 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     await expect(
       loteService.finalizarConfiguracaoModelagem(ordemId, { possuiCaixaTeste: true }, PLANTA_SEST, false),
     ).rejects.toMatchObject({ code: 'MODELAGEM_ALREADY_COMPLETED' });
+  });
+
+  it('modelo Osklen sem APOIO e sem CORTE_DUBLAGEM (e ordem prévia sem LABORATORIO): insere LABORATORIO do banco e agrupa Couro + Ponte + Lectra em paralelo na mesma ordem', async () => {
+    const ordemId = '99999999-9999-4999-8999-444444444444';
+    const modeloId = '77777777-7777-4777-8777-444444444444';
+    const ordemObj: any = {
+      id: ordemId,
+      modeloId,
+      plantaId: PLANTA_SEST,
+      status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,
+      possuiCaixaTeste: false,
+      liberadoProducao: false,
+    };
+    const rotasSalvas: any[] = [];
+
+    const manager: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === OrdemTeste) {
+          return {
+            findOne: vi.fn(async () => ordemObj),
+            save: vi.fn(async (o: any) => Object.assign(ordemObj, o)),
+          };
+        }
+        if (entity === Peca) {
+          return {
+            find: vi.fn(async () => [
+              { id: 'p-1', modeloId, catalogoPecaId: CAT_PECA_026.id, setorCorteOpcaoId: null },
+              { id: 'p-2', modeloId, catalogoPecaId: CAT_PECA_027.id, setorCorteOpcaoId: null },
+              { id: 'p-3', modeloId, catalogoPecaId: CAT_PECA_050.id, setorCorteOpcaoId: null },
+            ]),
+            save: vi.fn(async (items: any[]) => items),
+          };
+        }
+        if (entity === ConfigOpcao) {
+          return {
+            createQueryBuilder: vi.fn(() => {
+              let slug = '';
+              let idsFilter: string[] | null = null;
+              const qb: any = {
+                innerJoin: vi.fn().mockReturnThis(),
+                where: vi.fn((_sql: string, params: any) => {
+                  if (params?.slug) slug = params.slug;
+                  if (params?.opcaoIds) idsFilter = params.opcaoIds;
+                  return qb;
+                }),
+                andWhere: vi.fn((_sql: string, params: any) => {
+                  if (params?.slug) slug = params.slug;
+                  if (params?.opcaoIds) idsFilter = params.opcaoIds;
+                  return qb;
+                }),
+                getMany: vi.fn(async () => {
+                  if (slug === 'setor_tipo') {
+                    return [
+                      { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM', ativo: true },
+                      { id: 't-nav', valor: 'NAVALHA', ativo: true },
+                      { id: 't-dub', valor: 'CORTE_DUBLAGEM', ativo: true },
+                      { id: 't-couro', valor: 'CORTE_COURO', ativo: true },
+                      { id: 't-ponte', valor: 'CORTE_PONTE', ativo: true },
+                      { id: 't-lectra', valor: 'CORTE_LECTRA', ativo: true },
+                      { id: 't-cost', valor: 'COSTURA', ativo: true },
+                      { id: 't-mont', valor: 'MONTAGEM', ativo: true },
+                      { id: 't-lab', valor: 'LABORATORIO', ativo: true },
+                    ];
+                  }
+                  const subsetores = [SUBSETOR_LECTRA, SUBSETOR_PONTE, SUBSETOR_COURO];
+                  return idsFilter ? subsetores.filter((s) => idsFilter!.includes(s.id)) : subsetores;
+                }),
+              };
+              return qb;
+            }),
+          };
+        }
+        if (entity === Setor) {
+          const allSetores = [
+            SETOR_ALMOX,
+            SETOR_NAVALHA,
+            SETOR_CORTE_DUBLAGEM,
+            SETOR_CORTE_COURO,
+            SETOR_CORTE_PONTE,
+            SETOR_CORTE_LECTRA,
+            SETOR_APOIO,
+            SETOR_COSTURA,
+            SETOR_MONTAGEM,
+            SETOR_LABORATORIO,
+          ];
+          return {
+            find: vi.fn(async ({ where }: any = {}) => {
+              let res = allSetores;
+              const tipoIds: string[] | undefined = where?.tipoOpcaoId?._value;
+              if (tipoIds) res = res.filter((s) => tipoIds.includes(s.tipoOpcaoId));
+              return res;
+            }),
+          };
+        }
+        if (entity === RotaModelo) {
+          return {
+            createQueryBuilder: vi.fn(() => ({
+              select: vi.fn().mockReturnThis(),
+              where: vi.fn().mockReturnThis(),
+              getRawOne: vi.fn(async () => ({ versao: '1' })),
+            })),
+            create: vi.fn((d: any) => d),
+            save: vi.fn(async (items: any[]) => {
+              rotasSalvas.push(...items);
+              return items;
+            }),
+          };
+        }
+        throw new Error(`Unexpected repo: ${entity?.name}`);
+      }),
+    };
+
+    (AppDataSource.transaction as any).mockImplementation(async (cb: any) => cb(manager));
+    (getPersistedModelRoute as any).mockResolvedValue({
+      versao: 1,
+      // Ordem prévia sem LABORATORIO, sem APOIO e sem CORTE_DUBLAGEM
+      etapas: [
+        { setorId: SETOR_ALMOX.id, ordem: 1, slaAlvoMin: 95, obrigatorio: true, tipoExecucao: TipoExecucao.PARALELO, bipagemApenasSaida: false, setor: SETOR_ALMOX },
+        { setorId: SETOR_NAVALHA.id, ordem: 1, slaAlvoMin: 210, obrigatorio: true, tipoExecucao: TipoExecucao.PARALELO, bipagemApenasSaida: false, setor: SETOR_NAVALHA },
+        { setorId: SETOR_COSTURA.id, ordem: 2, slaAlvoMin: 510, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false, setor: SETOR_COSTURA },
+        { setorId: SETOR_MONTAGEM.id, ordem: 3, slaAlvoMin: 530, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false, setor: SETOR_MONTAGEM },
+      ],
+    });
+
+    const res = await loteService.finalizarConfiguracaoModelagem(
+      ordemId,
+      {
+        possuiCaixaTeste: false,
+        pecas: [
+          { id: 'p-1', setorCorteOpcaoId: SUBSETOR_COURO.id },
+          { id: 'p-2', setorCorteOpcaoId: SUBSETOR_PONTE.id },
+          { id: 'p-3', setorCorteOpcaoId: SUBSETOR_LECTRA.id },
+        ],
+      },
+      PLANTA_SEST,
+      false,
+      { usuarioId: USER_MOD_ID },
+    );
+
+    const setorIds = rotasSalvas.map((r) => r.setorId);
+    expect(setorIds).not.toContain(SETOR_CORTE_DUBLAGEM.id);
+    expect(setorIds).not.toContain(SETOR_APOIO.id);
+    expect(setorIds).toContain(SETOR_LABORATORIO.id);
+
+    const cutStages = rotasSalvas.filter((r) =>
+      [SETOR_CORTE_COURO.id, SETOR_CORTE_PONTE.id, SETOR_CORTE_LECTRA.id].includes(r.setorId),
+    );
+    expect(cutStages).toHaveLength(3);
+    expect(new Set(cutStages.map((c) => c.ordem)).size).toBe(1);
+    expect(cutStages.every((c) => c.tipoExecucao === TipoExecucao.PARALELO)).toBe(true);
+
+    const labStage = rotasSalvas.find((r) => r.setorId === SETOR_LABORATORIO.id)!;
+    expect(labStage.slaAlvoMin).toBe(SETOR_LABORATORIO.slaPadraoMin);
+    expect(labStage.ordem).toBeGreaterThan(rotasSalvas.find((r) => r.setorId === SETOR_MONTAGEM.id)!.ordem);
+    expect(res.rotaSnapshot?.etapas.map((e) => e.setorId)).toEqual(setorIds);
+    expect(garantirTicketsSetorDaOrdem).toHaveBeenCalledWith(manager, res);
+  });
+
+  it('modelo com PREN/FUSE e material dublado (DUBAHIA/C/ESP) inclui APOIO e CORTE_DUBLAGEM na importação e os preserva na finalização com corte paralelo', async () => {
+    const csvComDublagemEApoio = [
+      'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+      'NK-DUB-01;REF-D1;TENIS NIKE DUBLADO;PRETO;10;CORTE;FORRO C/ESP DUBAHIA;PÇ 2026;',
+      'NK-DUB-01;REF-D1;TENIS NIKE DUBLADO;PRETO;10;CORTE;GASPEA;PÇ 2027;',
+      'NK-DUB-01;REF-D1;TENIS NIKE DUBLADO;PRETO;20;PREN/FUSE;APLICACAO FUSE;;',
+      'NK-DUB-01;REF-D1;TENIS NIKE DUBLADO;PRETO;30;COSTURA;COSTURA;;',
+      'NK-DUB-01;REF-D1;TENIS NIKE DUBLADO;PRETO;40;MONTAGEM;MONTAGEM;;',
+    ].join('\n');
+
+    const dbState = { modelos: [] as any[], pecas: [] as any[], rotas: [] as any[], ordens: [] as any[] };
+    const setorMap = new Map(
+      [
+        SETOR_ALMOX,
+        SETOR_NAVALHA,
+        SETOR_CORTE_DUBLAGEM,
+        SETOR_CORTE_COURO,
+        SETOR_CORTE_PONTE,
+        SETOR_CORTE_LECTRA,
+        SETOR_APOIO,
+        SETOR_COSTURA,
+        SETOR_MONTAGEM,
+        SETOR_LABORATORIO,
+      ].map((s) => [s.id, s]),
+    );
+    const allSetores = Array.from(setorMap.values());
+
+    let pecaSeq = 0;
+    const manager: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === Planta) return { findOne: vi.fn(async () => ({ id: PLANTA_SEST, nome: 'SEST', ativo: true })) };
+        if (entity === Marca) {
+          return {
+            findOne: vi.fn(async () => ({ id: MARCA_NIKE_ID, nome: 'NIKE', ativo: true })),
+            find: vi.fn(async () => [{ id: MARCA_NIKE_ID, nome: 'NIKE', ativo: true }]),
+          };
+        }
+        if (entity === Modelo) {
+          return {
+            findOne: vi.fn(async ({ where }: any) =>
+              where?.codigoProduto
+                ? dbState.modelos.find((m) => m.codigoProduto === where.codigoProduto) ?? null
+                : dbState.modelos.find((m) => m.id === where?.id) ?? null,
+            ),
+            create: vi.fn((d: any) => ({ id: '77777777-7777-4777-8777-555555555555', ...d })),
+            save: vi.fn(async (m: any) => {
+              dbState.modelos.push(m);
+              return m;
+            }),
+          };
+        }
+        if (entity === CatalogoPeca) return { find: vi.fn(async () => [CAT_PECA_026, CAT_PECA_027]) };
+        if (entity === ConfigOpcao) {
+          return {
+            createQueryBuilder: vi.fn(() => {
+              let slug = '';
+              let idsFilter: string[] | null = null;
+              const qb: any = {
+                innerJoin: vi.fn().mockReturnThis(),
+                where: vi.fn((_s: string, p: any) => {
+                  if (p?.slug) slug = p.slug;
+                  if (p?.opcaoIds) idsFilter = p.opcaoIds;
+                  return qb;
+                }),
+                andWhere: vi.fn((_s: string, p: any) => {
+                  if (p?.slug) slug = p.slug;
+                  if (p?.opcaoIds) idsFilter = p.opcaoIds;
+                  if (p?.opcoesCorteIds) idsFilter = p.opcoesCorteIds;
+                  return qb;
+                }),
+                orderBy: vi.fn().mockReturnThis(),
+                getMany: vi.fn(async () => {
+                  if (slug === 'setor_tipo') {
+                    return [
+                      { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM', ativo: true },
+                      { id: 't-nav', valor: 'NAVALHA', ativo: true },
+                      { id: 't-dub', valor: 'CORTE_DUBLAGEM', ativo: true },
+                      { id: 't-couro', valor: 'CORTE_COURO', ativo: true },
+                      { id: 't-ponte', valor: 'CORTE_PONTE', ativo: true },
+                      { id: 't-lectra', valor: 'CORTE_LECTRA', ativo: true },
+                      { id: 't-apoio', valor: 'APOIO', ativo: true },
+                      { id: 't-cost', valor: 'COSTURA', ativo: true },
+                      { id: 't-mont', valor: 'MONTAGEM', ativo: true },
+                      { id: 't-lab', valor: 'LABORATORIO', ativo: true },
+                    ];
+                  }
+                  const sub = [SUBSETOR_LECTRA, SUBSETOR_PONTE, SUBSETOR_COURO];
+                  return idsFilter ? sub.filter((x) => idsFilter!.includes(x.id)) : sub;
+                }),
+              };
+              return qb;
+            }),
+          };
+        }
+        if (entity === Setor) {
+          return {
+            findOne: vi.fn(async ({ where }: any) =>
+              allSetores.find((s) => s.tipoOpcaoId === where?.tipoOpcaoId) ?? null,
+            ),
+            find: vi.fn(async ({ where }: any = {}) => {
+              const ids: string[] | undefined = where?.id?._value;
+              const tipoIds: string[] | undefined = where?.tipoOpcaoId?._value;
+              let res = allSetores;
+              if (ids) res = res.filter((s) => ids.includes(s.id));
+              if (tipoIds) res = res.filter((s) => tipoIds.includes(s.tipoOpcaoId));
+              return res;
+            }),
+          };
+        }
+        if (entity === Peca) {
+          return {
+            find: vi.fn(async () => dbState.pecas),
+            create: vi.fn((d: any) => ({ id: `peca-dub-${++pecaSeq}`, ...d })),
+            save: vi.fn(async (items: any[]) => {
+              for (const it of items) {
+                const idx = dbState.pecas.findIndex((p) => p.id === it.id);
+                if (idx >= 0) dbState.pecas[idx] = it;
+                else dbState.pecas.push(it);
+              }
+              return items;
+            }),
+          };
+        }
+        if (entity === RotaModelo) {
+          return {
+            createQueryBuilder: vi.fn(() => ({
+              select: vi.fn().mockReturnThis(),
+              where: vi.fn().mockReturnThis(),
+              getRawOne: vi.fn(async () => ({ versao: String(dbState.rotas.reduce((m, r) => Math.max(m, r.versao || 0), 0)) })),
+            })),
+            create: vi.fn((d: any) => ({ id: `rota-${d.versao}-${d.setorId}`, ...d })),
+            save: vi.fn(async (items: any[]) => {
+              dbState.rotas.push(...items);
+              return items;
+            }),
+          };
+        }
+        if (entity === OrdemTeste) {
+          return {
+            findOne: vi.fn(async ({ where }: any) =>
+              where?.id ? dbState.ordens.find((o) => o.id === where.id) ?? null : null,
+            ),
+            create: vi.fn((d: any) => ({ id: '99999999-9999-4999-8999-555555555555', ...d })),
+            save: vi.fn(async (o: any) => {
+              const idx = dbState.ordens.findIndex((x) => x.id === o.id);
+              if (idx >= 0) dbState.ordens[idx] = o;
+              else dbState.ordens.push(o);
+              return o;
+            }),
+          };
+        }
+        if (entity === AuditLog) return { create: vi.fn((x: any) => x), save: vi.fn(async () => []) };
+        throw new Error(`Unexpected repo: ${entity?.name}`);
+      }),
+    };
+
+    (AppDataSource as any).manager = manager;
+    (AppDataSource.transaction as any).mockImplementation(async (cb: any) => cb(manager));
+    (getPersistedModelRoute as any).mockImplementation(async () => ({
+      versao: 1,
+      etapas: dbState.rotas.filter((r) => r.versao === 1).map((r) => ({ ...r, setor: setorMap.get(r.setorId) })),
+    }));
+
+    const importado = await fichaService.importarDeCsv(
+      { csvBuffer: csvComDublagemEApoio, plantaId: PLANTA_SEST },
+      { usuarioId: USER_PCP_ID, plantaId: PLANTA_SEST },
+    );
+
+    const ordemCriada = await loteService.criarOrdemPcp(
+      { modeloId: importado.modelo.id, plantaId: PLANTA_SEST, dataCorte: '2026-12-20' },
+      { userId: USER_PCP_ID, perfilId: 'pcp', plantaId: PLANTA_SEST },
+      false,
+    );
+
+    const ordemFinalizada = await loteService.finalizarConfiguracaoModelagem(
+      ordemCriada.id,
+      {
+        possuiCaixaTeste: true,
+        pecas: [
+          { id: dbState.pecas[0].id, setorCorteOpcaoId: SUBSETOR_COURO.id },
+          { id: dbState.pecas[1].id, setorCorteOpcaoId: SUBSETOR_PONTE.id },
+        ],
+      },
+      PLANTA_SEST,
+      false,
+      { usuarioId: USER_MOD_ID },
+    );
+
+    const snapshotSetorIds = ordemFinalizada.rotaSnapshot!.etapas.map((e) => e.setorId);
+    expect(snapshotSetorIds).toEqual([
+      SETOR_ALMOX.id,
+      SETOR_NAVALHA.id,
+      SETOR_CORTE_DUBLAGEM.id,
+      SETOR_CORTE_PONTE.id,
+      SETOR_CORTE_COURO.id,
+      SETOR_APOIO.id,
+      SETOR_COSTURA.id,
+      SETOR_MONTAGEM.id,
+      SETOR_LABORATORIO.id,
+    ]);
+    const cutEtapas = ordemFinalizada.rotaSnapshot!.etapas.filter((e) =>
+      [SETOR_CORTE_PONTE.id, SETOR_CORTE_COURO.id].includes(e.setorId),
+    );
+    expect(new Set(cutEtapas.map((e) => e.ordem)).size).toBe(1);
+    expect(cutEtapas.every((e) => e.tipoExecucao === TipoExecucao.PARALELO)).toBe(true);
   });
 });

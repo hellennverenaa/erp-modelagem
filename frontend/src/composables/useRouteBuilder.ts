@@ -76,6 +76,7 @@ export type RouteZoneId =
   | 'zonePosMontagem'
 
 export const MAP_BLOCK_TO_NOME: Record<string, string> = {
+  'corte-dublagem': 'Corte Dublagem',
   apoio: 'Apoio',
   costura: 'Costura',
   montagem: 'Montagem',
@@ -107,14 +108,6 @@ export const fixedMiddle: RouteBlock[] = [
     icon: Scissors,
     color: '#0f172a',
     description: 'Máquinas de corte',
-  },
-  {
-    id: 'apoio',
-    label: 'Apoio',
-    tipo: 'fixo',
-    icon: Wrench,
-    color: '#0f172a',
-    description: 'Etapas de suporte ao corte',
   },
   {
     id: 'costura',
@@ -262,6 +255,8 @@ export function useRouteBuilder(
   const zoneJuntoMontagem = ref<RouteBlock[]>([])
   const zonePosMontagem = ref<RouteBlock[]>([])
 
+  const toggleCorteDublagem = ref(false)
+  const toggleApoio = ref(false)
   const toggleSerigrafia = ref(false)
   const toggleVulcanizado = ref(false)
   const fixedStartDescription = computed(() =>
@@ -475,6 +470,8 @@ export function useRouteBuilder(
     zoneJuntoMontagem.value = []
     zonePosMontagem.value = []
 
+    toggleCorteDublagem.value = false
+    toggleApoio.value = false
     toggleSerigrafia.value = false
     toggleVulcanizado.value = false
     toggleCorteCN.value = false
@@ -500,6 +497,18 @@ export function useRouteBuilder(
     const result: TimelineBlock[] = []
 
     result.push({ ...fixedStart, tipoExecucao: 'SEQUENCIAL' })
+    if (toggleCorteDublagem.value) {
+      result.push({
+        id: 'corte-dublagem',
+        label: 'Corte Dublagem',
+        tipo: 'condicional',
+        icon: Layers,
+        color: '#0284c7',
+        description: 'Ativado via toggle — materiais dublados',
+        isConditional: true,
+        tipoExecucao: 'SEQUENCIAL',
+      })
+    }
     result.push({ ...fixedMiddle[0], tipoExecucao: 'SEQUENCIAL' })
 
     if (toggleSerigrafia.value) {
@@ -519,16 +528,27 @@ export function useRouteBuilder(
       result.push({ ...block, tipoExecucao: 'SEQUENCIAL' })
     }
 
-    result.push({ ...fixedMiddle[1], tipoExecucao: 'SEQUENCIAL' })
-    for (const block of zoneJuntoApoio.value) {
-      result.push({ ...block, isParallel: true, tipoExecucao: 'PARALELO' })
+    if (toggleApoio.value) {
+      result.push({
+        id: 'apoio',
+        label: 'Apoio',
+        tipo: 'condicional',
+        icon: Wrench,
+        color: '#0f172a',
+        description: 'Etapas de suporte ao corte (PREN/FUSE)',
+        isConditional: true,
+        tipoExecucao: 'SEQUENCIAL',
+      })
+      for (const block of zoneJuntoApoio.value) {
+        result.push({ ...block, isParallel: true, tipoExecucao: 'PARALELO' })
+      }
     }
 
     for (const block of zoneEntreApoioCostura.value) {
       result.push({ ...block, tipoExecucao: 'SEQUENCIAL' })
     }
 
-    result.push({ ...fixedMiddle[2], tipoExecucao: 'SEQUENCIAL' })
+    result.push({ ...fixedMiddle[1], tipoExecucao: 'SEQUENCIAL' })
     for (const block of zoneJuntoCostura.value) {
       result.push({ ...block, isParallel: true, tipoExecucao: 'PARALELO' })
     }
@@ -537,7 +557,7 @@ export function useRouteBuilder(
       result.push({ ...block, tipoExecucao: 'SEQUENCIAL' })
     }
 
-    result.push({ ...fixedMiddle[3], tipoExecucao: 'SEQUENCIAL' })
+    result.push({ ...fixedMiddle[2], tipoExecucao: 'SEQUENCIAL' })
     for (const block of zoneJuntoMontagem.value) {
       result.push({ ...block, isParallel: true, tipoExecucao: 'PARALELO' })
     }
@@ -623,7 +643,7 @@ export function useRouteBuilder(
       'Almoxarifado da Modelagem',
       'Navalha',
       ...(toggleSerigrafia.value ? ['Telas'] : []),
-      'Corte Dublagem',
+      ...(toggleCorteDublagem.value ? ['Corte Dublagem'] : []),
       ...(maquinas.ponte ? ['Corte Ponte'] : []),
       ...(maquinas.lectra ? ['Corte Lectra'] : []),
       ...(maquinas.atom ? ['Corte Atom'] : []),
@@ -631,7 +651,7 @@ export function useRouteBuilder(
       ...(maquinas.couro ? ['Corte Couro'] : []),
       ...(maquinas.laser ? ['Corte Laser'] : []),
       ...(toggleSerigrafia.value ? ['Serigrafia'] : []),
-      'Apoio',
+      ...(toggleApoio.value ? ['Apoio'] : []),
       'Costura',
       'Montagem',
       'Laboratório',
@@ -676,13 +696,15 @@ export function useRouteBuilder(
     }
     currentOrdem++
 
-    rotaSalvar.push({
-      setorId: getId('Corte Dublagem'),
-      ordem: currentOrdem++,
-      obrigatorio: true,
-      tipoExecucao: 'SEQUENCIAL',
-      bipagemApenasSaida: false,
-    })
+    if (toggleCorteDublagem.value) {
+      rotaSalvar.push({
+        setorId: getId('Corte Dublagem'),
+        ordem: currentOrdem++,
+        obrigatorio: true,
+        tipoExecucao: 'SEQUENCIAL',
+        bipagemApenasSaida: false,
+      })
+    }
 
     const subsetoresOrdem = currentOrdem
     if (maquinas.ponte) {
@@ -764,27 +786,29 @@ export function useRouteBuilder(
       }
     }
 
-    const apoioOrdem = currentOrdem
-    rotaSalvar.push({
-      setorId: getId('Apoio'),
-      ordem: apoioOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'SEQUENCIAL',
-      bipagemApenasSaida: true,
-    })
-    for (const block of zoneJuntoApoio.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
-        rotaSalvar.push({
-          setorId: sId,
-          ordem: apoioOrdem,
-          obrigatorio: true,
-          tipoExecucao: 'PARALELO',
-          bipagemApenasSaida: false,
-        })
+    if (toggleApoio.value) {
+      const apoioOrdem = currentOrdem
+      rotaSalvar.push({
+        setorId: getId('Apoio'),
+        ordem: apoioOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'SEQUENCIAL',
+        bipagemApenasSaida: true,
+      })
+      for (const block of zoneJuntoApoio.value) {
+        const sId = getId(MAP_BLOCK_TO_NOME[block.id])
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: apoioOrdem,
+            obrigatorio: true,
+            tipoExecucao: 'PARALELO',
+            bipagemApenasSaida: false,
+          })
+        }
       }
+      currentOrdem++
     }
-    currentOrdem++
 
     for (const block of zoneEntreApoioCostura.value) {
       const sId = getId(MAP_BLOCK_TO_NOME[block.id])
@@ -1002,10 +1026,13 @@ export function useRouteBuilder(
       const costuraItem = rotaData.find((r: any) => r.setorId === getId('Costura'))
       const montagemItem = rotaData.find((r: any) => r.setorId === getId('Montagem'))
 
-      const apoioOrdem = apoioItem ? apoioItem.ordem : 99
+      const apoioOrdem = apoioItem ? apoioItem.ordem : null
       const costuraOrdem = costuraItem ? costuraItem.ordem : 99
       const montagemOrdem = montagemItem ? montagemItem.ordem : 99
 
+      if (rotaData.some((r: any) => r.setorId === getId('Corte Dublagem')))
+        toggleCorteDublagem.value = true
+      if (rotaData.some((r: any) => r.setorId === getId('Apoio'))) toggleApoio.value = true
       if (rotaData.some((r: any) => r.setorId === getId('Serigrafia'))) toggleSerigrafia.value = true
       if (rotaData.some((r: any) => r.setorId === getId('Vulcanizado')))
         toggleVulcanizado.value = true
@@ -1030,21 +1057,28 @@ export function useRouteBuilder(
           description: flut.description,
         }
 
-        if (dbItem.ordem === apoioOrdem && dbItem.tipoExecucao === 'PARALELO') {
+        if (apoioOrdem !== null && dbItem.ordem === apoioOrdem && dbItem.tipoExecucao === 'PARALELO') {
           zoneJuntoApoio.value.push(block)
         } else if (dbItem.ordem === costuraOrdem && dbItem.tipoExecucao === 'PARALELO') {
           zoneJuntoCostura.value.push(block)
         } else if (dbItem.ordem === montagemOrdem && dbItem.tipoExecucao === 'PARALELO') {
           zoneJuntoMontagem.value.push(block)
-        } else if (dbItem.ordem < apoioOrdem) {
+        } else if (apoioOrdem !== null && dbItem.ordem < apoioOrdem) {
           if (
             dbItem.setorId !== getId('Serigrafia') &&
             dbItem.setorId !== getId('Almoxarifado da Modelagem')
           ) {
             zoneAntesApoio.value.push(block)
           }
-        } else if (dbItem.ordem > apoioOrdem && dbItem.ordem < costuraOrdem) {
+        } else if (apoioOrdem !== null && dbItem.ordem > apoioOrdem && dbItem.ordem < costuraOrdem) {
           zoneEntreApoioCostura.value.push(block)
+        } else if (apoioOrdem === null && dbItem.ordem < costuraOrdem) {
+          if (
+            dbItem.setorId !== getId('Serigrafia') &&
+            dbItem.setorId !== getId('Almoxarifado da Modelagem')
+          ) {
+            zoneEntreApoioCostura.value.push(block)
+          }
         } else if (dbItem.ordem > costuraOrdem && dbItem.ordem < montagemOrdem) {
           zoneEntreCosturaMontagem.value.push(block)
         } else if (dbItem.ordem > montagemOrdem && dbItem.setorId !== getId('Laboratório')) {
@@ -1103,6 +1137,13 @@ export function useRouteBuilder(
     { immediate: true, deep: true },
   )
 
+  watch(toggleApoio, (ativo) => {
+    if (!ativo && zoneJuntoApoio.value.length > 0) {
+      zoneEntreApoioCostura.value.push(...zoneJuntoApoio.value)
+      zoneJuntoApoio.value = []
+    }
+  })
+
   watch(selectedModeloId, (newId) => {
     if (newId) {
       void carregarRotaDoModelo(newId)
@@ -1130,6 +1171,8 @@ export function useRouteBuilder(
     zoneEntreCosturaMontagem,
     zoneJuntoMontagem,
     zonePosMontagem,
+    toggleCorteDublagem,
+    toggleApoio,
     toggleSerigrafia,
     toggleVulcanizado,
     toggleCorteCN,
