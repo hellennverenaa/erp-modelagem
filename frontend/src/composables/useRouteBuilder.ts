@@ -138,6 +138,16 @@ const CORTE_CANONICAL_KEYS: Array<{
   { key: 'balancim', tipoValor: 'CORTE_BALANCIM', defaultLabel: 'Balancim' },
 ]
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function normalizeSlaMinutes(value: unknown, fallback = 120): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) {
+    return Math.min(10080, Math.max(1, Math.round(fallback)))
+  }
+  return Math.min(10080, Math.max(1, Math.round(num)))
+}
+
 export function normalizeCutTypeCode(valor: string): string {
   const norm = valor
     .normalize('NFD')
@@ -296,16 +306,19 @@ export function useRouteBuilder(
 ) {
   const podeSalvarRota = computed(
     () =>
-      authStore.hasPermission('EDITAR_ROTA') &&
-      (authStore.hasPermission('EDITAR_TELA_CONSTRUTOR_ROTA') ||
-        (props.isWizardMode === true && authStore.hasPermission('CONFIGURAR_MODELO_ORDEM'))),
+      authStore.isAdminAutomacao.value ||
+      (authStore.hasPermission('EDITAR_ROTA') &&
+        (authStore.hasPermission('EDITAR_TELA_CONSTRUTOR_ROTA') ||
+          (props.isWizardMode === true && authStore.hasPermission('CONFIGURAR_MODELO_ORDEM')))),
   )
 
   const setoresData = ref<any[]>([])
   const plantas = ref<any[]>([])
   const selectedPlantaId = ref('')
   const podeTrocarPlanta = computed(() => authStore.isAdminAutomacao.value)
-  const plantaEfetivaId = computed(() => props.plantaId || selectedPlantaId.value)
+  const plantaEfetivaId = computed(() =>
+    String(props.plantaId || selectedPlantaId.value || authStore.user.value?.plantaId || '').trim(),
+  )
   const plantaSelecionadaNome = computed(
     () => plantas.value.find((planta) => planta.id === plantaEfetivaId.value)?.nome || 'planta pendente',
   )
@@ -516,7 +529,10 @@ export function useRouteBuilder(
   const selectedModeloId = ref('')
   const modelos = ref<any[]>([])
   const loadingModelos = ref(false)
-  const activeModeloId = computed(() => props.modeloId || selectedModeloId.value)
+  const activeModeloId = computed(() => String(props.modeloId || selectedModeloId.value || '').trim())
+  const modeloSelecionado = computed(
+    () => modelos.value.find((m) => m.id === activeModeloId.value) || null,
+  )
 
   const isDragging = ref(false)
   const toastMsg = ref('')
@@ -610,14 +626,13 @@ export function useRouteBuilder(
   }
 
   function calculateMinutes(valor: number, unidade: SlaUnit): number {
-    const v = Math.max(1, Number(valor) || 1)
-    if (unidade === 'd') return v * 1440
-    if (unidade === 'h') return v * 60
-    return v
+    const v = Math.max(1, Math.round(Number(valor) || 1))
+    const raw = unidade === 'd' ? v * 1440 : unidade === 'h' ? v * 60 : v
+    return normalizeSlaMinutes(raw)
   }
 
   function minutesToSlaConfig(rawMin: number): SlaConfig {
-    const safeMin = Math.max(1, Math.round(Number(rawMin) || 60))
+    const safeMin = normalizeSlaMinutes(rawMin, 60)
     if (safeMin % 1440 === 0 && safeMin >= 1440) {
       return { valor: safeMin / 1440, unidade: 'd' }
     }
@@ -630,19 +645,19 @@ export function useRouteBuilder(
   function resolveConferenciaInicialSlaMin(): number {
     const explicit = sectorSlaMap.value[CONFERENCIA_INICIAL_SLA_KEY]
     if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) {
-      return explicit
+      return normalizeSlaMinutes(explicit)
     }
     const setoresConf = getConferenciaInicialSetores(true)
     for (const setor of setoresConf) {
       const fromMap = sectorSlaMap.value[setor.id]
       if (typeof fromMap === 'number' && Number.isFinite(fromMap) && fromMap > 0) {
-        return fromMap
+        return normalizeSlaMinutes(fromMap)
       }
     }
     for (const setor of setoresConf) {
       const fromDb = Number(setor.slaPadraoMin)
       if (Number.isFinite(fromDb) && fromDb > 0) {
-        return fromDb
+        return normalizeSlaMinutes(fromDb)
       }
     }
     return 120
@@ -654,17 +669,17 @@ export function useRouteBuilder(
       Number.isFinite(slaCorteAutomaticoMin.value) &&
       slaCorteAutomaticoMin.value > 0
     ) {
-      return slaCorteAutomaticoMin.value
+      return normalizeSlaMinutes(slaCorteAutomaticoMin.value)
     }
     const fromKey = sectorSlaMap.value[CORTE_AUTOMATICO_SLA_KEY]
     if (typeof fromKey === 'number' && Number.isFinite(fromKey) && fromKey > 0) {
-      return fromKey
+      return normalizeSlaMinutes(fromKey)
     }
     for (const machine of maquinasAtivasLista.value) {
       if (!machine.setorId) continue
       const fromMap = sectorSlaMap.value[machine.setorId]
       if (typeof fromMap === 'number' && Number.isFinite(fromMap) && fromMap > 0) {
-        return fromMap
+        return normalizeSlaMinutes(fromMap)
       }
     }
     for (const machine of maquinasAtivasLista.value) {
@@ -672,7 +687,7 @@ export function useRouteBuilder(
       const setorDb = setoresData.value.find((item) => item.id === machine.setorId)
       const fromDb = Number(setorDb?.slaPadraoMin)
       if (Number.isFinite(fromDb) && fromDb > 0) {
-        return fromDb
+        return normalizeSlaMinutes(fromDb)
       }
     }
     const anyCutSetor = getPlantSetores().find((item) => {
@@ -681,7 +696,7 @@ export function useRouteBuilder(
     })
     const fromAnyCutDb = Number(anyCutSetor?.slaPadraoMin)
     if (Number.isFinite(fromAnyCutDb) && fromAnyCutDb > 0) {
-      return fromAnyCutDb
+      return normalizeSlaMinutes(fromAnyCutDb)
     }
     return 120
   }
@@ -705,6 +720,9 @@ export function useRouteBuilder(
 
   function getSlaConfigForBlock(block: RouteBlock | string): SlaConfig {
     const sId = getSetorIdForBlock(block)
+    if (!sId) {
+      return minutesToSlaConfig(120)
+    }
     if (!sectorSlaConfigMap.value[sId]) {
       let rawMin: number
       if (sId === CONFERENCIA_INICIAL_SLA_KEY) {
@@ -712,8 +730,14 @@ export function useRouteBuilder(
       } else if (sId === CORTE_AUTOMATICO_SLA_KEY) {
         rawMin = resolveCorteAutomaticoSlaMin()
       } else {
-        const setorPadrao = setoresData.value.find((item) => item.id === sId)?.slaPadraoMin
-        rawMin = sectorSlaMap.value[sId] ?? setorPadrao ?? 120
+        const fromSaved = sectorSlaMap.value[sId]
+        const setorPadrao = Number(setoresData.value.find((item) => item.id === sId)?.slaPadraoMin)
+        rawMin =
+          typeof fromSaved === 'number' && Number.isFinite(fromSaved) && fromSaved > 0
+            ? fromSaved
+            : Number.isFinite(setorPadrao) && setorPadrao > 0
+              ? setorPadrao
+              : 120
       }
       sectorSlaConfigMap.value[sId] = minutesToSlaConfig(rawMin)
     }
@@ -721,16 +745,19 @@ export function useRouteBuilder(
   }
 
   function updateSlaValor(block: RouteBlock | string, val: number) {
+    const sId = getSetorIdForBlock(block)
+    if (!sId) return
     const cfg = getSlaConfigForBlock(block)
     cfg.valor = Math.max(1, Number(val) || 1)
-    const sId = getSetorIdForBlock(block)
     syncBlockSlaMinutes(sId, calculateMinutes(cfg.valor, cfg.unidade))
   }
 
   function updateSlaUnidade(block: RouteBlock | string, unit: SlaUnit) {
+    if (unit !== 'min' && unit !== 'h' && unit !== 'd') return
+    const sId = getSetorIdForBlock(block)
+    if (!sId) return
     const cfg = getSlaConfigForBlock(block)
     cfg.unidade = unit
-    const sId = getSetorIdForBlock(block)
     syncBlockSlaMinutes(sId, calculateMinutes(cfg.valor, cfg.unidade))
   }
 
@@ -803,6 +830,10 @@ export function useRouteBuilder(
   }
 
   function resetarRota(notify = true) {
+    if (notify && !podeSalvarRota.value) {
+      showToast('Seu perfil não pode redefinir rotas de produção.', 'error')
+      return
+    }
     clearZonesAndToggles()
     if (notify) showToast('Rota redefinida para o layout padrão.', 'success')
   }
@@ -928,9 +959,17 @@ export function useRouteBuilder(
       showToast('Por favor, selecione um modelo para salvar.', 'error')
       return
     }
+    if (modelId && !UUID_REGEX.test(modelId)) {
+      showToast('Modelo selecionado inválido.', 'error')
+      return
+    }
     const plantaId = plantaEfetivaId.value
     if (!plantaId) {
       showToast('Selecione a planta da rota.', 'error')
+      return
+    }
+    if (!UUID_REGEX.test(plantaId)) {
+      showToast('Unidade (planta) inválida. Selecione uma planta válida antes de salvar.', 'error')
       return
     }
 
@@ -1212,17 +1251,25 @@ export function useRouteBuilder(
         bipagemApenasSaida: false,
       })
 
-      if (rotaSalvar.some((etapa) => !etapa.setorId)) {
-        showToast('A rota contém setores sem cadastro na planta selecionada.', 'error')
+      if (rotaSalvar.some((etapa) => !etapa.setorId || !UUID_REGEX.test(etapa.setorId))) {
+        showToast('A rota contém setores sem cadastro válido na planta selecionada.', 'error')
         return
       }
 
+      const rotaSanitizada: RotaRascunhoEtapa[] = rotaSalvar.map((etapa) => ({
+        setorId: String(etapa.setorId).trim(),
+        ordem: Math.max(1, Math.round(Number(etapa.ordem) || 1)),
+        obrigatorio: Boolean(etapa.obrigatorio),
+        tipoExecucao: etapa.tipoExecucao === 'PARALELO' ? 'PARALELO' : 'SEQUENCIAL',
+        bipagemApenasSaida: Boolean(etapa.bipagemApenasSaida),
+      }))
+
       const confSetorIds = new Set(getConferenciaInicialSetores(true).map((s) => s.id))
-      const confSlaMin = resolveConferenciaInicialSlaMin()
-      const corteSlaMin = resolveCorteAutomaticoSlaMin()
+      const confSlaMin = normalizeSlaMinutes(resolveConferenciaInicialSlaMin())
+      const corteSlaMin = normalizeSlaMinutes(resolveCorteAutomaticoSlaMin())
 
       const slasPorSetor: Record<string, number> = {}
-      for (const r of rotaSalvar) {
+      for (const r of rotaSanitizada) {
         if (!r.setorId) continue
         if (confSetorIds.has(r.setorId)) {
           slasPorSetor[r.setorId] = confSlaMin
@@ -1230,13 +1277,15 @@ export function useRouteBuilder(
           slasPorSetor[r.setorId] = corteSlaMin
         } else {
           const setorDb = setoresData.value.find((item) => item.id === r.setorId)
-          slasPorSetor[r.setorId] = sectorSlaMap.value[r.setorId] ?? setorDb?.slaPadraoMin ?? 120
+          slasPorSetor[r.setorId] = normalizeSlaMinutes(
+            sectorSlaMap.value[r.setorId] ?? setorDb?.slaPadraoMin ?? 120,
+          )
         }
       }
       slasPorSetor[CORTE_AUTOMATICO_SLA_KEY] = corteSlaMin
 
       const payload: RotaSalvaPayload = {
-        rota: rotaSalvar,
+        rota: rotaSanitizada,
         slasPorSetor,
         slaCorteAutomaticoMin: corteSlaMin,
       }
@@ -1249,11 +1298,55 @@ export function useRouteBuilder(
 
       const response = await api.put(`/rotas/${modelId}`, {
         plantaId,
-        rota: rotaSalvar,
+        rota: rotaSanitizada,
         slasPorSetor,
-        slaCorteAutomaticoMin: corteSlaMin,
       })
       if (response.status === 200) {
+        const slasSalvos: Record<string, number> = { ...slasPorSetor }
+        if (response.data?.slasPorSetor && typeof response.data.slasPorSetor === 'object') {
+          for (const [key, val] of Object.entries(response.data.slasPorSetor)) {
+            const num = Number(val)
+            if (Number.isFinite(num) && num > 0) {
+              slasSalvos[key] = normalizeSlaMinutes(num)
+            }
+          }
+        }
+        if (Array.isArray(response.data?.rota)) {
+          for (const etapa of response.data.rota) {
+            const num = Number(etapa?.slaAlvoMin)
+            if (etapa?.setorId && Number.isFinite(num) && num > 0) {
+              slasSalvos[etapa.setorId] = normalizeSlaMinutes(num)
+            }
+          }
+        }
+        const corteSlaRetornado = Number(response.data?.slaCorteAutomaticoMin)
+        if (Number.isFinite(corteSlaRetornado) && corteSlaRetornado > 0) {
+          const corteNormalizado = normalizeSlaMinutes(corteSlaRetornado)
+          slasSalvos[CORTE_AUTOMATICO_SLA_KEY] = corteNormalizado
+          slaCorteAutomaticoMin.value = corteNormalizado
+        } else {
+          slaCorteAutomaticoMin.value = slasSalvos[CORTE_AUTOMATICO_SLA_KEY] ?? corteSlaMin
+        }
+
+        for (const [key, val] of Object.entries(slasSalvos)) {
+          sectorSlaMap.value[key] = normalizeSlaMinutes(val)
+        }
+        const firstConfSalvo = [...confSetorIds].find(
+          (id) => typeof slasSalvos[id] === 'number' && slasSalvos[id] > 0,
+        )
+        if (firstConfSalvo) {
+          sectorSlaMap.value[CONFERENCIA_INICIAL_SLA_KEY] = slasSalvos[firstConfSalvo]
+        }
+
+        for (const [key, cfg] of Object.entries(sectorSlaConfigMap.value)) {
+          const savedMin = sectorSlaMap.value[key]
+          if (typeof savedMin === 'number' && Number.isFinite(savedMin) && savedMin > 0) {
+            if (calculateMinutes(cfg.valor, cfg.unidade) !== savedMin) {
+              sectorSlaConfigMap.value[key] = minutesToSlaConfig(savedMin)
+            }
+          }
+        }
+
         showToast(
           props.isWizardMode
             ? 'Rota salva. Finalizando a configuração da ordem...'
@@ -1261,13 +1354,25 @@ export function useRouteBuilder(
           'success',
         )
         markSaveSuccess()
-        onRotaSalva(payload)
+        onRotaSalva({
+          rota: rotaSanitizada,
+          slasPorSetor: slasSalvos,
+          slaCorteAutomaticoMin: slaCorteAutomaticoMin.value,
+        })
       } else {
         showToast('Falha ao salvar a rota de produção.', 'error')
       }
     } catch (err: any) {
       console.error(err)
-      const errorMsg = err?.response?.data?.error || 'Erro ao conectar no servidor para salvar a rota.'
+      const data = err?.response?.data
+      const detalhesList = Array.isArray(data?.detalhes)
+        ? data.detalhes
+            .map((d: any) => (d?.campo && d?.mensagem ? `${d.campo}: ${d.mensagem}` : d?.mensagem))
+            .filter(Boolean)
+        : []
+      const baseMsg = data?.error || 'Erro ao conectar no servidor para salvar a rota.'
+      const errorMsg =
+        detalhesList.length > 0 ? `${baseMsg} (${detalhesList.join('; ')})` : baseMsg
       showToast(errorMsg, 'error')
     } finally {
       savingRota.value = false
@@ -1395,7 +1500,17 @@ export function useRouteBuilder(
       const firstConfEtapa = rotaData.find((r: any) => confSetoresIds.has(r.setorId) && Number(r.slaAlvoMin) > 0)
       if (firstConfEtapa) {
         sectorSlaMap.value[CONFERENCIA_INICIAL_SLA_KEY] = Number(firstConfEtapa.slaAlvoMin)
+      } else {
+        const confFromSlas = [...confSetoresIds]
+          .map((id) => Number(slasPorSetorResp?.[id]))
+          .find((val) => Number.isFinite(val) && val > 0)
+        if (confFromSlas) {
+          sectorSlaMap.value[CONFERENCIA_INICIAL_SLA_KEY] = confFromSlas
+        }
       }
+
+      // Limpa cache de exibição para recalcular a partir dos SLAs reais carregados do banco
+      sectorSlaConfigMap.value = {}
 
       if (rotaData.length === 0) return
 
@@ -1582,6 +1697,7 @@ export function useRouteBuilder(
     modelos,
     loadingModelos,
     activeModeloId,
+    modeloSelecionado,
     isDragging,
     toastMsg,
     toastType,

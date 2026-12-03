@@ -81,7 +81,7 @@ const emit = defineEmits<{
     <div class="timeline-track">
       <!-- 1. Conferência Inicial -->
       <div class="tl-item">
-        <div class="tl-block tl-block--fixo" aria-label="Etapa fixa: Conferência Inicial">
+        <div class="tl-block tl-block--fixo w-full min-w-0" aria-label="Etapa fixa: Conferência Inicial">
           <div class="tl-block-left">
             <div class="tl-block-icon" style="background: #eff6ff; color: #1e40af">
               <component :is="fixedStart.icon" :size="18" aria-hidden="true" />
@@ -109,7 +109,7 @@ const emit = defineEmits<{
       <!-- Corte Dublagem (Condicional) -->
       <Transition name="block-pop">
         <div v-if="toggleCorteDublagem" class="tl-item">
-          <div class="tl-block tl-block--condicional" aria-label="Corte Dublagem – setor condicional">
+          <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Corte Dublagem – setor condicional">
             <div class="tl-block-left">
               <div class="tl-block-icon" style="background: #f0f9ff; color: #0284c7">
                 <Layers :size="18" aria-hidden="true" />
@@ -134,7 +134,7 @@ const emit = defineEmits<{
 
       <!-- 2. Corte Automático -->
       <div class="tl-item">
-        <div class="tl-block tl-block--fixo">
+        <div class="tl-block tl-block--fixo w-full min-w-0">
           <div class="tl-block-left">
             <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
               <Scissors :size="18" aria-hidden="true" />
@@ -192,7 +192,7 @@ const emit = defineEmits<{
       <!-- Serigrafia (Conditional) -->
       <Transition name="block-pop">
         <div v-if="toggleSerigrafia" class="tl-item">
-          <div class="tl-block tl-block--condicional" aria-label="Serigrafia – setor condicional">
+          <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Serigrafia – setor condicional">
             <div class="tl-block-left">
               <div class="tl-block-icon" style="background: #fff7ed; color: #dc2626">
                 <Flame :size="18" aria-hidden="true" />
@@ -236,7 +236,7 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
+                class="tl-block tl-block--flutuante w-full min-w-0"
                 :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
@@ -290,9 +290,9 @@ const emit = defineEmits<{
         <div v-if="toggleApoio" class="tl-item">
           <div
             class="tl-parallel-wrapper"
-            :class="{ 'tl-parallel-wrapper--active': zoneJuntoApoio.length > 0 }"
+            :class="{ 'tl-parallel-wrapper--active': zoneJuntoApoio.length > 0 || isDragging }"
           >
-            <div class="tl-block tl-block--condicional" style="flex: 1" aria-label="Apoio – setor condicional">
+            <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Apoio – setor condicional">
               <div class="tl-block-left">
                 <div class="tl-block-icon" style="background: #fff7ed; color: #0f172a">
                   <Wrench :size="18" aria-hidden="true" />
@@ -330,7 +330,7 @@ const emit = defineEmits<{
             >
               <template #item="{ element }">
                 <div
-                  class="tl-block tl-block--flutuante tl-block--parallel"
+                  class="tl-block tl-block--flutuante tl-block--parallel w-full min-w-0"
                   :style="{ borderColor: getBlockBorder(element) }"
                 >
                   <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
@@ -393,7 +393,7 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
+                class="tl-block tl-block--flutuante w-full min-w-0"
                 :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
@@ -446,9 +446,9 @@ const emit = defineEmits<{
       <div class="tl-item">
         <div
           class="tl-parallel-wrapper"
-          :class="{ 'tl-parallel-wrapper--active': zoneJuntoCostura.length > 0 }"
+          :class="{ 'tl-parallel-wrapper--active': zoneJuntoCostura.length > 0 || isDragging }"
         >
-          <div class="tl-block tl-block--fixo" style="flex: 1">
+          <div class="tl-block tl-block--fixo w-full min-w-0">
             <div class="tl-block-left">
               <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
                 <Shirt :size="18" aria-hidden="true" />
@@ -552,7 +552,7 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
+                class="tl-block tl-block--flutuante w-full min-w-0"
                 :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
@@ -606,10 +606,11 @@ const emit = defineEmits<{
         <div
           class="tl-parallel-wrapper"
           :class="{
-            'tl-parallel-wrapper--active': zoneJuntoMontagem.length > 0 || toggleVulcanizado,
+            'tl-parallel-wrapper--active':
+              zoneJuntoMontagem.length > 0 || toggleVulcanizado || isDragging,
           }"
         >
-          <div class="tl-block tl-block--fixo" style="flex: 1">
+          <div class="tl-block tl-block--fixo w-full min-w-0">
             <div class="tl-block-left">
               <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
                 <Layers :size="18" aria-hidden="true" />
@@ -692,7 +693,7 @@ const emit = defineEmits<{
           <Transition name="block-pop">
             <div
               v-if="toggleVulcanizado"
-              class="tl-block tl-block--condicional tl-block--parallel"
+              class="tl-block tl-block--condicional tl-block--parallel w-full min-w-0"
               aria-label="Vulcanizado – paralelo com Montagem"
             >
               <div class="tl-block-left">
@@ -739,7 +740,7 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
+                class="tl-block tl-block--flutuante w-full min-w-0"
                 :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
@@ -791,7 +792,7 @@ const emit = defineEmits<{
       <!-- 6. Laboratório -->
       <div class="tl-item">
         <div
-          class="tl-block tl-block--fixo tl-block--end"
+          class="tl-block tl-block--fixo tl-block--end w-full min-w-0"
           aria-label="Etapa fixa final: Laboratório"
         >
           <div class="tl-block-left">

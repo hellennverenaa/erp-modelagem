@@ -13,18 +13,24 @@ const emit = defineEmits<{
 
 function onValorInput(event: Event) {
   const input = event.target as HTMLInputElement
-  emit('update-valor', input.valueAsNumber || Number(input.value))
+  const parsed = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : Number(input.value)
+  if (Number.isFinite(parsed) && parsed > 0) {
+    emit('update-valor', parsed)
+  }
 }
 
 function onUnidadeChange(event: Event) {
   const select = event.target as HTMLSelectElement
-  emit('update-unidade', select.value as SlaUnit)
+  const val = select.value
+  if (val === 'min' || val === 'h' || val === 'd') {
+    emit('update-unidade', val)
+  }
 }
 </script>
 
 <template>
   <div
-    class="flex items-center gap-1 bg-slate-100/90 px-2 py-1 rounded border border-slate-200"
+    class="flex items-center gap-1 shrink-0 bg-slate-100/90 px-2 py-1 rounded border border-slate-200"
     title="SLA individual deste setor"
   >
     <Clock :size="11" class="text-slate-500 shrink-0" aria-hidden="true" />

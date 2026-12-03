@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
   CheckCheck,
   Loader2,
   RotateCcw,
   Save,
+  X,
 } from '@lucide/vue'
 import {
   useRouteBuilder,
@@ -53,6 +55,7 @@ const {
   modelos,
   loadingModelos,
   activeModeloId,
+  modeloSelecionado,
   isDragging,
   toastMsg,
   toastType,
@@ -68,6 +71,51 @@ const {
   resetDraft,
   salvarRota,
 } = useRouteBuilder(props, (payload) => emit('rota-salva', payload))
+
+const showConfirmSalvar = ref(false)
+const showConfirmRedefinir = ref(false)
+
+function abrirConfirmacaoSalvar() {
+  if (!podeSalvarRota.value || savingRota.value) return
+  if ((!props.isWizardMode && !activeModeloId.value) || !plantaEfetivaId.value) {
+    void salvarRota()
+    return
+  }
+  showConfirmSalvar.value = true
+}
+
+async function confirmarSalvarRota() {
+  await salvarRota()
+  showConfirmSalvar.value = false
+}
+
+function abrirConfirmacaoRedefinir() {
+  if (!podeSalvarRota.value || savingRota.value) return
+  showConfirmRedefinir.value = true
+}
+
+function confirmarRedefinirRota() {
+  resetarRota()
+  showConfirmRedefinir.value = false
+}
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (showConfirmSalvar.value && !savingRota.value) {
+    showConfirmSalvar.value = false
+  }
+  if (showConfirmRedefinir.value) {
+    showConfirmRedefinir.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleEscapeKey)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscapeKey)
+})
 
 defineExpose({
   salvarRota,
@@ -99,7 +147,8 @@ defineExpose({
           class="btn-reset"
           type="button"
           title="Redefinir Rota"
-          @click="resetarRota()"
+          :disabled="savingRota"
+          @click="abrirConfirmacaoRedefinir"
         >
           <RotateCcw :size="16" aria-hidden="true" />
           <span>Redefinir</span>
@@ -110,7 +159,7 @@ defineExpose({
           :class="{ 'btn-save--success': saveSuccess }"
           type="button"
           :disabled="savingRota"
-          @click="salvarRota"
+          @click="abrirConfirmacaoSalvar"
         >
           <Loader2 v-if="savingRota" :size="16" class="animate-spin" aria-hidden="true" />
           <Save v-else :size="16" aria-hidden="true" />
@@ -250,6 +299,136 @@ defineExpose({
         @update-sla-unidade="updateSlaUnidade"
       />
     </div>
+
+    <!-- ══ MODAL DE CONFIRMAÇÃO: SALVAR ROTA ════════════════════════════ -->
+    <div
+      v-if="showConfirmSalvar"
+      class="rb-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rb-modal-salvar-title"
+      @click.self="!savingRota && (showConfirmSalvar = false)"
+    >
+      <div class="rb-modal-card">
+        <div class="rb-modal-header">
+          <div class="rb-modal-title-wrap">
+            <div class="rb-modal-icon rb-modal-icon--info">
+              <Save :size="18" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="rb-modal-salvar-title" class="rb-modal-title">Confirmar salvamento da rota</h2>
+              <p class="rb-modal-subtitle">
+                Esta ação atualizará a rota de produção do modelo na unidade selecionada.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="rb-modal-close"
+            aria-label="Fechar"
+            :disabled="savingRota"
+            @click="showConfirmSalvar = false"
+          >
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
+
+        <dl class="rb-modal-summary">
+          <div class="rb-modal-summary-row">
+            <dt>Modelo</dt>
+            <dd>
+              {{
+                modeloSelecionado
+                  ? `${modeloSelecionado.nome} (${modeloSelecionado.codigoProduto})`
+                  : activeModeloId
+              }}
+            </dd>
+          </div>
+          <div class="rb-modal-summary-row">
+            <dt>Unidade</dt>
+            <dd>{{ plantaSelecionadaNome }}</dd>
+          </div>
+          <div class="rb-modal-summary-row">
+            <dt>Etapas configuradas</dt>
+            <dd>{{ fullTimeline.length }} etapas</dd>
+          </div>
+        </dl>
+
+        <div class="rb-modal-actions">
+          <button
+            type="button"
+            class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="savingRota"
+            @click="showConfirmSalvar = false"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            class="bg-blue-600 hover:bg-blue-700 text-white rounded-lg inline-flex items-center justify-center gap-2 h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="savingRota"
+            @click="confirmarSalvarRota"
+          >
+            <Loader2 v-if="savingRota" :size="16" class="animate-spin" aria-hidden="true" />
+            <Save v-else :size="16" aria-hidden="true" />
+            <span>{{ savingRota ? 'Salvando...' : 'Confirmar e Salvar' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ MODAL DE CONFIRMAÇÃO: REDEFINIR ROTA ═════════════════════════ -->
+    <div
+      v-if="showConfirmRedefinir"
+      class="rb-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rb-modal-redefinir-title"
+      @click.self="showConfirmRedefinir = false"
+    >
+      <div class="rb-modal-card">
+        <div class="rb-modal-header">
+          <div class="rb-modal-title-wrap">
+            <div class="rb-modal-icon rb-modal-icon--neutral">
+              <RotateCcw :size="18" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="rb-modal-redefinir-title" class="rb-modal-title">Redefinir rota</h2>
+              <p class="rb-modal-subtitle">
+                As alterações não salvas e a configuração atual serão redefinidas para o padrão da unidade
+                <strong>{{ plantaSelecionadaNome }}</strong>.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="rb-modal-close"
+            aria-label="Fechar"
+            @click="showConfirmRedefinir = false"
+          >
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="rb-modal-actions">
+          <button
+            type="button"
+            class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            @click="showConfirmRedefinir = false"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            class="bg-blue-600 hover:bg-blue-700 text-white rounded-lg inline-flex items-center justify-center gap-2 h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            @click="confirmarRedefinirRota"
+          >
+            <RotateCcw :size="16" aria-hidden="true" />
+            <span>Confirmar Redefinição</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -347,37 +526,33 @@ defineExpose({
   font-weight: 600;
   font-family: inherit;
   color: #ffffff;
-  background: linear-gradient(135deg, #0f172a, #1e40af);
+  background: #2563eb;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   transition:
-    opacity 0.15s,
-    transform 0.1s cubic-bezier(0.32, 0.72, 0, 1),
-    box-shadow 0.15s;
+    background-color 0.15s,
+    transform 0.1s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform;
 }
 
 .btn-save:hover {
-  opacity: 0.9;
-  box-shadow: 0 6px 20px rgba(30, 64, 175, 0.3);
-  transform: translateY(-1px);
+  background: #1d4ed8;
 }
 .btn-save:active {
   transform: scale(0.97);
 }
 .btn-save:focus-visible {
-  outline: 3px solid #1e40af;
+  outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
 .btn-save:disabled {
   opacity: 0.6;
   cursor: not-allowed;
   transform: none;
-  box-shadow: none;
 }
 .btn-save--success {
-  background: linear-gradient(135deg, #166534, #15803d) !important;
+  background: #15803d !important;
 }
 
 .rb-layout {
@@ -692,7 +867,7 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem 1rem;
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
@@ -745,9 +920,9 @@ defineExpose({
 .tl-block-left {
   display: flex;
   align-items: center;
-  gap: 0.875rem;
+  gap: 0.75rem;
   min-width: 0;
-  flex: 1 1 12rem;
+  flex: 1 1 13rem;
 }
 
 .tl-block-icon {
@@ -764,6 +939,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .tl-block-name {
@@ -785,13 +961,18 @@ defineExpose({
   align-items: flex-end;
   gap: 0.25rem;
   min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .flex-row-layout {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 0.625rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .btn-remove-sector {
@@ -861,7 +1042,7 @@ defineExpose({
 
 .tl-parallel-wrapper {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 0.75rem;
   width: 100%;
@@ -870,6 +1051,7 @@ defineExpose({
 
 .tl-parallel-wrapper--active {
   position: relative;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
 }
 
 .tl-block--parallel .tl-drag-handle {
@@ -886,6 +1068,10 @@ defineExpose({
   transition: all 0.2s ease;
   min-width: 0;
   width: 100%;
+}
+
+.parallel-drop-area:not(.parallel-drop-area--active):not(.parallel-drop-area--visible) {
+  display: none;
 }
 
 .parallel-drop-area--active {
@@ -1099,5 +1285,134 @@ defineExpose({
     font-size: 0.875rem;
     padding: 0.375rem 0.75rem;
   }
+}
+
+.rb-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.rb-modal-card {
+  width: 100%;
+  max-width: 28rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.875rem;
+  padding: 1.375rem;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 1.125rem;
+}
+
+.rb-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.rb-modal-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.rb-modal-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rb-modal-icon--info {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.rb-modal-icon--neutral {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.rb-modal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.rb-modal-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.rb-modal-close {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+  padding: 0.25rem;
+  border-radius: 0.375rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rb-modal-close:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.rb-modal-summary {
+  margin: 0;
+  padding: 0.75rem 0.875rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.rb-modal-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.rb-modal-summary-row dt {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.rb-modal-summary-row dd {
+  margin: 0;
+  color: #0f172a;
+  font-weight: 700;
+  text-align: right;
+}
+
+.rb-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.625rem;
 }
 </style>
