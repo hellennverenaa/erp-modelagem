@@ -23,6 +23,7 @@ import { useConfiguracoesSistema } from '../composables/useConfiguracoesSistema'
 import ConfigEditModal from '../components/configuracoes/ConfigEditModal.vue'
 import ConfigNovaOpcaoModal from '../components/configuracoes/ConfigNovaOpcaoModal.vue'
 import ConfigHistoricoTab from '../components/configuracoes/ConfigHistoricoTab.vue'
+import BrandManagerModal from '../components/BrandManagerModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
@@ -33,8 +34,10 @@ const {
   saving,
   toasts,
   categorias,
+  marcas,
   plantas,
   setores,
+  showBrandManagerModal,
   setoresVisiveis,
   isAdminAutomacao,
   plantaFiltroSetores,
@@ -76,6 +79,7 @@ const {
   abrirModalNovaOpcao,
   fecharModalNovaOpcao,
   salvarNovaOpcao,
+  recarregarMarcas,
 } = useConfiguracoesSistema()
 </script>
 
@@ -594,6 +598,55 @@ const {
             </tbody>
           </table>
         </div>
+
+        <!-- Seção de Marcas (conectada à API + BrandManagerModal) -->
+        <div class="panel-section mt-6">
+          <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <Tag :size="16" class="text-slate-700" aria-hidden="true" />
+                <h3 class="text-base font-bold text-slate-900">Marcas</h3>
+                <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                  {{ marcas.length }} {{ marcas.length === 1 ? 'cadastrada' : 'cadastradas' }}
+                </span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">
+                Gerencie marcas para modelos e importações CTORE002 (marcas novas detectadas também são cadastradas automaticamente).
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn-primary"
+              :disabled="!podeEditar"
+              @click="showBrandManagerModal = true"
+            >
+              <Plus :size="16" aria-hidden="true" />
+              <span>Gerenciar Marcas</span>
+            </button>
+          </div>
+
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Nome da Marca</th>
+                  <th style="width: 110px; text-align: center;">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="marca in marcas" :key="marca.id">
+                  <td class="font-medium text-slate-900">{{ marca.nome }}</td>
+                  <td style="text-align: center;">
+                    <StatusBadge :status="marca.ativo ? 'ATIVA' : 'INATIVA'" size="xs" />
+                  </td>
+                </tr>
+                <tr v-if="marcas.length === 0">
+                  <td colspan="2" class="empty-cell">Nenhuma marca cadastrada no sistema.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ─── ABA 5: SLAs e Qualidade ─────────────────────────────────── -->
@@ -687,6 +740,13 @@ const {
       :saving="saving"
       @close="fecharModalNovaOpcao"
       @save="salvarNovaOpcao"
+    />
+
+    <BrandManagerModal
+      v-if="showBrandManagerModal"
+      @close="showBrandManagerModal = false"
+      @created="recarregarMarcas"
+      @updated="recarregarMarcas"
     />
 
     <!-- ─── Toast Container Flutuante ──────────────────────────────────── -->

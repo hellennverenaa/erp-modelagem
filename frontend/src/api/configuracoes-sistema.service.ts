@@ -96,6 +96,12 @@ export interface SetorItem {
   createdAt: string
 }
 
+export interface MarcaItem {
+  id: string
+  nome: string
+  ativo: boolean
+}
+
 export const configuracoesSistemaService = {
   async listarConfiguracoes(filtros?: { categoria?: string; escopo?: string }): Promise<ConfiguracaoSistemaItem[]> {
     const { data } = await api.get<ConfiguracaoSistemaItem[]>('/configuracoes', { params: filtros })
@@ -206,5 +212,15 @@ export const configuracoesSistemaService = {
       payload
     )
     return data
+  },
+
+  async listarMarcas(): Promise<MarcaItem[]> {
+    try {
+      const { data } = await api.get<MarcaItem[]>('/admin/marcas/gerenciamento')
+      return Array.isArray(data) ? data : []
+    } catch {
+      const { data } = await api.get<MarcaItem[]>('/admin/marcas')
+      return Array.isArray(data) ? data : []
+    }
   }
 }

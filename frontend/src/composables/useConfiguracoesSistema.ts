@@ -8,6 +8,7 @@ import {
   type ConfigOpcaoItem,
   type PlantaItem,
   type SetorItem,
+  type MarcaItem,
 } from '../api/configuracoes-sistema.service'
 import { authStore } from '../api/auth.store'
 import { configStore } from '../api/config.store'
@@ -77,8 +78,10 @@ export function useConfiguracoesSistema() {
   const historico = ref<ConfiguracaoHistoricoItem[]>([])
   const transicoes = ref<TransicaoFluxoItem[]>([])
   const categorias = ref<ConfigCategoriaItem[]>([])
+  const marcas = ref<MarcaItem[]>([])
   const plantas = ref<PlantaItem[]>([])
   const setores = ref<SetorItem[]>([])
+  const showBrandManagerModal = ref(false)
 
   const searchFluxo = ref('')
   const searchHistorico = ref('')
@@ -126,7 +129,7 @@ export function useConfiguracoesSistema() {
   async function carregarTodosDados() {
     loading.value = true
     try {
-      const [configsRes, transicoesRes, categoriasRes, plantasRes, setoresRes, histRes] =
+      const [configsRes, transicoesRes, categoriasRes, plantasRes, setoresRes, histRes, marcasRes] =
         await Promise.all([
           configuracoesSistemaService.listarConfiguracoes(),
           configuracoesSistemaService.listarTransicoes().catch(() => []),
@@ -134,6 +137,7 @@ export function useConfiguracoesSistema() {
           configuracoesSistemaService.listarPlantas(true).catch(() => []),
           configuracoesSistemaService.listarSetores(true).catch(() => []),
           configuracoesSistemaService.obterHistoricoGeral(50).catch(() => []),
+          configuracoesSistemaService.listarMarcas().catch(() => []),
         ])
 
       configuracoes.value = configsRes
@@ -141,6 +145,7 @@ export function useConfiguracoesSistema() {
       categorias.value = categoriasRes
       plantas.value = plantasRes
       setores.value = setoresRes
+      marcas.value = marcasRes
       const drafts: Record<string, { horas: number; minutos: number }> = {}
       for (const s of setoresRes) {
         drafts[s.id] = splitSlaMinutos(s.slaPadraoMin)
@@ -426,6 +431,12 @@ export function useConfiguracoesSistema() {
     }
   }
 
+  async function recarregarMarcas() {
+    configStore.invalidateMarcas()
+    marcas.value = await configuracoesSistemaService.listarMarcas().catch(() => [])
+    addToast('success', 'Lista de marcas atualizada.')
+  }
+
   return {
     activeTab,
     loading,
@@ -435,8 +446,10 @@ export function useConfiguracoesSistema() {
     historico,
     transicoes,
     categorias,
+    marcas,
     plantas,
     setores,
+    showBrandManagerModal,
     setoresVisiveis,
     isAdminAutomacao,
     plantaFiltroSetores,
@@ -479,5 +492,6 @@ export function useConfiguracoesSistema() {
     abrirModalNovaOpcao,
     fecharModalNovaOpcao,
     salvarNovaOpcao,
+    recarregarMarcas,
   }
 }
