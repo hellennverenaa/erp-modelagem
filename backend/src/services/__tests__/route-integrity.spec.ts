@@ -637,6 +637,86 @@ describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Cor
       .rejects
       .toThrow(new RouteIntegrityError('O sub-setor CORTE_LASER deve constar na rota somente quando tiver peças vinculadas.'));
   });
+
+  it('deve rejeitar quando PRE_FABRICADO compartilha ordem com sub-setor de corte ou aparece antes do corte', async () => {
+    const pecas: PecaCorteInput[] = [{ setorCorteOpcaoId: 'opt-lectra' }];
+    const opcoesMock = [
+      { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+      { id: 't-navalha', valor: 'NAVALHA' },
+      { id: 't-corte-lectra', valor: 'CORTE_LECTRA' },
+      { id: 't-prefab', valor: 'PRE_FABRICADO' },
+      { id: 't-costura', valor: 'COSTURA' },
+      { id: 't-montagem', valor: 'MONTAGEM' },
+      { id: 't-lab', valor: 'LABORATORIO' },
+    ];
+    const setoresMock = [
+      { id: 's-1', plantaId: 'planta-1', tipoOpcaoId: 't-almox', ativo: true },
+      { id: 's-2', plantaId: 'planta-1', tipoOpcaoId: 't-navalha', ativo: true },
+      { id: 's-3', plantaId: 'planta-1', tipoOpcaoId: 't-corte-lectra', ativo: true },
+      { id: 's-4', plantaId: 'planta-1', tipoOpcaoId: 't-prefab', ativo: true },
+      { id: 's-5', plantaId: 'planta-1', tipoOpcaoId: 't-costura', ativo: true },
+      { id: 's-6', plantaId: 'planta-1', tipoOpcaoId: 't-montagem', ativo: true },
+      { id: 's-7', plantaId: 'planta-1', tipoOpcaoId: 't-lab', ativo: true },
+    ];
+
+    // 1. PRE_FABRICADO compartilhando mesma ordem (2) com CORTE_LECTRA
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce(opcoesMock);
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+
+    await expect(
+      validateRouteIntegrity(
+        mockManager,
+        [
+          { setorId: 's-1', ordem: 1 },
+          { setorId: 's-2', ordem: 1 },
+          { setorId: 's-3', ordem: 2 },
+          { setorId: 's-4', ordem: 2 },
+          { setorId: 's-5', ordem: 3 },
+          { setorId: 's-6', ordem: 4 },
+          { setorId: 's-7', ordem: 5 },
+        ],
+        pecas,
+        'planta-1',
+      ),
+    ).rejects.toThrow(
+      new RouteIntegrityError(
+        'Os sub-setores de corte só podem executar em paralelo entre si e não podem compartilhar ordem com outros setores.',
+      ),
+    );
+
+    // 2. PRE_FABRICADO posicionado antes do sub-setor de corte (ordem 2 < ordem 3)
+    mockOpcoesRepo.find
+      .mockResolvedValueOnce([
+        { id: 'opt-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+      ])
+      .mockResolvedValueOnce(opcoesMock);
+    mockSetorRepo.find.mockResolvedValueOnce(setoresMock);
+
+    await expect(
+      validateRouteIntegrity(
+        mockManager,
+        [
+          { setorId: 's-1', ordem: 1 },
+          { setorId: 's-2', ordem: 1 },
+          { setorId: 's-4', ordem: 2 },
+          { setorId: 's-3', ordem: 3 },
+          { setorId: 's-5', ordem: 4 },
+          { setorId: 's-6', ordem: 5 },
+          { setorId: 's-7', ordem: 6 },
+        ],
+        pecas,
+        'planta-1',
+      ),
+    ).rejects.toThrow(
+      new RouteIntegrityError(
+        'Os sub-setores de corte devem ser posicionados após a Conferência Inicial (e Dublagem) e antes das etapas posteriores da rota.',
+      ),
+    );
+  });
 });
 
 describe('Helpers de rota efetiva, predecessores e pertencimento (TASK-048)', () => {

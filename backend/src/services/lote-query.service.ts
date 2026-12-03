@@ -10,6 +10,24 @@ import {
   FORBIDDEN_PLANT_SCOPE_CODE,
   PlantaScopeError,
 } from '../middlewares/planta-scope';
+import { CORTE_AUTOMATICO_SLA_KEY } from './ficha-tecnica-import.service';
+
+function resolveOrderSlas(lote: OrdemTeste): Record<string, number> | null {
+  const slas = lote.slasPorSetor ? { ...lote.slasPorSetor } : null;
+  const slaCorteModelo = lote.modelo?.slaCorteAutomaticoMin;
+  if (
+    typeof slaCorteModelo === 'number' &&
+    Number.isFinite(slaCorteModelo) &&
+    slaCorteModelo > 0 &&
+    (!slas || slas[CORTE_AUTOMATICO_SLA_KEY] === undefined)
+  ) {
+    return {
+      ...(slas || {}),
+      [CORTE_AUTOMATICO_SLA_KEY]: slaCorteModelo,
+    };
+  }
+  return slas;
+}
 
 export const STATUS_FINAIS_ORDEM = [
   OrdemTesteStatus.APROVADO,
@@ -164,7 +182,7 @@ export class LoteQueryService {
     }
 
     return {
-      lotes: lotes.map((l) => ({ ...l, slasPorSetor: l.slasPorSetor || null })),
+      lotes: lotes.map((l) => ({ ...l, slasPorSetor: resolveOrderSlas(l) })),
       total,
     };
   }
@@ -366,7 +384,7 @@ export class LoteQueryService {
 
     return {
       ...lote,
-      slasPorSetor: lote.slasPorSetor || null,
+      slasPorSetor: resolveOrderSlas(lote),
       auditLogs: auditLogs.map(formatarAuditLogLote),
     };
   }

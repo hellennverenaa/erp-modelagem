@@ -51,6 +51,9 @@ export class Modelo {
   @Column({ name: 'data_corte', type: 'timestamp', nullable: true })
   dataCorte: Date | null;
 
+  @Column({ name: 'sla_corte_automatico_min', type: 'int', nullable: true })
+  slaCorteAutomaticoMin: number | null;
+
   @Column({ type: 'enum', enum: ModeloStatus, default: ModeloStatus.CADASTRADO })
   status: ModeloStatus;
 

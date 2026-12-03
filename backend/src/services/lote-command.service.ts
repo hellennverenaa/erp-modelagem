@@ -22,6 +22,10 @@ import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
 import { formatarAuditLogLote } from './lote-query.service';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
+import {
+  CORTE_AUTOMATICO_PENDENTE_KEY,
+  CORTE_AUTOMATICO_SLA_KEY,
+} from './ficha-tecnica-import.service';
 import { resolveSectorSla } from './setor.service';
 import { parseDateOnly } from '../utils/date.utils';
 import { runWithPostCommit } from '../utils/post-commit';
@@ -44,6 +48,24 @@ const CUT_MACHINE_TYPES = [
 ] as const;
 const CUT_MACHINE_TYPES_SET = new Set<string>(CUT_MACHINE_TYPES);
 const CORTE_DUBLAGEM_TYPE = 'CORTE_DUBLAGEM';
+
+function resolveCorteAutomaticoSla(
+  slasOverride?: Record<string, number> | null,
+  slasAtuais?: Record<string, number> | null,
+): number | null {
+  const candidatos = [
+    slasOverride?.[CORTE_AUTOMATICO_SLA_KEY],
+    slasOverride?.[CORTE_AUTOMATICO_PENDENTE_KEY],
+    slasAtuais?.[CORTE_AUTOMATICO_SLA_KEY],
+    slasAtuais?.[CORTE_AUTOMATICO_PENDENTE_KEY],
+  ];
+  for (const val of candidatos) {
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 1) {
+      return val;
+    }
+  }
+  return null;
+}
 
 interface SyncRouteStage {
   setorId: string;
@@ -594,6 +616,13 @@ export class LoteCommandService {
           }
         }
 
+        const slaCorteModelo =
+          typeof modelo.slaCorteAutomaticoMin === 'number' &&
+          Number.isFinite(modelo.slaCorteAutomaticoMin) &&
+          modelo.slaCorteAutomaticoMin >= 1
+            ? modelo.slaCorteAutomaticoMin
+            : null;
+
         const repo = manager.getRepository(OrdemTeste);
         return await repo.save(
           repo.create({
@@ -610,7 +639,7 @@ export class LoteCommandService {
             possuiCaixaTeste: null,
             rotaSnapshot: null,
             rotaVersao: null,
-            slasPorSetor: null,
+            slasPorSetor: slaCorteModelo !== null ? { [CORTE_AUTOMATICO_SLA_KEY]: slaCorteModelo } : null,
           }),
         );
       });
@@ -828,13 +857,22 @@ export class LoteCommandService {
       const slasPorSetor: Record<string, number> = {};
       const etapasComSlaAtualizado: RotaModelo[] = [];
       for (const etapa of etapas) {
+        const isCutStage = synced.cutSetorIds.has(etapa.setorId);
         const override = dados.slasPorSetor?.[etapa.setorId];
-        const slaEfetivo = override !== undefined && Number.isFinite(override) ? override : etapa.slaAlvoMin;
+        const slaEfetivo =
+          isCutStage && synced.slaCorteAutomatico !== null
+            ? synced.slaCorteAutomatico
+            : override !== undefined && Number.isFinite(override)
+              ? override
+              : etapa.slaAlvoMin;
         slasPorSetor[etapa.setorId] = slaEfetivo;
         if (etapa.slaAlvoMin !== slaEfetivo) {
           etapa.slaAlvoMin = slaEfetivo;
           etapasComSlaAtualizado.push(etapa);
         }
+      }
+      if (synced.slaCorteAutomatico !== null) {
+        slasPorSetor[CORTE_AUTOMATICO_SLA_KEY] = synced.slaCorteAutomatico;
       }
 
       if (etapasComSlaAtualizado.length > 0) {
@@ -879,7 +917,12 @@ export class LoteCommandService {
     rotaOverride: FinalizarModelagemDTO['rota'] | undefined,
     slasOverride: Record<string, number> | null | undefined,
     contextoAuditoria?: ContextoAuditoria,
-  ): Promise<{ versao: number; etapas: RotaModelo[] }> {
+  ): Promise<{
+    versao: number;
+    etapas: RotaModelo[];
+    slaCorteAutomatico: number | null;
+    cutSetorIds: Set<string>;
+  }> {
     const opcaoIds = [...new Set(pecasAtuais.map((p) => p.setorCorteOpcaoId).filter((id): id is string => Boolean(id)))];
     if (opcaoIds.length === 0 || pecasAtuais.some((p) => !p.setorCorteOpcaoId)) {
       throw new LoteCommandError(
@@ -929,8 +972,14 @@ export class LoteCommandService {
           'ALMOXARIFADO_MODELAGEM',
           'NAVALHA',
           'TELAS',
+          'SERIGRAFIA',
+          'APOIO',
+          'BORDADO',
+          'COSTURA_PROGRAMADA',
           'COSTURA',
+          'PRE_FABRICADO',
           'MONTAGEM',
+          'VULCANIZADO',
           'LABORATORIO',
         ],
       })
@@ -1115,44 +1164,44 @@ export class LoteCommandService {
       }
     }
 
-    let insertIndex: number;
-    if (dublagemTipoId && nonCutStages.some((s) => s.setor.tipoOpcaoId === dublagemTipoId)) {
-      insertIndex = nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === dublagemTipoId) + 1;
-    } else {
-      let lastConfIdx = -1;
-      for (let i = 0; i < nonCutStages.length; i++) {
-        if (conferenciaInicialTipoIds.has(nonCutStages[i].setor.tipoOpcaoId)) {
-          lastConfIdx = i;
-        }
+    const conferenciaStages: SyncRouteStage[] = [];
+    const dublagemStages: SyncRouteStage[] = [];
+    const afterCutStages: SyncRouteStage[] = [];
+
+    for (const stage of nonCutStages) {
+      if (conferenciaInicialTipoIds.has(stage.setor.tipoOpcaoId)) {
+        conferenciaStages.push({
+          ...stage,
+          ordem: 1,
+          tipoExecucao: TipoExecucao.PARALELO,
+        });
+      } else if (dublagemTipoId && stage.setor.tipoOpcaoId === dublagemTipoId) {
+        dublagemStages.push({
+          ...stage,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+        });
+      } else {
+        afterCutStages.push(stage);
       }
-      insertIndex = lastConfIdx >= 0 ? lastConfIdx + 1 : 0;
     }
 
-    const beforeCutStages = nonCutStages.slice(0, insertIndex);
-    const afterCutStages = nonCutStages.slice(insertIndex);
+    let currentOrdem = conferenciaStages.length > 0 ? 1 : 0;
+    for (const stage of dublagemStages) {
+      stage.ordem = ++currentOrdem;
+    }
 
-    let currentOrdem = 0;
-    const assignSequentialGroups = (stages: SyncRouteStage[]) => {
-      let prevOriginalOrdem: number | null = null;
-      for (const stage of stages) {
-        if (prevOriginalOrdem === null || stage.ordem !== prevOriginalOrdem) {
-          currentOrdem++;
-          prevOriginalOrdem = stage.ordem;
-        }
-        stage.ordem = currentOrdem;
-      }
-    };
-
-    assignSequentialGroups(beforeCutStages);
     const cutOrdem = ++currentOrdem;
+    const slaCorteAutomatico = resolveCorteAutomaticoSla(slasOverride, atual.slasPorSetor);
 
     const targetCutStages: SyncRouteStage[] = targetCutSectors.map((setor) => {
       const etapaExistente = etapaAtualPorSetorId.get(setor.id);
-      const override = slasOverride?.[setor.id];
+      const overrideIndividual = slasOverride?.[setor.id];
       const slaAlvoMin =
-        override !== undefined && Number.isFinite(override)
-          ? override
-          : (etapaExistente?.slaAlvoMin ?? resolveSectorSla(setor.slaPadraoMin));
+        slaCorteAutomatico !== null
+          ? slaCorteAutomatico
+          : overrideIndividual !== undefined && Number.isFinite(overrideIndividual)
+            ? overrideIndividual
+            : (etapaExistente?.slaAlvoMin ?? resolveSectorSla(setor.slaPadraoMin));
       return {
         setorId: setor.id,
         setor,
@@ -1164,13 +1213,30 @@ export class LoteCommandService {
       };
     });
 
-    assignSequentialGroups(afterCutStages);
+    let prevOriginalOrdem: number | null = null;
+    let prevWasParallel = false;
+    for (const stage of afterCutStages) {
+      const isParallel = stage.tipoExecucao === TipoExecucao.PARALELO;
+      const canShareOrder =
+        prevOriginalOrdem !== null &&
+        stage.ordem === prevOriginalOrdem &&
+        (isParallel || prevWasParallel);
+      if (!canShareOrder) {
+        currentOrdem++;
+      }
+      prevOriginalOrdem = stage.ordem;
+      prevWasParallel = isParallel;
+      stage.ordem = currentOrdem;
+    }
 
     const etapasSincronizadas: SyncRouteStage[] = [
-      ...beforeCutStages,
+      ...conferenciaStages,
+      ...dublagemStages,
       ...targetCutStages,
       ...afterCutStages,
     ];
+
+    const cutSetorIds = new Set(targetCutSectors.map((s) => s.id));
 
     await validateRouteIntegrity(manager, etapasSincronizadas, pecasAtuais, atual.plantaId);
 
@@ -1242,10 +1308,10 @@ export class LoteCommandService {
         });
       }
 
-      return { versao: novaVersao, etapas: salvasComSetor };
+      return { versao: novaVersao, etapas: salvasComSetor, slaCorteAutomatico, cutSetorIds };
     }
 
-    return { versao: rotaAtual.versao, etapas: rotaAtual.etapas };
+    return { versao: rotaAtual.versao, etapas: rotaAtual.etapas, slaCorteAutomatico, cutSetorIds };
   }
 }
 

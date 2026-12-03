@@ -4,6 +4,7 @@ import { CatalogoPeca } from '../entities/CatalogoPeca';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Marca } from '../entities/Marca';
 import { Modelo } from '../entities/Modelo';
+import { OrdemTeste } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { Planta } from '../entities/Planta';
 import { RotaModelo, TipoExecucao } from '../entities/RotaModelo';
@@ -13,7 +14,7 @@ import { runWithPostCommit } from '../utils/post-commit';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 import { lockModelConfiguration } from './route-integrity.service';
-import { DEFAULT_SLA_PADRAO_MIN, resolveSectorSla } from './setor.service';
+import { resolveSectorSla } from './setor.service';
 
 export class FichaTecnicaImportError extends Error {
   constructor(
@@ -167,6 +168,7 @@ export interface FichaTecnicaImportResult {
   totalPecas: number;
   totalEtapasRota: number;
   rotaVersao: number;
+  slaCorteAutomaticoMin?: number | null;
   alertas: FichaTecnicaAlerta[];
 }
 
@@ -506,15 +508,43 @@ function extractCamadasByNumero(rows: Record<string, string>[]): Map<string, str
   return camadasPorNumero;
 }
 
-const CORTE_ETAPA_TYPES = new Set([
-  'CORTE_DUBLAGEM',
-  'CORTE_PONTE',
+export const CORTE_AUTOMATICO_SLA_KEY = 'CORTE_AUTOMATICO';
+export const CORTE_AUTOMATICO_PENDENTE_KEY = 'CORTE_AUTOMATICO_PENDENTE';
+
+const CUT_MACHINE_TYPES = [
   'CORTE_LECTRA',
   'CORTE_ATOM',
+  'CORTE_PONTE',
   'CORTE_CN',
   'CORTE_COURO',
   'CORTE_LASER',
+] as const;
+const CUT_MACHINE_TYPES_SET = new Set<string>(CUT_MACHINE_TYPES);
+
+const CORTE_ETAPA_TYPES = new Set([
+  'CORTE_DUBLAGEM',
+  ...CUT_MACHINE_TYPES,
 ]);
+
+export function extractCorteAutomaticoSla(
+  slasPorSetor?: Record<string, number> | null,
+  rota?: Array<{ setorId?: string | null; slaAlvoMin?: number; pendenteModelagem?: boolean }>,
+): number | null {
+  const fromSlas =
+    slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY] ?? slasPorSetor?.[CORTE_AUTOMATICO_PENDENTE_KEY];
+  if (typeof fromSlas === 'number' && Number.isFinite(fromSlas) && fromSlas >= 1) {
+    return fromSlas;
+  }
+
+  const pendenteStage = rota?.find(
+    (r) => (r.pendenteModelagem || !r.setorId) && typeof r.slaAlvoMin === 'number' && Number.isFinite(r.slaAlvoMin) && r.slaAlvoMin >= 1,
+  );
+  if (pendenteStage?.slaAlvoMin !== undefined) {
+    return pendenteStage.slaAlvoMin;
+  }
+
+  return null;
+}
 
 function normalizeProcessName(rawProcess: string): string {
   return normalizeText(rawProcess)
@@ -558,6 +588,22 @@ export class FichaTecnicaImportService {
         );
       }
 
+      const etapaCortePendente = preview.rotaSugerida.find(
+        (r) => r.setorTipo === CORTE_AUTOMATICO_PENDENTE_KEY || r.pendenteModelagem,
+      );
+      const slasComCorteAuto: Record<string, number> | undefined =
+        etapaCortePendente || input.slasPorSetor
+          ? {
+              ...(input.slasPorSetor || {}),
+              ...(etapaCortePendente
+                ? {
+                    [CORTE_AUTOMATICO_SLA_KEY]:
+                      extractCorteAutomaticoSla(input.slasPorSetor) ?? etapaCortePendente.slaAlvoMin,
+                  }
+                : {}),
+            }
+          : undefined;
+
       const resultado = await this.persistImportTransaction(
         manager,
         {
@@ -565,7 +611,7 @@ export class FichaTecnicaImportService {
           marcaId: preview.marca?.id ?? null,
           marcaInferidaNome: preview.marca ? null : preview.marcaInferidaNome,
           modoAtualizacao: input.modoAtualizacao,
-          slasPorSetor: input.slasPorSetor,
+          slasPorSetor: slasComCorteAuto,
           modelo: {
             codigoProduto: preview.modelo.codigoProduto,
             nome: preview.modelo.nome,
@@ -1215,6 +1261,11 @@ export class FichaTecnicaImportService {
       }
     }
 
+    const slaPadraoCorteAuto = resolveSectorSla(
+      CUT_MACHINE_TYPES.map((tipo) => setorPorTipo.get(tipo)).find((s) => s && s.slaPadraoMin > 0)?.slaPadraoMin,
+    );
+    const slaAlvoCorteAuto = extractCorteAutomaticoSla(options.slasPorSetor) ?? slaPadraoCorteAuto;
+
     let currentOrdem = 0;
     let lastGroup: string | undefined;
     const rotaSugerida: FichaTecnicaRotaEtapaPreview[] = routeDraft.map((item) => {
@@ -1228,8 +1279,8 @@ export class FichaTecnicaImportService {
           setorNome: item.setorNome ?? 'Corte Automático — a definir na Modelagem',
           setorTipo: item.setorTipo,
           ordem: currentOrdem,
-          slaPadraoMin: DEFAULT_SLA_PADRAO_MIN,
-          slaAlvoMin: DEFAULT_SLA_PADRAO_MIN,
+          slaPadraoMin: slaPadraoCorteAuto,
+          slaAlvoMin: slaAlvoCorteAuto,
           obrigatorio: item.obrigatorio,
           tipoExecucao: item.tipoExecucao,
           bipagemApenasSaida: item.bipagemApenasSaida,
@@ -1331,6 +1382,35 @@ export class FichaTecnicaImportService {
     });
 
     return { marca: novaMarca, marcaCriadaAutomaticamente: true };
+  }
+
+  private async resolveDefaultCutSlaFromPlant(manager: EntityManager, plantaId: string): Promise<number> {
+    const [setoresPlanta, tiposSetor] = await Promise.all([
+      manager.getRepository(Setor).find({
+        where: { plantaId, ativo: true },
+        order: { ordemFluxo: 'ASC', nome: 'ASC' },
+      }),
+      manager
+        .getRepository(ConfigOpcao)
+        .createQueryBuilder('opcao')
+        .innerJoin('opcao.categoria', 'categoria')
+        .where('categoria.slug = :slug', { slug: 'setor_tipo' })
+        .andWhere('opcao.ativo = TRUE')
+        .andWhere('categoria.ativo = TRUE')
+        .getMany(),
+    ]);
+    const tipoValorPorId = new Map(tiposSetor.map((t) => [t.id, normalizeText(t.valor)]));
+    const setorPorTipo = new Map<string, Setor>();
+    for (const setor of setoresPlanta) {
+      const tipoValor = tipoValorPorId.get(setor.tipoOpcaoId);
+      if (tipoValor && !setorPorTipo.has(tipoValor)) {
+        setorPorTipo.set(tipoValor, setor);
+      }
+    }
+    const setorCortePadrao = CUT_MACHINE_TYPES.map((tipo) => setorPorTipo.get(tipo)).find(
+      (s) => s && s.slaPadraoMin > 0,
+    );
+    return resolveSectorSla(setorCortePadrao?.slaPadraoMin);
   }
 
   private async persistImportTransaction(
@@ -1458,6 +1538,10 @@ export class FichaTecnicaImportService {
       throw new PlantaScopeError('Não é permitido importar rota com setores de outra unidade/planta.');
     }
 
+    const slaCorteAutomatico =
+      extractCorteAutomaticoSla(input.slasPorSetor, input.rota) ??
+      (await this.resolveDefaultCutSlaFromPlant(manager, input.plantaId));
+
     const modelo = await modeloRepo.save(
       modeloRepo.create({
         marcaId: marca.id,
@@ -1465,6 +1549,7 @@ export class FichaTecnicaImportService {
         nome: nomeModelo.slice(0, 150),
         temporada: null,
         dataCorte: null,
+        slaCorteAutomaticoMin: slaCorteAutomatico,
         mfmReferenciaUrl: null,
         fichaTecnicaUrl: null,
         ativo: true,
@@ -1544,6 +1629,7 @@ export class FichaTecnicaImportService {
           setorCorteOpcaoId: p.setorCorteOpcaoId,
         })),
         rotaVersao,
+        slaCorteAutomaticoMin: slaCorteAutomatico,
         etapas: rotasSalvas.map((r) => ({
           setorId: r.setorId,
           ordem: r.ordem,
@@ -1569,6 +1655,7 @@ export class FichaTecnicaImportService {
       totalPecas: pecasSalvas.length,
       totalEtapasRota: rotasSalvas.length,
       rotaVersao,
+      slaCorteAutomaticoMin: slaCorteAutomatico,
       alertas,
     };
   }
@@ -1611,8 +1698,22 @@ export class FichaTecnicaImportService {
 
     const nomeAnterior = existente.nome;
     const novoNome = input.modelo.nome.trim().slice(0, 150);
+    const slaCorteExplicit = extractCorteAutomaticoSla(input.slasPorSetor, input.rota);
+    const slaCorteAutomatico =
+      slaCorteExplicit ??
+      existente.slaCorteAutomaticoMin ??
+      (await this.resolveDefaultCutSlaFromPlant(manager, input.plantaId));
+
+    let modeloAlterado = false;
     if (novoNome && novoNome !== existente.nome) {
       existente.nome = novoNome;
+      modeloAlterado = true;
+    }
+    if (existente.slaCorteAutomaticoMin !== slaCorteAutomatico) {
+      existente.slaCorteAutomaticoMin = slaCorteAutomatico;
+      modeloAlterado = true;
+    }
+    if (modeloAlterado) {
       await modeloRepo.save(existente);
     }
 
@@ -1691,6 +1792,14 @@ export class FichaTecnicaImportService {
       return true;
     });
 
+    if (slaCorteExplicit !== null) {
+      for (const item of draft) {
+        if (item.setorTipo && CUT_MACHINE_TYPES_SET.has(item.setorTipo)) {
+          item.slaAlvoMin = slaCorteExplicit;
+        }
+      }
+    }
+
     const buscarSetorPorTipo = async (tipoValor: string): Promise<Setor | null> => {
       const tipoOpcao = tiposSetor.find((t) => normalizeText(t.valor) === tipoValor);
       if (!tipoOpcao) return null;
@@ -1764,6 +1873,17 @@ export class FichaTecnicaImportService {
 
     const rotasSalvas = await rotaRepo.save(novasRotas);
 
+    const ordemExistente = await manager.getRepository(OrdemTeste).findOne({
+      where: { modeloId: existente.id, plantaId: input.plantaId },
+    });
+    if (ordemExistente) {
+      ordemExistente.slasPorSetor = {
+        ...(ordemExistente.slasPorSetor || {}),
+        [CORTE_AUTOMATICO_SLA_KEY]: slaCorteAutomatico,
+      };
+      await manager.getRepository(OrdemTeste).save(ordemExistente);
+    }
+
     await registrarAuditoria(manager, {
       usuarioId: auditoria.usuarioId ?? null,
       plantaId: input.plantaId,
@@ -1816,6 +1936,7 @@ export class FichaTecnicaImportService {
       totalPecas: pecasExistentes.length,
       totalEtapasRota: rotasSalvas.length,
       rotaVersao,
+      slaCorteAutomaticoMin: slaCorteAutomatico,
       alertas,
     };
   }

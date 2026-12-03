@@ -44,6 +44,16 @@ const CUT_TYPES = new Set([
   'CORTE_PONTE', 'CORTE_LECTRA', 'CORTE_ATOM',
   'CORTE_CN', 'CORTE_COURO', 'CORTE_LASER',
 ]);
+const POST_CUT_TYPES = new Set([
+  'SERIGRAFIA',
+  'APOIO',
+  'BORDADO',
+  'COSTURA_PROGRAMADA',
+  'COSTURA',
+  'PRE_FABRICADO',
+  'MONTAGEM',
+  'LABORATORIO',
+]);
 
 export class RouteIntegrityError extends Error {
   constructor(message: string, public readonly code = 'ROUTE_INCOMPLETE') {
@@ -130,28 +140,54 @@ export async function validateRouteIntegrity(
   const navalhaOrdens: number[] = [];
   const cutOrdens: number[] = [];
   const dublagemOrdens: number[] = [];
+  const postCutOrdens: number[] = [];
+  const nonCutOrdens: number[] = [];
   const apoioOrdens: number[] = [];
   const costuraOrdens: number[] = [];
 
   for (const etapa of rota) {
     const tipo = tipoPorSetorId.get(etapa.setorId);
     if (!tipo) continue;
+    if (CUT_TYPES.has(tipo)) {
+      cutOrdens.push(etapa.ordem);
+    } else {
+      nonCutOrdens.push(etapa.ordem);
+    }
     if (tipo === 'ALMOXARIFADO_MODELAGEM') almoxOrdens.push(etapa.ordem);
     else if (tipo === 'NAVALHA') navalhaOrdens.push(etapa.ordem);
-    else if (CUT_TYPES.has(tipo)) cutOrdens.push(etapa.ordem);
     else if (tipo === 'CORTE_DUBLAGEM') dublagemOrdens.push(etapa.ordem);
-    else if (tipo === 'APOIO') apoioOrdens.push(etapa.ordem);
+    else if (POST_CUT_TYPES.has(tipo)) postCutOrdens.push(etapa.ordem);
+    if (tipo === 'APOIO') apoioOrdens.push(etapa.ordem);
     else if (tipo === 'COSTURA') costuraOrdens.push(etapa.ordem);
   }
 
+  const maxConfOrdem = Math.max(...almoxOrdens, ...navalhaOrdens);
+  if (cutOrdens.some((ordem) => ordem <= maxConfOrdem)) {
+    throw new RouteIntegrityError(
+      'Os sub-setores de corte devem ser posicionados após a Conferência Inicial.',
+    );
+  }
+
   if (dublagemOrdens.length > 0) {
-    const maxConfOrdem = Math.max(...almoxOrdens, ...navalhaOrdens);
     const minCutOrdem = Math.min(...cutOrdens);
     if (dublagemOrdens.some((ordem) => ordem <= maxConfOrdem || ordem >= minCutOrdem)) {
       throw new RouteIntegrityError(
         'O setor Corte Dublagem deve ser posicionado após a Conferência Inicial e antes dos sub-setores de corte.',
       );
     }
+  }
+
+  const cutOrdensSet = new Set(cutOrdens);
+  if (nonCutOrdens.some((ordem) => cutOrdensSet.has(ordem))) {
+    throw new RouteIntegrityError(
+      'Os sub-setores de corte só podem executar em paralelo entre si e não podem compartilhar ordem com outros setores.',
+    );
+  }
+
+  if (postCutOrdens.length > 0 && Math.max(...cutOrdens) >= Math.min(...postCutOrdens)) {
+    throw new RouteIntegrityError(
+      'Os sub-setores de corte devem ser posicionados após a Conferência Inicial (e Dublagem) e antes das etapas posteriores da rota.',
+    );
   }
 
   if (apoioOrdens.length > 0) {

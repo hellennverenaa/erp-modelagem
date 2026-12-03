@@ -5,6 +5,7 @@ import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
 import { Marca } from '../../entities/Marca';
 import { Modelo } from '../../entities/Modelo';
+import { OrdemTeste } from '../../entities/OrdemTeste';
 import { Peca } from '../../entities/Peca';
 import { Planta } from '../../entities/Planta';
 import { Rastreamento } from '../../entities/Rastreamento';
@@ -13,6 +14,7 @@ import { Setor } from '../../entities/Setor';
 import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { cacheService } from '../cache.service';
 import {
+  CORTE_AUTOMATICO_SLA_KEY,
   decodeCsvBuffer,
   extrairNomeMarcaDoProduto,
   FichaTecnicaImportService,
@@ -129,6 +131,7 @@ const CATALOGO_PECAS: CatalogoPeca[] = [
 
 function createMockManager(overrides?: {
   existingModelo?: Modelo | null;
+  existingOrdem?: OrdemTeste | null;
   existingPecas?: Peca[];
   existingRotas?: RotaModelo[];
   rastreamentoCounts?: Array<{ pecaId: string; total: string }>;
@@ -142,9 +145,10 @@ function createMockManager(overrides?: {
   let savedModelo: any = null;
   let savedPecas: any[] = [];
   let savedRotas: any[] = [];
+  const savedOrdens: any[] = [];
 
   const manager: any = {
-    __getResult: () => ({ savedModelo, savedPecas, removedPecas, savedRotas, savedAuditLogs }),
+    __getResult: () => ({ savedModelo, savedPecas, removedPecas, savedRotas, savedAuditLogs, savedOrdens }),
     getRepository: vi.fn((entity: any) => {
       if (entity === Planta) {
         return {
@@ -311,6 +315,15 @@ function createMockManager(overrides?: {
           }),
         };
       }
+      if (entity === OrdemTeste) {
+        return {
+          findOne: vi.fn().mockResolvedValue(overrides?.existingOrdem ?? null),
+          save: vi.fn(async (o: any) => {
+            savedOrdens.push(o);
+            return o;
+          }),
+        };
+      }
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     }),
   };
@@ -406,6 +419,8 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(etapaCortePendente.setorId).toBeNull();
     expect(etapaCortePendente.setorNome).toBe('Corte Automático — a definir na Modelagem');
     expect(etapaCortePendente.pendenteModelagem).toBe(true);
+    expect(etapaCortePendente.slaPadraoMin).toBe(240);
+    expect(etapaCortePendente.slaAlvoMin).toBe(240);
 
     // Setores em paralelo (mesma ordem) preservam o slaPadraoMin real de cada setor sem médias
     const etapaAlmox = preview.rotaSugerida.find((r) => r.setorTipo === 'ALMOXARIFADO_MODELAGEM')!;
@@ -827,5 +842,113 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(etapaLab.obrigatorio).toBe(true);
     expect(etapaLab.slaPadraoMin).toBe(360);
     expect(etapaLab.slaAlvoMin).toBe(360);
+  });
+
+  it('preserva o SLA único de CORTE_AUTOMATICO na prévia, importação CSV/Prévia e atualização permitida mantendo setorCorteOpcaoId = null', async () => {
+    const csvCorte = [
+      'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+      'NK-CA-01;REF-CA;TENIS NIKE CORTE AUTO;PRETO;10;CORTE;GASPEA;PÇ 2026;',
+      'NK-CA-01;REF-CA;TENIS NIKE CORTE AUTO;PRETO;20;COSTURA;COSTURA;;',
+      'NK-CA-01;REF-CA;TENIS NIKE CORTE AUTO;PRETO;30;MONTAGEM;MONTAGEM;;',
+    ].join('\n');
+
+    const manager = createMockManager();
+    (AppDataSource as any).manager = manager;
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(manager));
+
+    const preview = await service.gerarPrevia(csvCorte, {
+      plantaId: PLANTA_SEST,
+      slasPorSetor: { CORTE_AUTOMATICO_PENDENTE: 315 },
+    });
+    const etapaCortePreview = preview.rotaSugerida.find((r) => r.setorTipo === 'CORTE_AUTOMATICO_PENDENTE')!;
+    expect(etapaCortePreview.slaPadraoMin).toBe(240);
+    expect(etapaCortePreview.slaAlvoMin).toBe(315);
+
+    const importCsv = await service.importarDeCsv(
+      {
+        csvBuffer: csvCorte,
+        plantaId: PLANTA_SEST,
+        slasPorSetor: { CORTE_AUTOMATICO_PENDENTE: 315 },
+      },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
+
+    expect(importCsv.slaCorteAutomaticoMin).toBe(315);
+    const txCsv = manager.__getResult();
+    expect(txCsv.savedModelo.slaCorteAutomaticoMin).toBe(315);
+    expect(txCsv.savedPecas.every((p: Peca) => p.setorCorteOpcaoId === null)).toBe(true);
+
+    // Importação via prévia com etapa pendenteModelagem carregando slaAlvoMin
+    const managerPrevia = createMockManager();
+    (AppDataSource as any).manager = managerPrevia;
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerPrevia));
+
+    const importPrevia = await service.importarDePrevia(
+      {
+        plantaId: PLANTA_SEST,
+        marcaId: MARCA_NIKE.id,
+        modelo: { codigoProduto: 'NK-CA-02', nome: 'TENIS NIKE CORTE AUTO 2' },
+        pecas: [{ catalogoPecaId: 'cat-026' }],
+        rota: [
+          { setorId: 's-almox', ordem: 1 },
+          { setorId: 's-nav', ordem: 1 },
+          { setorId: null, ordem: 2, slaAlvoMin: 420, pendenteModelagem: true },
+          { setorId: 's-cost', ordem: 3, slaAlvoMin: 510 },
+          { setorId: 's-mont', ordem: 4, slaAlvoMin: 530 },
+          { setorId: 's-lab', ordem: 5, slaAlvoMin: 360 },
+        ],
+      },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
+
+    expect(importPrevia.slaCorteAutomaticoMin).toBe(420);
+    expect(managerPrevia.__getResult().savedModelo.slaCorteAutomaticoMin).toBe(420);
+    expect(managerPrevia.__getResult().savedPecas[0].setorCorteOpcaoId).toBeNull();
+
+    // Atualização permitida propaga novo CORTE_AUTOMATICO para modelo e ordem existente
+    const existingModelo = {
+      id: 'mod-ca-1',
+      marcaId: MARCA_NIKE.id,
+      marca: MARCA_NIKE,
+      codigoProduto: 'NK-CA-01',
+      nome: 'TENIS NIKE CORTE AUTO',
+      slaCorteAutomaticoMin: 315,
+      status: 'CADASTRADO',
+      ativo: true,
+    } as Modelo;
+    const existingOrdem = {
+      id: 'ord-ca-1',
+      modeloId: 'mod-ca-1',
+      plantaId: PLANTA_SEST,
+      slasPorSetor: { [CORTE_AUTOMATICO_SLA_KEY]: 315 },
+    } as unknown as OrdemTeste;
+
+    const managerUpdate = createMockManager({
+      existingModelo,
+      existingOrdem,
+      existingPecas: [{ id: 'p-1', modeloId: 'mod-ca-1', catalogoPecaId: 'cat-026', setorCorteOpcaoId: null } as Peca],
+    });
+    (AppDataSource as any).manager = managerUpdate;
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerUpdate));
+
+    const updated = await service.importarDePrevia(
+      {
+        plantaId: PLANTA_SEST,
+        marcaId: MARCA_NIKE.id,
+        modoAtualizacao: 'ATUALIZAR_PERMITIDOS',
+        slasPorSetor: { [CORTE_AUTOMATICO_SLA_KEY]: 375 },
+        modelo: { codigoProduto: 'NK-CA-01', nome: 'TENIS NIKE CORTE AUTO' },
+        pecas: [{ catalogoPecaId: 'cat-026' }],
+        rota: [
+          { setorId: 's-cost', ordem: 1, slaAlvoMin: 510 },
+          { setorId: 's-mont', ordem: 2, slaAlvoMin: 530 },
+        ],
+      },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
+
+    expect(updated.slaCorteAutomaticoMin).toBe(375);
+    expect(existingModelo.slaCorteAutomaticoMin).toBe(375);
+    expect(existingOrdem.slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY]).toBe(375);
   });
 });
