@@ -103,7 +103,7 @@ export const salvarConfiguracaoPecasBodySchema = z
           })
           .strict(),
       )
-      .min(2),
+      .min(1),
   })
   .strict();
 

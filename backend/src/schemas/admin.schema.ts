@@ -194,7 +194,7 @@ export const createModeloBodySchema = z
           })
           .strict(),
       )
-      .min(2),
+      .min(1),
   })
   .strict();
 
@@ -210,7 +210,7 @@ export const atualizarPecasModeloBodySchema = z
           })
           .strict(),
       )
-      .min(2, 'Informe peças e sub-setores válidos para o modelo.'),
+      .min(1, 'Informe peças e sub-setores válidos para o modelo.'),
   })
   .strict();
 
@@ -296,7 +296,9 @@ export const importarFichaTecnicaFormFieldsSchema = z
 export const importarFichaTecnicaJsonBodySchema = z
   .object({
     plantaId: z.string().uuid().optional(),
-    marcaId: z.string().uuid({ message: 'marcaId deve ser um UUID válido.' }),
+    marcaId: z.string().uuid({ message: 'marcaId deve ser um UUID válido.' }).nullable().optional(),
+    marcaNome: z.string().trim().min(1).max(100).nullable().optional(),
+    marcaInferidaNome: z.string().trim().min(1).max(100).nullable().optional(),
     modelo: z
       .object({
         codigoProduto: z.string().trim().min(1, 'Código do produto é obrigatório.').max(50),

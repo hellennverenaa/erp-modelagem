@@ -314,7 +314,7 @@ async function syncDefaultConfigs(manager: EntityManager): Promise<number> {
 /**
  * Executa o provisionamento idempotente e seguro para produção:
  * 1) Categorias/opções base e upsert das 6 unidades oficiais
- * 2) Setores operacionais com SLA padrão realista por tipo de setor
+ * 2) Setores operacionais com SLA padrão de 24h (1440 min)
  * 3) Carga/sincronização das 969 peças do catálogo técnico
  * 4) Sincronização do catálogo RBAC e configurações padrão do sistema
  */

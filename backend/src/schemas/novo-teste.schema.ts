@@ -26,7 +26,7 @@ export const finalizarNovoTesteSchema = z
           })
           .strict(),
       )
-      .min(2, 'Adicione peças para Lectra e Ponte ao modelo.'),
+      .min(1, 'Adicione ao menos uma peça com sub-setor de corte válido ao modelo.'),
     rota: z.array(etapaRotaSchema).min(1, 'A rota deve conter ao menos um setor.'),
     ordem: z
       .object({

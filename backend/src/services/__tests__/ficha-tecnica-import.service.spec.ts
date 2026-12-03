@@ -14,6 +14,7 @@ import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { cacheService } from '../cache.service';
 import {
   decodeCsvBuffer,
+  extrairNomeMarcaDoProduto,
   FichaTecnicaImportService,
   parseRawCsvSemicolon,
 } from '../ficha-tecnica-import.service';
@@ -135,6 +136,7 @@ function createMockManager(overrides?: {
 }) {
   const savedAuditLogs = overrides?.auditLogs ?? [];
   const allSetores = overrides?.setores ?? SETORES_SEST;
+  const marcasStore: Marca[] = [MARCA_NIKE, MARCA_FILA, MARCA_UMBRO].map((m) => ({ ...m }));
   let removedPecas: Peca[] = [];
   let savedModelo: any = null;
   let savedPecas: any[] = [];
@@ -154,9 +156,20 @@ function createMockManager(overrides?: {
       }
       if (entity === Marca) {
         return {
-          find: vi.fn().mockResolvedValue([MARCA_NIKE, MARCA_FILA, MARCA_UMBRO]),
+          find: vi.fn().mockImplementation(async () => marcasStore),
           findOne: vi.fn().mockImplementation(async ({ where }: any) => {
-            return [MARCA_NIKE, MARCA_FILA, MARCA_UMBRO].find((m) => m.id === where?.id) ?? null;
+            return marcasStore.find((m) => m.id === where?.id && (where?.ativo === undefined || m.ativo === where.ativo)) ?? null;
+          }),
+          create: vi.fn((data: any) => ({ id: `marca-auto-${marcasStore.length + 1}`, ...data })),
+          save: vi.fn(async (data: any) => {
+            const idx = marcasStore.findIndex((m) => m.id === data.id);
+            if (idx >= 0) {
+              marcasStore[idx] = data;
+              return data;
+            }
+            const created = { id: data.id || `marca-auto-${marcasStore.length + 1}`, ...data };
+            marcasStore.push(created);
+            return created;
           }),
         };
       }
@@ -363,13 +376,19 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
       'CORTE_DUBLAGEM',
-      'CORTE_PONTE',
       'CORTE_LECTRA',
       'APOIO',
       'COSTURA',
       'MONTAGEM',
       'LABORATORIO',
     ]);
+
+    // Setores em paralelo (mesma ordem) preservam o slaPadraoMin real de cada setor sem médias
+    const etapaAlmox = preview.rotaSugerida.find((r) => r.setorTipo === 'ALMOXARIFADO_MODELAGEM')!;
+    const etapaNavalha = preview.rotaSugerida.find((r) => r.setorTipo === 'NAVALHA')!;
+    expect(etapaAlmox.ordem).toBe(etapaNavalha.ordem);
+    expect(etapaAlmox.slaPadraoMin).toBe(95);
+    expect(etapaNavalha.slaPadraoMin).toBe(210);
 
     const etapaApoio = preview.rotaSugerida.find((r) => r.setorTipo === 'APOIO')!;
     expect(etapaApoio.bipagemApenasSaida).toBe(true);
@@ -417,7 +436,6 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'NAVALHA',
       'TELAS',
       'CORTE_DUBLAGEM',
-      'CORTE_PONTE',
       'CORTE_LECTRA',
       'SERIGRAFIA',
       'APOIO',
@@ -459,7 +477,6 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'NAVALHA',
       'CORTE_DUBLAGEM',
       'CORTE_PONTE',
-      'CORTE_LECTRA',
       'CORTE_LASER',
       'APOIO',
       'COSTURA',
@@ -471,7 +488,20 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaAlvoMin).toBe(720);
     expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaPadraoMin).toBe(530);
 
-    // Quando ao menos uma peça está em Ponte e uma em Lectra, a rota gerada passa na validação estrita do routeIntegrity
+    // Prévia com todas as peças em Lectra (sem Ponte) passa na validação do routeIntegrity
+    const previewSomenteLectra = await service.gerarPrevia(csvBase, {
+      plantaId: PLANTA_SEST,
+    });
+    await expect(
+      routeIntegrity.validateRouteIntegrity(
+        manager,
+        previewSomenteLectra.rotaSugerida,
+        previewSomenteLectra.pecas,
+        PLANTA_SEST,
+      ),
+    ).resolves.toBeUndefined();
+
+    // Quando ao menos uma peça está em Ponte e uma em Lectra, a rota gerada também passa
     const previewPonteLectra = await service.gerarPrevia(csvBase, {
       plantaId: PLANTA_SEST,
       pecasOverrides: { '026': SUBSETOR_PONTE.id },
@@ -641,5 +671,55 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(txState.savedAuditLogs[0].acao).toBe('MODELO_FICHA_TECNICA_IMPORTADA');
     expect(cacheService.del).toHaveBeenCalledWith('pecas:modelo:mod-exist-1');
     expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:mod-exist-1:*');
+  });
+
+  it('infere marca não cadastrada em CTO_NOMEPRODUTO e cria automaticamente na confirmação com AuditLog', async () => {
+    expect(extrairNomeMarcaDoProduto('TENIS ASICS GEL-KAYANO 30')).toBe('ASICS');
+    expect(extrairNomeMarcaDoProduto('CHUTEIRA SOCIETY PENALTY MAX')).toBe('PENALTY');
+    expect(extrairNomeMarcaDoProduto('TENIS NEW BALANCE 574')).toBe('NEW BALANCE');
+
+    const csvAsics = [
+      'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+      'AS-100;REF-AS;TENIS ASICS GEL-KAYANO 30;AZUL;10;CORTE;CABEDAL;PÇ 2026;',
+      'AS-100;REF-AS;TENIS ASICS GEL-KAYANO 30;AZUL;20;COSTURA;COSTURA;;',
+      'AS-100;REF-AS;TENIS ASICS GEL-KAYANO 30;AZUL;30;MONTAGEM;MONTAGEM;;',
+    ].join('\n');
+
+    const manager = createMockManager();
+    (AppDataSource as any).manager = manager;
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(manager));
+
+    const preview = await service.gerarPrevia(csvAsics, { plantaId: PLANTA_SEST });
+    expect(preview.marca).toBeNull();
+    expect(preview.marcaInferidaNome).toBe('ASICS');
+    expect(preview.marcaSeraCriadaAutomaticamente).toBe(true);
+    expect(preview.alertas.some((a) => a.tipo === 'MARCA_SERA_CRIADA_AUTOMATICAMENTE')).toBe(true);
+
+    const importado = await service.importarDeCsv(
+      { csvBuffer: csvAsics, plantaId: PLANTA_SEST },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
+
+    expect(importado.marcaCriadaAutomaticamente).toBe(true);
+    expect(importado.slasConfiguradosNaImportacao).toBe(true);
+    expect(importado.modelo.marcaNome).toBe('ASICS');
+
+    const txState = manager.__getResult();
+    expect(txState.savedAuditLogs.some((log: any) => log.acao === 'MARCA_CRIADA_AUTOMATICAMENTE')).toBe(true);
+
+    // Segunda importação com a mesma marca em minúsculas não duplica registro
+    const importadoDup = await service.importarDePrevia(
+      {
+        plantaId: PLANTA_SEST,
+        marcaNome: 'asics',
+        modelo: { codigoProduto: 'AS-101', nome: 'TENIS ASICS NIMBUS' },
+        pecas: [{ catalogoPecaId: 'cat-026' }],
+        rota: [{ setorId: 's-cost', ordem: 1 }],
+      },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
+
+    expect(importadoDup.marcaCriadaAutomaticamente).toBe(false);
+    expect(importadoDup.modelo.marcaId).toBe(importado.modelo.marcaId);
   });
 });

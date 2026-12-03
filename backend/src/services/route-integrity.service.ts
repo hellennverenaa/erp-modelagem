@@ -38,8 +38,8 @@ export interface PredecessorBloqueador {
 }
 
 const REQUIRED_TYPES = [
-  'ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'CORTE_DUBLAGEM', 'CORTE_PONTE',
-  'CORTE_LECTRA', 'APOIO', 'COSTURA', 'MONTAGEM', 'LABORATORIO',
+  'ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'CORTE_DUBLAGEM',
+  'APOIO', 'COSTURA', 'MONTAGEM', 'LABORATORIO',
 ];
 const CUT_TYPES = new Set([
   'CORTE_PONTE', 'CORTE_LECTRA', 'CORTE_ATOM',
@@ -95,9 +95,6 @@ export async function validateRouteIntegrity(
   }
   const tipoPorOpcao = new Map(opcoes.map((opcao) => [opcao.id, `CORTE_${opcao.valor.trim().toUpperCase()}`]));
   const tiposDasPecas = new Set(pecas.map((peca) => tipoPorOpcao.get(peca.setorCorteOpcaoId)!));
-  if (!tiposDasPecas.has('CORTE_LECTRA') || !tiposDasPecas.has('CORTE_PONTE')) {
-    throw new RouteIntegrityError('Cadastre ao menos uma peça em Lectra e uma em Ponte.');
-  }
   if ([...tiposDasPecas].some((tipo) => !CUT_TYPES.has(tipo))) {
     throw new RouteIntegrityError('Há peças vinculadas a um sub-setor de corte não suportado.');
   }

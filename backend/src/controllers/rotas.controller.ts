@@ -231,11 +231,20 @@ export class RotasController {
         return { versao, rota };
       });
 
+      const slasPorSetor = Object.fromEntries(
+        resultadoRota.rota.map((etapa) => [etapa.setorId, etapa.slaAlvoMin]),
+      );
+      const slasConfiguradosNaImportacao =
+        resultadoRota.rota.length > 0 &&
+        resultadoRota.rota.every((etapa) => Number(etapa.slaAlvoMin) > 0);
+
       return res.status(200).json({
         modeloId,
         plantaId,
         versao: resultadoRota.versao,
-        rota: resultadoRota.rota
+        rota: resultadoRota.rota,
+        slasPorSetor,
+        slasConfiguradosNaImportacao,
       });
 
     } catch (error: any) {

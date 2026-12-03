@@ -83,6 +83,8 @@ export interface FichaTecnicaSubsetorCortePreview {
 export interface FichaTecnicaPreviewResult {
   modelo: FichaTecnicaModeloPreview;
   marca: FichaTecnicaMarcaPreview | null;
+  marcaInferidaNome: string | null;
+  marcaSeraCriadaAutomaticamente: boolean;
   pecas: FichaTecnicaPecaPreview[];
   rotaSugerida: FichaTecnicaRotaEtapaPreview[];
   subsetoresCorte: FichaTecnicaSubsetorCortePreview[];
@@ -106,7 +108,9 @@ export interface ImportarFichaTecnicaCsvInput extends FichaTecnicaPreviewOptions
 
 export interface ImportarFichaTecnicaPreviaInput {
   plantaId: string;
-  marcaId: string;
+  marcaId?: string | null;
+  marcaNome?: string | null;
+  marcaInferidaNome?: string | null;
   modelo: {
     codigoProduto: string;
     nome: string;
@@ -139,6 +143,8 @@ export interface FichaTecnicaImportResult {
     marcaId: string;
     marcaNome: string;
   };
+  marcaCriadaAutomaticamente: boolean;
+  slasConfiguradosNaImportacao: boolean;
   plantaId: string;
   totalPecas: number;
   totalEtapasRota: number;
@@ -294,6 +300,120 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const MARCAS_COMPOSTAS_CONHECIDAS = [
+  'NEW BALANCE',
+  'UNDER ARMOUR',
+  'LE COQ SPORTIF',
+  'BEIRA RIO',
+  'VIA MARTE',
+  'WEST COAST',
+  'BULL TERRIER',
+  'TOMMY HILFIGER',
+  'CALVIN KLEIN',
+  'RALPH LAUREN',
+  'RED NOSE',
+  'VIA UNO',
+  'SANTA LOLLA',
+  'JORGE BISCHOFF',
+  'CARMEN STEFFENS',
+];
+
+const PRODUCT_TYPE_KEYWORDS = new Set([
+  'TENIS',
+  'CHUTEIRA',
+  'CHINELO',
+  'SANDALIA',
+  'BOTA',
+  'SAPATO',
+  'SAPATENIS',
+  'MOCASSIM',
+  'SLIDE',
+  'PAPETE',
+  'RASTEIRA',
+  'RASTEIRINHA',
+  'TAMANCO',
+  'COTURNO',
+  'ALPARGATA',
+  'CLOG',
+  'BABUCHE',
+  'SCARPIN',
+  'BOTINA',
+  'GALOCHA',
+]);
+
+const PRODUCT_QUALIFIERS = new Set([
+  'MASCULINO',
+  'MASCULINA',
+  'FEMININO',
+  'FEMININA',
+  'UNISSEX',
+  'INFANTIL',
+  'JUVENIL',
+  'ADULTO',
+  'KIDS',
+  'BABY',
+  'SOCIETY',
+  'FUTSAL',
+  'CAMPO',
+  'INDOOR',
+  'RUNNING',
+  'CORRIDA',
+  'CASUAL',
+  'ESPORTIVO',
+  'ESPORTIVA',
+  'TREINO',
+  'TRAIL',
+  'ADVENTURE',
+  'SKATE',
+  'SOCIAL',
+  'COMFORT',
+  'CONFORTO',
+  'CANO',
+  'ALTO',
+  'BAIXO',
+  'MEDIO',
+  'DE',
+  'DA',
+  'DO',
+  'PARA',
+  'COM',
+  'DEDO',
+  'PLATAFORMA',
+  'ANABELA',
+  'SALTO',
+  'FLAT',
+]);
+
+/**
+ * Extrai o nome provável da marca a partir de `CTO_NOMEPRODUTO` quando não há correspondência prévia em `marcas`.
+ */
+export function extrairNomeMarcaDoProduto(nomeProduto: string): string | null {
+  const nomeNorm = normalizeText(nomeProduto);
+  if (!nomeNorm) return null;
+
+  for (const composta of MARCAS_COMPOSTAS_CONHECIDAS) {
+    const regex = new RegExp(`(^|[^A-Z0-9])${escapeRegex(composta)}([^A-Z0-9]|$)`);
+    if (regex.test(nomeNorm)) {
+      return composta;
+    }
+  }
+
+  const tokens = nomeNorm.split(' ').filter(Boolean);
+  const typeIndex = tokens.findIndex((token) => PRODUCT_TYPE_KEYWORDS.has(token));
+  if (typeIndex < 0) return null;
+
+  for (let i = typeIndex + 1; i < tokens.length; i++) {
+    const rawToken = tokens[i].replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '');
+    if (!rawToken || rawToken.length < 2) continue;
+    if (PRODUCT_QUALIFIERS.has(rawToken) || PRODUCT_TYPE_KEYWORDS.has(rawToken)) continue;
+    if (/^\d+$/.test(rawToken)) continue;
+    if (!/^[A-Z]/.test(rawToken)) continue;
+    return rawToken;
+  }
+
+  return null;
+}
+
 function inferirMarca(nomeProduto: string, marcas: Marca[]): Marca | null {
   const nomeNorm = normalizeText(nomeProduto);
   if (!nomeNorm) return null;
@@ -368,12 +488,14 @@ function extractCamadasByNumero(rows: Record<string, string>[]): Map<string, str
   return camadasPorNumero;
 }
 
-const ROUTE_BUILDER_EXTRA_CUT_TYPES = new Set([
+const ROUTE_BUILDER_CUT_TYPES = [
+  'CORTE_PONTE',
+  'CORTE_LECTRA',
   'CORTE_ATOM',
   'CORTE_CN',
   'CORTE_COURO',
   'CORTE_LASER',
-]);
+] as const;
 
 function resolveDefaultSubsetorCorte(
   opcoesCorte: ConfigOpcao[],
@@ -424,7 +546,7 @@ export class FichaTecnicaImportService {
   ): Promise<FichaTecnicaImportResult> {
     return runWithPostCommit(async (manager, onCommit) => {
       const preview = await this.buildPreviewInternal(manager, input.csvBuffer, input);
-      if (!preview.marca) {
+      if (!preview.marca && !preview.marcaInferidaNome) {
         throw new FichaTecnicaImportError(
           400,
           'MARCA_NAO_IDENTIFICADA',
@@ -436,7 +558,8 @@ export class FichaTecnicaImportService {
         manager,
         {
           plantaId: input.plantaId,
-          marcaId: preview.marca.id,
+          marcaId: preview.marca?.id ?? null,
+          marcaInferidaNome: preview.marca ? null : preview.marcaInferidaNome,
           modelo: {
             codigoProduto: preview.modelo.codigoProduto,
             nome: preview.modelo.nome,
@@ -533,7 +656,16 @@ export class FichaTecnicaImportService {
       this.resolveMarca(manager, nome, options.marcaId),
     ]);
 
-    if (!marcaResolvida) {
+    const marcaInferidaNome = marcaResolvida ? marcaResolvida.nome : extrairNomeMarcaDoProduto(nome);
+    const marcaSeraCriadaAutomaticamente = Boolean(!marcaResolvida && marcaInferidaNome);
+
+    if (marcaSeraCriadaAutomaticamente) {
+      alertas.push({
+        tipo: 'MARCA_SERA_CRIADA_AUTOMATICAMENTE',
+        mensagem: `A marca "${marcaInferidaNome}" foi identificada em "${nome}" e será cadastrada automaticamente na confirmação.`,
+        detalhes: { marcaInferidaNome },
+      });
+    } else if (!marcaResolvida) {
       alertas.push({
         tipo: 'MARCA_NAO_IDENTIFICADA',
         mensagem: `Não foi possível inferir a marca a partir de "${nome}". Selecione a marca manualmente antes de confirmar.`,
@@ -677,6 +809,8 @@ export class FichaTecnicaImportService {
         existenteId: modeloExistente?.id ?? null,
       },
       marca: marcaResolvida ? { id: marcaResolvida.id, nome: marcaResolvida.nome } : null,
+      marcaInferidaNome,
+      marcaSeraCriadaAutomaticamente,
       pecas: pecasPreview,
       rotaSugerida,
       subsetoresCorte: opcoesCorte.map((o) => ({
@@ -800,13 +934,15 @@ export class FichaTecnicaImportService {
       setorPorNome.set(normalizeText(setor.nome), setor);
     }
 
-    const extraCutTypes = [
-      ...new Set(
-        pecas
-          .map((p) => `CORTE_${normalizeText(p.setorCorteOpcaoValor).replace(/^CORTE_/, '')}`)
-          .filter((cutType) => ROUTE_BUILDER_EXTRA_CUT_TYPES.has(cutType)),
-      ),
-    ];
+    const pecasCutTypes = new Set(
+      pecas.map((p) => `CORTE_${normalizeText(p.setorCorteOpcaoValor).replace(/^CORTE_/, '')}`),
+    );
+    const activeCutTypes: string[] = ROUTE_BUILDER_CUT_TYPES.filter((cutType) =>
+      pecasCutTypes.has(cutType),
+    );
+    if (activeCutTypes.length === 0) {
+      activeCutTypes.push('CORTE_LECTRA');
+    }
 
     interface RouteDraftItem {
       setor: Setor;
@@ -897,22 +1033,12 @@ export class FichaTecnicaImportService {
           });
         }
 
-        // Bloco Corte Automático seguindo padrão do Construtor de Rota (RouteBuilder.vue)
+        // Bloco Corte Automático seguindo os sub-setores vinculados às peças do modelo
         pushByTipo('CORTE_DUBLAGEM', proc.processoOriginal, {
           obrigatorio: true,
           tipoExecucao: TipoExecucao.SEQUENCIAL,
         });
-        pushByTipo('CORTE_PONTE', proc.processoOriginal, {
-          obrigatorio: true,
-          tipoExecucao: TipoExecucao.PARALELO,
-          parallelGroup: 'corte_maquinas',
-        });
-        pushByTipo('CORTE_LECTRA', proc.processoOriginal, {
-          obrigatorio: true,
-          tipoExecucao: TipoExecucao.PARALELO,
-          parallelGroup: 'corte_maquinas',
-        });
-        for (const cutType of extraCutTypes) {
+        for (const cutType of activeCutTypes) {
           pushByTipo(cutType, proc.processoOriginal, {
             obrigatorio: true,
             tipoExecucao: TipoExecucao.PARALELO,
@@ -1106,6 +1232,85 @@ export class FichaTecnicaImportService {
     return { rotaSugerida, incluirPreFabricado, incluirVulcanizado };
   }
 
+  private async resolverOuCriarMarcaNaTransacao(
+    manager: EntityManager,
+    input: ImportarFichaTecnicaPreviaInput,
+    nomeModelo: string,
+    auditoria: ContextoAuditoria,
+  ): Promise<{ marca: Marca; marcaCriadaAutomaticamente: boolean }> {
+    const marcaRepo = manager.getRepository(Marca);
+
+    if (input.marcaId) {
+      const explicit = await marcaRepo.findOne({
+        where: { id: input.marcaId, ativo: true },
+        select: { id: true, nome: true },
+      });
+      if (!explicit) {
+        throw new FichaTecnicaImportError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
+      }
+      return { marca: explicit, marcaCriadaAutomaticamente: false };
+    }
+
+    const nomeCandidatoRaw =
+      (input.marcaNome || input.marcaInferidaNome || extrairNomeMarcaDoProduto(nomeModelo) || '').trim();
+    const nomeCandidato = nomeCandidatoRaw.replace(/\s+/g, ' ').slice(0, 100);
+    if (!nomeCandidato) {
+      throw new FichaTecnicaImportError(
+        400,
+        'MARCA_NAO_IDENTIFICADA',
+        'Informe a marca ou envie um nome de produto que permita identificá-la automaticamente.',
+      );
+    }
+
+    const marcasExistentes = await marcaRepo.find();
+    const nomeNorm = normalizeText(nomeCandidato);
+    const existente = marcasExistentes.find((m) => normalizeText(m.nome) === nomeNorm);
+
+    if (existente) {
+      if (!existente.ativo) {
+        existente.ativo = true;
+        const reativada = await marcaRepo.save(existente);
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria.usuarioId ?? null,
+          plantaId: input.plantaId,
+          ipAddress: auditoria.ipAddress ?? null,
+          acao: 'MARCA_REATIVADA_AUTOMATICAMENTE',
+          entidadeTipo: 'marcas',
+          entidadeId: reativada.id,
+          dadosAnteriores: { ativo: false },
+          dadosNovos: { id: reativada.id, nome: reativada.nome, ativo: true, origem: 'IMPORTACAO_FICHA_TECNICA' },
+        });
+        return { marca: reativada, marcaCriadaAutomaticamente: false };
+      }
+      return { marca: existente, marcaCriadaAutomaticamente: false };
+    }
+
+    const novaMarca = await marcaRepo.save(
+      marcaRepo.create({
+        nome: nomeCandidato,
+        ativo: true,
+      }),
+    );
+
+    await registrarAuditoria(manager, {
+      usuarioId: auditoria.usuarioId ?? null,
+      plantaId: input.plantaId,
+      ipAddress: auditoria.ipAddress ?? null,
+      acao: 'MARCA_CRIADA_AUTOMATICAMENTE',
+      entidadeTipo: 'marcas',
+      entidadeId: novaMarca.id,
+      dadosAnteriores: null,
+      dadosNovos: {
+        id: novaMarca.id,
+        nome: novaMarca.nome,
+        ativo: true,
+        origem: 'IMPORTACAO_FICHA_TECNICA',
+      },
+    });
+
+    return { marca: novaMarca, marcaCriadaAutomaticamente: true };
+  }
+
   private async persistImportTransaction(
     manager: EntityManager,
     input: ImportarFichaTecnicaPreviaInput,
@@ -1114,29 +1319,27 @@ export class FichaTecnicaImportService {
   ): Promise<FichaTecnicaImportResult> {
     const alertas = [...alertasIniciais];
 
-    const [planta, marca] = await Promise.all([
-      manager.getRepository(Planta).findOne({
-        where: { id: input.plantaId, ativo: true },
-        select: { id: true, nome: true },
-      }),
-      manager.getRepository(Marca).findOne({
-        where: { id: input.marcaId, ativo: true },
-        select: { id: true, nome: true },
-      }),
-    ]);
-
-    if (!planta) {
-      throw new FichaTecnicaImportError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada ou inativa.');
-    }
-    if (!marca) {
-      throw new FichaTecnicaImportError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
-    }
-
     const codigoProduto = input.modelo.codigoProduto.trim();
     const nomeModelo = input.modelo.nome.trim();
     if (!codigoProduto || !nomeModelo) {
       throw new FichaTecnicaImportError(400, 'MODELO_INVALIDO', 'Código do produto e nome do modelo são obrigatórios.');
     }
+
+    const planta = await manager.getRepository(Planta).findOne({
+      where: { id: input.plantaId, ativo: true },
+      select: { id: true, nome: true },
+    });
+
+    if (!planta) {
+      throw new FichaTecnicaImportError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada ou inativa.');
+    }
+
+    const { marca, marcaCriadaAutomaticamente } = await this.resolverOuCriarMarcaNaTransacao(
+      manager,
+      input,
+      nomeModelo,
+      auditoria,
+    );
 
     if (input.pecas.length === 0) {
       throw new FichaTecnicaImportError(400, 'PECAS_OBRIGATORIAS', 'Informe ao menos uma peça válida do catálogo.');
@@ -1395,6 +1598,9 @@ export class FichaTecnicaImportService {
         marcaId: marca.id,
         marcaNome: marca.nome,
       },
+      marcaCriadaAutomaticamente,
+      slasConfiguradosNaImportacao:
+        rotasSalvas.length > 0 && rotasSalvas.every((r) => Number(r.slaAlvoMin) > 0),
       plantaId: input.plantaId,
       totalPecas: pecasSalvas.length + pecasPreservadas,
       totalEtapasRota: rotasSalvas.length,

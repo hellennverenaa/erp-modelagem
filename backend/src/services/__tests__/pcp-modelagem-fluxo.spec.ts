@@ -15,7 +15,7 @@ import { RotaModelo, TipoExecucao } from '../../entities/RotaModelo';
 import { AuditLog } from '../../entities/AuditLog';
 import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { garantirTicketsSetorDaOrdem } from '../ticket-setor.service';
-import { lockModelConfiguration, validatePersistedModelRoute, validateRouteIntegrity, getPersistedModelRoute } from '../route-integrity.service';
+import { lockModelConfiguration, validateRouteIntegrity, getPersistedModelRoute } from '../route-integrity.service';
 import { registrarAuditoria } from '../auditoria.service';
 import { cacheService } from '../cache.service';
 import { webSocketService } from '../websocket.service';
@@ -74,6 +74,36 @@ const SUBSETOR_PONTE = { id: '44444444-4444-4444-8444-222222222222', valor: 'PON
 const CAT_PECA_026 = { id: '55555555-5555-4555-8555-111111111111', numero: '026', nome: 'Gáspea', descricao: 'Cabedal', ativo: true };
 const CAT_PECA_027 = { id: '55555555-5555-4555-8555-222222222222', numero: '027', nome: 'Forro', descricao: 'Interno', ativo: true };
 
+const SETOR_CORTE_DUBLAGEM = {
+  id: '66666666-6666-4666-8666-000000000001',
+  plantaId: PLANTA_SEST,
+  nome: 'Corte Dublagem',
+  tipoOpcaoId: 't-dub',
+  ordemFluxo: 4,
+  isCondicional: false,
+  slaPadraoMin: 180,
+  ativo: true,
+};
+const SETOR_CORTE_LECTRA = {
+  id: '66666666-6666-4666-8666-000000000002',
+  plantaId: PLANTA_SEST,
+  nome: 'Corte Lectra',
+  tipoOpcaoId: 't-lectra',
+  ordemFluxo: 5,
+  isCondicional: false,
+  slaPadraoMin: 240,
+  ativo: true,
+};
+const SETOR_CORTE_PONTE = {
+  id: '66666666-6666-4666-8666-000000000003',
+  plantaId: PLANTA_SEST,
+  nome: 'Corte Ponte',
+  tipoOpcaoId: 't-ponte',
+  ordemFluxo: 5,
+  isCondicional: false,
+  slaPadraoMin: 260,
+  ativo: true,
+};
 const SETOR_COSTURA = {
   id: '66666666-6666-4666-8666-111111111111',
   plantaId: PLANTA_SEST,
@@ -202,6 +232,9 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
             getMany: vi.fn(async () => {
               if (slug === 'setor_tipo') {
                 return [
+                  { id: 't-dub', valor: 'CORTE_DUBLAGEM', ativo: true },
+                  { id: 't-lectra', valor: 'CORTE_LECTRA', ativo: true },
+                  { id: 't-ponte', valor: 'CORTE_PONTE', ativo: true },
                   { id: 't-cost', valor: 'COSTURA', ativo: true },
                   { id: 't-mont', valor: 'MONTAGEM', ativo: true },
                 ];
@@ -226,7 +259,25 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
           if (entity === Modelo) return modeloRepo;
           if (entity === CatalogoPeca) return { find: vi.fn(async () => [CAT_PECA_026, CAT_PECA_027]) };
           if (entity === ConfigOpcao) return configOpcaoRepo;
-          if (entity === Setor) return { find: vi.fn(async () => [SETOR_COSTURA, SETOR_MONTAGEM]) };
+          if (entity === Setor) {
+            const allSetores = [
+              SETOR_CORTE_DUBLAGEM,
+              SETOR_CORTE_LECTRA,
+              SETOR_CORTE_PONTE,
+              SETOR_COSTURA,
+              SETOR_MONTAGEM,
+            ];
+            return {
+              find: vi.fn(async ({ where }: any = {}) => {
+                let res = allSetores;
+                const ids: string[] | undefined = where?.id?._value;
+                if (ids) res = res.filter((s) => ids.includes(s.id));
+                const tipoIds: string[] | undefined = where?.tipoOpcaoId?._value;
+                if (tipoIds) res = res.filter((s) => tipoIds.includes(s.tipoOpcaoId));
+                return res;
+              }),
+            };
+          }
           if (entity === Peca) return pecaRepo;
           if (entity === Rastreamento) return { createQueryBuilder: vi.fn() };
           if (entity === RotaModelo) return rotaRepo;
@@ -274,7 +325,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     );
 
     expect(importado.totalPecas).toBe(2);
-    expect(importado.totalEtapasRota).toBe(2);
+    expect(importado.totalEtapasRota).toBe(4);
     expect(dbState.pecas[0].descricao).toContain('Camadas: 2 CAMADAS');
 
     // 3. PCP tenta criar ordem em outra planta -> bloqueado por PlantaScopeError
@@ -304,11 +355,14 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     expect(ordemCriada.possuiCaixaTeste).toBeNull();
 
     // Prepara retorno de getPersistedModelRoute para a etapa de finalização da Modelagem
+    const setorMap = new Map(
+      [SETOR_CORTE_DUBLAGEM, SETOR_CORTE_LECTRA, SETOR_CORTE_PONTE, SETOR_COSTURA, SETOR_MONTAGEM].map((s) => [s.id, s]),
+    );
     (getPersistedModelRoute as any).mockImplementation(async () => ({
       versao: 1,
       etapas: dbState.rotas.map((r) => ({
         ...r,
-        setor: r.setorId === SETOR_COSTURA.id ? SETOR_COSTURA : SETOR_MONTAGEM,
+        setor: setorMap.get(r.setorId),
       })),
     }));
 
@@ -334,13 +388,16 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     );
 
     expect(lockModelConfiguration).toHaveBeenCalledWith(manager, importado.modelo.id);
-    expect(validatePersistedModelRoute).toHaveBeenCalledWith(manager, importado.modelo.id, PLANTA_SEST);
+    expect(validateRouteIntegrity).toHaveBeenCalled();
     expect(pecaForro.setorCorteOpcaoId).toBe(SUBSETOR_PONTE.id);
     expect(pecaGaspea.descricao).toContain('Camadas: 2 CAMADAS'); // Preserva descrição importada
     expect(ordemLiberada.possuiCaixaTeste).toBe(true);
     expect(ordemLiberada.status).toBe(OrdemTesteStatus.AGUARDANDO_MATERIAL);
     expect(ordemLiberada.liberadoProducao).toBe(true);
     expect(ordemLiberada.slasPorSetor).toEqual({
+      [SETOR_CORTE_DUBLAGEM.id]: 180,
+      [SETOR_CORTE_PONTE.id]: 260,
+      [SETOR_CORTE_LECTRA.id]: 240,
       [SETOR_COSTURA.id]: 300,
       [SETOR_MONTAGEM.id]: 530,
     });

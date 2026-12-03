@@ -34,6 +34,7 @@ export interface RespostaTicketsOrdemDTO {
   codigoBarras: string;
   modeloNome: string;
   rotaCongelada: boolean;
+  possuiCaixaTeste: boolean;
   permitirAvancoParcial?: boolean;
   tickets: TicketSetorDTO[];
 }
@@ -92,13 +93,18 @@ export class TicketService {
       where: { ordemTesteId: ordemId },
       relations: { setor: true },
       order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
-    }).then((registros) => registros.filter((ticket) => ticket.setor?.ativo));
+    }).then((registros) =>
+      registros.filter(
+        (ticket) => ticket.setor?.ativo && (ordem.possuiCaixaTeste || ticket.tipoLote !== 'CAIXA_TESTE'),
+      ),
+    );
 
     return {
       ordemTesteId: ordem.id,
       codigoBarras: ordem.codigoBarras,
       modeloNome: ordem.modelo?.nome ?? 'Modelo não informado',
       rotaCongelada,
+      possuiCaixaTeste: Boolean(ordem.possuiCaixaTeste),
       permitirAvancoParcial: Boolean(ordem.permitirAvancoParcial),
       tickets: tickets.map((ticket) => ({
         id: ticket.id,

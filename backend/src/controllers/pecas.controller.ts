@@ -9,7 +9,7 @@ const salvarPecasModeloSchema = z.object({
     id: z.string().uuid().optional(),
     catalogoPecaId: z.string().uuid(),
     setorCorteOpcaoId: z.string().uuid(),
-  })).min(2),
+  })).min(1),
 });
 
 export class PecasController {

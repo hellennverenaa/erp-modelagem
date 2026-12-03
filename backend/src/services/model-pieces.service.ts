@@ -19,7 +19,7 @@ export class ModelPiecesError extends Error {
 
 export async function validateModelPieces(manager: EntityManager, pecas: ModelPieceInput[]) {
   const catalogoIds = pecas.map((peca) => peca.catalogoPecaId);
-  if (pecas.length < 2 || new Set(catalogoIds).size !== catalogoIds.length) {
+  if (pecas.length < 1 || new Set(catalogoIds).size !== catalogoIds.length) {
     throw new ModelPiecesError('Informe peças distintas para o modelo.');
   }
   const opcoesIds = [...new Set(pecas.map((peca) => peca.setorCorteOpcaoId))];
@@ -32,10 +32,6 @@ export async function validateModelPieces(manager: EntityManager, pecas: ModelPi
   }
   if (opcoes.length !== opcoesIds.length || opcoes.some((opcao) => opcao.categoria.slug !== 'subsetor_corte' || !opcao.categoria.ativo)) {
     throw new ModelPiecesError('Uma ou mais opções de corte não são válidas.');
-  }
-  const valores = new Set(opcoes.map((opcao) => opcao.valor.trim().toUpperCase()));
-  if (!valores.has('LECTRA') || !valores.has('PONTE')) {
-    throw new ModelPiecesError('O modelo precisa ter ao menos uma peça para Lectra e uma para Ponte.');
   }
   return new Map(catalogo.map((item) => [item.id, item]));
 }

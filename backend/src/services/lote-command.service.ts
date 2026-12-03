@@ -34,6 +34,27 @@ import {
 
 const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+const CUT_MACHINE_TYPES = [
+  'CORTE_PONTE',
+  'CORTE_LECTRA',
+  'CORTE_ATOM',
+  'CORTE_CN',
+  'CORTE_COURO',
+  'CORTE_LASER',
+] as const;
+const CUT_MACHINE_TYPES_SET = new Set<string>(CUT_MACHINE_TYPES);
+const CORTE_DUBLAGEM_TYPE = 'CORTE_DUBLAGEM';
+
+interface SyncRouteStage {
+  setorId: string;
+  setor: Setor;
+  ordem: number;
+  slaAlvoMin: number;
+  obrigatorio: boolean;
+  tipoExecucao: TipoExecucao;
+  bipagemApenasSaida: boolean;
+}
+
 export interface CriarOrdemPcpDTO {
   modeloId: string;
   plantaId: string;
@@ -689,7 +710,7 @@ export class LoteCommandService {
       }
 
       if (dados.possuiCaixaTeste !== undefined) {
-        atual.possuiCaixaTeste = dados.possuiCaixaTeste;
+        atual.possuiCaixaTeste = Boolean(dados.possuiCaixaTeste);
       }
 
       if (atual.possuiCaixaTeste === null) {
@@ -769,7 +790,21 @@ export class LoteCommandService {
         }
       }
 
-      if (dados.rota?.length) {
+      let versao: number;
+      let etapas: RotaModelo[];
+
+      if (pecasAtuais) {
+        const synced = await this.sincronizarSubsetoresCorteNaRota(
+          manager,
+          atual,
+          pecasAtuais,
+          dados.rota,
+          dados.slasPorSetor,
+          contextoAuditoria,
+        );
+        versao = synced.versao;
+        etapas = synced.etapas;
+      } else if (dados.rota?.length) {
         const setorIds = [...new Set(dados.rota.map((etapa) => etapa.setorId))];
         const setores = await manager.getRepository(Setor).find({
           where: { id: In(setorIds), ativo: true },
@@ -781,7 +816,7 @@ export class LoteCommandService {
           throw new PlantaScopeError('Não é permitido salvar rota com setores de outra unidade/planta.');
         }
 
-        const pecasParaValidacao = pecasAtuais ?? await pecaRepo.find({ where: { modeloId: atual.modeloId } });
+        const pecasParaValidacao = await pecaRepo.find({ where: { modeloId: atual.modeloId } });
         await validateRouteIntegrity(manager, dados.rota, pecasParaValidacao, atual.plantaId);
 
         const rotaRepo = manager.getRepository(RotaModelo);
@@ -837,11 +872,16 @@ export class LoteCommandService {
             },
           });
         }
+
+        const persisted = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+        versao = persisted.versao;
+        etapas = persisted.etapas;
       } else {
         await validatePersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+        const persisted = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+        versao = persisted.versao;
+        etapas = persisted.etapas;
       }
-
-      const { versao, etapas } = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);
 
       const slasPorSetor: Record<string, number> = {};
       const etapasComSlaAtualizado: RotaModelo[] = [];
@@ -888,6 +928,284 @@ export class LoteCommandService {
 
       return ordemSalva;
     });
+  }
+
+  private async sincronizarSubsetoresCorteNaRota(
+    manager: Parameters<typeof getPersistedModelRoute>[0],
+    atual: OrdemTeste,
+    pecasAtuais: Peca[],
+    rotaOverride: FinalizarModelagemDTO['rota'] | undefined,
+    slasOverride: Record<string, number> | null | undefined,
+    contextoAuditoria?: ContextoAuditoria,
+  ): Promise<{ versao: number; etapas: RotaModelo[] }> {
+    const opcaoIds = [...new Set(pecasAtuais.map((p) => p.setorCorteOpcaoId).filter(Boolean))];
+    if (opcaoIds.length === 0) {
+      throw new RouteIntegrityError('Todas as peças precisam de um sub-setor de corte.');
+    }
+
+    const opcoesSubsetor = await manager
+      .getRepository(ConfigOpcao)
+      .createQueryBuilder('opcao')
+      .innerJoin('opcao.categoria', 'categoria')
+      .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+      .andWhere('opcao.ativo = TRUE')
+      .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
+      .andWhere('categoria.ativo = TRUE')
+      .getMany();
+
+    if (opcoesSubsetor.length !== opcaoIds.length) {
+      throw new LoteCommandError(
+        400,
+        'OPCAO_CORTE_INVALIDA',
+        'Um ou mais sub-setores de corte vinculados às peças são inválidos ou inativos.',
+      );
+    }
+
+    const requiredCutTypesSet = new Set<string>();
+    for (const opcao of opcoesSubsetor) {
+      const cutType = `CORTE_${opcao.valor.trim().toUpperCase().replace(/^CORTE_/, '')}`;
+      if (!CUT_MACHINE_TYPES_SET.has(cutType)) {
+        throw new RouteIntegrityError('Há peças vinculadas a um sub-setor de corte não suportado.');
+      }
+      requiredCutTypesSet.add(cutType);
+    }
+
+    const orderedRequiredCutTypes = CUT_MACHINE_TYPES.filter((tipo) => requiredCutTypesSet.has(tipo));
+
+    const tiposSetor = await manager
+      .getRepository(ConfigOpcao)
+      .createQueryBuilder('opcao')
+      .innerJoin('opcao.categoria', 'categoria')
+      .where('opcao.valor IN (:...valores)', { valores: [...CUT_MACHINE_TYPES, CORTE_DUBLAGEM_TYPE] })
+      .andWhere('opcao.ativo = TRUE')
+      .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
+      .andWhere('categoria.ativo = TRUE')
+      .getMany();
+
+    const tipoIdPorValor = new Map(tiposSetor.map((t) => [t.valor.trim().toUpperCase(), t.id]));
+    const cutMachineTipoIds = new Set<string>();
+    for (const cutType of CUT_MACHINE_TYPES) {
+      const tipoId = tipoIdPorValor.get(cutType);
+      if (tipoId) cutMachineTipoIds.add(tipoId);
+    }
+    const dublagemTipoId = tipoIdPorValor.get(CORTE_DUBLAGEM_TYPE);
+
+    const requiredCutTipoIds = orderedRequiredCutTypes.map((cutType) => {
+      const tipoId = tipoIdPorValor.get(cutType);
+      if (!tipoId) {
+        throw new LoteCommandError(
+          400,
+          'SETOR_CORTE_NAO_CONFIGURADO',
+          `O tipo de setor ${cutType} não está configurado no sistema.`,
+        );
+      }
+      return tipoId;
+    });
+
+    const setoresCortePlanta = await manager.getRepository(Setor).find({
+      where: { plantaId: atual.plantaId, tipoOpcaoId: In(requiredCutTipoIds), ativo: true },
+    });
+    const setorCortePorTipoId = new Map(setoresCortePlanta.map((s) => [s.tipoOpcaoId, s]));
+
+    const targetCutSectors = requiredCutTipoIds.map((tipoId) => {
+      const setor = setorCortePorTipoId.get(tipoId);
+      if (!setor) {
+        throw new LoteCommandError(
+          400,
+          'SETOR_CORTE_NAO_DISPONIVEL',
+          'Um ou mais sub-setores de corte vinculados às peças não possuem setor ativo nesta planta.',
+        );
+      }
+      return setor;
+    });
+
+    const rotaAtual = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+    const etapaAtualPorSetorId = new Map(rotaAtual.etapas.map((e) => [e.setorId, e]));
+
+    if (!rotaOverride?.length && rotaAtual.etapas.length === 0) {
+      throw new LoteCommandError(
+        400,
+        'ROTA_NOT_FOUND',
+        'O modelo não possui uma rota de produção definida na planta para sincronizar o corte.',
+      );
+    }
+
+    let baseStages: SyncRouteStage[];
+    if (rotaOverride?.length) {
+      const setorIdsOverride = [...new Set(rotaOverride.map((e) => e.setorId))];
+      const setoresOverride = await manager.getRepository(Setor).find({
+        where: { id: In(setorIdsOverride), ativo: true },
+      });
+      if (setoresOverride.length !== setorIdsOverride.length) {
+        throw new RouteIntegrityError('A rota contém setores inexistentes ou inativos.');
+      }
+      if (setoresOverride.some((setor) => setor.plantaId !== atual.plantaId)) {
+        throw new PlantaScopeError('Não é permitido salvar rota com setores de outra unidade/planta.');
+      }
+      const setorOverridePorId = new Map(setoresOverride.map((s) => [s.id, s]));
+      baseStages = [...rotaOverride]
+        .sort((a, b) => a.ordem - b.ordem)
+        .map((etapa) => {
+          const setor = setorOverridePorId.get(etapa.setorId)!;
+          const etapaAnterior = etapaAtualPorSetorId.get(setor.id);
+          return {
+            setorId: setor.id,
+            setor,
+            ordem: etapa.ordem,
+            slaAlvoMin:
+              etapa.slaAlvoMin ??
+              slasOverride?.[setor.id] ??
+              etapaAnterior?.slaAlvoMin ??
+              resolveSectorSla(setor.slaPadraoMin),
+            obrigatorio: etapa.obrigatorio ?? !setor.isCondicional,
+            tipoExecucao: etapa.tipoExecucao ?? TipoExecucao.SEQUENCIAL,
+            bipagemApenasSaida: etapa.bipagemApenasSaida ?? false,
+          };
+        });
+    } else {
+      baseStages = [...rotaAtual.etapas]
+        .sort((a, b) => a.ordem - b.ordem)
+        .map((etapa) => ({
+          setorId: etapa.setorId,
+          setor: etapa.setor,
+          ordem: etapa.ordem,
+          slaAlvoMin: etapa.slaAlvoMin,
+          obrigatorio: etapa.obrigatorio,
+          tipoExecucao: etapa.tipoExecucao,
+          bipagemApenasSaida: etapa.bipagemApenasSaida,
+        }));
+    }
+
+    const firstCutIndex = baseStages.findIndex((s) => cutMachineTipoIds.has(s.setor.tipoOpcaoId));
+    const nonCutStages = baseStages.filter((s) => !cutMachineTipoIds.has(s.setor.tipoOpcaoId));
+
+    let cutOrdem: number;
+    let insertIndex: number;
+
+    if (firstCutIndex >= 0) {
+      cutOrdem = baseStages[firstCutIndex].ordem;
+      insertIndex = baseStages
+        .slice(0, firstCutIndex)
+        .filter((s) => !cutMachineTipoIds.has(s.setor.tipoOpcaoId)).length;
+    } else if (dublagemTipoId && nonCutStages.some((s) => s.setor.tipoOpcaoId === dublagemTipoId)) {
+      const dublagemIdx = nonCutStages.findIndex((s) => s.setor.tipoOpcaoId === dublagemTipoId);
+      cutOrdem = nonCutStages[dublagemIdx].ordem + 1;
+      insertIndex = dublagemIdx + 1;
+      for (const stage of nonCutStages) {
+        if (stage.ordem >= cutOrdem) {
+          stage.ordem += 1;
+        }
+      }
+    } else {
+      const maxOrdem = nonCutStages.reduce((maior, s) => Math.max(maior, s.ordem), 0);
+      cutOrdem = maxOrdem + 1;
+      insertIndex = nonCutStages.length;
+    }
+
+    for (const stage of nonCutStages) {
+      const override = slasOverride?.[stage.setorId];
+      if (override !== undefined && Number.isFinite(override)) {
+        stage.slaAlvoMin = override;
+      }
+    }
+
+    const targetCutStages: SyncRouteStage[] = targetCutSectors.map((setor) => {
+      const etapaExistente = etapaAtualPorSetorId.get(setor.id);
+      const override = slasOverride?.[setor.id];
+      const slaAlvoMin =
+        override !== undefined && Number.isFinite(override)
+          ? override
+          : (etapaExistente?.slaAlvoMin ?? resolveSectorSla(setor.slaPadraoMin));
+      return {
+        setorId: setor.id,
+        setor,
+        ordem: cutOrdem,
+        slaAlvoMin,
+        obrigatorio: true,
+        tipoExecucao: TipoExecucao.PARALELO,
+        bipagemApenasSaida: false,
+      };
+    });
+
+    const etapasSincronizadas: SyncRouteStage[] = [
+      ...nonCutStages.slice(0, insertIndex),
+      ...targetCutStages,
+      ...nonCutStages.slice(insertIndex),
+    ];
+
+    await validateRouteIntegrity(manager, etapasSincronizadas, pecasAtuais, atual.plantaId);
+
+    const oldCutSetorIds = rotaAtual.etapas
+      .filter((e) => e.setor && cutMachineTipoIds.has(e.setor.tipoOpcaoId))
+      .map((e) => e.setorId)
+      .sort();
+    const newCutSetorIds = targetCutSectors.map((s) => s.id).sort();
+    const cutSectorsChanged =
+      oldCutSetorIds.length !== newCutSetorIds.length ||
+      oldCutSetorIds.some((id, idx) => id !== newCutSetorIds[idx]);
+
+    if (rotaOverride?.length || cutSectorsChanged) {
+      const rotaRepo = manager.getRepository(RotaModelo);
+      const versaoAnteriorRaw = await rotaRepo
+        .createQueryBuilder('rota')
+        .select('COALESCE(MAX(rota.versao), 0)', 'versao')
+        .where('rota.modeloId = :modeloId AND rota.plantaId = :plantaId', {
+          modeloId: atual.modeloId,
+          plantaId: atual.plantaId,
+        })
+        .getRawOne<{ versao: string }>();
+
+      const versaoExistente = Number(versaoAnteriorRaw?.versao || rotaAtual.versao || 0);
+      const novaVersao = versaoExistente + 1;
+
+      const novasEtapas = etapasSincronizadas.map((stage) =>
+        rotaRepo.create({
+          modeloId: atual.modeloId,
+          plantaId: atual.plantaId,
+          setorId: stage.setorId,
+          ordem: stage.ordem,
+          slaAlvoMin: stage.slaAlvoMin,
+          obrigatorio: stage.obrigatorio,
+          tipoExecucao: stage.tipoExecucao,
+          bipagemApenasSaida: stage.bipagemApenasSaida,
+          versao: novaVersao,
+        }),
+      );
+
+      const salvas = await rotaRepo.save(novasEtapas);
+      const setorPorId = new Map(etapasSincronizadas.map((s) => [s.setorId, s.setor]));
+      const salvasComSetor = salvas.map((item) => {
+        item.setor = setorPorId.get(item.setorId)!;
+        return item;
+      });
+
+      if (contextoAuditoria) {
+        await registrarAuditoria(manager, {
+          usuarioId: contextoAuditoria.usuarioId ?? null,
+          plantaId: atual.plantaId,
+          ipAddress: contextoAuditoria.ipAddress ?? null,
+          acao: versaoExistente > 0 ? 'ROTA_ATUALIZADA' : 'ROTA_CRIADA',
+          entidadeTipo: 'modelos',
+          entidadeId: atual.modeloId,
+          dadosAnteriores: versaoExistente > 0 ? { versao: versaoExistente } : null,
+          dadosNovos: {
+            versao: novaVersao,
+            etapas: salvas.map((e) => ({
+              setorId: e.setorId,
+              ordem: e.ordem,
+              slaAlvoMin: e.slaAlvoMin,
+              obrigatorio: e.obrigatorio,
+              tipoExecucao: e.tipoExecucao,
+              bipagemApenasSaida: e.bipagemApenasSaida,
+            })),
+          },
+        });
+      }
+
+      return { versao: novaVersao, etapas: salvasComSetor };
+    }
+
+    return { versao: rotaAtual.versao, etapas: rotaAtual.etapas };
   }
 }
 
