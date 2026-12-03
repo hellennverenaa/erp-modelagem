@@ -518,13 +518,17 @@ const CUT_MACHINE_TYPES = [
   'CORTE_CN',
   'CORTE_COURO',
   'CORTE_LASER',
+  'CORTE_BALANCIM',
 ] as const;
-const CUT_MACHINE_TYPES_SET = new Set<string>(CUT_MACHINE_TYPES);
 
-const CORTE_ETAPA_TYPES = new Set([
-  'CORTE_DUBLAGEM',
-  ...CUT_MACHINE_TYPES,
-]);
+function isCutMachineType(tipo?: string | null): boolean {
+  const norm = normalizeText(tipo || '').replace(/\s+/g, '_');
+  return norm.startsWith('CORTE_') && norm !== 'CORTE_DUBLAGEM';
+}
+
+function isCorteEtapaType(tipo?: string | null): boolean {
+  return normalizeText(tipo || '').replace(/\s+/g, '_').startsWith('CORTE_');
+}
 
 export function extractCorteAutomaticoSla(
   slasPorSetor?: Record<string, number> | null,
@@ -1261,9 +1265,10 @@ export class FichaTecnicaImportService {
       }
     }
 
-    const slaPadraoCorteAuto = resolveSectorSla(
-      CUT_MACHINE_TYPES.map((tipo) => setorPorTipo.get(tipo)).find((s) => s && s.slaPadraoMin > 0)?.slaPadraoMin,
-    );
+    const setorCortePadraoSugerido =
+      CUT_MACHINE_TYPES.map((tipo) => setorPorTipo.get(tipo)).find((s) => s && s.slaPadraoMin > 0) ??
+      setoresPlanta.find((s) => isCutMachineType(tipoValorPorId.get(s.tipoOpcaoId)) && s.slaPadraoMin > 0);
+    const slaPadraoCorteAuto = resolveSectorSla(setorCortePadraoSugerido?.slaPadraoMin);
     const slaAlvoCorteAuto = extractCorteAutomaticoSla(options.slasPorSetor) ?? slaPadraoCorteAuto;
 
     let currentOrdem = 0;
@@ -1407,9 +1412,9 @@ export class FichaTecnicaImportService {
         setorPorTipo.set(tipoValor, setor);
       }
     }
-    const setorCortePadrao = CUT_MACHINE_TYPES.map((tipo) => setorPorTipo.get(tipo)).find(
-      (s) => s && s.slaPadraoMin > 0,
-    );
+    const setorCortePadrao =
+      CUT_MACHINE_TYPES.map((tipo) => setorPorTipo.get(tipo)).find((s) => s && s.slaPadraoMin > 0) ??
+      setoresPlanta.find((s) => isCutMachineType(tipoValorPorId.get(s.tipoOpcaoId)) && s.slaPadraoMin > 0);
     return resolveSectorSla(setorCortePadrao?.slaPadraoMin);
   }
 
@@ -1786,7 +1791,7 @@ export class FichaTecnicaImportService {
 
     // Preserva sempre os sub-setores de corte configurados pela Modelagem e aplica apenas flags seguras
     const draft = baseRota.filter((item) => {
-      if (item.setorTipo && CORTE_ETAPA_TYPES.has(item.setorTipo)) return true;
+      if (item.setorTipo && isCorteEtapaType(item.setorTipo)) return true;
       if (input.incluirPreFabricado === false && item.setorTipo === 'PRE_FABRICADO') return false;
       if (input.incluirVulcanizado === false && item.setorTipo === 'VULCANIZADO') return false;
       return true;
@@ -1794,7 +1799,7 @@ export class FichaTecnicaImportService {
 
     if (slaCorteExplicit !== null) {
       for (const item of draft) {
-        if (item.setorTipo && CUT_MACHINE_TYPES_SET.has(item.setorTipo)) {
+        if (item.setorTipo && isCutMachineType(item.setorTipo)) {
           item.slaAlvoMin = slaCorteExplicit;
         }
       }

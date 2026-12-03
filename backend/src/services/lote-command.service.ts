@@ -45,9 +45,24 @@ const CUT_MACHINE_TYPES = [
   'CORTE_CN',
   'CORTE_COURO',
   'CORTE_LASER',
+  'CORTE_BALANCIM',
 ] as const;
-const CUT_MACHINE_TYPES_SET = new Set<string>(CUT_MACHINE_TYPES);
+const CUT_MACHINE_ORDER = new Map<string, number>(CUT_MACHINE_TYPES.map((tipo, idx) => [tipo, idx]));
 const CORTE_DUBLAGEM_TYPE = 'CORTE_DUBLAGEM';
+
+function normalizeCutText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+function normalizeCutTypeCode(value: string): string {
+  const norm = normalizeCutText(value).replace(/\s+/g, '_');
+  return `CORTE_${norm.replace(/^CORTE_/, '')}`;
+}
 
 function resolveCorteAutomaticoSla(
   slasOverride?: Record<string, number> | null,
@@ -950,49 +965,29 @@ export class LoteCommandService {
       );
     }
 
-    const requiredCutTypesSet = new Set<string>();
-    for (const opcao of opcoesSubsetor) {
-      const cutType = `CORTE_${opcao.valor.trim().toUpperCase().replace(/^CORTE_/, '')}`;
-      if (!CUT_MACHINE_TYPES_SET.has(cutType)) {
-        throw new RouteIntegrityError('Há peças vinculadas a um sub-setor de corte não suportado.');
-      }
-      requiredCutTypesSet.add(cutType);
-    }
+    const [tiposSetor, setoresPlantaAtivos] = await Promise.all([
+      manager
+        .getRepository(ConfigOpcao)
+        .createQueryBuilder('opcao')
+        .innerJoin('opcao.categoria', 'categoria')
+        .where('opcao.ativo = TRUE')
+        .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
+        .andWhere('categoria.ativo = TRUE')
+        .getMany(),
+      manager.getRepository(Setor).find({
+        where: { plantaId: atual.plantaId, ativo: true },
+        order: { ordemFluxo: 'ASC', nome: 'ASC' },
+      }),
+    ]);
 
-    const orderedRequiredCutTypes = CUT_MACHINE_TYPES.filter((tipo) => requiredCutTypesSet.has(tipo));
-
-    const tiposSetor = await manager
-      .getRepository(ConfigOpcao)
-      .createQueryBuilder('opcao')
-      .innerJoin('opcao.categoria', 'categoria')
-      .where('opcao.valor IN (:...valores)', {
-        valores: [
-          ...CUT_MACHINE_TYPES,
-          CORTE_DUBLAGEM_TYPE,
-          'ALMOXARIFADO_MODELAGEM',
-          'NAVALHA',
-          'TELAS',
-          'SERIGRAFIA',
-          'APOIO',
-          'BORDADO',
-          'COSTURA_PROGRAMADA',
-          'COSTURA',
-          'PRE_FABRICADO',
-          'MONTAGEM',
-          'VULCANIZADO',
-          'LABORATORIO',
-        ],
-      })
-      .andWhere('opcao.ativo = TRUE')
-      .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
-      .andWhere('categoria.ativo = TRUE')
-      .getMany();
-
-    const tipoIdPorValor = new Map(tiposSetor.map((t) => [t.valor.trim().toUpperCase(), t.id]));
+    const tipoIdPorValor = new Map(tiposSetor.map((t) => [normalizeCutText(t.valor).replace(/\s+/g, '_'), t.id]));
+    const tipoValorPorId = new Map(tiposSetor.map((t) => [t.id, normalizeCutText(t.valor).replace(/\s+/g, '_')]));
     const cutMachineTipoIds = new Set<string>();
-    for (const cutType of CUT_MACHINE_TYPES) {
-      const tipoId = tipoIdPorValor.get(cutType);
-      if (tipoId) cutMachineTipoIds.add(tipoId);
+    for (const tipo of tiposSetor) {
+      const valorNorm = normalizeCutText(tipo.valor).replace(/\s+/g, '_');
+      if (valorNorm.startsWith('CORTE_') && valorNorm !== CORTE_DUBLAGEM_TYPE) {
+        cutMachineTipoIds.add(tipo.id);
+      }
     }
     const dublagemTipoId = tipoIdPorValor.get(CORTE_DUBLAGEM_TYPE);
     const conferenciaInicialTipoIds = new Set<string>(
@@ -1001,33 +996,45 @@ export class LoteCommandService {
         .filter((id): id is string => Boolean(id)),
     );
 
-    const requiredCutTipoIds = orderedRequiredCutTypes.map((cutType) => {
-      const tipoId = tipoIdPorValor.get(cutType);
-      if (!tipoId) {
-        throw new LoteCommandError(
-          400,
-          'SETOR_CORTE_NAO_CONFIGURADO',
-          `O tipo de setor ${cutType} não está configurado no sistema.`,
-        );
+    const setorPorTipoId = new Map<string, Setor>();
+    const setorPorNomeNorm = new Map<string, Setor>();
+    for (const setor of setoresPlantaAtivos) {
+      if (!setorPorTipoId.has(setor.tipoOpcaoId)) {
+        setorPorTipoId.set(setor.tipoOpcaoId, setor);
       }
-      return tipoId;
-    });
+      setorPorNomeNorm.set(normalizeCutText(setor.nome), setor);
+    }
 
-    const setoresCortePlanta = await manager.getRepository(Setor).find({
-      where: { plantaId: atual.plantaId, tipoOpcaoId: In(requiredCutTipoIds), ativo: true },
-    });
-    const setorCortePorTipoId = new Map(setoresCortePlanta.map((s) => [s.tipoOpcaoId, s]));
+    const targetCutSectorsMap = new Map<string, Setor>();
+    for (const opcao of opcoesSubsetor) {
+      const cutType = normalizeCutTypeCode(opcao.valor);
+      const tipoId = tipoIdPorValor.get(cutType);
+      const nomeBase = normalizeCutText(opcao.label || opcao.valor);
+      const nomeSemPrefixo = nomeBase.replace(/^CORTE\s+/, '');
+      const setorResolvido =
+        (tipoId ? setorPorTipoId.get(tipoId) : undefined) ??
+        setorPorNomeNorm.get(`CORTE ${nomeSemPrefixo}`) ??
+        setorPorNomeNorm.get(nomeBase);
 
-    const targetCutSectors = requiredCutTipoIds.map((tipoId) => {
-      const setor = setorCortePorTipoId.get(tipoId);
-      if (!setor) {
+      if (!setorResolvido) {
         throw new LoteCommandError(
           400,
           'SETOR_CORTE_NAO_DISPONIVEL',
-          'Um ou mais sub-setores de corte vinculados às peças não possuem setor ativo nesta planta.',
+          `O sub-setor de corte "${opcao.label || opcao.valor}" não possui setor ativo nesta planta.`,
         );
       }
-      return setor;
+
+      cutMachineTipoIds.add(setorResolvido.tipoOpcaoId);
+      targetCutSectorsMap.set(setorResolvido.id, setorResolvido);
+    }
+
+    const targetCutSectors = Array.from(targetCutSectorsMap.values()).sort((a, b) => {
+      const tipoA = tipoValorPorId.get(a.tipoOpcaoId) ?? '';
+      const tipoB = tipoValorPorId.get(b.tipoOpcaoId) ?? '';
+      const orderA = CUT_MACHINE_ORDER.get(tipoA) ?? Number.MAX_SAFE_INTEGER;
+      const orderB = CUT_MACHINE_ORDER.get(tipoB) ?? Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      return (a.ordemFluxo ?? 0) - (b.ordemFluxo ?? 0) || a.nome.localeCompare(b.nome);
     });
 
     const rotaAtual = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);

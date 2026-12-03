@@ -1357,4 +1357,203 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     expect(validateRouteIntegrity).toHaveBeenCalled();
     expect(garantirTicketsSetorDaOrdem).toHaveBeenCalledWith(manager, ordemFinalizada);
   });
+
+  it('vincula peças em Atom, Lectra, Ponte, Couro, Laser e Balancim simultaneamente e finaliza Modelagem com rotaSnapshot e tickets sem erro', async () => {
+    const SUBSETOR_LASER = { id: '44444444-4444-4444-8444-666666666666', valor: 'Laser', label: 'Corte Laser', ordem: 6, ativo: true };
+    const SUBSETOR_BALANCIM = { id: '44444444-4444-4444-8444-777777777777', valor: 'Balancim', label: 'Balancim', ordem: 7, ativo: true };
+    const SETOR_CORTE_LASER = {
+      id: '66666666-6666-4666-8666-000000000007',
+      plantaId: PLANTA_SEST,
+      nome: 'Corte Laser',
+      tipoOpcaoId: 't-laser',
+      ordemFluxo: 5,
+      isCondicional: true,
+      slaPadraoMin: 1440,
+      ativo: true,
+    };
+    const SETOR_CORTE_BALANCIM = {
+      id: '66666666-6666-4666-8666-000000000008',
+      plantaId: PLANTA_SEST,
+      nome: 'Corte Balancim',
+      tipoOpcaoId: 't-balancim',
+      ordemFluxo: 5,
+      isCondicional: true,
+      slaPadraoMin: 1440,
+      ativo: true,
+    };
+
+    const allSetores = [
+      SETOR_ALMOX,
+      SETOR_NAVALHA,
+      SETOR_CORTE_PONTE,
+      SETOR_CORTE_LECTRA,
+      SETOR_CORTE_ATOM,
+      SETOR_CORTE_COURO,
+      SETOR_CORTE_LASER,
+      SETOR_CORTE_BALANCIM,
+      SETOR_COSTURA,
+      SETOR_MONTAGEM,
+      SETOR_LABORATORIO,
+    ];
+
+    const ordemId = '99999999-9999-4999-8999-777777777777';
+    const modeloId = '77777777-7777-4777-8777-777777777777';
+    const pecas = [
+      { id: 'p-atom', modeloId, catalogoPecaId: 'cat-1', nome: 'Gáspea', setorCorteOpcaoId: null },
+      { id: 'p-lectra', modeloId, catalogoPecaId: 'cat-2', nome: 'Forro', setorCorteOpcaoId: null },
+      { id: 'p-ponte', modeloId, catalogoPecaId: 'cat-3', nome: 'Lingueta', setorCorteOpcaoId: null },
+      { id: 'p-couro', modeloId, catalogoPecaId: 'cat-4', nome: 'Traseiro', setorCorteOpcaoId: null },
+      { id: 'p-laser', modeloId, catalogoPecaId: 'cat-5', nome: 'Detalhe', setorCorteOpcaoId: null },
+      { id: 'p-balancim', modeloId, catalogoPecaId: 'cat-6', nome: 'Palmilha', setorCorteOpcaoId: null },
+    ];
+    const ordemDb: any = {
+      id: ordemId,
+      modeloId,
+      plantaId: PLANTA_SEST,
+      status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,
+      possuiCaixaTeste: null,
+      slasPorSetor: { CORTE_AUTOMATICO: 360 },
+    };
+    const rotasSalvas: any[] = [];
+
+    const manager: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === OrdemTeste) {
+          return {
+            findOne: vi.fn(async () => ordemDb),
+            save: vi.fn(async (o: any) => o),
+          };
+        }
+        if (entity === Peca) {
+          return {
+            find: vi.fn(async () => pecas),
+            save: vi.fn(async (items: any[]) => items),
+          };
+        }
+        if (entity === ConfigOpcao) {
+          return {
+            createQueryBuilder: vi.fn(() => {
+              let slug = '';
+              let idsFilter: string[] | null = null;
+              const qb: any = {
+                innerJoin: vi.fn().mockReturnThis(),
+                where: vi.fn((_s: string, p: any) => {
+                  if (p?.slug) slug = p.slug;
+                  if (p?.opcaoIds) idsFilter = p.opcaoIds;
+                  return qb;
+                }),
+                andWhere: vi.fn((_s: string, p: any) => {
+                  if (p?.slug) slug = p.slug;
+                  if (p?.opcaoIds) idsFilter = p.opcaoIds;
+                  return qb;
+                }),
+                getMany: vi.fn(async () => {
+                  if (slug === 'setor_tipo') {
+                    return [
+                      { id: 't-almox', valor: 'ALMOXARIFADO_MODELAGEM', ativo: true },
+                      { id: 't-nav', valor: 'NAVALHA', ativo: true },
+                      { id: 't-ponte', valor: 'CORTE_PONTE', ativo: true },
+                      { id: 't-lectra', valor: 'CORTE_LECTRA', ativo: true },
+                      { id: 't-atom', valor: 'CORTE_ATOM', ativo: true },
+                      { id: 't-couro', valor: 'CORTE_COURO', ativo: true },
+                      { id: 't-laser', valor: 'CORTE_LASER', ativo: true },
+                      { id: 't-balancim', valor: 'CORTE_BALANCIM', ativo: true },
+                      { id: 't-cost', valor: 'COSTURA', ativo: true },
+                      { id: 't-mont', valor: 'MONTAGEM', ativo: true },
+                      { id: 't-lab', valor: 'LABORATORIO', ativo: true },
+                    ];
+                  }
+                  const subs = [
+                    SUBSETOR_ATOM,
+                    SUBSETOR_LECTRA,
+                    SUBSETOR_PONTE,
+                    SUBSETOR_COURO,
+                    SUBSETOR_LASER,
+                    SUBSETOR_BALANCIM,
+                  ];
+                  return idsFilter ? subs.filter((s) => idsFilter!.includes(s.id)) : subs;
+                }),
+              };
+              return qb;
+            }),
+          };
+        }
+        if (entity === Setor) {
+          return {
+            find: vi.fn(async () => allSetores),
+          };
+        }
+        if (entity === RotaModelo) {
+          return {
+            createQueryBuilder: vi.fn(() => ({
+              select: vi.fn().mockReturnThis(),
+              where: vi.fn().mockReturnThis(),
+              getRawOne: vi.fn(async () => ({ versao: '1' })),
+            })),
+            create: vi.fn((d: any) => d),
+            save: vi.fn(async (items: any[]) => {
+              rotasSalvas.push(...items);
+              return items;
+            }),
+          };
+        }
+        throw new Error(`Unexpected repo: ${entity?.name}`);
+      }),
+    };
+
+    (AppDataSource.transaction as any).mockImplementation(async (cb: any) => cb(manager));
+    (getPersistedModelRoute as any).mockResolvedValue({
+      versao: 1,
+      etapas: [
+        { setorId: SETOR_ALMOX.id, ordem: 1, slaAlvoMin: 95, obrigatorio: true, tipoExecucao: TipoExecucao.PARALELO, bipagemApenasSaida: false, setor: SETOR_ALMOX },
+        { setorId: SETOR_NAVALHA.id, ordem: 1, slaAlvoMin: 210, obrigatorio: true, tipoExecucao: TipoExecucao.PARALELO, bipagemApenasSaida: false, setor: SETOR_NAVALHA },
+        { setorId: SETOR_COSTURA.id, ordem: 2, slaAlvoMin: 510, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false, setor: SETOR_COSTURA },
+        { setorId: SETOR_MONTAGEM.id, ordem: 3, slaAlvoMin: 530, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false, setor: SETOR_MONTAGEM },
+        { setorId: SETOR_LABORATORIO.id, ordem: 4, slaAlvoMin: 360, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false, setor: SETOR_LABORATORIO },
+      ],
+    });
+
+    const res = await loteService.finalizarConfiguracaoModelagem(
+      ordemId,
+      {
+        possuiCaixaTeste: true,
+        pecas: [
+          { id: 'p-atom', setorCorteOpcaoId: SUBSETOR_ATOM.id },
+          { id: 'p-lectra', setorCorteOpcaoId: SUBSETOR_LECTRA.id },
+          { id: 'p-ponte', setorCorteOpcaoId: SUBSETOR_PONTE.id },
+          { id: 'p-couro', setorCorteOpcaoId: SUBSETOR_COURO.id },
+          { id: 'p-laser', setorCorteOpcaoId: SUBSETOR_LASER.id },
+          { id: 'p-balancim', setorCorteOpcaoId: SUBSETOR_BALANCIM.id },
+        ],
+      },
+      PLANTA_SEST,
+      false,
+      { usuarioId: USER_MOD_ID },
+    );
+
+    const cutIds = [
+      SETOR_CORTE_PONTE.id,
+      SETOR_CORTE_LECTRA.id,
+      SETOR_CORTE_ATOM.id,
+      SETOR_CORTE_COURO.id,
+      SETOR_CORTE_LASER.id,
+      SETOR_CORTE_BALANCIM.id,
+    ];
+    const cutSnapshotEtapas = res.rotaSnapshot!.etapas.filter((e) => cutIds.includes(e.setorId));
+    expect(cutSnapshotEtapas).toHaveLength(6);
+    expect(cutSnapshotEtapas.every((e) => e.ordem === 2 && e.tipoExecucao === TipoExecucao.PARALELO)).toBe(true);
+    for (const cutId of cutIds) {
+      expect(res.slasPorSetor?.[cutId]).toBe(360);
+      expect(rotasSalvas.find((r) => r.setorId === cutId)?.slaAlvoMin).toBe(360);
+    }
+    expect(res.rotaSnapshot?.etapas.map((e) => e.setorId)).toEqual([
+      SETOR_ALMOX.id,
+      SETOR_NAVALHA.id,
+      ...cutIds,
+      SETOR_COSTURA.id,
+      SETOR_MONTAGEM.id,
+      SETOR_LABORATORIO.id,
+    ]);
+    expect(garantirTicketsSetorDaOrdem).toHaveBeenCalledWith(manager, res);
+  });
 });

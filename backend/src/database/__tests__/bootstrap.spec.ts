@@ -38,9 +38,10 @@ describe('db:bootstrap & fixture canônica de peças', () => {
     expect(ativas[0].codigo).toBe('SEST');
   });
 
-  it('define SLA padrão de 24h (1440 min) para todos os 19 setores operacionais e configuração global', () => {
+  it('define SLA padrão de 24h (1440 min) para todos os 20 setores operacionais (incluindo CORTE_BALANCIM) e configuração global', () => {
     expect(DEFAULT_SLA_PADRAO_MIN).toBe(1440);
-    expect(SETORES_OPERACIONAIS_PADRAO).toHaveLength(19);
+    expect(SETORES_OPERACIONAIS_PADRAO).toHaveLength(20);
+    expect(SETORES_OPERACIONAIS_PADRAO.some((s) => s.tipo === 'CORTE_BALANCIM')).toBe(true);
     for (const setor of SETORES_OPERACIONAIS_PADRAO) {
       expect(Number.isInteger(setor.slaPadraoMin)).toBe(true);
       expect(setor.slaPadraoMin).toBe(1440);

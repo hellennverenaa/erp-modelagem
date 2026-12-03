@@ -32,6 +32,7 @@ export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
   { nome: 'Corte CN', tipo: 'CORTE_CN', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
   { nome: 'Corte Couro', tipo: 'CORTE_COURO', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
   { nome: 'Corte Laser', tipo: 'CORTE_LASER', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
+  { nome: 'Corte Balancim', tipo: 'CORTE_BALANCIM', ordem: 5, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
   { nome: 'Serigrafia', tipo: 'SERIGRAFIA', ordem: 6, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
   { nome: 'Apoio', tipo: 'APOIO', ordem: 7, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
   { nome: 'Bordado', tipo: 'BORDADO', ordem: 8, condicional: true, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
@@ -45,7 +46,7 @@ export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
 
 /**
  * Garante de forma idempotente que todas as plantas ativas (ou uma planta específica)
- * possuam os 19 setores operacionais da esteira de modelagem e produção.
+ * possuam os 20 setores operacionais da esteira de modelagem e produção.
  */
 export async function garantirSetoresOperacionaisPlantas(
   manager: EntityManager,

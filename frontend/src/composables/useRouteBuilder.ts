@@ -24,6 +24,7 @@ export interface SlaConfig {
 
 export interface AutoEnableMaquinas {
   atom?: boolean
+  balancim?: boolean
   cn?: boolean
   couro?: boolean
   laser?: boolean
@@ -89,6 +90,7 @@ export const MAP_BLOCK_TO_NOME: Record<string, string> = {
   'corte-cn': 'Corte CN',
   'corte-couro': 'Corte Couro',
   'corte-laser': 'Corte Laser',
+  'corte-balancim': 'Corte Balancim',
 }
 
 export const fixedStart: RouteBlock = {
@@ -267,10 +269,12 @@ export function useRouteBuilder(
   const toggleCorteCouro = ref(false)
   const toggleCorteLaser = ref(false)
   const toggleCorteAtom = ref(false)
+  const toggleCorteBalancim = ref(false)
   const maquinasDoModelo = ref<{
     ponte: boolean
     lectra: boolean
     atom: boolean
+    balancim: boolean
     cn: boolean
     couro: boolean
     laser: boolean
@@ -282,6 +286,7 @@ export function useRouteBuilder(
         ponte: props.autoEnableMaquinas.ponte ?? true,
         lectra: props.autoEnableMaquinas.lectra ?? true,
         atom: props.autoEnableMaquinas.atom ?? false,
+        balancim: props.autoEnableMaquinas.balancim ?? false,
         cn: props.autoEnableMaquinas.cn ?? false,
         couro: props.autoEnableMaquinas.couro ?? false,
         laser: props.autoEnableMaquinas.laser ?? false,
@@ -292,6 +297,7 @@ export function useRouteBuilder(
       ponte: true,
       lectra: true,
       atom: toggleCorteAtom.value,
+      balancim: toggleCorteBalancim.value,
       cn: toggleCorteCN.value,
       couro: toggleCorteCouro.value,
       laser: toggleCorteLaser.value,
@@ -478,6 +484,7 @@ export function useRouteBuilder(
     toggleCorteCouro.value = false
     toggleCorteLaser.value = false
     toggleCorteAtom.value = false
+    toggleCorteBalancim.value = false
 
     floatingAvailable.value = createInitialFloatingBlocks()
   }
@@ -619,6 +626,7 @@ export function useRouteBuilder(
       maquinas.lectra ||
       maquinas.ponte ||
       maquinas.atom ||
+      maquinas.balancim ||
       maquinas.cn ||
       maquinas.couro ||
       maquinas.laser
@@ -650,6 +658,7 @@ export function useRouteBuilder(
       ...(maquinas.cn ? ['Corte CN'] : []),
       ...(maquinas.couro ? ['Corte Couro'] : []),
       ...(maquinas.laser ? ['Corte Laser'] : []),
+      ...(maquinas.balancim ? ['Corte Balancim'] : []),
       ...(toggleSerigrafia.value ? ['Serigrafia'] : []),
       ...(toggleApoio.value ? ['Apoio'] : []),
       'Costura',
@@ -755,6 +764,15 @@ export function useRouteBuilder(
     if (maquinas.laser) {
       rotaSalvar.push({
         setorId: getId('Corte Laser'),
+        ordem: subsetoresOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'PARALELO',
+        bipagemApenasSaida: false,
+      })
+    }
+    if (maquinas.balancim) {
+      rotaSalvar.push({
+        setorId: getId('Corte Balancim'),
         ordem: subsetoresOrdem,
         obrigatorio: true,
         tipoExecucao: 'PARALELO',
@@ -985,11 +1003,13 @@ export function useRouteBuilder(
         ponte: usa('PONTE'),
         lectra: usa('LECTRA'),
         atom: usa('ATOM'),
+        balancim: usa('BALANCIM'),
         cn: usa('CN'),
         couro: usa('COURO'),
         laser: usa('LASER'),
       }
       toggleCorteAtom.value = maquinasDoModelo.value.atom
+      toggleCorteBalancim.value = maquinasDoModelo.value.balancim
       toggleCorteCN.value = maquinasDoModelo.value.cn
       toggleCorteCouro.value = maquinasDoModelo.value.couro
       toggleCorteLaser.value = maquinasDoModelo.value.laser
@@ -1129,6 +1149,7 @@ export function useRouteBuilder(
     (val) => {
       if (val) {
         if (val.atom !== undefined) toggleCorteAtom.value = val.atom
+        if (val.balancim !== undefined) toggleCorteBalancim.value = val.balancim
         if (val.cn !== undefined) toggleCorteCN.value = val.cn
         if (val.couro !== undefined) toggleCorteCouro.value = val.couro
         if (val.laser !== undefined) toggleCorteLaser.value = val.laser
@@ -1178,6 +1199,7 @@ export function useRouteBuilder(
     toggleCorteCN,
     toggleCorteCouro,
     toggleCorteLaser,
+    toggleCorteBalancim,
     fixedStartDescription,
     maquinasAtivas,
     selectedModeloId,

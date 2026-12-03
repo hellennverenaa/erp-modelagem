@@ -18,8 +18,14 @@ const CORTE_MACHINE_TYPES = [
   'CORTE_CN',
   'CORTE_COURO',
   'CORTE_LASER',
+  'CORTE_BALANCIM',
 ] as const
 const CORTE_MACHINE_TYPES_SET = new Set<string>(CORTE_MACHINE_TYPES)
+
+function isCutMachineType(tipo?: string | null): boolean {
+  const t = (tipo || '').trim().toUpperCase().replace(/\s+/g, '_')
+  return t.startsWith('CORTE_') && t !== CORTE_DUBLAGEM_TYPE
+}
 
 export interface Marca {
   id: string
@@ -231,7 +237,7 @@ export function useWizardCriacaoTeste() {
         conferenciaStages.push(etapa)
       } else if (tipo === CORTE_DUBLAGEM_TYPE) {
         dublagemStages.push(etapa)
-      } else if (CORTE_MACHINE_TYPES_SET.has(tipo)) {
+      } else if (isCutMachineType(tipo)) {
         cutStages.push(etapa)
       } else {
         afterCutStages.push(etapa)
@@ -646,13 +652,10 @@ export function useWizardCriacaoTeste() {
         ordem.slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY] ??
         ordem.slasPorSetor?.[CORTE_AUTOMATICO_PENDENTE_KEY]
       const slaCorteDaRota = etapasCarregadas.find(
-        (e) => e.setorTipo && CORTE_MACHINE_TYPES_SET.has(e.setorTipo.toUpperCase()) && e.slaAlvoMin > 0,
+        (e) => isCutMachineType(e.setorTipo) && e.slaAlvoMin > 0,
       )?.slaAlvoMin
       const slaCorteDoSetorPlanta = setoresPlanta.value.find(
-        (s) =>
-          s.tipoOpcaoValor &&
-          CORTE_MACHINE_TYPES_SET.has(s.tipoOpcaoValor.toUpperCase()) &&
-          Number(s.slaPadraoMin) > 0,
+        (s) => isCutMachineType(s.tipoOpcaoValor) && Number(s.slaPadraoMin) > 0,
       )?.slaPadraoMin
       const slaCorteInicial =
         (typeof slaCorteDaApi === 'number' && Number.isFinite(slaCorteDaApi) && slaCorteDaApi > 0
@@ -703,18 +706,13 @@ export function useWizardCriacaoTeste() {
     const slaMin = converterSlaParaMinutos(parsed, unidade)
     const isCorteGroup =
       setorIds.includes(CORTE_AUTOMATICO_SLA_KEY) ||
-      rotaModelagem.value.some(
-        (e) =>
-          setorIds.includes(e.setorId) &&
-          e.setorTipo &&
-          CORTE_MACHINE_TYPES_SET.has(e.setorTipo.toUpperCase()),
-      )
+      rotaModelagem.value.some((e) => setorIds.includes(e.setorId) && isCutMachineType(e.setorTipo))
 
     if (isCorteGroup) {
       slaCorteAutomaticoMin.value = slaMin
       slasEditadosPorSetor.value[CORTE_AUTOMATICO_SLA_KEY] = slaMin
       for (const etapa of rotaModelagem.value) {
-        if (etapa.setorTipo && CORTE_MACHINE_TYPES_SET.has(etapa.setorTipo.toUpperCase())) {
+        if (isCutMachineType(etapa.setorTipo)) {
           etapa.slaAlvoMin = slaMin
           slasEditadosPorSetor.value[etapa.setorId] = slaMin
         }

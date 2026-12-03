@@ -42,8 +42,18 @@ const REQUIRED_TYPES = [
 ];
 const CUT_TYPES = new Set([
   'CORTE_PONTE', 'CORTE_LECTRA', 'CORTE_ATOM',
-  'CORTE_CN', 'CORTE_COURO', 'CORTE_LASER',
+  'CORTE_CN', 'CORTE_COURO', 'CORTE_LASER', 'CORTE_BALANCIM',
 ]);
+
+function normalizeCutTypeCode(valor: string): string {
+  const norm = valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '_');
+  return `CORTE_${norm.replace(/^CORTE_/, '')}`;
+}
 const POST_CUT_TYPES = new Set([
   'SERIGRAFIA',
   'APOIO',
@@ -102,7 +112,7 @@ export async function validateRouteIntegrity(
     const planta = await manager.getRepository(Planta).findOne({ where: { id: plantaId, ativo: true }, select: { id: true } });
     if (!planta) throw new RouteIntegrityError('A planta da rota não existe ou está inativa.', 'ROUTE_PLANT_MISMATCH');
   }
-  const tipoPorOpcao = new Map(opcoes.map((opcao) => [opcao.id, `CORTE_${opcao.valor.trim().toUpperCase()}`]));
+  const tipoPorOpcao = new Map(opcoes.map((opcao) => [opcao.id, normalizeCutTypeCode(opcao.valor)]));
   const tiposDasPecas = new Set(pecas.map((peca) => tipoPorOpcao.get(peca.setorCorteOpcaoId!)!));
   if ([...tiposDasPecas].some((tipo) => !CUT_TYPES.has(tipo))) {
     throw new RouteIntegrityError('Há peças vinculadas a um sub-setor de corte não suportado.');

@@ -47,7 +47,7 @@ describe('SetorService - garantirSetoresOperacionaisPlantas', () => {
     expect(mockSetorRepo.save).not.toHaveBeenCalled();
   });
 
-  it('deve criar os 19 setores quando a planta não tiver nenhum setor', async () => {
+  it('deve criar os 20 setores quando a planta não tiver nenhum setor', async () => {
     const mockPlanta = { id: 'planta-1', nome: 'Planta Padrão', ativo: true };
     mockPlantaRepo.find.mockResolvedValueOnce([mockPlanta]);
 
@@ -65,10 +65,10 @@ describe('SetorService - garantirSetoresOperacionaisPlantas', () => {
     await garantirSetoresOperacionaisPlantas(mockManager, 'planta-1');
 
     expect(mockPlantaRepo.find).toHaveBeenCalledWith({ where: { id: 'planta-1', ativo: true } });
-    expect(mockSetorRepo.create).toHaveBeenCalledTimes(19);
+    expect(mockSetorRepo.create).toHaveBeenCalledTimes(20);
     expect(mockSetorRepo.save).toHaveBeenCalledTimes(1);
     const salvos = mockSetorRepo.save.mock.calls[0][0];
-    expect(salvos).toHaveLength(19);
+    expect(salvos).toHaveLength(20);
   });
 
   it('deve reativar e atualizar setores preexistentes que estejam inativos ou desatualizados', async () => {
