@@ -642,7 +642,13 @@ API REST para rastreamento de testes de produção calçadista.
             slasPorSetor: {
               type: 'object',
               nullable: true,
-              additionalProperties: { type: 'integer', minimum: 0 },
+              additionalProperties: { type: 'integer', minimum: 1, maximum: 10080 },
+            },
+            slaCorteAutomaticoMin: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 10080,
+              nullable: true,
             },
           },
         },

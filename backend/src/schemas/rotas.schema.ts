@@ -36,13 +36,18 @@ export const itemRotaSchema = z
   })
   .strict();
 
+export const slasPorSetorKeySchema = z.string().refine(
+  (key) => key === 'CORTE_AUTOMATICO' || z.string().uuid().safeParse(key).success,
+  { message: 'Chave de SLA inválida. Utilize um UUID de setor ou CORTE_AUTOMATICO.' },
+);
+
 export const salvarRotaBodySchema = z
   .object({
     plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
     rota: z.array(itemRotaSchema).min(1, { message: 'A rota deve conter ao menos um setor.' }),
     slasPorSetor: z
       .record(
-        z.string(),
+        slasPorSetorKeySchema,
         z
           .number()
           .int('O SLA deve ser um número inteiro em minutos.')

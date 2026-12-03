@@ -15,7 +15,11 @@ import pecasRoutes from './pecas.routes';
 import etiquetasRoutes from './etiquetas.routes';
 import historicoRoutes from './historico.routes';
 import { verificaToken } from '../middlewares/auth.middleware';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import {
+  exigirAlgumaPermissao,
+  exigirAlgumaPermissaoOuAdminAutomacao,
+  exigirPermissao,
+} from '../middlewares/rbac.middleware';
 
 const router = Router();
 
@@ -48,7 +52,7 @@ router.use('/config', verificaToken, exigirAlgumaPermissao([
 ]), configuracoesRoutes);
 router.use('/dashboard', verificaToken, exigirPermissao('TELA_TORRE_CONTROLE'), dashboardRoutes);
 router.use('/admin', verificaToken, adminRoutes);
-router.use('/rotas', verificaToken, exigirAlgumaPermissao([
+router.use('/rotas', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_CONSTRUTOR_ROTA', 'TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE',
 ]), rotasRoutes);
 router.use('/pecas', verificaToken, exigirAlgumaPermissao([

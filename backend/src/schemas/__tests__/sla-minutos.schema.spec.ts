@@ -63,4 +63,52 @@ describe('Suporte completo a SLA em minutos (>= 1 min) nos schemas Zod', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('valida slaCorteAutomaticoMin, chaves de slasPorSetor e modo strict em salvarRotaBodySchema', () => {
+    const validWithSla = salvarRotaBodySchema.parse({
+      plantaId: UUID_1,
+      rota: [{ setorId: UUID_2, ordem: 1 }],
+      slasPorSetor: { [UUID_2]: 60, CORTE_AUTOMATICO: 180 },
+      slaCorteAutomaticoMin: 180,
+    });
+    expect(validWithSla.slaCorteAutomaticoMin).toBe(180);
+    expect(validWithSla.slasPorSetor?.CORTE_AUTOMATICO).toBe(180);
+
+    const validWithNull = salvarRotaBodySchema.parse({
+      plantaId: UUID_1,
+      rota: [{ setorId: UUID_2, ordem: 1 }],
+      slaCorteAutomaticoMin: null,
+    });
+    expect(validWithNull.slaCorteAutomaticoMin).toBeNull();
+
+    const validWithoutSla = salvarRotaBodySchema.parse({
+      plantaId: UUID_1,
+      rota: [{ setorId: UUID_2, ordem: 1 }],
+    });
+    expect(validWithoutSla.slaCorteAutomaticoMin).toBeUndefined();
+
+    expect(
+      salvarRotaBodySchema.safeParse({
+        plantaId: UUID_1,
+        rota: [{ setorId: UUID_2, ordem: 1 }],
+        slasPorSetor: { CHAVE_INVALIDA: 120 },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      salvarRotaBodySchema.safeParse({
+        plantaId: UUID_1,
+        rota: [{ setorId: UUID_2, ordem: 1 }],
+        slaCorteAutomaticoMin: 0,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      salvarRotaBodySchema.safeParse({
+        plantaId: UUID_1,
+        rota: [{ setorId: UUID_2, ordem: 1 }],
+        campoExtraDesconhecido: true,
+      }).success,
+    ).toBe(false);
+  });
 });

@@ -759,7 +759,7 @@ WITH eventos AS (
     NULL::jsonb,
     jsonb_strip_nulls(jsonb_build_object(
       'declaracao', evento_tx.declaracao,
-      'tipoLote', evento_tx."tipoLote",
+      'tipoLote', evento_tx.tipo_lote,
       'setorOrigemId', evento_tx.setor_origem_id,
       'setorOrigem', origem.nome,
       'setorDestinoId', evento_tx.setor_destino_id,
@@ -998,9 +998,15 @@ export async function buscarMovimentacoes(
       entidade: { tipo: evento.entidade_tipo, id: evento.entidade_id },
       dadosAnteriores: evento.dados_anteriores,
       dadosNovos: evento.dados_novos,
-      detalhes: evento.dados_anteriores || evento.dados_novos || !evento.detalhes || Object.keys(evento.detalhes).length === 0
-        ? null
-        : evento.detalhes,
+      detalhes:
+        evento.dados_anteriores ||
+        evento.dados_novos ||
+        !evento.detalhes ||
+        typeof evento.detalhes !== 'object' ||
+        Array.isArray(evento.detalhes) ||
+        Object.keys(evento.detalhes).length === 0
+          ? null
+          : evento.detalhes,
     })),
     pagina: filtros.pagina,
     limite: filtros.limite,

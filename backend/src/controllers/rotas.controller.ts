@@ -5,7 +5,7 @@ import { Modelo } from '../entities/Modelo';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Setor } from '../entities/Setor';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
-import { In } from 'typeorm';
+import { In, Not } from 'typeorm';
 import { Peca } from '../entities/Peca';
 import {
   lockModelConfiguration,
@@ -20,6 +20,7 @@ import {
   CORTE_AUTOMATICO_PENDENTE_KEY,
   CORTE_AUTOMATICO_SLA_KEY,
 } from '../services/ficha-tecnica-import.service';
+import { STATUS_FINAIS_ORDEM } from '../services/lote-query.service';
 import {
   GetRotaQuery,
   getRotaQuerySchema,
@@ -165,23 +166,48 @@ export class RotasController {
           await transactionalEntityManager.getRepository(Modelo).save(modelo);
         }
 
+        const slasSincronizados: Record<string, number> = {};
+        if (slasPorSetor && typeof slasPorSetor === 'object') {
+          for (const [key, val] of Object.entries(slasPorSetor)) {
+            if (key === CORTE_AUTOMATICO_PENDENTE_KEY) continue;
+            const num = Number(val);
+            if (Number.isFinite(num) && num > 0) {
+              slasSincronizados[key] = Math.round(num);
+            }
+          }
+        }
+        for (const item of itensSalvos) {
+          slasSincronizados[item.setorId] = item.slaAlvoMin;
+        }
+        if (normalized.slaCorteAutomaticoMin !== null) {
+          slasSincronizados[CORTE_AUTOMATICO_SLA_KEY] = normalized.slaCorteAutomaticoMin;
+        }
+
         const ordemRepo = transactionalEntityManager.getRepository(OrdemTeste);
-        const ordemAguardando = await ordemRepo.findOne({
-          where: { modeloId, plantaId, status: OrdemTesteStatus.AGUARDANDO_MODELAGEM },
+        const ordensAtivas = await ordemRepo.find({
+          where: {
+            modeloId,
+            plantaId,
+            status: Not(In(STATUS_FINAIS_ORDEM)),
+          },
           order: { createdAt: 'DESC' },
         });
         let ordemSincronizadaId: string | null = null;
-        if (ordemAguardando) {
-          const slasSincronizados: Record<string, number> = {};
-          for (const item of itensSalvos) {
-            slasSincronizados[item.setorId] = item.slaAlvoMin;
+        if (ordensAtivas.length > 0) {
+          for (const ordemAtiva of ordensAtivas) {
+            const mergedSlas: Record<string, number> = {
+              ...(ordemAtiva.slasPorSetor ?? {}),
+              ...slasSincronizados,
+            };
+            if (normalized.slaCorteAutomaticoMin !== null) {
+              delete mergedSlas[CORTE_AUTOMATICO_PENDENTE_KEY];
+            }
+            ordemAtiva.slasPorSetor = mergedSlas;
           }
-          if (normalized.slaCorteAutomaticoMin !== null) {
-            slasSincronizados[CORTE_AUTOMATICO_SLA_KEY] = normalized.slaCorteAutomaticoMin;
-          }
-          ordemAguardando.slasPorSetor = slasSincronizados;
-          await ordemRepo.save(ordemAguardando);
-          ordemSincronizadaId = ordemAguardando.id;
+          await ordemRepo.save(ordensAtivas);
+          ordemSincronizadaId =
+            ordensAtivas.find((o) => o.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM)?.id ??
+            ordensAtivas[0].id;
         }
 
         const nomeSetorPorId = new Map(normalized.setoresPlanta.map((setor) => [setor.id, setor.nome]));
@@ -230,10 +256,12 @@ export class RotasController {
           itensSalvos,
           versao,
           slaCorteAutomaticoMin: normalized.slaCorteAutomaticoMin,
+          slasPorSetor: slasSincronizados,
           ordemSincronizadaId,
         };
       });
 
+      await cacheService.del(`rota:${modeloId}:${plantaId}`);
       await cacheService.delByPattern(`rota:${modeloId}:*`);
       await cacheService.del('modelos:ativos');
 
@@ -244,6 +272,7 @@ export class RotasController {
         modeloId,
         plantaId,
         slaCorteAutomaticoMin: resultado.slaCorteAutomaticoMin,
+        slasPorSetor: resultado.slasPorSetor,
         ordemSincronizadaId: resultado.ordemSincronizadaId,
         rota: resultado.itensSalvos,
       });
@@ -311,7 +340,11 @@ export class RotasController {
             select: { id: true, nome: true, codigoProduto: true, slaCorteAutomaticoMin: true },
           }),
           AppDataSource.getRepository(OrdemTeste).findOne({
-            where: { modeloId, plantaId: effectivePlantaId },
+            where: {
+              modeloId,
+              plantaId: effectivePlantaId,
+              status: Not(In(STATUS_FINAIS_ORDEM)),
+            },
             select: { id: true, slasPorSetor: true, status: true },
             order: { createdAt: 'DESC' },
           }),
@@ -343,6 +376,7 @@ export class RotasController {
           versao,
           rota,
           slaCorteAutomaticoMin,
+          ordemSlasPorSetor: ordem?.slasPorSetor ?? null,
           pecas: pecas.map((peca) => ({
             id: peca.id,
             nome: peca.nome,
@@ -376,9 +410,22 @@ export class RotasController {
         };
       });
 
-      const slasPorSetor = Object.fromEntries(
-        resultadoRota.rota.map((etapa) => [etapa.setorId, etapa.slaAlvoMin]),
-      );
+      const slasPorSetor: Record<string, number> = {};
+      if (resultadoRota.ordemSlasPorSetor && typeof resultadoRota.ordemSlasPorSetor === 'object') {
+        for (const [key, val] of Object.entries(resultadoRota.ordemSlasPorSetor)) {
+          if (key === CORTE_AUTOMATICO_PENDENTE_KEY) continue;
+          const num = Number(val);
+          if (Number.isFinite(num) && num > 0) {
+            slasPorSetor[key] = Math.round(num);
+          }
+        }
+      }
+      for (const etapa of resultadoRota.rota) {
+        const num = Number(etapa.slaAlvoMin);
+        if (Number.isFinite(num) && num > 0) {
+          slasPorSetor[etapa.setorId] = Math.round(num);
+        }
+      }
       if (
         typeof resultadoRota.slaCorteAutomaticoMin === 'number' &&
         Number.isFinite(resultadoRota.slaCorteAutomaticoMin) &&

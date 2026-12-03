@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { RotasController } from '../controllers/rotas.controller';
-import { exigirAlgumaPermissao } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 import {
   getRotaQuerySchema,
@@ -30,7 +30,7 @@ const rotasController = new RotasController();
  */
 router.get(
   '/modelos',
-  exigirAlgumaPermissao(['TELA_CONSTRUTOR_ROTA']),
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_CONSTRUTOR_ROTA']),
   rotasController.listarModelos,
 );
 
@@ -65,8 +65,8 @@ router.get(
  */
 router.put(
   '/:modeloId',
-  exigirAlgumaPermissao(['EDITAR_TELA_CONSTRUTOR_ROTA', 'CONFIGURAR_MODELO_ORDEM']),
-  exigirAlgumaPermissao(['EDITAR_ROTA']),
+  exigirAlgumaPermissaoOuAdminAutomacao(['EDITAR_TELA_CONSTRUTOR_ROTA', 'CONFIGURAR_MODELO_ORDEM']),
+  exigirAlgumaPermissaoOuAdminAutomacao(['EDITAR_ROTA']),
   validateRequest({ params: rotaModeloIdParamSchema, body: salvarRotaBodySchema }),
   rotasController.salvarRota,
 );
@@ -102,7 +102,7 @@ router.put(
  */
 router.get(
   '/:modeloId',
-  exigirAlgumaPermissao(['TELA_CONSTRUTOR_ROTA', 'TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE']),
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_CONSTRUTOR_ROTA', 'TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE']),
   validateRequest({ params: rotaModeloIdParamSchema, query: getRotaQuerySchema }),
   rotasController.getRota,
 );

@@ -258,7 +258,7 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
       };
 
       const txOrdemRepo = {
-        findOne: vi.fn().mockResolvedValue(ordemAguardando),
+        find: vi.fn().mockResolvedValue([ordemAguardando]),
         save: vi.fn(async (o: any) => o),
       };
 
@@ -350,6 +350,317 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
       entidadeTipo: 'modelos',
       entidadeId: MODELO_ID,
     });
+    expect(cacheService.del).toHaveBeenCalledWith(`rota:${MODELO_ID}:${PLANTA_ID}`);
     expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:${MODELO_ID}:*`);
+  });
+
+  it('PUT seguido de GET preserva SLAs customizados em minutos e sincroniza múltiplas ordens ativas', async () => {
+    const setoresPlanta = [
+      { id: SETOR_ALMOX, nome: 'Almoxarifado', plantaId: PLANTA_ID, tipoOpcaoId: OP_ALMOX, ordemFluxo: 1, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_NAVALHA, nome: 'Navalha', plantaId: PLANTA_ID, tipoOpcaoId: OP_NAVALHA, ordemFluxo: 1, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_LECTRA, nome: 'Corte Lectra', plantaId: PLANTA_ID, tipoOpcaoId: OP_LECTRA, ordemFluxo: 5, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_COSTURA, nome: 'Costura', plantaId: PLANTA_ID, tipoOpcaoId: OP_COSTURA, ordemFluxo: 9, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_MONTAGEM, nome: 'Montagem', plantaId: PLANTA_ID, tipoOpcaoId: OP_MONTAGEM, ordemFluxo: 11, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_LAB, nome: 'Laboratório', plantaId: PLANTA_ID, tipoOpcaoId: OP_LAB, ordemFluxo: 13, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+    ];
+    const tiposSetor = [
+      { id: OP_ALMOX, valor: 'ALMOXARIFADO_MODELAGEM', ativo: true },
+      { id: OP_NAVALHA, valor: 'NAVALHA', ativo: true },
+      { id: OP_LECTRA, valor: 'CORTE_LECTRA', ativo: true },
+      { id: OP_COSTURA, valor: 'COSTURA', ativo: true },
+      { id: OP_MONTAGEM, valor: 'MONTAGEM', ativo: true },
+      { id: OP_LAB, valor: 'LABORATORIO', ativo: true },
+    ];
+    const opcoesCorte = [
+      { id: CORTE_OPT_LECTRA, valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+    ];
+    const modelo = {
+      id: MODELO_ID,
+      nome: 'Tênis Runner',
+      codigoProduto: 'RUN-01',
+      slaCorteAutomaticoMin: 1440,
+    };
+    const ordemAguardando = {
+      id: '77777777-7777-4777-8777-777777777701',
+      modeloId: MODELO_ID,
+      plantaId: PLANTA_ID,
+      status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,
+      slasPorSetor: { CORTE_AUTOMATICO_PENDENTE: 1440, [SETOR_COSTURA]: 1440 } as Record<string, number>,
+    };
+    const ordemEmCorte = {
+      id: '77777777-7777-4777-8777-777777777702',
+      modeloId: MODELO_ID,
+      plantaId: PLANTA_ID,
+      status: OrdemTesteStatus.EM_CORTE,
+      slasPorSetor: { CORTE_AUTOMATICO: 1440, [SETOR_MONTAGEM]: 1440 } as Record<string, number>,
+    };
+    const pecas = [
+      { id: 'p-1', modeloId: MODELO_ID, setorCorteOpcaoId: CORTE_OPT_LECTRA, nome: 'Gáspea', codigoBarras: 'G1', descricao: null, catalogoPecaId: null, setorCorteOpcao: { id: CORTE_OPT_LECTRA, valor: 'LECTRA', label: 'Corte Lectra' } },
+    ];
+    const savedRotas: any[] = [];
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: unknown) => {
+      if (entity === RotaModelo) {
+        return {
+          find: vi.fn().mockImplementation(async () =>
+            savedRotas.map((r) => ({
+              ...r,
+              setor: setoresPlanta.find((s) => s.id === r.setorId),
+            })),
+          ),
+        } as never;
+      }
+      if (entity === Modelo) return { findOne: vi.fn().mockResolvedValue(modelo) } as never;
+      if (entity === OrdemTeste) return { findOne: vi.fn().mockResolvedValue(ordemAguardando) } as never;
+      if (entity === Peca) return { find: vi.fn().mockResolvedValue(pecas) } as never;
+      if (entity === Setor) return { find: vi.fn().mockResolvedValue(setoresPlanta) } as never;
+      if (entity === ConfigOpcao) return { find: vi.fn().mockResolvedValue(tiposSetor) } as never;
+      throw new Error(`Unexpected repo: ${(entity as { name?: string })?.name}`);
+    });
+
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (callback: any) => {
+      const txRotaRepo = {
+        createQueryBuilder: vi.fn(() => ({
+          select: vi.fn().mockReturnThis(),
+          where: vi.fn().mockReturnThis(),
+          getRawOne: vi.fn().mockResolvedValue({ versao: '0' }),
+        })),
+        find: vi.fn().mockResolvedValue([]),
+        create: vi.fn((data: any) => data),
+        save: vi.fn(async (items: any[]) => {
+          savedRotas.splice(0, savedRotas.length, ...items);
+          return items;
+        }),
+      };
+      const txOrdemRepo = {
+        find: vi.fn().mockResolvedValue([ordemAguardando, ordemEmCorte]),
+        save: vi.fn(async (items: any) => items),
+      };
+      const txConfigOpcaoRepo = {
+        find: vi.fn().mockImplementation(async (opts: any) =>
+          opts?.relations?.categoria ? opcoesCorte : tiposSetor,
+        ),
+      };
+      const manager = {
+        query: vi.fn().mockResolvedValue(undefined),
+        getRepository: (entity: unknown) => {
+          if (entity === RotaModelo) return txRotaRepo;
+          if (entity === Peca) return { find: vi.fn().mockResolvedValue(pecas) };
+          if (entity === Setor) return { find: vi.fn().mockResolvedValue(setoresPlanta) };
+          if (entity === ConfigOpcao) return txConfigOpcaoRepo;
+          if (entity === Planta) return { findOne: vi.fn().mockResolvedValue({ id: PLANTA_ID, ativo: true }) };
+          if (entity === Modelo) return { save: vi.fn(async (m: any) => m) };
+          if (entity === OrdemTeste) return txOrdemRepo;
+          if (entity === AuditLog) return { create: vi.fn((d: any) => d), save: vi.fn(async (d: any) => d) };
+          throw new Error(`Unexpected tx repo: ${(entity as { name?: string })?.name}`);
+        },
+      };
+      return callback(manager);
+    });
+
+    const controller = new RotasController();
+    const putReq = {
+      user: { userId: USER_ID, perfilNome: 'MODELISTA', plantaId: PLANTA_ID },
+      params: { modeloId: MODELO_ID },
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      body: {
+        plantaId: PLANTA_ID,
+        slasPorSetor: {
+          [SETOR_ALMOX]: 1,
+          [SETOR_NAVALHA]: 1,
+          CORTE_AUTOMATICO: 15,
+          [SETOR_LECTRA]: 15,
+          [SETOR_COSTURA]: 5,
+          [SETOR_MONTAGEM]: 30,
+          [SETOR_LAB]: 120,
+        },
+        rota: [
+          { setorId: SETOR_ALMOX, ordem: 1 },
+          { setorId: SETOR_NAVALHA, ordem: 1 },
+          { setorId: SETOR_LECTRA, ordem: 2 },
+          { setorId: SETOR_COSTURA, ordem: 3 },
+          { setorId: SETOR_MONTAGEM, ordem: 4 },
+          { setorId: SETOR_LAB, ordem: 5 },
+        ],
+      },
+    } as unknown as Request;
+    const putRes = criarResponseMock();
+    await controller.salvarRota(putReq, putRes);
+
+    expect(putRes.status).toHaveBeenCalledWith(200);
+    expect(modelo.slaCorteAutomaticoMin).toBe(15);
+    expect(ordemAguardando.slasPorSetor.CORTE_AUTOMATICO).toBe(15);
+    expect(ordemAguardando.slasPorSetor.CORTE_AUTOMATICO_PENDENTE).toBeUndefined();
+    expect(ordemAguardando.slasPorSetor[SETOR_COSTURA]).toBe(5);
+    expect(ordemEmCorte.slasPorSetor[SETOR_MONTAGEM]).toBe(30);
+
+    const getReq = {
+      user: { userId: USER_ID, perfilNome: 'MODELISTA', plantaId: PLANTA_ID },
+      params: { modeloId: MODELO_ID },
+      query: { plantaId: PLANTA_ID },
+    } as unknown as Request;
+    const getRes = criarResponseMock();
+    await controller.getRota(getReq, getRes);
+
+    expect(getRes.status).toHaveBeenCalledWith(200);
+    expect(getRes.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slaCorteAutomaticoMin: 15,
+        slasPorSetor: expect.objectContaining({
+          [SETOR_ALMOX]: 1,
+          [SETOR_NAVALHA]: 1,
+          CORTE_AUTOMATICO: 15,
+          [SETOR_LECTRA]: 15,
+          [SETOR_COSTURA]: 5,
+          [SETOR_MONTAGEM]: 30,
+          [SETOR_LAB]: 120,
+        }),
+      }),
+    );
+  });
+
+  it('PUT seguido de GET sem OrdemTeste na planta preserva os minutos salvos na rota e no modelo', async () => {
+    const setoresPlanta = [
+      { id: SETOR_ALMOX, nome: 'Almoxarifado', plantaId: PLANTA_ID, tipoOpcaoId: OP_ALMOX, ordemFluxo: 1, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_NAVALHA, nome: 'Navalha', plantaId: PLANTA_ID, tipoOpcaoId: OP_NAVALHA, ordemFluxo: 1, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_LECTRA, nome: 'Corte Lectra', plantaId: PLANTA_ID, tipoOpcaoId: OP_LECTRA, ordemFluxo: 5, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_COSTURA, nome: 'Costura', plantaId: PLANTA_ID, tipoOpcaoId: OP_COSTURA, ordemFluxo: 9, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_MONTAGEM, nome: 'Montagem', plantaId: PLANTA_ID, tipoOpcaoId: OP_MONTAGEM, ordemFluxo: 11, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+      { id: SETOR_LAB, nome: 'Laboratório', plantaId: PLANTA_ID, tipoOpcaoId: OP_LAB, ordemFluxo: 13, isCondicional: false, slaPadraoMin: 1440, ativo: true },
+    ];
+    const tiposSetor = [
+      { id: OP_ALMOX, valor: 'ALMOXARIFADO_MODELAGEM', ativo: true },
+      { id: OP_NAVALHA, valor: 'NAVALHA', ativo: true },
+      { id: OP_LECTRA, valor: 'CORTE_LECTRA', ativo: true },
+      { id: OP_COSTURA, valor: 'COSTURA', ativo: true },
+      { id: OP_MONTAGEM, valor: 'MONTAGEM', ativo: true },
+      { id: OP_LAB, valor: 'LABORATORIO', ativo: true },
+    ];
+    const opcoesCorte = [
+      { id: CORTE_OPT_LECTRA, valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+    ];
+    const modelo = {
+      id: MODELO_ID,
+      nome: 'Tênis Runner',
+      codigoProduto: 'RUN-01',
+      slaCorteAutomaticoMin: null as number | null,
+    };
+    const pecas = [
+      { id: 'p-1', modeloId: MODELO_ID, setorCorteOpcaoId: CORTE_OPT_LECTRA, nome: 'Gáspea', codigoBarras: 'G1', descricao: null, catalogoPecaId: null, setorCorteOpcao: { id: CORTE_OPT_LECTRA, valor: 'LECTRA', label: 'Corte Lectra' } },
+    ];
+    const savedRotas: any[] = [];
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: unknown) => {
+      if (entity === RotaModelo) {
+        return {
+          find: vi.fn().mockImplementation(async () =>
+            savedRotas.map((r) => ({
+              ...r,
+              setor: setoresPlanta.find((s) => s.id === r.setorId),
+            })),
+          ),
+        } as never;
+      }
+      if (entity === Modelo) return { findOne: vi.fn().mockResolvedValue(modelo) } as never;
+      if (entity === OrdemTeste) return { findOne: vi.fn().mockResolvedValue(null) } as never;
+      if (entity === Peca) return { find: vi.fn().mockResolvedValue(pecas) } as never;
+      if (entity === Setor) return { find: vi.fn().mockResolvedValue(setoresPlanta) } as never;
+      if (entity === ConfigOpcao) return { find: vi.fn().mockResolvedValue(tiposSetor) } as never;
+      throw new Error(`Unexpected repo: ${(entity as { name?: string })?.name}`);
+    });
+
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (callback: any) => {
+      const txRotaRepo = {
+        createQueryBuilder: vi.fn(() => ({
+          select: vi.fn().mockReturnThis(),
+          where: vi.fn().mockReturnThis(),
+          getRawOne: vi.fn().mockResolvedValue({ versao: '0' }),
+        })),
+        find: vi.fn().mockResolvedValue([]),
+        create: vi.fn((data: any) => data),
+        save: vi.fn(async (items: any[]) => {
+          savedRotas.splice(0, savedRotas.length, ...items);
+          return items;
+        }),
+      };
+      const manager = {
+        query: vi.fn().mockResolvedValue(undefined),
+        getRepository: (entity: unknown) => {
+          if (entity === RotaModelo) return txRotaRepo;
+          if (entity === Peca) return { find: vi.fn().mockResolvedValue(pecas) };
+          if (entity === Setor) return { find: vi.fn().mockResolvedValue(setoresPlanta) };
+          if (entity === ConfigOpcao) {
+            return {
+              find: vi.fn().mockImplementation(async (opts: any) =>
+                opts?.relations?.categoria ? opcoesCorte : tiposSetor,
+              ),
+            };
+          }
+          if (entity === Planta) return { findOne: vi.fn().mockResolvedValue({ id: PLANTA_ID, ativo: true }) };
+          if (entity === Modelo) return { save: vi.fn(async (m: any) => m) };
+          if (entity === OrdemTeste) return { find: vi.fn().mockResolvedValue([]), save: vi.fn() };
+          if (entity === AuditLog) return { create: vi.fn((d: any) => d), save: vi.fn(async (d: any) => d) };
+          throw new Error(`Unexpected tx repo: ${(entity as { name?: string })?.name}`);
+        },
+      };
+      return callback(manager);
+    });
+
+    const controller = new RotasController();
+    const putReq = {
+      user: { userId: USER_ID, perfilNome: 'MODELISTA', plantaId: PLANTA_ID },
+      params: { modeloId: MODELO_ID },
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      body: {
+        plantaId: PLANTA_ID,
+        slasPorSetor: {
+          [SETOR_ALMOX]: 5,
+          [SETOR_NAVALHA]: 5,
+          CORTE_AUTOMATICO: 25,
+          [SETOR_COSTURA]: 10,
+          [SETOR_MONTAGEM]: 30,
+          [SETOR_LAB]: 60,
+        },
+        rota: [
+          { setorId: SETOR_ALMOX, ordem: 1 },
+          { setorId: SETOR_NAVALHA, ordem: 1 },
+          { setorId: SETOR_LECTRA, ordem: 2 },
+          { setorId: SETOR_COSTURA, ordem: 3 },
+          { setorId: SETOR_MONTAGEM, ordem: 4 },
+          { setorId: SETOR_LAB, ordem: 5 },
+        ],
+      },
+    } as unknown as Request;
+    const putRes = criarResponseMock();
+    await controller.salvarRota(putReq, putRes);
+
+    expect(putRes.status).toHaveBeenCalledWith(200);
+    expect(modelo.slaCorteAutomaticoMin).toBe(25);
+
+    const getReq = {
+      user: { userId: USER_ID, perfilNome: 'MODELISTA', plantaId: PLANTA_ID },
+      params: { modeloId: MODELO_ID },
+      query: { plantaId: PLANTA_ID },
+    } as unknown as Request;
+    const getRes = criarResponseMock();
+    await controller.getRota(getReq, getRes);
+
+    expect(getRes.status).toHaveBeenCalledWith(200);
+    expect(getRes.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        slaCorteAutomaticoMin: 25,
+        slasPorSetor: expect.objectContaining({
+          [SETOR_ALMOX]: 5,
+          [SETOR_NAVALHA]: 5,
+          CORTE_AUTOMATICO: 25,
+          [SETOR_LECTRA]: 25,
+          [SETOR_COSTURA]: 10,
+          [SETOR_MONTAGEM]: 30,
+          [SETOR_LAB]: 60,
+        }),
+      }),
+    );
   });
 });

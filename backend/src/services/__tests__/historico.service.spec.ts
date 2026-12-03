@@ -298,4 +298,41 @@ describe('buscarMovimentacoes', () => {
     expect(csv).toContain('Data/Hora;Categoria;Ação;Descrição');
     expect(csv).toContain(`"'=CMD() Teste"`);
   });
+
+  it('usa a coluna evento_tx.tipo_lote no SQL e trata detalhes não-objeto/nulo com segurança', async () => {
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([
+      {
+        id: 'transferencia:1',
+        data_hora: '2026-10-20T14:00:00.000Z',
+        categoria: 'BIPAGEM',
+        acao: 'TRANSFERENCIA_PARCIAL',
+        descricao: 'Transferência parcial: Corte → Costura',
+        usuario_id: 'u1',
+        usuario_nome: 'Operador',
+        planta_id: 'planta-1',
+        planta_nome: 'Planta A',
+        setor_id: 's2',
+        setor_nome: 'Costura',
+        ordem_id: 'o1',
+        codigo_ordem: 'ORD-01',
+        entidade_tipo: 'eventos_transferencia',
+        entidade_id: '1',
+        dados_anteriores: null,
+        dados_novos: null,
+        detalhes: [] as unknown as Record<string, unknown>,
+        responsavel_nome: null,
+        total_linhas: '1',
+      },
+    ]);
+
+    const resultado = await buscarMovimentacoes(
+      { acessoTodasPlantas: true, plantaId: null },
+      { pagina: 1, limite: 25 },
+    );
+
+    const [sql] = vi.mocked(AppDataSource.query).mock.calls[0];
+    expect(String(sql)).toContain('evento_tx.tipo_lote');
+    expect(String(sql)).not.toContain('evento_tx."tipoLote"');
+    expect(resultado.itens[0].detalhes).toBeNull();
+  });
 });
