@@ -3,10 +3,11 @@ import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
-import { RotaModelo } from '../entities/RotaModelo';
+import { RotaModelo, TipoExecucao } from '../entities/RotaModelo';
 import { Setor } from '../entities/Setor';
 import { Planta } from '../entities/Planta';
 import { getTipoSetorIdsCorteDaOrdem } from './ordem-pecas.service';
+import { resolveSectorSla } from './setor.service';
 
 export interface RotaEtapaInput {
   setorId: string;
@@ -37,15 +38,17 @@ export interface PredecessorBloqueador {
   setorBloqueadorNome: string;
 }
 
-const REQUIRED_TYPES = [
+export const REQUIRED_TYPES = [
   'ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'COSTURA', 'MONTAGEM', 'LABORATORIO',
 ];
-const CUT_TYPES = new Set([
+export const CUT_TYPES = new Set([
   'CORTE_PONTE', 'CORTE_LECTRA', 'CORTE_ATOM',
   'CORTE_CN', 'CORTE_COURO', 'CORTE_LASER', 'CORTE_BALANCIM',
 ]);
+const CORTE_AUTOMATICO_SLA_KEY = 'CORTE_AUTOMATICO';
+const PREPARATION_TYPES = new Set(['ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'TELAS']);
 
-function normalizeCutTypeCode(valor: string): string {
+export function normalizeCutTypeCode(valor: string): string {
   const norm = valor
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -83,6 +86,239 @@ export async function lockModelConfiguration(manager: EntityManager, modeloId: s
     'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
     ['erp-modelagem:model-configuration', modeloId],
   );
+}
+
+export interface NormalizedRouteStage {
+  setorId: string;
+  setor: Setor;
+  ordem: number;
+  slaAlvoMin: number;
+  obrigatorio: boolean;
+  tipoExecucao: TipoExecucao;
+  bipagemApenasSaida: boolean;
+}
+
+export interface NormalizeRouteStagesInput {
+  rota: Array<{
+    setorId: string;
+    ordem: number;
+    slaAlvoMin?: number;
+    obrigatorio?: boolean;
+    tipoExecucao?: TipoExecucao;
+    bipagemApenasSaida?: boolean;
+  }>;
+  pecas: Peca[];
+  plantaId: string;
+  slasPorSetor?: Record<string, number> | null;
+  slaCorteAutomaticoMin?: number | null;
+  modeloSlaCorteAutomaticoMin?: number | null;
+}
+
+export async function normalizeRouteStagesForModel(
+  manager: EntityManager,
+  params: NormalizeRouteStagesInput,
+): Promise<{
+  etapas: NormalizedRouteStage[];
+  slaCorteAutomaticoMin: number | null;
+  cutSetorIds: Set<string>;
+  setoresPlanta: Setor[];
+}> {
+  const { rota, pecas, plantaId, slasPorSetor } = params;
+
+  const setoresPlanta = await manager.getRepository(Setor).find({
+    where: { plantaId, ativo: true },
+    order: { ordemFluxo: 'ASC' },
+  });
+
+  const tipoOpcaoIds = [...new Set(setoresPlanta.map((s) => s.tipoOpcaoId).filter(Boolean))];
+  const pecaOpcaoIds = [...new Set(pecas.map((p) => p.setorCorteOpcaoId).filter((id): id is string => Boolean(id)))];
+
+  const [tiposSetor, opcoesCorte] = await Promise.all([
+    tipoOpcaoIds.length > 0
+      ? manager.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds) } })
+      : Promise.resolve([]),
+    pecaOpcaoIds.length > 0
+      ? manager.getRepository(ConfigOpcao).find({
+          where: { id: In(pecaOpcaoIds), ativo: true },
+          relations: { categoria: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const tipoValorPorId = new Map(tiposSetor.map((t) => [t.id, t.valor]));
+  const setorPorId = new Map(setoresPlanta.map((s) => [s.id, s]));
+  const setorPorTipoValor = new Map<string, Setor>();
+  for (const setor of setoresPlanta) {
+    const tipoValor = tipoValorPorId.get(setor.tipoOpcaoId);
+    if (tipoValor) {
+      setorPorTipoValor.set(tipoValor, setor);
+    }
+  }
+
+  const opcaoCortePorId = new Map(opcoesCorte.map((o) => [o.id, o]));
+  const targetCutTypes = new Set<string>();
+  for (const peca of pecas) {
+    if (!peca.setorCorteOpcaoId) continue;
+    const opcao = opcaoCortePorId.get(peca.setorCorteOpcaoId);
+    if (opcao && opcao.categoria?.slug === 'subsetor_corte' && opcao.categoria?.ativo) {
+      targetCutTypes.add(normalizeCutTypeCode(opcao.valor));
+    }
+  }
+
+  const targetCutSectors: Setor[] = [];
+  for (const cutType of targetCutTypes) {
+    const setor = setorPorTipoValor.get(cutType);
+    if (setor) {
+      targetCutSectors.push(setor);
+    }
+  }
+
+  const inputSorted = [...rota].sort((a, b) => a.ordem - b.ordem);
+  const inputBySetorId = new Map(inputSorted.map((item) => [item.setorId, item]));
+  const hasSerigrafia = inputSorted.some((item) => {
+    const setor = setorPorId.get(item.setorId);
+    return setor ? tipoValorPorId.get(setor.tipoOpcaoId) === 'SERIGRAFIA' : false;
+  });
+
+  const preparationStages: NormalizedRouteStage[] = [];
+  const dublagemStages: NormalizedRouteStage[] = [];
+  const postCutInput: Array<{ item: (typeof inputSorted)[number]; setor: Setor; tipo: string }> = [];
+
+  const resolveNonCutSla = (setor: Setor, explicitSla?: number) => {
+    if (typeof explicitSla === 'number' && Number.isFinite(explicitSla) && explicitSla > 0) {
+      return explicitSla;
+    }
+    const fromMap = slasPorSetor?.[setor.id];
+    if (typeof fromMap === 'number' && Number.isFinite(fromMap) && fromMap > 0) {
+      return fromMap;
+    }
+    return resolveSectorSla(setor.slaPadraoMin);
+  };
+
+  const invalidInputSetores = rota.filter((item) => !setorPorId.has(item.setorId));
+  if (invalidInputSetores.length > 0) {
+    throw new RouteIntegrityError(
+      'Todos os setores da rota devem existir, estar ativos e pertencer à planta da ordem.',
+      'ROUTE_PLANT_MISMATCH',
+    );
+  }
+
+  for (const item of inputSorted) {
+    const setor = setorPorId.get(item.setorId);
+    if (!setor) continue;
+    const tipo = tipoValorPorId.get(setor.tipoOpcaoId) ?? '';
+
+    if (PREPARATION_TYPES.has(tipo)) {
+      if (tipo === 'TELAS' && !hasSerigrafia) {
+        continue;
+      }
+      preparationStages.push({
+        setorId: setor.id,
+        setor,
+        ordem: 1,
+        slaAlvoMin: resolveNonCutSla(setor, item.slaAlvoMin),
+        obrigatorio: true,
+        tipoExecucao: TipoExecucao.PARALELO,
+        bipagemApenasSaida: Boolean(item.bipagemApenasSaida),
+      });
+    } else if (tipo === 'CORTE_DUBLAGEM') {
+      dublagemStages.push({
+        setorId: setor.id,
+        setor,
+        ordem: 2,
+        slaAlvoMin: resolveNonCutSla(setor, item.slaAlvoMin),
+        obrigatorio: item.obrigatorio ?? true,
+        tipoExecucao: TipoExecucao.SEQUENCIAL,
+        bipagemApenasSaida: Boolean(item.bipagemApenasSaida),
+      });
+    } else if (!CUT_TYPES.has(tipo)) {
+      postCutInput.push({ item, setor, tipo });
+    }
+  }
+
+  if (hasSerigrafia && !preparationStages.some((s) => tipoValorPorId.get(s.setor.tipoOpcaoId) === 'TELAS')) {
+    const setorTelas = setorPorTipoValor.get('TELAS');
+    if (setorTelas) {
+      const telasInput = inputBySetorId.get(setorTelas.id);
+      preparationStages.push({
+        setorId: setorTelas.id,
+        setor: setorTelas,
+        ordem: 1,
+        slaAlvoMin: resolveNonCutSla(setorTelas, telasInput?.slaAlvoMin),
+        obrigatorio: true,
+        tipoExecucao: TipoExecucao.PARALELO,
+        bipagemApenasSaida: Boolean(telasInput?.bipagemApenasSaida),
+      });
+    }
+  }
+
+  let currentOrdem = preparationStages.length > 0 ? 1 : 0;
+  for (const stage of dublagemStages) {
+    stage.ordem = ++currentOrdem;
+  }
+
+  const cutOrdem = ++currentOrdem;
+  const cutSetorIds = new Set(targetCutSectors.map((s) => s.id));
+  const candidateCutSla = [
+    params.slaCorteAutomaticoMin,
+    slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY],
+    ...targetCutSectors.map((s) => inputBySetorId.get(s.id)?.slaAlvoMin),
+    ...targetCutSectors.map((s) => slasPorSetor?.[s.id]),
+    params.modeloSlaCorteAutomaticoMin,
+  ].find((val): val is number => typeof val === 'number' && Number.isFinite(val) && val > 0) ?? null;
+
+  const cutStages: NormalizedRouteStage[] = targetCutSectors.map((setor) => ({
+    setorId: setor.id,
+    setor,
+    ordem: cutOrdem,
+    slaAlvoMin: candidateCutSla ?? resolveSectorSla(setor.slaPadraoMin),
+    obrigatorio: true,
+    tipoExecucao: TipoExecucao.PARALELO,
+    bipagemApenasSaida: false,
+  }));
+
+  const postCutStages: NormalizedRouteStage[] = [];
+  let prevOriginalOrdem: number | null = null;
+  let prevWasParallel = false;
+
+  for (const { item, setor, tipo } of postCutInput) {
+    const isParallel = item.tipoExecucao === TipoExecucao.PARALELO;
+    const canShareOrder =
+      prevOriginalOrdem !== null &&
+      item.ordem === prevOriginalOrdem &&
+      (isParallel || prevWasParallel);
+    if (!canShareOrder) {
+      currentOrdem += 1;
+    }
+    prevOriginalOrdem = item.ordem;
+    prevWasParallel = isParallel;
+
+    postCutStages.push({
+      setorId: setor.id,
+      setor,
+      ordem: currentOrdem,
+      slaAlvoMin: resolveNonCutSla(setor, item.slaAlvoMin),
+      obrigatorio: REQUIRED_TYPES.includes(tipo) || tipo === 'LABORATORIO' ? true : (item.obrigatorio ?? true),
+      tipoExecucao: isParallel ? TipoExecucao.PARALELO : TipoExecucao.SEQUENCIAL,
+      bipagemApenasSaida: Boolean(item.bipagemApenasSaida),
+    });
+  }
+
+  const etapas = [
+    ...preparationStages,
+    ...dublagemStages,
+    ...cutStages,
+    ...postCutStages,
+  ];
+
+  await validateRouteIntegrity(manager, etapas, pecas, plantaId);
+
+  return {
+    etapas,
+    slaCorteAutomaticoMin: candidateCutSla ?? (cutStages[0]?.slaAlvoMin ?? null),
+    cutSetorIds,
+    setoresPlanta,
+  };
 }
 
 /** Valida o mesmo contrato para Construtor, wizard e criação individual da ordem. */

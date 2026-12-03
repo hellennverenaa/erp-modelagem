@@ -51,6 +51,13 @@ export const salvarRotaBodySchema = z
       )
       .optional()
       .nullable(),
+    slaCorteAutomaticoMin: z
+      .number()
+      .int('O SLA do corte automático deve ser um número inteiro em minutos.')
+      .min(1, 'O SLA do corte automático deve ser de pelo menos 1 minuto.')
+      .max(10080, 'O SLA do corte automático não pode exceder 10080 minutos (7 dias).')
+      .optional()
+      .nullable(),
   })
   .strict();
 

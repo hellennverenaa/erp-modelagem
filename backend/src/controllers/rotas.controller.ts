@@ -2,12 +2,17 @@ import { Request, Response } from 'express';
 import { AppDataSource } from '../config/database';
 import { RotaModelo } from '../entities/RotaModelo';
 import { Modelo } from '../entities/Modelo';
-import { OrdemTeste } from '../entities/OrdemTeste';
+import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Setor } from '../entities/Setor';
+import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { In } from 'typeorm';
 import { Peca } from '../entities/Peca';
-import { lockModelConfiguration, RouteIntegrityError, validateRouteIntegrity } from '../services/route-integrity.service';
-import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
+import {
+  lockModelConfiguration,
+  normalizeRouteStagesForModel,
+  RouteIntegrityError,
+} from '../services/route-integrity.service';
+import { assertPlantaAccess, PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
 import { cacheService } from '../services/cache.service';
@@ -15,7 +20,6 @@ import {
   CORTE_AUTOMATICO_PENDENTE_KEY,
   CORTE_AUTOMATICO_SLA_KEY,
 } from '../services/ficha-tecnica-import.service';
-import { resolveSectorSla } from '../services/setor.service';
 import {
   GetRotaQuery,
   getRotaQuerySchema,
@@ -77,11 +81,12 @@ export class RotasController {
       });
     }
 
-    const { rota, plantaId, slasPorSetor } = parseResult.data;
+    const { rota, plantaId, slasPorSetor, slaCorteAutomaticoMin } = parseResult.data;
 
     try {
       if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
       assertPlantaAccess(req, plantaId, 'Não é permitido editar a rota de outra planta.');
+      resolvePlantaScope(req, plantaId);
       const modeloRepo = AppDataSource.getRepository(Modelo);
       const modelo = await modeloRepo.findOne({ where: { id: modeloId } });
       if (!modelo) {
@@ -114,7 +119,15 @@ export class RotasController {
         await lockModelConfiguration(transactionalEntityManager, modeloId);
         const rotaRepo = transactionalEntityManager.getRepository(RotaModelo);
         const pecas = await transactionalEntityManager.getRepository(Peca).find({ where: { modeloId } });
-        await validateRouteIntegrity(transactionalEntityManager, rota, pecas, plantaId);
+        const normalized = await normalizeRouteStagesForModel(transactionalEntityManager, {
+          rota,
+          pecas,
+          plantaId,
+          slasPorSetor,
+          slaCorteAutomaticoMin,
+          modeloSlaCorteAutomaticoMin: modelo.slaCorteAutomaticoMin,
+        });
+
         const versaoAnterior = await rotaRepo.createQueryBuilder('rota')
           .select('COALESCE(MAX(rota.versao), 0)', 'versao')
           .where('rota.modeloId = :modeloId AND rota.plantaId = :plantaId', { modeloId, plantaId })
@@ -127,15 +140,14 @@ export class RotasController {
               order: { ordem: 'ASC' },
             })
           : [];
-        const setorPorId = new Map(setoresExistentes.map((setor) => [setor.id, setor]));
         const versao = versaoExistente + 1;
-        const novosItens = rota.map((item) => {
+        const novosItens = normalized.etapas.map((item) => {
           return rotaRepo.create({
             modeloId,
             plantaId,
             setorId: item.setorId,
             ordem: item.ordem,
-            slaAlvoMin: item.slaAlvoMin ?? slasPorSetor?.[item.setorId] ?? resolveSectorSla(setorPorId.get(item.setorId)?.slaPadraoMin),
+            slaAlvoMin: item.slaAlvoMin,
             obrigatorio: item.obrigatorio,
             tipoExecucao: item.tipoExecucao,
             bipagemApenasSaida: item.bipagemApenasSaida,
@@ -143,7 +155,36 @@ export class RotasController {
           });
         });
         const itensSalvos = await rotaRepo.save(novosItens);
-        const nomeSetorPorId = new Map(setoresExistentes.map((setor) => [setor.id, setor.nome]));
+
+        const slaModeloAnterior = modelo.slaCorteAutomaticoMin ?? null;
+        if (
+          normalized.slaCorteAutomaticoMin !== null &&
+          modelo.slaCorteAutomaticoMin !== normalized.slaCorteAutomaticoMin
+        ) {
+          modelo.slaCorteAutomaticoMin = normalized.slaCorteAutomaticoMin;
+          await transactionalEntityManager.getRepository(Modelo).save(modelo);
+        }
+
+        const ordemRepo = transactionalEntityManager.getRepository(OrdemTeste);
+        const ordemAguardando = await ordemRepo.findOne({
+          where: { modeloId, plantaId, status: OrdemTesteStatus.AGUARDANDO_MODELAGEM },
+          order: { createdAt: 'DESC' },
+        });
+        let ordemSincronizadaId: string | null = null;
+        if (ordemAguardando) {
+          const slasSincronizados: Record<string, number> = {};
+          for (const item of itensSalvos) {
+            slasSincronizados[item.setorId] = item.slaAlvoMin;
+          }
+          if (normalized.slaCorteAutomaticoMin !== null) {
+            slasSincronizados[CORTE_AUTOMATICO_SLA_KEY] = normalized.slaCorteAutomaticoMin;
+          }
+          ordemAguardando.slasPorSetor = slasSincronizados;
+          await ordemRepo.save(ordemAguardando);
+          ordemSincronizadaId = ordemAguardando.id;
+        }
+
+        const nomeSetorPorId = new Map(normalized.setoresPlanta.map((setor) => [setor.id, setor.nome]));
         const snapshotRota = (itens: RotaModelo[]) => itens.map((item) => ({
           setorId: item.setorId,
           setorNome: item.setor?.nome || nomeSetorPorId.get(item.setorId) || null,
@@ -153,19 +194,44 @@ export class RotasController {
           tipoExecucao: item.tipoExecucao,
           bipagemApenasSaida: item.bipagemApenasSaida,
         }));
+        const resumoEtapas = itensSalvos.map((item) => ({
+          ordem: item.ordem,
+          setorNome: nomeSetorPorId.get(item.setorId) || item.setorId,
+          slaAlvoMin: item.slaAlvoMin,
+          tipoExecucao: item.tipoExecucao,
+        }));
+
         await registrarAuditoria(transactionalEntityManager, {
           usuarioId: req.user?.userId ?? null,
           plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
-          acao: versaoExistente > 0 ? 'ROTA_ATUALIZADA' : 'ROTA_CRIADA',
+          acao: 'ROTA_MODELO_ATUALIZADA',
           entidadeTipo: 'modelos',
           entidadeId: modeloId,
           dadosAnteriores: versaoExistente > 0
-            ? { versao: versaoExistente, etapas: snapshotRota(rotaAnterior) }
+            ? {
+                versao: versaoExistente,
+                slaCorteAutomaticoMin: slaModeloAnterior,
+                etapas: snapshotRota(rotaAnterior),
+              }
             : null,
-          dadosNovos: { versao, etapas: snapshotRota(itensSalvos) },
+          dadosNovos: {
+            descricao: `Rota do modelo ${modelo.codigoProduto} (${modelo.nome}) atualizada (v${versao}) com ${itensSalvos.length} etapas.`,
+            modeloCodigo: modelo.codigoProduto,
+            modeloNome: modelo.nome,
+            versao,
+            slaCorteAutomaticoMin: normalized.slaCorteAutomaticoMin,
+            ordemSincronizadaId,
+            resumoEtapas,
+            etapas: snapshotRota(itensSalvos),
+          },
         });
-        return { itensSalvos, versao };
+        return {
+          itensSalvos,
+          versao,
+          slaCorteAutomaticoMin: normalized.slaCorteAutomaticoMin,
+          ordemSincronizadaId,
+        };
       });
 
       await cacheService.delByPattern(`rota:${modeloId}:*`);
@@ -177,6 +243,8 @@ export class RotasController {
         versao: resultado.versao,
         modeloId,
         plantaId,
+        slaCorteAutomaticoMin: resultado.slaCorteAutomaticoMin,
+        ordemSincronizadaId: resultado.ordemSincronizadaId,
         rota: resultado.itensSalvos,
       });
 
@@ -217,30 +285,53 @@ export class RotasController {
     }
 
     const { modeloId } = paramsParsed.data;
-    const { plantaId } = queryParsed.data;
+    const { plantaId: requestedPlantaId } = queryParsed.data;
 
     try {
       if (!req.user) return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
-      assertPlantaAccess(req, plantaId, 'Não é permitido consultar a rota de outra planta.');
+      if (requestedPlantaId) {
+        assertPlantaAccess(req, requestedPlantaId, 'Não é permitido consultar a rota de outra planta.');
+      }
+      const effectivePlantaId = resolvePlantaScope(req, requestedPlantaId);
+      if (!effectivePlantaId) {
+        return res.status(400).json({ error: 'plantaId é obrigatório.', code: 'VALIDATION_ERROR' });
+      }
 
-      const rotaCacheKey = `rota:${modeloId}:${plantaId}`;
+      const rotaCacheKey = `rota:${modeloId}:${effectivePlantaId}`;
       const resultadoRota = await cacheService.remember(rotaCacheKey, 1800, async () => {
         const rotaRepo = AppDataSource.getRepository(RotaModelo);
-        const [rotas, modelo, ordem] = await Promise.all([
+        const [rotas, modelo, ordem, pecas, setoresPlanta] = await Promise.all([
           rotaRepo.find({
-            where: { modeloId, plantaId },
+            where: { modeloId, plantaId: effectivePlantaId },
             relations: { setor: true },
             order: { ordem: 'ASC' },
           }),
           AppDataSource.getRepository(Modelo).findOne({
             where: { id: modeloId },
-            select: { id: true, slaCorteAutomaticoMin: true },
+            select: { id: true, nome: true, codigoProduto: true, slaCorteAutomaticoMin: true },
           }),
           AppDataSource.getRepository(OrdemTeste).findOne({
-            where: { modeloId, plantaId },
-            select: { id: true, slasPorSetor: true },
+            where: { modeloId, plantaId: effectivePlantaId },
+            select: { id: true, slasPorSetor: true, status: true },
+            order: { createdAt: 'DESC' },
+          }),
+          AppDataSource.getRepository(Peca).find({
+            where: { modeloId },
+            relations: { setorCorteOpcao: true },
+            order: { nome: 'ASC' },
+          }),
+          AppDataSource.getRepository(Setor).find({
+            where: { plantaId: effectivePlantaId, ativo: true },
+            order: { ordemFluxo: 'ASC' },
           }),
         ]);
+
+        const tipoOpcaoIds = [...new Set(setoresPlanta.map((s) => s.tipoOpcaoId).filter(Boolean))];
+        const opcoesTipo = tipoOpcaoIds.length > 0
+          ? await AppDataSource.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds) } })
+          : [];
+        const opcaoPorId = new Map(opcoesTipo.map((o) => [o.id, o]));
+
         const versao = rotas.reduce((maior, etapa) => Math.max(maior, etapa.versao || 1), 0);
         const rota = rotas.filter((etapa) => (etapa.versao || 1) === versao && etapa.setor?.ativo);
         const slaCorteAutomaticoMin =
@@ -248,7 +339,41 @@ export class RotasController {
           ordem?.slasPorSetor?.[CORTE_AUTOMATICO_PENDENTE_KEY] ??
           modelo?.slaCorteAutomaticoMin ??
           null;
-        return { versao, rota, slaCorteAutomaticoMin };
+        return {
+          versao,
+          rota,
+          slaCorteAutomaticoMin,
+          pecas: pecas.map((peca) => ({
+            id: peca.id,
+            nome: peca.nome,
+            codigoBarras: peca.codigoBarras,
+            descricao: peca.descricao,
+            catalogoPecaId: peca.catalogoPecaId,
+            setorCorteOpcaoId: peca.setorCorteOpcaoId,
+            setorCorteOpcao: peca.setorCorteOpcao
+              ? {
+                  id: peca.setorCorteOpcao.id,
+                  valor: peca.setorCorteOpcao.valor,
+                  label: peca.setorCorteOpcao.label,
+                }
+              : null,
+          })),
+          setores: setoresPlanta.map((setor) => {
+            const opcao = opcaoPorId.get(setor.tipoOpcaoId);
+            return {
+              id: setor.id,
+              nome: setor.nome,
+              plantaId: setor.plantaId,
+              tipoOpcaoId: setor.tipoOpcaoId,
+              tipoOpcaoValor: opcao?.valor ?? null,
+              tipoOpcaoLabel: opcao?.label ?? null,
+              ordemFluxo: setor.ordemFluxo,
+              isCondicional: setor.isCondicional,
+              slaPadraoMin: setor.slaPadraoMin,
+              ativo: setor.ativo,
+            };
+          }),
+        };
       });
 
       const slasPorSetor = Object.fromEntries(
@@ -267,12 +392,14 @@ export class RotasController {
 
       return res.status(200).json({
         modeloId,
-        plantaId,
+        plantaId: effectivePlantaId,
         versao: resultadoRota.versao,
         rota: resultadoRota.rota,
         slasPorSetor,
         slaCorteAutomaticoMin: resultadoRota.slaCorteAutomaticoMin,
         slasConfiguradosNaImportacao,
+        pecas: resultadoRota.pecas,
+        setores: resultadoRota.setores,
       });
 
     } catch (error: any) {
