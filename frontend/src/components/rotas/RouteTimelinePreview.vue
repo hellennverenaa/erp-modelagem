@@ -19,6 +19,7 @@ import {
   fixedStart,
   getBlockBg,
   getBlockBorder,
+  type MaquinaCorteAtivaItem,
   type RouteBlock,
   type RouteZoneId,
   type SlaConfig,
@@ -39,10 +40,12 @@ defineProps<{
     ponte: boolean
     lectra: boolean
     atom: boolean
+    balancim?: boolean
     cn: boolean
     couro: boolean
     laser: boolean
   }
+  maquinasAtivasLista: MaquinaCorteAtivaItem[]
   zoneAntesApoio: RouteBlock[]
   zoneJuntoApoio: RouteBlock[]
   zoneEntreApoioCostura: RouteBlock[]
@@ -138,87 +141,45 @@ const emit = defineEmits<{
             </div>
             <div class="tl-block-text">
               <span class="tl-block-name">Corte Automático</span>
-              <span class="tl-block-sub">Máquinas de corte</span>
+              <span class="tl-block-sub">Sub-setores vinculados às peças do modelo</span>
               <div
                 class="tl-corte-submachines"
                 style="margin-top: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.375rem"
               >
                 <span
-                  v-if="maquinasAtivas.ponte"
+                  v-for="maquina in maquinasAtivasLista"
+                  :key="maquina.tipoValor"
                   class="badge badge--fixo"
                   style="
                     font-size: 0.6875rem;
                     background: #f1f5f9;
                     border-color: #cbd5e1;
-                    color: #475569;
+                    color: #334155;
                   "
                 >
-                  Ponte
+                  {{ maquina.label }}
+                  <span
+                    v-if="maquina.pecasCount > 0"
+                    style="color: #64748b; font-weight: 500; margin-left: 0.15rem"
+                  >
+                    ({{ maquina.pecasCount }})
+                  </span>
                 </span>
                 <span
-                  v-if="maquinasAtivas.lectra"
-                  class="badge badge--fixo"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #f1f5f9;
-                    border-color: #cbd5e1;
-                    color: #475569;
-                  "
+                  v-if="maquinasAtivasLista.length === 0"
+                  style="font-size: 0.75rem; color: #94a3b8"
                 >
-                  Lectra
-                </span>
-                <span
-                  v-if="maquinasAtivas.atom"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #eff6ff;
-                    border-color: #bfdbfe;
-                    color: #1d4ed8;
-                  "
-                >
-                  Atom
-                </span>
-                <span
-                  v-if="maquinasAtivas.cn"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #eff6ff;
-                    border-color: #bfdbfe;
-                    color: #1d4ed8;
-                  "
-                >
-                  CN
-                </span>
-                <span
-                  v-if="maquinasAtivas.couro"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #eff6ff;
-                    border-color: #bfdbfe;
-                    color: #1d4ed8;
-                  "
-                >
-                  Couro
-                </span>
-                <span
-                  v-if="maquinasAtivas.laser"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #eff6ff;
-                    border-color: #bfdbfe;
-                    color: #1d4ed8;
-                  "
-                >
-                  Laser
+                  Nenhum sub-setor de corte vinculado às peças
                 </span>
               </div>
             </div>
           </div>
           <div class="tl-block-right flex-row-layout">
+            <RouteStepSlaControl
+              :sla-config="getSlaConfigForBlock('corte-automatico')"
+              @update-valor="emit('update-sla-valor', 'corte-automatico', $event)"
+              @update-unidade="emit('update-sla-unidade', 'corte-automatico', $event)"
+            />
             <span class="badge badge--fixo">
               <Lock :size="10" aria-hidden="true" />
               Fixo

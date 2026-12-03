@@ -45,11 +45,10 @@ const {
   toggleApoio,
   toggleSerigrafia,
   toggleVulcanizado,
-  toggleCorteCN,
-  toggleCorteCouro,
-  toggleCorteLaser,
   fixedStartDescription,
   maquinasAtivas,
+  maquinasAtivasLista,
+  savingRota,
   selectedModeloId,
   modelos,
   loadingModelos,
@@ -110,10 +109,12 @@ defineExpose({
           class="btn-save"
           :class="{ 'btn-save--success': saveSuccess }"
           type="button"
+          :disabled="savingRota"
           @click="salvarRota"
         >
-          <Save :size="16" aria-hidden="true" />
-          <span>{{ saveSuccess ? 'Rota Salva!' : 'Salvar Rota' }}</span>
+          <Loader2 v-if="savingRota" :size="16" class="animate-spin" aria-hidden="true" />
+          <Save v-else :size="16" aria-hidden="true" />
+          <span>{{ savingRota ? 'Salvando...' : saveSuccess ? 'Rota Salva!' : 'Salvar Rota' }}</span>
         </button>
       </template>
     </PageHeader>
@@ -217,10 +218,7 @@ defineExpose({
         v-model:toggle-apoio="toggleApoio"
         v-model:toggle-serigrafia="toggleSerigrafia"
         v-model:toggle-vulcanizado="toggleVulcanizado"
-        v-model:toggle-corte-c-n="toggleCorteCN"
-        v-model:toggle-corte-couro="toggleCorteCouro"
-        v-model:toggle-corte-laser="toggleCorteLaser"
-        :maquinas-ativas="maquinasAtivas"
+        :maquinas-ativas-lista="maquinasAtivasLista"
         @drag-start="isDragging = true"
         @drag-end="isDragging = false"
       />
@@ -235,6 +233,7 @@ defineExpose({
         :toggle-vulcanizado="toggleVulcanizado"
         :is-dragging="isDragging"
         :maquinas-ativas="maquinasAtivas"
+        :maquinas-ativas-lista="maquinasAtivasLista"
         :zone-antes-apoio="zoneAntesApoio"
         :zone-junto-apoio="zoneJuntoApoio"
         :zone-entre-apoio-costura="zoneEntreApoioCostura"
@@ -370,6 +369,12 @@ defineExpose({
 .btn-save:focus-visible {
   outline: 3px solid #1e40af;
   outline-offset: 2px;
+}
+.btn-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
 }
 .btn-save--success {
   background: linear-gradient(135deg, #166534, #15803d) !important;

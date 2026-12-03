@@ -13,6 +13,7 @@ import {
 import {
   getBlockBg,
   getBlockBorder,
+  type MaquinaCorteAtivaItem,
   type RouteBlock,
 } from '../../composables/useRouteBuilder'
 
@@ -22,17 +23,7 @@ defineProps<{
   toggleApoio: boolean
   toggleSerigrafia: boolean
   toggleVulcanizado: boolean
-  toggleCorteCN: boolean
-  toggleCorteCouro: boolean
-  toggleCorteLaser: boolean
-  maquinasAtivas: {
-    ponte: boolean
-    lectra: boolean
-    atom: boolean
-    cn: boolean
-    couro: boolean
-    laser: boolean
-  }
+  maquinasAtivasLista: MaquinaCorteAtivaItem[]
 }>()
 
 const emit = defineEmits<{
@@ -40,9 +31,6 @@ const emit = defineEmits<{
   'update:toggleApoio': [value: boolean]
   'update:toggleSerigrafia': [value: boolean]
   'update:toggleVulcanizado': [value: boolean]
-  'update:toggleCorteCN': [value: boolean]
-  'update:toggleCorteCouro': [value: boolean]
-  'update:toggleCorteLaser': [value: boolean]
   'drag-start': []
   'drag-end': []
 }>()
@@ -193,105 +181,42 @@ const emit = defineEmits<{
       </div>
     </section>
 
-    <!-- Máquinas de Corte Opcionais -->
+    <!-- Máquinas de Corte Ativas (informativo) -->
     <section class="sidebar-section">
       <h2 class="sidebar-section-title">
         <Scissors :size="14" aria-hidden="true" />
         Máquinas do Corte
       </h2>
       <p class="sidebar-hint">
-        Os sub-setores são definidos pelos vínculos das peças do modelo.
+        Sub-setores ativos automaticamente pelas peças vinculadas ao modelo.
       </p>
 
-      <div class="toggle-card">
-        <div class="toggle-info">
-          <Scissors :size="16" style="color: #0f172a" aria-hidden="true" />
-          <div>
-            <span class="toggle-label">Corte Atom</span>
-            <span class="toggle-desc">{{
-              maquinasAtivas.atom
-                ? 'Há peças vinculadas a Atom'
-                : 'Nenhuma peça vinculada a Atom'
-            }}</span>
-          </div>
-        </div>
-        <button
-          class="toggle-btn"
-          :class="{ 'toggle-btn--on': maquinasAtivas.atom }"
-          type="button"
-          disabled
-          aria-label="Corte Atom definido pelas peças"
+      <ul
+        v-if="maquinasAtivasLista.length > 0"
+        class="flex flex-col gap-1.5 m-0 p-0 list-none"
+        aria-label="Máquinas de corte ativas pelas peças do modelo"
+      >
+        <li
+          v-for="maquina in maquinasAtivasLista"
+          :key="maquina.tipoValor"
+          class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/80 text-xs"
         >
-          <ToggleRight v-if="maquinasAtivas.atom" :size="32" class="t-icon-on" />
-          <ToggleLeft v-else :size="32" class="t-icon-off" />
-        </button>
-      </div>
-
-      <div class="toggle-card">
-        <div class="toggle-info">
-          <Scissors :size="16" style="color: #0f172a" aria-hidden="true" />
-          <div>
-            <span class="toggle-label">Corte CN</span>
-            <span class="toggle-desc">Máquina de Corte Numérico</span>
-          </div>
-        </div>
-        <button
-          class="toggle-btn"
-          :class="{ 'toggle-btn--on': toggleCorteCN }"
-          type="button"
-          :aria-pressed="toggleCorteCN"
-          aria-label="Ativar Corte CN"
-          disabled
-          @click="emit('update:toggleCorteCN', !toggleCorteCN)"
-        >
-          <ToggleRight v-if="toggleCorteCN" :size="32" class="t-icon-on" />
-          <ToggleLeft v-else :size="32" class="t-icon-off" />
-        </button>
-      </div>
-
-      <div class="toggle-card">
-        <div class="toggle-info">
-          <Scissors :size="16" style="color: #0f172a" aria-hidden="true" />
-          <div>
-            <span class="toggle-label">Corte Couro</span>
-            <span class="toggle-desc">Corte manual para couro</span>
-          </div>
-        </div>
-        <button
-          class="toggle-btn"
-          :class="{ 'toggle-btn--on': toggleCorteCouro }"
-          type="button"
-          :aria-pressed="toggleCorteCouro"
-          aria-label="Ativar Corte Couro"
-          disabled
-          @click="emit('update:toggleCorteCouro', !toggleCorteCouro)"
-        >
-          <ToggleRight v-if="toggleCorteCouro" :size="32" class="t-icon-on" />
-          <ToggleLeft v-else :size="32" class="t-icon-off" />
-        </button>
-      </div>
-
-      <div class="toggle-card">
-        <div class="toggle-info">
-          <Scissors :size="16" style="color: #0f172a" aria-hidden="true" />
-          <div>
-            <span class="toggle-label">Corte Laser</span>
-            <span class="toggle-desc">Máquina de Corte a Laser</span>
-          </div>
-        </div>
-        <button
-          class="toggle-btn"
-          :class="{ 'toggle-btn--on': toggleCorteLaser }"
-          type="button"
-          :aria-pressed="toggleCorteLaser"
-          aria-label="Ativar Corte Laser"
-          disabled
-          @click="emit('update:toggleCorteLaser', !toggleCorteLaser)"
-        >
-          <ToggleRight v-if="toggleCorteLaser" :size="32" class="t-icon-on" />
-          <ToggleLeft v-else :size="32" class="t-icon-off" />
-        </button>
-      </div>
+          <span class="flex items-center gap-2 font-semibold text-slate-800">
+            <Scissors :size="13" class="text-slate-500 shrink-0" aria-hidden="true" />
+            Corte {{ maquina.label }}
+          </span>
+          <span
+            v-if="maquina.pecasCount > 0"
+            class="text-[11px] font-medium text-slate-600 tabular-nums"
+          >
+            {{ maquina.pecasCount }} {{ maquina.pecasCount === 1 ? 'peça' : 'peças' }}
+          </span>
+          <span v-else class="text-[11px] font-medium text-slate-500">Ativo</span>
+        </li>
+      </ul>
+      <p v-else class="text-xs text-slate-400 m-0 py-1">
+        Nenhuma máquina ativa pelas peças do modelo.
+      </p>
     </section>
   </aside>
 </template>

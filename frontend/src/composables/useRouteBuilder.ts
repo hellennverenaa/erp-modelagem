@@ -62,9 +62,21 @@ export interface RotaRascunhoEtapa {
   bipagemApenasSaida: boolean
 }
 
+export const CORTE_AUTOMATICO_SLA_KEY = 'CORTE_AUTOMATICO'
+export const CONFERENCIA_INICIAL_SLA_KEY = 'CONFERENCIA_INICIAL'
+
 export interface RotaSalvaPayload {
   rota: RotaRascunhoEtapa[]
   slasPorSetor: Record<string, number>
+  slaCorteAutomaticoMin?: number | null
+}
+
+export interface MaquinaCorteAtivaItem {
+  key: string
+  tipoValor: string
+  label: string
+  setorId: string
+  pecasCount: number
 }
 
 export type RouteZoneId =
@@ -91,6 +103,59 @@ export const MAP_BLOCK_TO_NOME: Record<string, string> = {
   'corte-couro': 'Corte Couro',
   'corte-laser': 'Corte Laser',
   'corte-balancim': 'Corte Balancim',
+}
+
+export const MAP_BLOCK_TO_TIPO: Record<string, string> = {
+  'corte-dublagem': 'CORTE_DUBLAGEM',
+  apoio: 'APOIO',
+  costura: 'COSTURA',
+  montagem: 'MONTAGEM',
+  laboratorio: 'LABORATORIO',
+  serigrafia: 'SERIGRAFIA',
+  bordado: 'BORDADO',
+  'costura-programada': 'COSTURA_PROGRAMADA',
+  'pre-fabricado': 'PRE_FABRICADO',
+  vulcanizado: 'VULCANIZADO',
+  'corte-cn': 'CORTE_CN',
+  'corte-couro': 'CORTE_COURO',
+  'corte-laser': 'CORTE_LASER',
+  'corte-balancim': 'CORTE_BALANCIM',
+}
+
+const CONFERENCIA_INICIAL_TIPOS = ['ALMOXARIFADO_MODELAGEM', 'NAVALHA'] as const
+const TELAS_TIPO = 'TELAS'
+const CORTE_CANONICAL_KEYS: Array<{
+  key: keyof AutoEnableMaquinas
+  tipoValor: string
+  defaultLabel: string
+}> = [
+  { key: 'ponte', tipoValor: 'CORTE_PONTE', defaultLabel: 'Ponte' },
+  { key: 'lectra', tipoValor: 'CORTE_LECTRA', defaultLabel: 'Lectra' },
+  { key: 'atom', tipoValor: 'CORTE_ATOM', defaultLabel: 'Atom' },
+  { key: 'laser', tipoValor: 'CORTE_LASER', defaultLabel: 'Laser' },
+  { key: 'cn', tipoValor: 'CORTE_CN', defaultLabel: 'CN' },
+  { key: 'couro', tipoValor: 'CORTE_COURO', defaultLabel: 'Couro' },
+  { key: 'balancim', tipoValor: 'CORTE_BALANCIM', defaultLabel: 'Balancim' },
+]
+
+export function normalizeCutTypeCode(valor: string): string {
+  const norm = valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '_')
+  return `CORTE_${norm.replace(/^CORTE_/, '')}`
+}
+
+function formatCutLabel(tipoValor: string, setorNome?: string): string {
+  if (setorNome) {
+    const stripped = setorNome.replace(/^Corte\s+/i, '').trim()
+    if (stripped) return stripped
+  }
+  const raw = tipoValor.replace(/^CORTE_/, '').replace(/_/g, ' ').trim()
+  if (raw === 'CN') return 'CN'
+  return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()
 }
 
 export const fixedStart: RouteBlock = {
@@ -261,15 +326,16 @@ export function useRouteBuilder(
   const toggleApoio = ref(false)
   const toggleSerigrafia = ref(false)
   const toggleVulcanizado = ref(false)
-  const fixedStartDescription = computed(() =>
-    toggleSerigrafia.value ? 'Almoxarifado · Navalha · Telas' : fixedStart.description,
-  )
 
   const toggleCorteCN = ref(false)
   const toggleCorteCouro = ref(false)
   const toggleCorteLaser = ref(false)
   const toggleCorteAtom = ref(false)
   const toggleCorteBalancim = ref(false)
+  const pecasDoModelo = ref<any[]>([])
+  const slaCorteAutomaticoMin = ref<number | null>(null)
+  const savingRota = ref(false)
+  let rotaAbortController: AbortController | null = null
   const maquinasDoModelo = ref<{
     ponte: boolean
     lectra: boolean
@@ -279,6 +345,137 @@ export function useRouteBuilder(
     couro: boolean
     laser: boolean
   } | null>(null)
+
+  function getPlantSetores() {
+    const targetPlantaId = plantaEfetivaId.value || selectedPlantaId.value
+    return setoresData.value.filter(
+      (item) =>
+        item.ativo !== false && (!targetPlantaId || item.plantaId === targetPlantaId),
+    )
+  }
+
+  function getSetorByTipo(tipoValor: string, fallbackNome?: string) {
+    const normalizedTipo = tipoValor.trim().toUpperCase()
+    const plantSetores = getPlantSetores()
+    const byTipo = plantSetores.find((item) => {
+      const itemTipo = String(item.tipoOpcaoValor || item.tipo || '')
+        .trim()
+        .toUpperCase()
+      return itemTipo === normalizedTipo
+    })
+    if (byTipo) return byTipo
+    if (fallbackNome) {
+      const normalizedNome = fallbackNome.trim().toLowerCase()
+      return plantSetores.find((item) => item.nome.trim().toLowerCase() === normalizedNome)
+    }
+    return undefined
+  }
+
+  function getIdByTipo(tipoValor: string, fallbackNome?: string): string {
+    const s = getSetorByTipo(tipoValor, fallbackNome)
+    if (!s && fallbackNome) {
+      console.warn(
+        `[RouteBuilder] Setor '${fallbackNome}' (${tipoValor}) não encontrado no BD para a planta '${plantaEfetivaId.value || selectedPlantaId.value}'.`,
+      )
+    }
+    return s ? s.id : ''
+  }
+
+  function getConferenciaInicialSetores(includeTelas = toggleSerigrafia.value) {
+    const tipos: string[] = [...CONFERENCIA_INICIAL_TIPOS]
+    if (includeTelas) tipos.push(TELAS_TIPO)
+    return tipos
+      .map((tipo) =>
+        getSetorByTipo(
+          tipo,
+          tipo === 'ALMOXARIFADO_MODELAGEM'
+            ? 'Almoxarifado da Modelagem'
+            : tipo === 'NAVALHA'
+              ? 'Navalha'
+              : 'Telas',
+        ),
+      )
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+  }
+
+  const fixedStartDescription = computed(() => {
+    const setoresConf = getConferenciaInicialSetores()
+    if (setoresConf.length > 0) {
+      return setoresConf.map((s) => s.nome).join(' · ')
+    }
+    return toggleSerigrafia.value ? 'Almoxarifado da Modelagem · Navalha · Telas' : 'Almoxarifado da Modelagem · Navalha'
+  })
+
+  const maquinasAtivasLista = computed<MaquinaCorteAtivaItem[]>(() => {
+    const lista: MaquinaCorteAtivaItem[] = []
+    const countsByTipo = new Map<string, number>()
+
+    for (const peca of pecasDoModelo.value) {
+      const rawValor = String(
+        peca.setorCorteOpcao?.valor || peca.setorCorteOpcao?.label || '',
+      ).trim()
+      if (!rawValor) continue
+      const tipoValor = normalizeCutTypeCode(rawValor)
+      countsByTipo.set(tipoValor, (countsByTipo.get(tipoValor) ?? 0) + 1)
+    }
+
+    if (props.autoEnableMaquinas) {
+      for (const item of CORTE_CANONICAL_KEYS) {
+        const defaultActive = item.key === 'ponte' || item.key === 'lectra'
+        const active = props.autoEnableMaquinas[item.key] ?? defaultActive
+        if (!active) continue
+        const setor = getSetorByTipo(item.tipoValor, `Corte ${item.defaultLabel}`)
+        lista.push({
+          key: String(item.key),
+          tipoValor: item.tipoValor,
+          label: formatCutLabel(item.tipoValor, setor?.nome),
+          setorId: setor?.id || '',
+          pecasCount: countsByTipo.get(item.tipoValor) ?? 0,
+        })
+      }
+      return lista
+    }
+
+    if (countsByTipo.size > 0) {
+      const canonicalOrder = new Map<string, number>(
+        CORTE_CANONICAL_KEYS.map((c, idx) => [c.tipoValor, idx]),
+      )
+      const tiposOrdenados = [...countsByTipo.keys()].sort((a, b) => {
+        const ordA = canonicalOrder.get(a) ?? 999
+        const ordB = canonicalOrder.get(b) ?? 999
+        if (ordA !== ordB) return ordA - ordB
+        return a.localeCompare(b)
+      })
+      for (const tipoValor of tiposOrdenados) {
+        const setor = getSetorByTipo(tipoValor, `Corte ${formatCutLabel(tipoValor)}`)
+        lista.push({
+          key: tipoValor.replace(/^CORTE_/, '').toLowerCase(),
+          tipoValor,
+          label: formatCutLabel(tipoValor, setor?.nome),
+          setorId: setor?.id || '',
+          pecasCount: countsByTipo.get(tipoValor) ?? 0,
+        })
+      }
+      return lista
+    }
+
+    if (maquinasDoModelo.value) {
+      for (const item of CORTE_CANONICAL_KEYS) {
+        if (!maquinasDoModelo.value[item.key]) continue
+        const setor = getSetorByTipo(item.tipoValor, `Corte ${item.defaultLabel}`)
+        lista.push({
+          key: String(item.key),
+          tipoValor: item.tipoValor,
+          label: formatCutLabel(item.tipoValor, setor?.nome),
+          setorId: setor?.id || '',
+          pecasCount: 0,
+        })
+      }
+      return lista
+    }
+
+    return lista
+  })
 
   const maquinasAtivas = computed(() => {
     if (props.autoEnableMaquinas) {
@@ -290,6 +487,18 @@ export function useRouteBuilder(
         cn: props.autoEnableMaquinas.cn ?? false,
         couro: props.autoEnableMaquinas.couro ?? false,
         laser: props.autoEnableMaquinas.laser ?? false,
+      }
+    }
+    const activeTypes = new Set(maquinasAtivasLista.value.map((m) => m.tipoValor))
+    if (activeTypes.size > 0 || pecasDoModelo.value.length > 0) {
+      return {
+        ponte: activeTypes.has('CORTE_PONTE'),
+        lectra: activeTypes.has('CORTE_LECTRA'),
+        atom: activeTypes.has('CORTE_ATOM'),
+        balancim: activeTypes.has('CORTE_BALANCIM'),
+        cn: activeTypes.has('CORTE_CN'),
+        couro: activeTypes.has('CORTE_COURO'),
+        laser: activeTypes.has('CORTE_LASER'),
       }
     }
     if (maquinasDoModelo.value) return maquinasDoModelo.value
@@ -370,7 +579,30 @@ export function useRouteBuilder(
 
   function getSetorIdForBlock(block: RouteBlock | string): string {
     if (!block) return ''
-    if (typeof block === 'string') return getId(block)
+    if (typeof block === 'string') {
+      const normalized = block.trim().toLowerCase()
+      if (normalized === 'conferencia-inicial' || normalized === 'conferência inicial') {
+        return CONFERENCIA_INICIAL_SLA_KEY
+      }
+      if (normalized === 'corte-automatico' || normalized === 'corte automático') {
+        return CORTE_AUTOMATICO_SLA_KEY
+      }
+      if (MAP_BLOCK_TO_TIPO[block]) {
+        return getIdByTipo(MAP_BLOCK_TO_TIPO[block], MAP_BLOCK_TO_NOME[block] || block)
+      }
+      const entryByNome = Object.entries(MAP_BLOCK_TO_NOME).find(
+        ([, nome]) => nome.trim().toLowerCase() === normalized,
+      )
+      if (entryByNome && MAP_BLOCK_TO_TIPO[entryByNome[0]]) {
+        return getIdByTipo(MAP_BLOCK_TO_TIPO[entryByNome[0]], entryByNome[1])
+      }
+      return getId(block)
+    }
+    if (block.id === 'conferencia-inicial') return CONFERENCIA_INICIAL_SLA_KEY
+    if (block.id === 'corte-automatico') return CORTE_AUTOMATICO_SLA_KEY
+    if (block.id && MAP_BLOCK_TO_TIPO[block.id]) {
+      return getIdByTipo(MAP_BLOCK_TO_TIPO[block.id], MAP_BLOCK_TO_NOME[block.id] || block.label)
+    }
     if (block.id && MAP_BLOCK_TO_NOME[block.id]) {
       return getId(MAP_BLOCK_TO_NOME[block.id])
     }
@@ -384,21 +616,106 @@ export function useRouteBuilder(
     return v
   }
 
+  function minutesToSlaConfig(rawMin: number): SlaConfig {
+    const safeMin = Math.max(1, Math.round(Number(rawMin) || 60))
+    if (safeMin % 1440 === 0 && safeMin >= 1440) {
+      return { valor: safeMin / 1440, unidade: 'd' }
+    }
+    if (safeMin % 60 === 0 && safeMin >= 60) {
+      return { valor: safeMin / 60, unidade: 'h' }
+    }
+    return { valor: safeMin, unidade: 'min' }
+  }
+
+  function resolveConferenciaInicialSlaMin(): number {
+    const explicit = sectorSlaMap.value[CONFERENCIA_INICIAL_SLA_KEY]
+    if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) {
+      return explicit
+    }
+    const setoresConf = getConferenciaInicialSetores(true)
+    for (const setor of setoresConf) {
+      const fromMap = sectorSlaMap.value[setor.id]
+      if (typeof fromMap === 'number' && Number.isFinite(fromMap) && fromMap > 0) {
+        return fromMap
+      }
+    }
+    for (const setor of setoresConf) {
+      const fromDb = Number(setor.slaPadraoMin)
+      if (Number.isFinite(fromDb) && fromDb > 0) {
+        return fromDb
+      }
+    }
+    return 120
+  }
+
+  function resolveCorteAutomaticoSlaMin(): number {
+    if (
+      typeof slaCorteAutomaticoMin.value === 'number' &&
+      Number.isFinite(slaCorteAutomaticoMin.value) &&
+      slaCorteAutomaticoMin.value > 0
+    ) {
+      return slaCorteAutomaticoMin.value
+    }
+    const fromKey = sectorSlaMap.value[CORTE_AUTOMATICO_SLA_KEY]
+    if (typeof fromKey === 'number' && Number.isFinite(fromKey) && fromKey > 0) {
+      return fromKey
+    }
+    for (const machine of maquinasAtivasLista.value) {
+      if (!machine.setorId) continue
+      const fromMap = sectorSlaMap.value[machine.setorId]
+      if (typeof fromMap === 'number' && Number.isFinite(fromMap) && fromMap > 0) {
+        return fromMap
+      }
+    }
+    for (const machine of maquinasAtivasLista.value) {
+      if (!machine.setorId) continue
+      const setorDb = setoresData.value.find((item) => item.id === machine.setorId)
+      const fromDb = Number(setorDb?.slaPadraoMin)
+      if (Number.isFinite(fromDb) && fromDb > 0) {
+        return fromDb
+      }
+    }
+    const anyCutSetor = getPlantSetores().find((item) => {
+      const tipo = String(item.tipoOpcaoValor || item.tipo || '').trim().toUpperCase()
+      return tipo.startsWith('CORTE_') && tipo !== 'CORTE_DUBLAGEM'
+    })
+    const fromAnyCutDb = Number(anyCutSetor?.slaPadraoMin)
+    if (Number.isFinite(fromAnyCutDb) && fromAnyCutDb > 0) {
+      return fromAnyCutDb
+    }
+    return 120
+  }
+
+  function syncBlockSlaMinutes(sId: string, mins: number) {
+    if (!sId) return
+    sectorSlaMap.value[sId] = mins
+    if (sId === CONFERENCIA_INICIAL_SLA_KEY) {
+      for (const setor of getConferenciaInicialSetores(true)) {
+        sectorSlaMap.value[setor.id] = mins
+      }
+    } else if (sId === CORTE_AUTOMATICO_SLA_KEY) {
+      slaCorteAutomaticoMin.value = mins
+      for (const machine of maquinasAtivasLista.value) {
+        if (machine.setorId) {
+          sectorSlaMap.value[machine.setorId] = mins
+        }
+      }
+    }
+  }
+
   function getSlaConfigForBlock(block: RouteBlock | string): SlaConfig {
     const sId = getSetorIdForBlock(block)
     if (!sectorSlaConfigMap.value[sId]) {
-      const setorPadrao = setoresData.value.find((item) => item.id === sId)?.slaPadraoMin
-      const rawMin = sectorSlaMap.value[sId] ?? setorPadrao ?? 120
-      let valor = rawMin
-      let unidade: SlaUnit = 'min'
-      if (rawMin % 1440 === 0 && rawMin >= 1440) {
-        valor = rawMin / 1440
-        unidade = 'd'
-      } else if (rawMin % 60 === 0 && rawMin >= 60) {
-        valor = rawMin / 60
-        unidade = 'h'
+      let rawMin: number
+      if (sId === CONFERENCIA_INICIAL_SLA_KEY) {
+        rawMin = resolveConferenciaInicialSlaMin()
+      } else if (sId === CORTE_AUTOMATICO_SLA_KEY) {
+        rawMin = resolveCorteAutomaticoSlaMin()
+      } else {
+        const setorPadrao = setoresData.value.find((item) => item.id === sId)?.slaPadraoMin
+        rawMin = sectorSlaMap.value[sId] ?? setorPadrao ?? 120
       }
-      sectorSlaConfigMap.value[sId] = { valor, unidade }
+      sectorSlaConfigMap.value[sId] = minutesToSlaConfig(rawMin)
     }
     return sectorSlaConfigMap.value[sId]
   }
@@ -407,18 +724,14 @@ export function useRouteBuilder(
     const cfg = getSlaConfigForBlock(block)
     cfg.valor = Math.max(1, Number(val) || 1)
     const sId = getSetorIdForBlock(block)
-    if (sId) {
-      sectorSlaMap.value[sId] = calculateMinutes(cfg.valor, cfg.unidade)
-    }
+    syncBlockSlaMinutes(sId, calculateMinutes(cfg.valor, cfg.unidade))
   }
 
   function updateSlaUnidade(block: RouteBlock | string, unit: SlaUnit) {
     const cfg = getSlaConfigForBlock(block)
     cfg.unidade = unit
     const sId = getSetorIdForBlock(block)
-    if (sId) {
-      sectorSlaMap.value[sId] = calculateMinutes(cfg.valor, cfg.unidade)
-    }
+    syncBlockSlaMinutes(sId, calculateMinutes(cfg.valor, cfg.unidade))
   }
 
   function getZonaArray(zonaId: RouteZoneId) {
@@ -498,6 +811,9 @@ export function useRouteBuilder(
     resetarRota(false)
     sectorSlaMap.value = {}
     sectorSlaConfigMap.value = {}
+    slaCorteAutomaticoMin.value = null
+    pecasDoModelo.value = []
+    maquinasDoModelo.value = null
   }
 
   const fullTimeline = computed<TimelineBlock[]>(() => {
@@ -601,6 +917,7 @@ export function useRouteBuilder(
   }
 
   async function salvarRota() {
+    if (savingRota.value) return
     if (!podeSalvarRota.value) {
       showToast('Seu perfil não pode editar rotas de produção.', 'error')
       return
@@ -617,208 +934,129 @@ export function useRouteBuilder(
       return
     }
 
-    if (setoresData.value.length === 0) {
-      await carregarSetores(true)
-    }
+    savingRota.value = true
+    try {
+      if (setoresData.value.length === 0) {
+        await carregarSetores(true)
+      }
 
-    const maquinas = maquinasAtivas.value
-    const temCorteValido =
-      maquinas.lectra ||
-      maquinas.ponte ||
-      maquinas.atom ||
-      maquinas.balancim ||
-      maquinas.cn ||
-      maquinas.couro ||
-      maquinas.laser
-    if (!temCorteValido) {
-      showToast(
-        'Vincule ao menos uma peça a um sub-setor de corte válido antes de montar a rota.',
-        'error',
-      )
-      return
-    }
+      const maquinasList = maquinasAtivasLista.value
+      const maquinas = maquinasAtivas.value
+      const temCorteValido =
+        maquinasList.length > 0 ||
+        maquinas.lectra ||
+        maquinas.ponte ||
+        maquinas.atom ||
+        maquinas.balancim ||
+        maquinas.cn ||
+        maquinas.couro ||
+        maquinas.laser
+      if (!temCorteValido) {
+        showToast(
+          'Vincule ao menos uma peça a um sub-setor de corte válido antes de montar a rota.',
+          'error',
+        )
+        return
+      }
 
-    const blocosFlutuantes = [
-      ...zoneAntesApoio.value,
-      ...zoneJuntoApoio.value,
-      ...zoneEntreApoioCostura.value,
-      ...zoneJuntoCostura.value,
-      ...zoneEntreCosturaMontagem.value,
-      ...zoneJuntoMontagem.value,
-      ...zonePosMontagem.value,
-    ]
-    const nomesEsperados = [
-      'Almoxarifado da Modelagem',
-      'Navalha',
-      ...(toggleSerigrafia.value ? ['Telas'] : []),
-      ...(toggleCorteDublagem.value ? ['Corte Dublagem'] : []),
-      ...(maquinas.ponte ? ['Corte Ponte'] : []),
-      ...(maquinas.lectra ? ['Corte Lectra'] : []),
-      ...(maquinas.atom ? ['Corte Atom'] : []),
-      ...(maquinas.cn ? ['Corte CN'] : []),
-      ...(maquinas.couro ? ['Corte Couro'] : []),
-      ...(maquinas.laser ? ['Corte Laser'] : []),
-      ...(maquinas.balancim ? ['Corte Balancim'] : []),
-      ...(toggleSerigrafia.value ? ['Serigrafia'] : []),
-      ...(toggleApoio.value ? ['Apoio'] : []),
-      'Costura',
-      'Montagem',
-      'Laboratório',
-      ...(toggleVulcanizado.value ? ['Vulcanizado'] : []),
-      ...blocosFlutuantes.map((bloco) => MAP_BLOCK_TO_NOME[bloco.id] || bloco.label),
-    ]
-    const setoresAusentes = [...new Set(nomesEsperados.filter((nome) => !getId(nome)))]
-    if (setoresAusentes.length > 0) {
-      showToast(
-        `A rota não foi salva. A planta selecionada não possui: ${setoresAusentes.join(', ')}.`,
-        'error',
-      )
-      return
-    }
+      const almoxId = getIdByTipo('ALMOXARIFADO_MODELAGEM', 'Almoxarifado da Modelagem')
+      const navalhaId = getIdByTipo('NAVALHA', 'Navalha')
+      const telasId = toggleSerigrafia.value ? getIdByTipo('TELAS', 'Telas') : ''
+      const dublagemId = toggleCorteDublagem.value ? getIdByTipo('CORTE_DUBLAGEM', 'Corte Dublagem') : ''
+      const serigrafiaId = toggleSerigrafia.value ? getIdByTipo('SERIGRAFIA', 'Serigrafia') : ''
+      const apoioId = toggleApoio.value ? getIdByTipo('APOIO', 'Apoio') : ''
+      const costuraId = getIdByTipo('COSTURA', 'Costura')
+      const montagemId = getIdByTipo('MONTAGEM', 'Montagem')
+      const vulcanizadoId = toggleVulcanizado.value ? getIdByTipo('VULCANIZADO', 'Vulcanizado') : ''
+      const laboratorioId = getIdByTipo('LABORATORIO', 'Laboratório')
 
-    const rotaSalvar: RotaRascunhoEtapa[] = []
-    let currentOrdem = 1
+      const blocosFlutuantes = [
+        ...zoneAntesApoio.value,
+        ...zoneJuntoApoio.value,
+        ...zoneEntreApoioCostura.value,
+        ...zoneJuntoCostura.value,
+        ...zoneEntreCosturaMontagem.value,
+        ...zoneJuntoMontagem.value,
+        ...zonePosMontagem.value,
+      ]
 
-    const confOrdem = currentOrdem
-    rotaSalvar.push({
-      setorId: getId('Almoxarifado da Modelagem'),
-      ordem: confOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'PARALELO',
-      bipagemApenasSaida: false,
-    })
-    rotaSalvar.push({
-      setorId: getId('Navalha'),
-      ordem: confOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'PARALELO',
-      bipagemApenasSaida: false,
-    })
-    if (toggleSerigrafia.value) {
+      const setoresAusentes: string[] = []
+      if (!almoxId) setoresAusentes.push('Almoxarifado da Modelagem')
+      if (!navalhaId) setoresAusentes.push('Navalha')
+      if (toggleSerigrafia.value && !telasId) setoresAusentes.push('Telas')
+      if (toggleCorteDublagem.value && !dublagemId) setoresAusentes.push('Corte Dublagem')
+      for (const machine of maquinasList) {
+        if (!machine.setorId) {
+          setoresAusentes.push(`Corte ${machine.label}`)
+        }
+      }
+      if (toggleSerigrafia.value && !serigrafiaId) setoresAusentes.push('Serigrafia')
+      if (toggleApoio.value && !apoioId) setoresAusentes.push('Apoio')
+      if (!costuraId) setoresAusentes.push('Costura')
+      if (!montagemId) setoresAusentes.push('Montagem')
+      if (!laboratorioId) setoresAusentes.push('Laboratório')
+      if (toggleVulcanizado.value && !vulcanizadoId) setoresAusentes.push('Vulcanizado')
+      for (const bloco of blocosFlutuantes) {
+        if (!getSetorIdForBlock(bloco)) {
+          setoresAusentes.push(MAP_BLOCK_TO_NOME[bloco.id] || bloco.label)
+        }
+      }
+
+      if (setoresAusentes.length > 0) {
+        showToast(
+          `A rota não foi salva. A planta selecionada não possui: ${[...new Set(setoresAusentes)].join(', ')}.`,
+          'error',
+        )
+        return
+      }
+
+      const rotaSalvar: RotaRascunhoEtapa[] = []
+      let currentOrdem = 1
+
+      const confOrdem = currentOrdem
       rotaSalvar.push({
-        setorId: getId('Telas'),
+        setorId: almoxId,
         ordem: confOrdem,
         obrigatorio: true,
         tipoExecucao: 'PARALELO',
         bipagemApenasSaida: false,
       })
-    }
-    currentOrdem++
-
-    if (toggleCorteDublagem.value) {
       rotaSalvar.push({
-        setorId: getId('Corte Dublagem'),
-        ordem: currentOrdem++,
-        obrigatorio: true,
-        tipoExecucao: 'SEQUENCIAL',
-        bipagemApenasSaida: false,
-      })
-    }
-
-    const subsetoresOrdem = currentOrdem
-    if (maquinas.ponte) {
-      rotaSalvar.push({
-        setorId: getId('Corte Ponte'),
-        ordem: subsetoresOrdem,
+        setorId: navalhaId,
+        ordem: confOrdem,
         obrigatorio: true,
         tipoExecucao: 'PARALELO',
         bipagemApenasSaida: false,
       })
-    }
-    if (maquinas.lectra) {
-      rotaSalvar.push({
-        setorId: getId('Corte Lectra'),
-        ordem: subsetoresOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'PARALELO',
-        bipagemApenasSaida: false,
-      })
-    }
-    if (maquinas.atom) {
-      rotaSalvar.push({
-        setorId: getId('Corte Atom'),
-        ordem: subsetoresOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'PARALELO',
-        bipagemApenasSaida: false,
-      })
-    }
-    if (maquinas.cn) {
-      rotaSalvar.push({
-        setorId: getId('Corte CN'),
-        ordem: subsetoresOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'PARALELO',
-        bipagemApenasSaida: false,
-      })
-    }
-    if (maquinas.couro) {
-      rotaSalvar.push({
-        setorId: getId('Corte Couro'),
-        ordem: subsetoresOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'PARALELO',
-        bipagemApenasSaida: false,
-      })
-    }
-    if (maquinas.laser) {
-      rotaSalvar.push({
-        setorId: getId('Corte Laser'),
-        ordem: subsetoresOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'PARALELO',
-        bipagemApenasSaida: false,
-      })
-    }
-    if (maquinas.balancim) {
-      rotaSalvar.push({
-        setorId: getId('Corte Balancim'),
-        ordem: subsetoresOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'PARALELO',
-        bipagemApenasSaida: false,
-      })
-    }
-    currentOrdem++
-
-    if (toggleSerigrafia.value) {
-      rotaSalvar.push({
-        setorId: getId('Serigrafia'),
-        ordem: currentOrdem++,
-        obrigatorio: false,
-        tipoExecucao: 'SEQUENCIAL',
-        bipagemApenasSaida: false,
-      })
-    }
-
-    for (const block of zoneAntesApoio.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
+      if (toggleSerigrafia.value) {
         rotaSalvar.push({
-          setorId: sId,
+          setorId: telasId,
+          ordem: confOrdem,
+          obrigatorio: true,
+          tipoExecucao: 'PARALELO',
+          bipagemApenasSaida: false,
+        })
+      }
+      currentOrdem++
+
+      if (toggleCorteDublagem.value) {
+        rotaSalvar.push({
+          setorId: dublagemId,
           ordem: currentOrdem++,
           obrigatorio: true,
           tipoExecucao: 'SEQUENCIAL',
           bipagemApenasSaida: false,
         })
       }
-    }
 
-    if (toggleApoio.value) {
-      const apoioOrdem = currentOrdem
-      rotaSalvar.push({
-        setorId: getId('Apoio'),
-        ordem: apoioOrdem,
-        obrigatorio: true,
-        tipoExecucao: 'SEQUENCIAL',
-        bipagemApenasSaida: true,
-      })
-      for (const block of zoneJuntoApoio.value) {
-        const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-        if (sId) {
+      const subsetoresOrdem = currentOrdem
+      const cutSetorIdsSet = new Set<string>()
+      for (const machine of maquinasList) {
+        if (machine.setorId && !cutSetorIdsSet.has(machine.setorId)) {
+          cutSetorIdsSet.add(machine.setorId)
           rotaSalvar.push({
-            setorId: sId,
-            ordem: apoioOrdem,
+            setorId: machine.setorId,
+            ordem: subsetoresOrdem,
             obrigatorio: true,
             tipoExecucao: 'PARALELO',
             bipagemApenasSaida: false,
@@ -826,133 +1064,194 @@ export function useRouteBuilder(
         }
       }
       currentOrdem++
-    }
 
-    for (const block of zoneEntreApoioCostura.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
+      if (toggleSerigrafia.value) {
         rotaSalvar.push({
-          setorId: sId,
+          setorId: serigrafiaId,
           ordem: currentOrdem++,
-          obrigatorio: true,
+          obrigatorio: false,
           tipoExecucao: 'SEQUENCIAL',
           bipagemApenasSaida: false,
         })
       }
-    }
 
-    const costuraOrdem = currentOrdem
-    rotaSalvar.push({
-      setorId: getId('Costura'),
-      ordem: costuraOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'SEQUENCIAL',
-      bipagemApenasSaida: false,
-    })
-    for (const block of zoneJuntoCostura.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
-        rotaSalvar.push({
-          setorId: sId,
-          ordem: costuraOrdem,
-          obrigatorio: true,
-          tipoExecucao: 'PARALELO',
-          bipagemApenasSaida: false,
-        })
+      for (const block of zoneAntesApoio.value) {
+        const sId = getSetorIdForBlock(block)
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: currentOrdem++,
+            obrigatorio: true,
+            tipoExecucao: 'SEQUENCIAL',
+            bipagemApenasSaida: false,
+          })
+        }
       }
-    }
-    currentOrdem++
 
-    for (const block of zoneEntreCosturaMontagem.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
+      if (toggleApoio.value) {
+        const apoioOrdem = currentOrdem
         rotaSalvar.push({
-          setorId: sId,
-          ordem: currentOrdem++,
+          setorId: apoioId,
+          ordem: apoioOrdem,
           obrigatorio: true,
           tipoExecucao: 'SEQUENCIAL',
-          bipagemApenasSaida: false,
+          bipagemApenasSaida: true,
         })
+        for (const block of zoneJuntoApoio.value) {
+          const sId = getSetorIdForBlock(block)
+          if (sId) {
+            rotaSalvar.push({
+              setorId: sId,
+              ordem: apoioOrdem,
+              obrigatorio: true,
+              tipoExecucao: 'PARALELO',
+              bipagemApenasSaida: false,
+            })
+          }
+        }
+        currentOrdem++
       }
-    }
 
-    const montagemOrdem = currentOrdem
-    rotaSalvar.push({
-      setorId: getId('Montagem'),
-      ordem: montagemOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'SEQUENCIAL',
-      bipagemApenasSaida: false,
-    })
-    for (const block of zoneJuntoMontagem.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
-        rotaSalvar.push({
-          setorId: sId,
-          ordem: montagemOrdem,
-          obrigatorio: true,
-          tipoExecucao: 'PARALELO',
-          bipagemApenasSaida: false,
-        })
+      for (const block of zoneEntreApoioCostura.value) {
+        const sId = getSetorIdForBlock(block)
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: currentOrdem++,
+            obrigatorio: true,
+            tipoExecucao: 'SEQUENCIAL',
+            bipagemApenasSaida: false,
+          })
+        }
       }
-    }
-    if (toggleVulcanizado.value) {
+
+      const costuraOrdem = currentOrdem
       rotaSalvar.push({
-        setorId: getId('Vulcanizado'),
-        ordem: montagemOrdem,
-        obrigatorio: false,
-        tipoExecucao: 'PARALELO',
+        setorId: costuraId,
+        ordem: costuraOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'SEQUENCIAL',
         bipagemApenasSaida: false,
       })
-    }
-    currentOrdem++
+      for (const block of zoneJuntoCostura.value) {
+        const sId = getSetorIdForBlock(block)
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: costuraOrdem,
+            obrigatorio: true,
+            tipoExecucao: 'PARALELO',
+            bipagemApenasSaida: false,
+          })
+        }
+      }
+      currentOrdem++
 
-    for (const block of zonePosMontagem.value) {
-      const sId = getId(MAP_BLOCK_TO_NOME[block.id])
-      if (sId) {
+      for (const block of zoneEntreCosturaMontagem.value) {
+        const sId = getSetorIdForBlock(block)
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: currentOrdem++,
+            obrigatorio: true,
+            tipoExecucao: 'SEQUENCIAL',
+            bipagemApenasSaida: false,
+          })
+        }
+      }
+
+      const montagemOrdem = currentOrdem
+      rotaSalvar.push({
+        setorId: montagemId,
+        ordem: montagemOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'SEQUENCIAL',
+        bipagemApenasSaida: false,
+      })
+      for (const block of zoneJuntoMontagem.value) {
+        const sId = getSetorIdForBlock(block)
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: montagemOrdem,
+            obrigatorio: true,
+            tipoExecucao: 'PARALELO',
+            bipagemApenasSaida: false,
+          })
+        }
+      }
+      if (toggleVulcanizado.value) {
         rotaSalvar.push({
-          setorId: sId,
-          ordem: currentOrdem++,
-          obrigatorio: true,
-          tipoExecucao: 'SEQUENCIAL',
+          setorId: vulcanizadoId,
+          ordem: montagemOrdem,
+          obrigatorio: false,
+          tipoExecucao: 'PARALELO',
           bipagemApenasSaida: false,
         })
       }
-    }
+      currentOrdem++
 
-    rotaSalvar.push({
-      setorId: getId('Laboratório'),
-      ordem: currentOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'SEQUENCIAL',
-      bipagemApenasSaida: false,
-    })
-
-    if (rotaSalvar.some((etapa) => !etapa.setorId)) {
-      showToast('A rota contém setores sem cadastro na planta selecionada.', 'error')
-      return
-    }
-
-    const slasPorSetor: Record<string, number> = {}
-    for (const r of rotaSalvar) {
-      if (r.setorId) {
-        slasPorSetor[r.setorId] = sectorSlaMap.value[r.setorId] ?? 120
+      for (const block of zonePosMontagem.value) {
+        const sId = getSetorIdForBlock(block)
+        if (sId) {
+          rotaSalvar.push({
+            setorId: sId,
+            ordem: currentOrdem++,
+            obrigatorio: true,
+            tipoExecucao: 'SEQUENCIAL',
+            bipagemApenasSaida: false,
+          })
+        }
       }
-    }
 
-    const payload: RotaSalvaPayload = { rota: rotaSalvar, slasPorSetor }
-    if (props.isWizardMode && !modelId) {
-      showToast('Rota pronta. Ela será persistida ao finalizar o novo teste.', 'success')
-      markSaveSuccess()
-      onRotaSalva(payload)
-      return
-    }
+      rotaSalvar.push({
+        setorId: laboratorioId,
+        ordem: currentOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'SEQUENCIAL',
+        bipagemApenasSaida: false,
+      })
 
-    try {
+      if (rotaSalvar.some((etapa) => !etapa.setorId)) {
+        showToast('A rota contém setores sem cadastro na planta selecionada.', 'error')
+        return
+      }
+
+      const confSetorIds = new Set(getConferenciaInicialSetores(true).map((s) => s.id))
+      const confSlaMin = resolveConferenciaInicialSlaMin()
+      const corteSlaMin = resolveCorteAutomaticoSlaMin()
+
+      const slasPorSetor: Record<string, number> = {}
+      for (const r of rotaSalvar) {
+        if (!r.setorId) continue
+        if (confSetorIds.has(r.setorId)) {
+          slasPorSetor[r.setorId] = confSlaMin
+        } else if (cutSetorIdsSet.has(r.setorId)) {
+          slasPorSetor[r.setorId] = corteSlaMin
+        } else {
+          const setorDb = setoresData.value.find((item) => item.id === r.setorId)
+          slasPorSetor[r.setorId] = sectorSlaMap.value[r.setorId] ?? setorDb?.slaPadraoMin ?? 120
+        }
+      }
+      slasPorSetor[CORTE_AUTOMATICO_SLA_KEY] = corteSlaMin
+
+      const payload: RotaSalvaPayload = {
+        rota: rotaSalvar,
+        slasPorSetor,
+        slaCorteAutomaticoMin: corteSlaMin,
+      }
+      if (props.isWizardMode && !modelId) {
+        showToast('Rota pronta. Ela será persistida ao finalizar o novo teste.', 'success')
+        markSaveSuccess()
+        onRotaSalva(payload)
+        return
+      }
+
       const response = await api.put(`/rotas/${modelId}`, {
         plantaId,
         rota: rotaSalvar,
         slasPorSetor,
+        slaCorteAutomaticoMin: corteSlaMin,
       })
       if (response.status === 200) {
         showToast(
@@ -970,6 +1269,8 @@ export function useRouteBuilder(
       console.error(err)
       const errorMsg = err?.response?.data?.error || 'Erro ao conectar no servidor para salvar a rota.'
       showToast(errorMsg, 'error')
+    } finally {
+      savingRota.value = false
     }
   }
 
@@ -987,32 +1288,38 @@ export function useRouteBuilder(
     }
   }
 
+  function applyPecasToState(pecasList: any[]) {
+    pecasDoModelo.value = pecasList
+    const valores = pecasList.map((peca: any) =>
+      String(peca.setorCorteOpcao?.valor || peca.setorCorteOpcao?.label || '')
+        .trim()
+        .toUpperCase(),
+    )
+    const usa = (termo: string) =>
+      valores.some((valor: string) => valor === termo || valor.endsWith(`_${termo}`))
+    maquinasDoModelo.value = {
+      ponte: usa('PONTE'),
+      lectra: usa('LECTRA'),
+      atom: usa('ATOM'),
+      balancim: usa('BALANCIM'),
+      cn: usa('CN'),
+      couro: usa('COURO'),
+      laser: usa('LASER'),
+    }
+    toggleCorteAtom.value = maquinasDoModelo.value.atom
+    toggleCorteBalancim.value = maquinasDoModelo.value.balancim
+    toggleCorteCN.value = maquinasDoModelo.value.cn
+    toggleCorteCouro.value = maquinasDoModelo.value.couro
+    toggleCorteLaser.value = maquinasDoModelo.value.laser
+  }
+
   async function carregarMaquinasDoModelo(modeloId: string) {
     if (props.autoEnableMaquinas) return
     maquinasDoModelo.value = null
+    pecasDoModelo.value = []
     try {
       const { data } = await api.get(`/admin/modelos/${modeloId}`)
-      const valores = (data.pecas || []).map((peca: any) =>
-        String(peca.setorCorteOpcao?.valor || peca.setorCorteOpcao?.label || '')
-          .trim()
-          .toUpperCase(),
-      )
-      const usa = (termo: string) =>
-        valores.some((valor: string) => valor === termo || valor.endsWith(`_${termo}`))
-      maquinasDoModelo.value = {
-        ponte: usa('PONTE'),
-        lectra: usa('LECTRA'),
-        atom: usa('ATOM'),
-        balancim: usa('BALANCIM'),
-        cn: usa('CN'),
-        couro: usa('COURO'),
-        laser: usa('LASER'),
-      }
-      toggleCorteAtom.value = maquinasDoModelo.value.atom
-      toggleCorteBalancim.value = maquinasDoModelo.value.balancim
-      toggleCorteCN.value = maquinasDoModelo.value.cn
-      toggleCorteCouro.value = maquinasDoModelo.value.couro
-      toggleCorteLaser.value = maquinasDoModelo.value.laser
+      applyPecasToState(Array.isArray(data?.pecas) ? data.pecas : [])
     } catch (err) {
       console.error('[RouteBuilder] Falha ao carregar sub-setores das peças:', err)
       showToast('Não foi possível carregar os sub-setores vinculados às peças do modelo.', 'error')
@@ -1022,44 +1329,109 @@ export function useRouteBuilder(
   async function carregarRotaDoModelo(modeloId: string) {
     if (!modeloId || !plantaEfetivaId.value) return
 
+    rotaAbortController?.abort()
+    const controller = new AbortController()
+    rotaAbortController = controller
+
     sectorSlaMap.value = {}
     sectorSlaConfigMap.value = {}
+    slaCorteAutomaticoMin.value = null
+    pecasDoModelo.value = []
+    maquinasDoModelo.value = null
     clearZonesAndToggles()
 
     try {
-      await carregarMaquinasDoModelo(modeloId)
       const response = await api.get(`/rotas/${modeloId}`, {
         params: { plantaId: plantaEfetivaId.value },
+        signal: controller.signal,
       })
-      const rotaData = response.data?.rota || []
 
+      if (Array.isArray(response.data?.setores) && response.data.setores.length > 0) {
+        const plantId = plantaEfetivaId.value
+        const outrosSetores = setoresData.value.filter((s) => s.plantaId !== plantId)
+        setoresData.value = [...outrosSetores, ...response.data.setores]
+      }
+
+      if (Array.isArray(response.data?.pecas)) {
+        applyPecasToState(response.data.pecas)
+      } else {
+        await carregarMaquinasDoModelo(modeloId)
+      }
+
+      const slasPorSetorResp = response.data?.slasPorSetor
+      if (slasPorSetorResp && typeof slasPorSetorResp === 'object') {
+        for (const [key, val] of Object.entries(slasPorSetorResp)) {
+          const num = Number(val)
+          if (Number.isFinite(num) && num > 0) {
+            sectorSlaMap.value[key] = num
+          }
+        }
+      }
+
+      const rotaData = Array.isArray(response.data?.rota) ? response.data.rota : []
       for (const etapa of rotaData) {
         const slaAlvoMin = Number(etapa.slaAlvoMin)
-        if (etapa.setorId && etapa.slaAlvoMin != null && Number.isFinite(slaAlvoMin)) {
+        if (etapa.setorId && etapa.slaAlvoMin != null && Number.isFinite(slaAlvoMin) && slaAlvoMin > 0) {
           sectorSlaMap.value[etapa.setorId] = slaAlvoMin
         }
       }
 
+      const corteSlaFromResp = Number(
+        response.data?.slaCorteAutomaticoMin ?? slasPorSetorResp?.[CORTE_AUTOMATICO_SLA_KEY],
+      )
+      if (Number.isFinite(corteSlaFromResp) && corteSlaFromResp > 0) {
+        slaCorteAutomaticoMin.value = corteSlaFromResp
+        sectorSlaMap.value[CORTE_AUTOMATICO_SLA_KEY] = corteSlaFromResp
+      } else {
+        const cutSetorIds = new Set(maquinasAtivasLista.value.map((m) => m.setorId).filter(Boolean))
+        const firstCutEtapa = rotaData.find((r: any) => cutSetorIds.has(r.setorId) && Number(r.slaAlvoMin) > 0)
+        if (firstCutEtapa) {
+          slaCorteAutomaticoMin.value = Number(firstCutEtapa.slaAlvoMin)
+          sectorSlaMap.value[CORTE_AUTOMATICO_SLA_KEY] = slaCorteAutomaticoMin.value
+        }
+      }
+
+      const confSetoresIds = new Set(getConferenciaInicialSetores(true).map((s) => s.id))
+      const firstConfEtapa = rotaData.find((r: any) => confSetoresIds.has(r.setorId) && Number(r.slaAlvoMin) > 0)
+      if (firstConfEtapa) {
+        sectorSlaMap.value[CONFERENCIA_INICIAL_SLA_KEY] = Number(firstConfEtapa.slaAlvoMin)
+      }
+
       if (rotaData.length === 0) return
 
-      const apoioItem = rotaData.find((r: any) => r.setorId === getId('Apoio'))
-      const costuraItem = rotaData.find((r: any) => r.setorId === getId('Costura'))
-      const montagemItem = rotaData.find((r: any) => r.setorId === getId('Montagem'))
+      const apoioId = getIdByTipo('APOIO', 'Apoio')
+      const costuraId = getIdByTipo('COSTURA', 'Costura')
+      const montagemId = getIdByTipo('MONTAGEM', 'Montagem')
+      const dublagemId = getIdByTipo('CORTE_DUBLAGEM', 'Corte Dublagem')
+      const serigrafiaId = getIdByTipo('SERIGRAFIA', 'Serigrafia')
+      const vulcanizadoId = getIdByTipo('VULCANIZADO', 'Vulcanizado')
+      const almoxId = getIdByTipo('ALMOXARIFADO_MODELAGEM', 'Almoxarifado da Modelagem')
+      const laboratorioId = getIdByTipo('LABORATORIO', 'Laboratório')
+
+      const apoioItem = apoioId ? rotaData.find((r: any) => r.setorId === apoioId) : undefined
+      const costuraItem = costuraId ? rotaData.find((r: any) => r.setorId === costuraId) : undefined
+      const montagemItem = montagemId ? rotaData.find((r: any) => r.setorId === montagemId) : undefined
 
       const apoioOrdem = apoioItem ? apoioItem.ordem : null
       const costuraOrdem = costuraItem ? costuraItem.ordem : 99
       const montagemOrdem = montagemItem ? montagemItem.ordem : 99
 
-      if (rotaData.some((r: any) => r.setorId === getId('Corte Dublagem')))
+      if (dublagemId && rotaData.some((r: any) => r.setorId === dublagemId)) {
         toggleCorteDublagem.value = true
-      if (rotaData.some((r: any) => r.setorId === getId('Apoio'))) toggleApoio.value = true
-      if (rotaData.some((r: any) => r.setorId === getId('Serigrafia'))) toggleSerigrafia.value = true
-      if (rotaData.some((r: any) => r.setorId === getId('Vulcanizado')))
+      }
+      if (apoioId && rotaData.some((r: any) => r.setorId === apoioId)) {
+        toggleApoio.value = true
+      }
+      if (serigrafiaId && rotaData.some((r: any) => r.setorId === serigrafiaId)) {
+        toggleSerigrafia.value = true
+      }
+      if (vulcanizadoId && rotaData.some((r: any) => r.setorId === vulcanizadoId)) {
         toggleVulcanizado.value = true
+      }
 
       const flutuantesMapeados = createInitialFloatingBlocks().map((bloco) => ({
         ...bloco,
-        sId: getId(MAP_BLOCK_TO_NOME[bloco.id]),
+        sId: getIdByTipo(MAP_BLOCK_TO_TIPO[bloco.id], MAP_BLOCK_TO_NOME[bloco.id]),
       }))
 
       for (const flut of flutuantesMapeados) {
@@ -1084,30 +1456,27 @@ export function useRouteBuilder(
         } else if (dbItem.ordem === montagemOrdem && dbItem.tipoExecucao === 'PARALELO') {
           zoneJuntoMontagem.value.push(block)
         } else if (apoioOrdem !== null && dbItem.ordem < apoioOrdem) {
-          if (
-            dbItem.setorId !== getId('Serigrafia') &&
-            dbItem.setorId !== getId('Almoxarifado da Modelagem')
-          ) {
+          if (dbItem.setorId !== serigrafiaId && dbItem.setorId !== almoxId) {
             zoneAntesApoio.value.push(block)
           }
         } else if (apoioOrdem !== null && dbItem.ordem > apoioOrdem && dbItem.ordem < costuraOrdem) {
           zoneEntreApoioCostura.value.push(block)
         } else if (apoioOrdem === null && dbItem.ordem < costuraOrdem) {
-          if (
-            dbItem.setorId !== getId('Serigrafia') &&
-            dbItem.setorId !== getId('Almoxarifado da Modelagem')
-          ) {
+          if (dbItem.setorId !== serigrafiaId && dbItem.setorId !== almoxId) {
             zoneEntreApoioCostura.value.push(block)
           }
         } else if (dbItem.ordem > costuraOrdem && dbItem.ordem < montagemOrdem) {
           zoneEntreCosturaMontagem.value.push(block)
-        } else if (dbItem.ordem > montagemOrdem && dbItem.setorId !== getId('Laboratório')) {
+        } else if (dbItem.ordem > montagemOrdem && dbItem.setorId !== laboratorioId) {
           zonePosMontagem.value.push(block)
         }
 
         floatingAvailable.value = floatingAvailable.value.filter((f) => f.id !== flut.id)
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return
+      }
       console.error('[RouteBuilder] Falha ao buscar rota do modelo:', err)
       showToast('Falha ao carregar rota salva deste modelo.', 'error')
     }
@@ -1122,6 +1491,7 @@ export function useRouteBuilder(
   })
 
   onBeforeUnmount(() => {
+    rotaAbortController?.abort()
     if (toastTimeout) clearTimeout(toastTimeout)
     if (saveSuccessTimeout) clearTimeout(saveSuccessTimeout)
   })
@@ -1168,6 +1538,9 @@ export function useRouteBuilder(
   watch(selectedModeloId, (newId) => {
     if (newId) {
       void carregarRotaDoModelo(newId)
+    } else {
+      rotaAbortController?.abort()
+      resetDraft()
     }
   })
 
@@ -1202,6 +1575,9 @@ export function useRouteBuilder(
     toggleCorteBalancim,
     fixedStartDescription,
     maquinasAtivas,
+    maquinasAtivasLista,
+    slaCorteAutomaticoMin,
+    savingRota,
     selectedModeloId,
     modelos,
     loadingModelos,
