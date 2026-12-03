@@ -9,8 +9,8 @@ const {
   isAdminAutomacaoMock,
   getModelosMock,
   getMaquinasCorteMock,
+  getSetoresMock,
   invalidateModelosMock,
-  invalidateMarcasMock,
 } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
   apiPostMock: vi.fn(),
@@ -19,8 +19,8 @@ const {
   isAdminAutomacaoMock: { value: false },
   getModelosMock: vi.fn(),
   getMaquinasCorteMock: vi.fn(),
+  getSetoresMock: vi.fn(),
   invalidateModelosMock: vi.fn(),
-  invalidateMarcasMock: vi.fn(),
 }))
 
 vi.mock('../../api/axios', () => ({
@@ -52,8 +52,8 @@ vi.mock('../../api/config.store', () => ({
     ]),
     getModelos: getModelosMock,
     getMaquinasCorte: getMaquinasCorteMock,
+    getSetores: getSetoresMock,
     invalidateModelos: invalidateModelosMock,
-    invalidateMarcas: invalidateMarcasMock,
   },
 }))
 
@@ -63,9 +63,9 @@ describe('useWizardCriacaoTeste', () => {
     apiPostMock.mockReset()
     apiPutMock.mockReset()
     invalidateModelosMock.mockReset()
-    invalidateMarcasMock.mockReset()
     getModelosMock.mockReset().mockResolvedValue([])
     getMaquinasCorteMock.mockReset().mockResolvedValue([])
+    getSetoresMock.mockReset().mockResolvedValue([])
     isAdminAutomacaoMock.value = false
     hasPermissionMock.mockImplementation((perm: string) =>
       [
@@ -97,6 +97,7 @@ describe('useWizardCriacaoTeste', () => {
     await wizard.submitOrdem()
 
     expect(apiPostMock).toHaveBeenCalledTimes(1)
+    expect(apiPutMock).not.toHaveBeenCalled()
     expect(apiPostMock.mock.calls[0][1]).not.toHaveProperty('prioridadePcp')
     const primeiraChave = apiPostMock.mock.calls[0][2]?.headers?.['Idempotency-Key']
     expect(primeiraChave).toMatch(/^[0-9a-f-]{36}$/i)
@@ -157,62 +158,109 @@ describe('useWizardCriacaoTeste', () => {
     expect(segundaChave).not.toBe(primeiraChave)
   })
 
-  it('valida Lectra, Ponte e Caixa Teste antes de avançar para a etapa de rota', async () => {
+  it('carrega peças, sub-setores de corte e rota/SLAs reais do banco ao abrir ordem pendente na Modelagem', async () => {
     const wizard = useWizardCriacaoTeste()
-    wizard.selectedOrder.value = {
+    getMaquinasCorteMock.mockResolvedValueOnce([
+      { id: 'op-lectra', label: 'Lectra', valor: 'LECTRA' },
+      { id: 'op-ponte', label: 'Ponte', valor: 'PONTE' },
+    ])
+    getSetoresMock.mockResolvedValueOnce([
+      { id: 'set-lectra', nome: 'Corte Lectra', plantaId: 'planta-1', tipoOpcaoValor: 'CORTE_LECTRA', slaPadraoMin: 360, ordemFluxo: 2, isCondicional: false, ativo: true },
+      { id: 'set-ponte', nome: 'Corte Ponte', plantaId: 'planta-1', tipoOpcaoValor: 'CORTE_PONTE', slaPadraoMin: 420, ordemFluxo: 2, isCondicional: false, ativo: true },
+      { id: 'set-costura', nome: 'Costura', plantaId: 'planta-1', tipoOpcaoValor: 'COSTURA', slaPadraoMin: 540, ordemFluxo: 3, isCondicional: false, ativo: true },
+    ])
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/admin/modelos/modelo-1') {
+        return Promise.resolve({
+          data: {
+            id: 'modelo-1',
+            nome: 'AIR MAX TEST',
+            codigoProduto: '123456',
+            pecas: [
+              { id: 'p-1', catalogoPecaId: 'cat-1', setorCorteOpcaoId: 'op-lectra', catalogoPeca: { numero: '01', nome: 'Gáspea' } },
+              { id: 'p-2', catalogoPecaId: 'cat-2', setorCorteOpcaoId: 'op-lectra', catalogoPeca: { numero: '02', nome: 'Talon' } },
+            ],
+          },
+        })
+      }
+      if (url === '/rotas/modelo-1') {
+        return Promise.resolve({
+          data: {
+            rota: [
+              { setorId: 'set-lectra', ordem: 2, slaAlvoMin: 360, obrigatorio: true, tipoExecucao: 'PARALELO', bipagemApenasSaida: false },
+              { setorId: 'set-costura', ordem: 3, slaAlvoMin: 540, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false },
+            ],
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    await wizard.selecionarOrdemPendente({
       id: 'ordem-1',
       modeloId: 'modelo-1',
       plantaId: 'planta-1',
       codigoBarras: 'OT-001',
       status: 'AGUARDANDO_MODELAGEM',
-      prioridadePcp: 'MEDIA',
       possuiCaixaTeste: null,
-    }
-    wizard.maquinasCorte.value = [
-      { id: 'op-lectra', label: 'Lectra', valor: 'LECTRA' },
-      { id: 'op-ponte', label: 'Ponte', valor: 'PONTE' },
-    ]
-    wizard.addPeca({ id: 'cat-1', numero: '01', nome: 'Gáspea', codigoOriginal: null })
-    wizard.addPeca({ id: 'cat-2', numero: '02', nome: 'Talon', codigoOriginal: null })
-    wizard.atualizarSetorPeca(0, 'op-lectra')
-    wizard.atualizarSetorPeca(1, 'op-ponte')
+    })
 
-    await wizard.salvarPecasEAvancar()
-    expect(wizard.errorPecas.value).toBe('Informe se o modelo possui Caixa Teste.')
+    expect(wizard.pecasSelecionadas.value).toHaveLength(2)
+    expect(wizard.rotaAgrupadaModelagem.value).toHaveLength(2)
+    expect(wizard.rotaAgrupadaModelagem.value[0].slaHoras).toBe(6)
+    expect(wizard.rotaAgrupadaModelagem.value[1].slaHoras).toBe(9)
+    expect(wizard.slasConfiguradosNaImportacao.value).toBe(true)
+
+    // Vincula individualmente cada peça e verifica atualização dinâmica da rota e resumo
+    wizard.atualizarSetorPeca(0, 'op-ponte')
+    wizard.atualizarSetorPeca(1, 'op-ponte')
+    expect(wizard.pecasSelecionadas.value.every((p) => p.setorCorteOpcaoId === 'op-ponte')).toBe(true)
+    expect(wizard.resumoSubsetoresCorte.value).toEqual([
+      { id: 'op-ponte', label: 'Ponte', count: 2 },
+    ])
+    expect(wizard.rotaAgrupadaModelagem.value[0].setorIds).toEqual(['set-ponte'])
+
+    wizard.atualizarSlaGrupoModelagem(['set-costura'], '12')
+    expect(wizard.rotaAgrupadaModelagem.value[1].slaHoras).toBe(12)
+
+    // Exige Caixa Teste antes de liberar
+    await wizard.salvarVinculosELiberarProducao()
+    expect(wizard.errorModelagem.value).toBe('Informe se o modelo possui Caixa Teste.')
     expect(apiPutMock).not.toHaveBeenCalled()
 
     wizard.caixaTeste.value = true
     apiPutMock.mockResolvedValueOnce({
       data: {
-        pecas: [
-          { id: 'p-1', catalogoPecaId: 'cat-1' },
-          { id: 'p-2', catalogoPecaId: 'cat-2' },
-        ],
+        ordem: {
+          id: 'ordem-1',
+          codigoBarras: 'OT-001',
+          status: 'AGUARDANDO_MATERIAL',
+          possuiCaixaTeste: true,
+        },
       },
     })
 
-    await wizard.salvarPecasEAvancar()
-    expect(apiPutMock).toHaveBeenCalledWith('/ordens-teste/ordem-1/modelagem/pecas', {
-      possuiCaixaTeste: true,
-      pecas: [
-        { catalogoPecaId: 'cat-1', setorCorteOpcaoId: 'op-lectra' },
-        { catalogoPecaId: 'cat-2', setorCorteOpcaoId: 'op-ponte' },
-      ],
-    })
-    expect(wizard.currentStep.value).toBe(4)
-  })
-
-  it('bloqueia adição e remoção manual de peças livres quando usuário não possui ADMINISTRAR_MODELOS', () => {
-    hasPermissionMock.mockImplementation((perm: string) =>
-      ['EDITAR_TELA_NOVA_ORDEM_TESTE', 'CONFIGURAR_MODELO_ORDEM', 'EDITAR_ROTA'].includes(perm),
+    await wizard.salvarVinculosELiberarProducao()
+    expect(apiPutMock).toHaveBeenCalledWith(
+      '/ordens-teste/ordem-1/modelagem/finalizar',
+      expect.objectContaining({
+        possuiCaixaTeste: true,
+        pecas: [
+          { id: 'p-1', catalogoPecaId: 'cat-1', setorCorteOpcaoId: 'op-ponte' },
+          { id: 'p-2', catalogoPecaId: 'cat-2', setorCorteOpcaoId: 'op-ponte' },
+        ],
+        rota: expect.arrayContaining([
+          expect.objectContaining({ setorId: 'set-ponte', ordem: 2 }),
+          expect.objectContaining({ setorId: 'set-costura', ordem: 3 }),
+        ]),
+        slasPorSetor: expect.objectContaining({
+          'set-ponte': 420,
+          'set-costura': 720,
+        }),
+      }),
     )
-
-    const wizard = useWizardCriacaoTeste()
-    expect(wizard.podeAdministrarModelos.value).toBe(false)
-
-    wizard.addPeca({ id: 'cat-1', numero: '01', nome: 'Gáspea', codigoOriginal: null })
-    expect(wizard.pecasSelecionadas.value).toHaveLength(0)
-    expect(wizard.toasts.value.some((t) => t.type === 'error')).toBe(true)
+    expect(wizard.completedOrder.value?.status).toBe('AGUARDANDO_MATERIAL')
+    expect(wizard.selectedOrder.value).toBeNull()
   })
 
   it('isola plantas permitidas para usuário comum e libera todas apenas para ADMIN_AUTOMACAO', async () => {

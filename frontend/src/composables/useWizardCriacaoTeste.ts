@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import api, { isTransientApiFailure } from '../api/axios'
 import { authStore } from '../api/auth.store'
-import { configStore } from '../api/config.store'
+import { configStore, type Setor } from '../api/config.store'
 import { toDateInputValue } from '../utils/date'
 import { gerarUuidV4 } from './useKioskQueue'
 import type { FichaTecnicaImportResult } from '../components/modelos/FichaTecnicaImportModal.vue'
@@ -43,13 +43,6 @@ export interface OrdemTeste {
   planta?: Planta
 }
 
-export interface CatalogoItem {
-  id: string
-  numero: string
-  nome: string
-  codigoOriginal: string | null
-}
-
 export interface MaquinaOpcao {
   id: string
   label: string
@@ -57,7 +50,7 @@ export interface MaquinaOpcao {
 }
 
 export interface PecaSelecionada {
-  id?: string
+  id: string
   catalogoPecaId: string
   numero: string
   nome: string
@@ -65,15 +58,25 @@ export interface PecaSelecionada {
   setorCorteOpcaoId: string
 }
 
-export interface RotaSalvaPayload {
-  rota: Array<{
-    setorId: string
-    ordem: number
-    obrigatorio: boolean
-    tipoExecucao: 'SEQUENCIAL' | 'PARALELO'
-    bipagemApenasSaida: boolean
-  }>
-  slasPorSetor: Record<string, number>
+export interface RotaModelagemEtapa {
+  setorId: string
+  setorNome: string
+  setorTipo: string | null
+  ordem: number
+  slaAlvoMin: number
+  obrigatorio: boolean
+  tipoExecucao: 'SEQUENCIAL' | 'PARALELO'
+  bipagemApenasSaida: boolean
+}
+
+export interface RotaModelagemGrupo {
+  key: string
+  ordem: number
+  label: string
+  sublabel: string | null
+  setorIds: string[]
+  slaHoras: number
+  isParallel: boolean
 }
 
 export interface Toast {
@@ -112,15 +115,6 @@ export interface ModeloRotaEtapaResumo {
   bipagemApenasSaida: boolean
 }
 
-export interface MaquinasUsadasState {
-  lectra: boolean
-  ponte: boolean
-  atom: boolean
-  cn: boolean
-  couro: boolean
-  laser: boolean
-}
-
 export function useWizardCriacaoTeste() {
   const podeCriarPcp = computed(() => authStore.hasPermission('EDITAR_TELA_NOVA_ORDEM_TESTE'))
   const podeConfigurarModelagem = computed(() =>
@@ -130,9 +124,6 @@ export function useWizardCriacaoTeste() {
     () => authStore.isAdminAutomacao.value || authStore.hasPermission('ADMINISTRAR_MODELOS'),
   )
   const podeTrocarPlanta = computed(() => authStore.isAdminAutomacao.value)
-  const podeEditarSla = computed(
-    () => authStore.isAdminAutomacao.value || authStore.hasPermission('EDITAR_ROTA'),
-  )
   const temAcessoAosDoisFluxos = computed(() => podeCriarPcp.value && podeConfigurarModelagem.value)
 
   const activeMode = ref<'pcp' | 'modelagem'>(podeCriarPcp.value ? 'pcp' : 'modelagem')
@@ -140,16 +131,14 @@ export function useWizardCriacaoTeste() {
   const loadingInit = ref(true)
   const loadingModelo = ref(false)
   const loadingOrdem = ref(false)
-  const loadingPecas = ref(false)
-  const loadingRota = ref(false)
+  const loadingDetalhesModelagem = ref(false)
+  const loadingModelagem = ref(false)
   const loadingPdf = ref(false)
   const errorModelo = ref('')
   const errorOrdem = ref('')
-  const errorPecas = ref('')
-  const errorRota = ref('')
+  const errorModelagem = ref('')
 
   const marcas = ref<Marca[]>([])
-  const selectedInactiveBrandName = ref('')
   const plantas = ref<Planta[]>([])
   const modelosDisponiveis = ref<Modelo[]>([])
   const ordensPendentes = ref<OrdemTeste[]>([])
@@ -157,7 +146,6 @@ export function useWizardCriacaoTeste() {
   const activeModelId = ref('')
   const selectedOrder = ref<OrdemTeste | null>(null)
   const completedOrder = ref<OrdemTeste | null>(null)
-  const showBrandManager = ref(false)
   const showImportModal = ref(false)
 
   const formModelo = ref<FormModeloState>({
@@ -174,25 +162,21 @@ export function useWizardCriacaoTeste() {
 
   const modeloPecasResumo = ref<ModeloPecaResumo[]>([])
   const modeloRotaResumo = ref<ModeloRotaEtapaResumo[]>([])
-  const slasExcecaoOrdem = ref<Record<string, number>>({})
   const loadingResumoModelo = ref(false)
 
-  const catalogoPecas = ref<CatalogoItem[]>([])
   const maquinasCorte = ref<MaquinaOpcao[]>([])
+  const setoresPlanta = ref<Setor[]>([])
   const pecasSelecionadas = ref<PecaSelecionada[]>([])
-  const loadingCatalogo = ref(false)
+  const rotaModelagem = ref<RotaModelagemEtapa[]>([])
+  const slasConfiguradosNaImportacao = ref(false)
+  const slasEditadosPorSetor = ref<Record<string, number>>({})
   const loadingMaquinas = ref(false)
-  const catalogoCarregado = ref(false)
-  const maquinasCarregadas = ref(false)
-  const errorCatalogo = ref('')
   const errorMaquinas = ref('')
   const caixaTeste = ref<boolean | null>(null)
-  const routeSalva = ref<RotaSalvaPayload | null>(null)
 
   const toasts = ref<Toast[]>([])
   let toastId = 0
 
-  let pendingModeloIdempotencyKey: string | null = null
   let pendingOrdemIdempotencyKey: string | null = null
 
   const plantaUsuarioId = computed(() => authStore.user.value?.plantaId || '')
@@ -202,27 +186,41 @@ export function useWizardCriacaoTeste() {
     ),
   )
 
-  function maquinaDaPeca(peca: PecaSelecionada): string {
-    const opcao = maquinasCorte.value.find((item) => item.id === peca.setorCorteOpcaoId)
-    return (opcao?.valor || opcao?.label || '').trim().toLocaleUpperCase('pt-BR')
-  }
-
-  const maquinasUsadas = computed<MaquinasUsadasState>(() => {
-    const valores = new Set(pecasSelecionadas.value.map(maquinaDaPeca))
-    const usa = (valor: string) => [...valores].some((item) => item === valor || item.endsWith(`_${valor}`))
-    return {
-      lectra: usa('LECTRA'),
-      ponte: usa('PONTE'),
-      atom: usa('ATOM'),
-      cn: usa('CN'),
-      couro: usa('COURO'),
-      laser: usa('LASER'),
+  const resumoSubsetoresCorte = computed<Array<{ id: string; label: string; count: number }>>(() => {
+    const labelPorId = new Map(maquinasCorte.value.map((m) => [m.id, m.label || m.valor]))
+    const contagem = new Map<string, { id: string; label: string; count: number }>()
+    for (const peca of pecasSelecionadas.value) {
+      if (!peca.setorCorteOpcaoId) continue
+      const label = labelPorId.get(peca.setorCorteOpcaoId) || 'Outro'
+      const atual = contagem.get(peca.setorCorteOpcaoId)
+      if (atual) atual.count += 1
+      else contagem.set(peca.setorCorteOpcaoId, { id: peca.setorCorteOpcaoId, label, count: 1 })
     }
+    return Array.from(contagem.values())
   })
 
-  const routeBuilderKey = computed(
-    () => `${selectedOrder.value?.modeloId || 'sem-modelo'}:${selectedOrder.value?.plantaId || 'sem-planta'}`,
-  )
+  const rotaAgrupadaModelagem = computed<RotaModelagemGrupo[]>(() => {
+    const ordenadas = [...rotaModelagem.value].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
+    const grupos = new Map<number, RotaModelagemEtapa[]>()
+    for (const etapa of ordenadas) {
+      const ordem = etapa.ordem ?? 0
+      const bucket = grupos.get(ordem)
+      if (bucket) bucket.push(etapa)
+      else grupos.set(ordem, [etapa])
+    }
+    return Array.from(grupos.entries()).map(([ordem, etapas]) => {
+      const primeira = etapas[0]
+      return {
+        key: `ordem-${ordem}`,
+        ordem,
+        label: etapas.map((e) => e.setorNome).join(' · '),
+        sublabel: etapas.length > 1 ? 'Em paralelo' : null,
+        setorIds: etapas.map((e) => e.setorId),
+        slaHoras: primeira?.slaAlvoMin ? Math.max(1, Math.round(primeira.slaAlvoMin / 60)) : 0,
+        isParallel: etapas.some((e) => e.tipoExecucao === 'PARALELO'),
+      }
+    })
+  })
 
   function toast(type: Toast['type'], message: string) {
     const id = ++toastId
@@ -230,48 +228,6 @@ export function useWizardCriacaoTeste() {
     setTimeout(() => {
       toasts.value = toasts.value.filter((item) => item.id !== id)
     }, 4500)
-  }
-
-  function ordenarMarcasDisponiveis() {
-    marcas.value.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-  }
-
-  function upsertMarcaDisponivel(marca: Marca) {
-    if (!marca.ativo) return
-    const index = marcas.value.findIndex((item) => item.id === marca.id)
-    if (index === -1) marcas.value.push(marca)
-    else marcas.value[index] = marca
-    ordenarMarcasDisponiveis()
-  }
-
-  function marcaCriada(marca: Marca) {
-    configStore.invalidateMarcas()
-    upsertMarcaDisponivel(marca)
-    if (!activeModelId.value) {
-      formModelo.value.marcaId = marca.id
-      selectedInactiveBrandName.value = ''
-    }
-  }
-
-  function marcaAtualizada(marca: Marca) {
-    configStore.invalidateMarcas()
-    if (marca.ativo) {
-      upsertMarcaDisponivel(marca)
-      if (formModelo.value.marcaId === marca.id) selectedInactiveBrandName.value = ''
-      return
-    }
-
-    marcas.value = marcas.value.filter((item) => item.id !== marca.id)
-    if (formModelo.value.marcaId !== marca.id) return
-
-    if (activeModelId.value) {
-      // A marca não pode ser escolhida em novos modelos, mas permanece legível
-      // enquanto o formulário de um modelo existente estiver bloqueado.
-      selectedInactiveBrandName.value = marca.nome
-    } else {
-      formModelo.value.marcaId = ''
-      selectedInactiveBrandName.value = marca.nome
-    }
   }
 
   async function carregarModelosDisponiveis() {
@@ -328,15 +284,6 @@ export function useWizardCriacaoTeste() {
     loadingInit.value = false
   }
 
-  function atualizarSlaExcecao(setorId: string, slaAlvoMin: number) {
-    if (!setorId) return
-    const safe = Math.max(1, Math.min(10080, Math.round(slaAlvoMin || 1)))
-    slasExcecaoOrdem.value = {
-      ...slasExcecaoOrdem.value,
-      [setorId]: safe,
-    }
-  }
-
   async function abrirImportacaoFichaTecnica() {
     if (!podeAdministrarModelos.value) return
     showImportModal.value = true
@@ -344,7 +291,6 @@ export function useWizardCriacaoTeste() {
     try {
       const maqList = await configStore.getMaquinasCorte()
       maquinasCorte.value = maqList || []
-      maquinasCarregadas.value = true
     } catch {
       toast('error', 'Não foi possível carregar os sub-setores de corte para importação.')
     }
@@ -352,7 +298,16 @@ export function useWizardCriacaoTeste() {
 
   async function handleFichaTecnicaImported(result: FichaTecnicaImportResult) {
     configStore.invalidateModelos()
-    await carregarModelosDisponiveis()
+    const tasks: Promise<unknown>[] = [carregarModelosDisponiveis()]
+    if (result.marcaCriadaAutomaticamente) {
+      configStore.invalidateMarcas()
+      tasks.push(
+        configStore.getMarcas().then((data) => {
+          marcas.value = (data as any) || []
+        }),
+      )
+    }
+    await Promise.all(tasks)
     if (result.plantaId && (podeTrocarPlanta.value || !formOrdem.value.plantaId)) {
       formOrdem.value.plantaId = result.plantaId
     }
@@ -383,7 +338,6 @@ export function useWizardCriacaoTeste() {
 
       const data = modeloRes.data
       activeModelId.value = data.id
-      pendingModeloIdempotencyKey = null
       pendingOrdemIdempotencyKey = null
       formModelo.value = {
         nome: data.nome,
@@ -391,10 +345,6 @@ export function useWizardCriacaoTeste() {
         marcaId: data.marcaId || data.marca?.id || '',
         dataCorte: toDateInputValue(data.dataCorte),
       }
-      selectedInactiveBrandName.value =
-        data.marca?.nome && !marcas.value.some((marca) => marca.id === data.marca?.id)
-          ? data.marca.nome
-          : ''
 
       const maqMap = new Map((maquinasRes || []).map((m) => [m.id, m.label || m.valor]))
       modeloPecasResumo.value = (data.pecas || []).map((p: any) => ({
@@ -409,37 +359,22 @@ export function useWizardCriacaoTeste() {
       }))
 
       const rotaBruta = Array.isArray(rotaRes.data?.rota) ? rotaRes.data.rota : []
-      const rotaOrdenada = [...rotaBruta]
+      modeloRotaResumo.value = [...rotaBruta]
         .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
         .map((etapa: any, idx: number) => ({
           setorId: etapa.setorId || etapa.setor?.id || '',
           setorNome: etapa.setor?.nome || etapa.setorNome || `Setor #${idx + 1}`,
           ordem: etapa.ordem ?? idx + 1,
-          slaAlvoMin: Number(etapa.slaAlvoMin) || Number(etapa.setor?.slaPadraoMin) || 480,
+          slaAlvoMin: Number(etapa.slaAlvoMin) || Number(etapa.setor?.slaPadraoMin) || 0,
           obrigatorio: etapa.obrigatorio ?? true,
           tipoExecucao: (etapa.tipoExecucao || 'SEQUENCIAL') as 'SEQUENCIAL' | 'PARALELO',
           bipagemApenasSaida: Boolean(etapa.bipagemApenasSaida),
         }))
         .filter((e) => Boolean(e.setorId))
 
-      modeloRotaResumo.value = rotaOrdenada
-      const slasMap: Record<string, number> = {}
-      for (const e of rotaOrdenada) {
-        slasMap[e.setorId] = e.slaAlvoMin
-      }
-      slasExcecaoOrdem.value = slasMap
-
       errorModelo.value = ''
-      if (modeloPecasResumo.value.length > 0 && modeloRotaResumo.value.length > 0) {
-        currentStep.value = 2
-        toast(
-          'success',
-          `Modelo ${data.codigoProduto} carregado com ${modeloPecasResumo.value.length} peças e rota pronta. Informe apenas a Previsão de Corte.`,
-        )
-      } else {
-        currentStep.value = 1
-        toast('success', `Modelo ${data.codigoProduto} carregado. Avance para informar a previsão de corte e criar a ordem.`)
-      }
+      currentStep.value = 2
+      toast('success', `Modelo ${data.codigoProduto} carregado. Informe a Previsão de Corte para criar a ordem.`)
     } catch (error: any) {
       toast('error', error.response?.data?.error || 'Não foi possível carregar o modelo selecionado.')
     } finally {
@@ -448,64 +383,10 @@ export function useWizardCriacaoTeste() {
     }
   }
 
-  async function submitModelo() {
-    if (!podeCriarPcp.value || loadingModelo.value) return
-    const nome = formModelo.value.nome.trim()
-    const codigoProduto = formModelo.value.codigoProduto.trim()
-    if (!nome || !codigoProduto || !formModelo.value.marcaId) {
-      errorModelo.value = 'Preencha marca, código e nome do modelo.'
-      return
-    }
-    if (!/^\d+$/.test(codigoProduto)) {
-      errorModelo.value = 'O código do produto deve conter somente números.'
-      return
-    }
-
-    loadingModelo.value = true
-    errorModelo.value = ''
-    try {
-      if (!activeModelId.value) {
-        if (!pendingModeloIdempotencyKey) {
-          pendingModeloIdempotencyKey = gerarUuidV4()
-        }
-        const { data } = await api.post(
-          '/admin/modelos/rascunho',
-          {
-            marcaId: formModelo.value.marcaId,
-            codigoProduto,
-            nome,
-          },
-          {
-            headers: {
-              'Idempotency-Key': pendingModeloIdempotencyKey,
-            },
-          },
-        )
-        activeModelId.value = data.modelo.id
-        pendingModeloIdempotencyKey = null
-      }
-      currentStep.value = 2
-      configStore.invalidateModelos()
-      await carregarModelosDisponiveis()
-      toast('success', 'Modelo salvo. Informe a previsão de corte para criar a ordem de teste.')
-    } catch (error: any) {
-      if (!isTransientApiFailure(error)) {
-        pendingModeloIdempotencyKey = null
-      }
-      errorModelo.value = error.response?.data?.error || 'Não foi possível salvar o modelo.'
-    } finally {
-      loadingModelo.value = false
-    }
-  }
-
-  function sanitizeCodigoProduto(value: string) {
-    formModelo.value.codigoProduto = value.replace(/\D/g, '').slice(0, 50)
-  }
-
   async function submitOrdem() {
     if (!podeCriarPcp.value || loadingOrdem.value) return
     if (!activeModelId.value) {
-      errorOrdem.value = 'Salve ou selecione o modelo antes de criar a ordem.'
+      errorOrdem.value = 'Importe ou selecione o modelo antes de criar a ordem.'
       currentStep.value = 1
       return
     }
@@ -525,29 +406,6 @@ export function useWizardCriacaoTeste() {
     }
 
     try {
-      const slaAlterado =
-        podeEditarSla.value &&
-        modeloRotaResumo.value.length > 0 &&
-        modeloRotaResumo.value.some(
-          (etapa) =>
-            slasExcecaoOrdem.value[etapa.setorId] !== undefined &&
-            slasExcecaoOrdem.value[etapa.setorId] !== etapa.slaAlvoMin,
-        )
-
-      if (slaAlterado) {
-        await api.put(`/rotas/${activeModelId.value}`, {
-          plantaId: formOrdem.value.plantaId,
-          rota: modeloRotaResumo.value.map((etapa) => ({
-            setorId: etapa.setorId,
-            ordem: etapa.ordem,
-            obrigatorio: etapa.obrigatorio,
-            tipoExecucao: etapa.tipoExecucao,
-            bipagemApenasSaida: etapa.bipagemApenasSaida,
-          })),
-          slasPorSetor: slasExcecaoOrdem.value,
-        })
-      }
-
       const { data } = await api.post(
         '/ordens-teste/wizard/ordem',
         {
@@ -593,70 +451,28 @@ export function useWizardCriacaoTeste() {
     }
   }
 
-  async function carregarCatalogo() {
-    if (catalogoCarregado.value || loadingCatalogo.value) return
-    loadingCatalogo.value = true
-    errorCatalogo.value = ''
-    try {
-      const { data } = await api.get<CatalogoItem[]>('/catalogo-pecas')
-      catalogoPecas.value = data || []
-      catalogoCarregado.value = true
-    } catch {
-      errorCatalogo.value = 'Não foi possível carregar o catálogo de peças.'
-    } finally {
-      loadingCatalogo.value = false
-    }
-  }
-
-  async function carregarMaquinas() {
-    if (maquinasCarregadas.value || loadingMaquinas.value) return
-    loadingMaquinas.value = true
-    errorMaquinas.value = ''
-    try {
-      const { data } = await api.get<any[]>('/config/opcoes/subsetor_corte').catch(() =>
-        api.get<any[]>('/admin/config-opcoes', { params: { categoria: 'subsetor_corte' } }),
-      )
-      maquinasCorte.value = (data || []).map((item: any) => ({
-        id: item.id,
-        label: item.label || item.valor,
-        valor: item.valor,
-      }))
-      maquinasCarregadas.value = true
-      if (maquinasCorte.value.length === 0) {
-        errorMaquinas.value = 'Nenhum sub-setor de corte está ativo no cadastro.'
-      }
-    } catch {
-      errorMaquinas.value = 'Não foi possível carregar os sub-setores de corte.'
-    } finally {
-      loadingMaquinas.value = false
-    }
-  }
-
-  async function carregarDetalhesModelo(modeloId: string) {
-    const { data } = await api.get<Modelo>(`/admin/modelos/${modeloId}`)
-    const catalogoPorId = new Map(catalogoPecas.value.map((item) => [item.id, item]))
-    pecasSelecionadas.value = (data.pecas || []).map((peca: any) => {
-      const itemCatalogo = peca.catalogoPeca || catalogoPorId.get(peca.catalogoPecaId)
-      return {
-        id: peca.id,
-        catalogoPecaId: peca.catalogoPecaId,
-        numero: itemCatalogo?.numero || peca.numero || '—',
-        nome: peca.nome || itemCatalogo?.nome || 'Peça sem nome',
-        codigoOriginal: itemCatalogo?.codigoOriginal || null,
-        setorCorteOpcaoId: peca.setorCorteOpcaoId || '',
-      }
-    })
+  async function carregarSetoresDaPlanta(plantaId: string): Promise<Setor[]> {
+    const cached = await configStore.getSetores().catch(() => [] as Setor[])
+    const daPlanta = cached.filter((s) => s.plantaId === plantaId && s.ativo !== false)
+    if (daPlanta.length > 0) return daPlanta
+    const { data } = await api.get<Setor[]>('/admin/setores', { params: { plantaId } })
+    return (data || []).filter((s) => s.ativo !== false)
   }
 
   async function selecionarOrdemPendente(ordem: OrdemTeste) {
     selectedOrder.value = ordem
     completedOrder.value = null
     activeMode.value = 'modelagem'
-    currentStep.value = 3
     caixaTeste.value = ordem.possuiCaixaTeste
-    routeSalva.value = null
-    errorPecas.value = ''
-    errorRota.value = ''
+    errorModelagem.value = ''
+    errorMaquinas.value = ''
+    pecasSelecionadas.value = []
+    rotaModelagem.value = []
+    slasConfiguradosNaImportacao.value = false
+    slasEditadosPorSetor.value = {}
+    loadingDetalhesModelagem.value = true
+    loadingMaquinas.value = true
+
     formModelo.value = {
       nome: ordem.modelo?.nome || 'Modelo',
       codigoProduto: ordem.modelo?.codigoProduto || '',
@@ -668,108 +484,218 @@ export function useWizardCriacaoTeste() {
       permitirAvancoParcial: Boolean(ordem.permitirAvancoParcial),
       observacoes: ordem.observacoes || '',
     }
-    const loaded = await Promise.allSettled([carregarCatalogo(), carregarMaquinas()])
-    if (loaded.some((item) => item.status === 'rejected')) {
-      toast('error', 'Não foi possível carregar toda a configuração de peças.')
-    }
+
     try {
-      await carregarDetalhesModelo(ordem.modeloId)
+      const [modeloRes, maquinasList, rotaRes, setoresList] = await Promise.all([
+        api.get<Modelo>(`/admin/modelos/${ordem.modeloId}`),
+        configStore.getMaquinasCorte(),
+        api.get<{ rota?: any[]; slasConfiguradosNaImportacao?: boolean }>(`/rotas/${ordem.modeloId}`, {
+          params: { plantaId: ordem.plantaId },
+        }),
+        carregarSetoresDaPlanta(ordem.plantaId),
+      ])
+
+      maquinasCorte.value = maquinasList || []
+      if (maquinasCorte.value.length === 0) {
+        errorMaquinas.value = 'Nenhum sub-setor de corte está ativo no cadastro.'
+      }
+
+      setoresPlanta.value = setoresList || []
+      const setorPorId = new Map(setoresPlanta.value.map((s) => [s.id, s]))
+
+      const modeloData = modeloRes.data
+      pecasSelecionadas.value = (modeloData.pecas || []).map((peca: any) => ({
+        id: peca.id,
+        catalogoPecaId: peca.catalogoPecaId,
+        numero: peca.catalogoPeca?.numero || peca.numero || '—',
+        nome: peca.nome || peca.catalogoPeca?.nome || 'Peça',
+        codigoOriginal: peca.catalogoPeca?.codigoOriginal || null,
+        setorCorteOpcaoId: peca.setorCorteOpcaoId || '',
+      }))
+
+      const rotaBruta = Array.isArray(rotaRes.data?.rota) ? rotaRes.data.rota : []
+      const etapasCarregadas = [...rotaBruta]
+        .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
+        .map((etapa: any, idx: number) => {
+          const setorId = etapa.setorId || etapa.setor?.id || ''
+          const setorInfo = setorPorId.get(setorId)
+          return {
+            setorId,
+            setorNome: etapa.setor?.nome || setorInfo?.nome || `Setor #${idx + 1}`,
+            setorTipo:
+              etapa.setor?.tipoOpcao?.valor ||
+              setorInfo?.tipoOpcaoValor ||
+              setorInfo?.tipo ||
+              null,
+            ordem: etapa.ordem ?? idx + 1,
+            slaAlvoMin: Number(etapa.slaAlvoMin) || Number(setorInfo?.slaPadraoMin) || 0,
+            obrigatorio: etapa.obrigatorio ?? !setorInfo?.isCondicional,
+            tipoExecucao: (etapa.tipoExecucao || 'SEQUENCIAL') as 'SEQUENCIAL' | 'PARALELO',
+            bipagemApenasSaida: Boolean(etapa.bipagemApenasSaida),
+          }
+        })
+        .filter((e) => Boolean(e.setorId))
+
+      for (const etapa of etapasCarregadas) {
+        if (etapa.slaAlvoMin > 0) {
+          slasEditadosPorSetor.value[etapa.setorId] = etapa.slaAlvoMin
+        }
+      }
+
+      slasConfiguradosNaImportacao.value =
+        Boolean(rotaRes.data?.slasConfiguradosNaImportacao) ||
+        (etapasCarregadas.length > 0 && etapasCarregadas.every((e) => e.slaAlvoMin > 0))
+
+      rotaModelagem.value =
+        pecasSelecionadas.value.length > 0
+          ? sincronizarSetoresCorteNaRota(etapasCarregadas)
+          : etapasCarregadas
     } catch (error: any) {
-      errorPecas.value = error.response?.data?.error || 'Não foi possível carregar as peças atuais do modelo.'
+      errorModelagem.value =
+        error.response?.data?.error || 'Não foi possível carregar as peças e rota da ordem.'
+    } finally {
+      loadingMaquinas.value = false
+      loadingDetalhesModelagem.value = false
     }
-  }
-
-  function addPeca(item: CatalogoItem) {
-    if (!podeAdministrarModelos.value) {
-      toast('error', 'Apenas usuários com permissão ADMINISTRAR_MODELOS podem adicionar peças manualmente.')
-      return
-    }
-    pecasSelecionadas.value.push({
-      catalogoPecaId: item.id,
-      numero: item.numero,
-      nome: item.nome,
-      codigoOriginal: item.codigoOriginal,
-      setorCorteOpcaoId: '',
-    })
-  }
-
-  function removerPeca(index: number) {
-    if (!podeAdministrarModelos.value) {
-      toast('error', 'Apenas usuários com permissão ADMINISTRAR_MODELOS podem remover peças manualmente.')
-      return
-    }
-    const peca = pecasSelecionadas.value[index]
-    if (peca?.id) {
-      toast('error', 'Uma peça já persistida no modelo não pode ser removida por esta etapa para preservar os vínculos existentes.')
-      return
-    }
-    pecasSelecionadas.value.splice(index, 1)
   }
 
   function atualizarSetorPeca(index: number, setorCorteOpcaoId: string) {
     const peca = pecasSelecionadas.value[index]
     if (peca) {
       peca.setorCorteOpcaoId = setorCorteOpcaoId
+      if (rotaModelagem.value.length > 0) {
+        rotaModelagem.value = sincronizarSetoresCorteNaRota(rotaModelagem.value)
+      }
     }
   }
 
-  async function salvarPecasEAvancar() {
-    if (!selectedOrder.value || !podeConfigurarModelagem.value || loadingPecas.value) return
-    if (pecasSelecionadas.value.length < 2) {
-      errorPecas.value = 'Cadastre ao menos uma peça para Lectra e uma para Ponte.'
+  function atualizarSlaGrupoModelagem(setorIds: string[], horasRaw: number | string) {
+    const parsed = Number(horasRaw)
+    if (!Number.isFinite(parsed) || parsed <= 0) return
+    const horasInteiras = Math.max(1, Math.min(168, Math.round(parsed)))
+    const slaMin = horasInteiras * 60
+    for (const etapa of rotaModelagem.value) {
+      if (setorIds.includes(etapa.setorId)) {
+        etapa.slaAlvoMin = slaMin
+        slasEditadosPorSetor.value[etapa.setorId] = slaMin
+      }
+    }
+  }
+
+  function sincronizarSetoresCorteNaRota(etapasAtuais: RotaModelagemEtapa[]): RotaModelagemEtapa[] {
+    const maquinaPorId = new Map(
+      maquinasCorte.value.map((m) => [
+        m.id,
+        `CORTE_${m.valor.trim().toUpperCase().replace(/^CORTE_/, '')}`,
+      ]),
+    )
+    const todosTiposMaquinaCorte = new Set(
+      Array.from(maquinaPorId.values()).filter((t) => t !== 'CORTE_DUBLAGEM'),
+    )
+    const tiposUsados = new Set(
+      pecasSelecionadas.value
+        .map((p) => maquinaPorId.get(p.setorCorteOpcaoId))
+        .filter((t): t is string => Boolean(t) && t !== 'CORTE_DUBLAGEM'),
+    )
+
+    if (tiposUsados.size === 0) {
+      return [...etapasAtuais].sort((a, b) => a.ordem - b.ordem)
+    }
+
+    const etapasCorteExistentes = etapasAtuais.filter(
+      (e) => e.setorTipo && todosTiposMaquinaCorte.has(e.setorTipo.toUpperCase()),
+    )
+    const dublagemEtapa = etapasAtuais.find(
+      (e) => e.setorTipo?.toUpperCase() === 'CORTE_DUBLAGEM',
+    )
+    const ordemCorteBase =
+      etapasCorteExistentes[0]?.ordem ??
+      (dublagemEtapa ? dublagemEtapa.ordem + 1 : undefined) ??
+      setoresPlanta.value.find(
+        (s) => s.tipoOpcaoValor && todosTiposMaquinaCorte.has(s.tipoOpcaoValor.toUpperCase()),
+      )?.ordemFluxo ??
+      1
+    const slaCorteReferencia = etapasCorteExistentes.find((e) => e.slaAlvoMin > 0)?.slaAlvoMin ?? 0
+
+    const filtradas = etapasAtuais.filter((e) => {
+      const tipo = e.setorTipo?.toUpperCase()
+      if (!tipo || !todosTiposMaquinaCorte.has(tipo)) return true
+      return tiposUsados.has(tipo)
+    })
+
+    const tiposPresentes = new Set(
+      filtradas.map((e) => e.setorTipo?.toUpperCase()).filter((t): t is string => Boolean(t)),
+    )
+
+    for (const tipo of tiposUsados) {
+      if (tiposPresentes.has(tipo)) continue
+      const setor = setoresPlanta.value.find(
+        (s) => s.tipoOpcaoValor?.toUpperCase() === tipo && s.ativo !== false,
+      )
+      if (!setor) continue
+      const slaSalvo = slasEditadosPorSetor.value[setor.id]
+      filtradas.push({
+        setorId: setor.id,
+        setorNome: setor.nome,
+        setorTipo: tipo,
+        ordem: ordemCorteBase,
+        slaAlvoMin: slaSalvo || Number(setor.slaPadraoMin) || slaCorteReferencia || 0,
+        obrigatorio: !setor.isCondicional,
+        tipoExecucao: 'PARALELO',
+        bipagemApenasSaida: false,
+      })
+    }
+
+    return filtradas.sort((a, b) => a.ordem - b.ordem)
+  }
+
+  async function salvarVinculosELiberarProducao() {
+    if (!selectedOrder.value || !podeConfigurarModelagem.value || loadingModelagem.value) return
+    if (pecasSelecionadas.value.length === 0) {
+      errorModelagem.value = 'Nenhuma peça foi encontrada para este modelo.'
       return
     }
-    if (pecasSelecionadas.value.some((peca) => !peca.setorCorteOpcaoId)) {
-      errorPecas.value = 'Selecione o sub-setor de corte de cada peça.'
-      return
-    }
-    if (!maquinasUsadas.value.lectra || !maquinasUsadas.value.ponte) {
-      errorPecas.value = 'Vincule ao menos uma peça a Lectra e uma peça a Ponte.'
+    if (pecasSelecionadas.value.some((p) => !p.id || !p.setorCorteOpcaoId)) {
+      errorModelagem.value = 'Selecione o sub-setor de corte de todas as peças.'
       return
     }
     if (caixaTeste.value === null) {
-      errorPecas.value = 'Informe se o modelo possui Caixa Teste.'
+      errorModelagem.value = 'Informe se o modelo possui Caixa Teste.'
+      return
+    }
+    if (rotaModelagem.value.length === 0) {
+      errorModelagem.value = 'Nenhuma etapa de rota foi carregada para esta ordem.'
       return
     }
 
-    loadingPecas.value = true
-    errorPecas.value = ''
+    loadingModelagem.value = true
+    errorModelagem.value = ''
     try {
-      const { data } = await api.put(`/ordens-teste/${selectedOrder.value.id}/modelagem/pecas`, {
-        possuiCaixaTeste: caixaTeste.value,
-        pecas: pecasSelecionadas.value.map((peca) => ({
-          ...(peca.id ? { id: peca.id } : {}),
-          catalogoPecaId: peca.catalogoPecaId,
-          setorCorteOpcaoId: peca.setorCorteOpcaoId,
-        })),
-      })
-      const idPorCatalogo = new Map<string, string>(
-        (data.pecas || []).map((peca: any): [string, string] => [peca.catalogoPecaId, peca.id]),
-      )
-      pecasSelecionadas.value = pecasSelecionadas.value.map((peca) => ({
-        ...peca,
-        id: peca.id || idPorCatalogo.get(peca.catalogoPecaId),
-      }))
-      selectedOrder.value.possuiCaixaTeste = caixaTeste.value
-      currentStep.value = 4
-      routeSalva.value = null
-      errorRota.value = ''
-    } catch (error: any) {
-      errorPecas.value = error.response?.data?.error || 'Não foi possível salvar as peças do modelo.'
-    } finally {
-      loadingPecas.value = false
-    }
-  }
+      const rotaSincronizada = sincronizarSetoresCorteNaRota(rotaModelagem.value)
+      const slasPorSetor: Record<string, number> = {}
+      for (const etapa of rotaSincronizada) {
+        if (etapa.slaAlvoMin > 0) {
+          slasPorSetor[etapa.setorId] = etapa.slaAlvoMin
+        }
+      }
 
-  async function finalizarModelagem(payload: RotaSalvaPayload) {
-    if (!selectedOrder.value || loadingRota.value) return
-    routeSalva.value = payload
-    loadingRota.value = true
-    errorRota.value = ''
-    try {
       const { data } = await api.put(`/ordens-teste/${selectedOrder.value.id}/modelagem/finalizar`, {
-        slasPorSetor: payload.slasPorSetor,
+        possuiCaixaTeste: Boolean(caixaTeste.value),
+        pecas: pecasSelecionadas.value.map((p) => ({
+          id: p.id,
+          catalogoPecaId: p.catalogoPecaId,
+          setorCorteOpcaoId: p.setorCorteOpcaoId,
+        })),
+        rota: rotaSincronizada.map((etapa) => ({
+          setorId: etapa.setorId,
+          ordem: etapa.ordem,
+          obrigatorio: etapa.obrigatorio,
+          tipoExecucao: etapa.tipoExecucao,
+          bipagemApenasSaida: etapa.bipagemApenasSaida,
+        })),
+        slasPorSetor,
       })
+
       completedOrder.value = {
         ...data.ordem,
         modeloId: selectedOrder.value.modeloId,
@@ -784,11 +710,12 @@ export function useWizardCriacaoTeste() {
       }
       selectedOrder.value = null
       await carregarOrdensPendentes()
-      toast('success', 'Modelagem concluída. A rota foi vinculada e o teste está pronto para iniciar.')
+      toast('success', 'Vínculos salvos e ordem liberada para produção.')
     } catch (error: any) {
-      errorRota.value = error.response?.data?.error || 'Não foi possível finalizar a configuração da rota.'
+      errorModelagem.value =
+        error.response?.data?.error || 'Não foi possível salvar os vínculos e liberar a ordem.'
     } finally {
-      loadingRota.value = false
+      loadingModelagem.value = false
     }
   }
 
@@ -796,11 +723,27 @@ export function useWizardCriacaoTeste() {
     if (!completedOrder.value?.id || !podeCriarPcp.value || loadingPdf.value) return
     loadingPdf.value = true
     try {
+      let setorId =
+        authStore.user.value?.setorId ||
+        rotaModelagem.value[0]?.setorId ||
+        setoresPlanta.value[0]?.id ||
+        ''
+
+      if (!setorId && completedOrder.value.plantaId) {
+        const setores = await carregarSetoresDaPlanta(completedOrder.value.plantaId).catch(() => [])
+        setorId = setores[0]?.id || ''
+      }
+
+      if (!setorId) {
+        toast('error', 'Não foi possível identificar o setor para impressão da etiqueta.')
+        return
+      }
+
       const response = await api.post(
         '/etiquetas/gerar',
         {
           ordemTesteIds: [completedOrder.value.id],
-          setorId: authStore.user.value?.setorId || 'ecb2d21d-51db-41a7-8261-17e8a5f03fed',
+          setorId,
           tipoLote: 'LOTE_PRINCIPAL',
         },
         { responseType: 'blob' },
@@ -822,13 +765,10 @@ export function useWizardCriacaoTeste() {
     currentStep.value = 1
     activeModelId.value = ''
     selectedExistingModelId.value = ''
-    selectedInactiveBrandName.value = ''
-    pendingModeloIdempotencyKey = null
     pendingOrdemIdempotencyKey = null
     formModelo.value = { nome: '', codigoProduto: '', marcaId: '', dataCorte: '' }
     modeloPecasResumo.value = []
     modeloRotaResumo.value = []
-    slasExcecaoOrdem.value = {}
     formOrdem.value = {
       plantaId: plantaUsuarioId.value || plantasPermitidas.value[0]?.id || '',
       permitirAvancoParcial: false,
@@ -844,8 +784,8 @@ export function useWizardCriacaoTeste() {
     activeMode.value = 'modelagem'
     currentStep.value = 0
     pecasSelecionadas.value = []
+    rotaModelagem.value = []
     caixaTeste.value = null
-    pendingModeloIdempotencyKey = null
     pendingOrdemIdempotencyKey = null
     carregarOrdensPendentes()
   }
@@ -855,7 +795,6 @@ export function useWizardCriacaoTeste() {
     selectedOrder.value = null
     activeMode.value = modo
     currentStep.value = modo === 'pcp' ? 1 : 0
-    pendingModeloIdempotencyKey = null
     pendingOrdemIdempotencyKey = null
     if (modo === 'modelagem') await carregarOrdensPendentes()
   }
@@ -865,23 +804,20 @@ export function useWizardCriacaoTeste() {
     podeConfigurarModelagem,
     podeAdministrarModelos,
     podeTrocarPlanta,
-    podeEditarSla,
     temAcessoAosDoisFluxos,
     activeMode,
     currentStep,
     loadingInit,
     loadingModelo,
     loadingOrdem,
-    loadingPecas,
-    loadingRota,
+    loadingDetalhesModelagem,
+    loadingModelagem,
     loadingPdf,
     loadingResumoModelo,
     errorModelo,
     errorOrdem,
-    errorPecas,
-    errorRota,
+    errorModelagem,
     marcas,
-    selectedInactiveBrandName,
     plantasPermitidas,
     modelosDisponiveis,
     ordensPendentes,
@@ -889,43 +825,32 @@ export function useWizardCriacaoTeste() {
     activeModelId,
     selectedOrder,
     completedOrder,
-    showBrandManager,
     showImportModal,
     formModelo,
     formOrdem,
     modeloPecasResumo,
     modeloRotaResumo,
-    slasExcecaoOrdem,
-    catalogoPecas,
     maquinasCorte,
     pecasSelecionadas,
-    loadingCatalogo,
+    resumoSubsetoresCorte,
+    rotaModelagem,
+    rotaAgrupadaModelagem,
+    slasConfiguradosNaImportacao,
     loadingMaquinas,
-    errorCatalogo,
     errorMaquinas,
     caixaTeste,
-    maquinasUsadas,
-    routeBuilderKey,
     toasts,
     toast,
-    marcaCriada,
-    marcaAtualizada,
     carregarOrdensPendentes,
     carregarDadosIniciais,
     abrirImportacaoFichaTecnica,
     handleFichaTecnicaImported,
     selecionarModeloExistente,
-    atualizarSlaExcecao,
-    submitModelo,
-    sanitizeCodigoProduto,
     submitOrdem,
-    carregarCatalogo,
     selecionarOrdemPendente,
-    addPeca,
-    removerPeca,
     atualizarSetorPeca,
-    salvarPecasEAvancar,
-    finalizarModelagem,
+    atualizarSlaGrupoModelagem,
+    salvarVinculosELiberarProducao,
     imprimirEtiqueta,
     iniciarNovaOrdem,
     voltarParaFilaModelagem,

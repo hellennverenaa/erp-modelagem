@@ -2,7 +2,27 @@
 import { ref } from 'vue'
 import { AlertCircle, ArrowLeft, CheckCircle, Loader2 } from '@lucide/vue'
 import RouteBuilder from '../RouteBuilder.vue'
-import type { MaquinasUsadasState, OrdemTeste, RotaSalvaPayload } from '../../composables/useWizardCriacaoTeste'
+import type { OrdemTeste } from '../../composables/useWizardCriacaoTeste'
+
+interface MaquinasUsadasState {
+  lectra: boolean
+  ponte: boolean
+  atom: boolean
+  cn: boolean
+  couro: boolean
+  laser: boolean
+}
+
+interface RotaSalvaPayload {
+  rota: Array<{
+    setorId: string
+    ordem: number
+    obrigatorio: boolean
+    tipoExecucao: 'SEQUENCIAL' | 'PARALELO'
+    bipagemApenasSaida: boolean
+  }>
+  slasPorSetor: Record<string, number>
+}
 
 defineProps<{
   selectedOrder: OrdemTeste

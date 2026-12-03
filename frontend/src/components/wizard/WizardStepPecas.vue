@@ -1,284 +1,373 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { AlertCircle, ArrowLeft, ArrowRight, Loader2, Scissors, Search, Trash2 } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Loader2,
+  PackageCheck,
+  Route,
+  Scissors,
+} from '@lucide/vue'
 import type {
-  CatalogoItem,
   FormModeloState,
   MaquinaOpcao,
   OrdemTeste,
   PecaSelecionada,
+  RotaModelagemGrupo,
 } from '../../composables/useWizardCriacaoTeste'
 
 const props = defineProps<{
   selectedOrder: OrdemTeste
   formModelo: FormModeloState
-  errorPecas: string
-  errorCatalogo: string
+  errorModelagem: string
   errorMaquinas: string
   caixaTeste: boolean | null
-  catalogoPecas: CatalogoItem[]
   maquinasCorte: MaquinaOpcao[]
   pecasSelecionadas: PecaSelecionada[]
-  podeCadastrarPecasLivres: boolean
-  loadingCatalogo: boolean
+  resumoSubsetoresCorte?: Array<{ id: string; label: string; count: number }>
+  rotaAgrupadaModelagem: RotaModelagemGrupo[]
+  slasConfiguradosNaImportacao?: boolean
   loadingMaquinas: boolean
-  loadingPecas: boolean
+  loadingDetalhesModelagem: boolean
+  loadingModelagem: boolean
 }>()
 
-const emit = defineEmits<{
+defineEmits<{
   'update:caixaTeste': [value: boolean]
-  'recarregar-catalogo': []
-  'add-peca': [item: CatalogoItem]
-  'remover-peca': [index: number]
   'update-setor-peca': [index: number, setorCorteOpcaoId: string]
+  'update-sla-grupo': [setorIds: string[], horasRaw: string]
   voltar: []
-  avancar: []
+  salvar: []
 }>()
 
-const searchPecaText = ref('')
-const showAutocomplete = ref(false)
-const autocompleteIndex = ref(0)
-const autocompleteContainerRef = ref<HTMLElement | null>(null)
+const pecasAberto = ref(true)
+const rotaAberto = ref(false)
 
-const filteredCatalogo = computed(() => {
-  const query = searchPecaText.value.trim().toLocaleLowerCase('pt-BR')
-  const itens = !query
-    ? props.catalogoPecas
-    : props.catalogoPecas.filter(
-        (item) =>
-          item.numero.toLocaleLowerCase('pt-BR').includes(query) ||
-          item.nome.toLocaleLowerCase('pt-BR').includes(query) ||
-          (item.codigoOriginal || '').toLocaleLowerCase('pt-BR').includes(query),
-      )
-  return itens
-    .filter((item) => !props.pecasSelecionadas.some((peca) => peca.catalogoPecaId === item.id))
-    .slice(0, 15)
+const resumoPecasTexto = computed(() => {
+  const total = props.pecasSelecionadas.length
+  return `${total} ${total === 1 ? 'peça do corte' : 'peças do corte'}`
 })
 
-function selectPeca(item: CatalogoItem) {
-  emit('add-peca', item)
-  searchPecaText.value = ''
-  showAutocomplete.value = false
-  autocompleteIndex.value = 0
-}
-
-function navigateAutocomplete(direction: 1 | -1) {
-  if (!filteredCatalogo.value.length) return
-  showAutocomplete.value = true
-  autocompleteIndex.value =
-    (autocompleteIndex.value + direction + filteredCatalogo.value.length) % filteredCatalogo.value.length
-}
-
-function addHighlightedPiece() {
-  const item = filteredCatalogo.value[autocompleteIndex.value]
-  if (item) selectPeca(item)
-}
-
-function handleClickOutside(event: MouseEvent) {
-  if (autocompleteContainerRef.value && !autocompleteContainerRef.value.contains(event.target as Node)) {
-    showAutocomplete.value = false
+const resumoSubsetoresCalculado = computed(() => {
+  if (props.resumoSubsetoresCorte) return props.resumoSubsetoresCorte
+  const labelPorId = new Map(props.maquinasCorte.map((m) => [m.id, m.label || m.valor]))
+  const contagem = new Map<string, { id: string; label: string; count: number }>()
+  for (const peca of props.pecasSelecionadas) {
+    if (!peca.setorCorteOpcaoId) continue
+    const label = labelPorId.get(peca.setorCorteOpcaoId) || 'Outro'
+    const atual = contagem.get(peca.setorCorteOpcaoId)
+    if (atual) atual.count += 1
+    else contagem.set(peca.setorCorteOpcaoId, { id: peca.setorCorteOpcaoId, label, count: 1 })
   }
-}
+  return Array.from(contagem.values())
+})
 
-onMounted(() => document.addEventListener('click', handleClickOutside))
-onUnmounted(() => document.removeEventListener('click', handleClickOutside))
+const temposConfigurados = computed(
+  () =>
+    Boolean(props.slasConfiguradosNaImportacao) ||
+    (props.rotaAgrupadaModelagem.length > 0 &&
+      props.rotaAgrupadaModelagem.every((grupo) => grupo.slaHoras > 0)),
+)
 </script>
 
 <template>
   <section class="wiz-step-panel">
-    <div class="wiz-panel-header">
-      <p class="eyebrow">PASSO 3 · MODELAGEM · {{ selectedOrder.codigoBarras }}</p>
-      <h1 class="wiz-panel-title">Peças e Caixa Teste</h1>
-      <p class="wiz-panel-subtitle">{{ formModelo.nome }} · Código {{ formModelo.codigoProduto }} · {{ selectedOrder.planta?.nome || 'Planta selecionada' }}. Defina o sub-setor de corte de cada peça.</p>
-    </div>
-    <div v-if="errorPecas || errorCatalogo || errorMaquinas" class="wiz-error-banner" role="alert">
-      <AlertCircle :size="16" /><span>{{ errorPecas || errorCatalogo || errorMaquinas }}</span>
+    <header class="wiz-panel-header">
+      <p class="eyebrow">MODELAGEM · {{ selectedOrder.codigoBarras }}</p>
+      <h1 class="wiz-panel-title">Configuração da Modelagem</h1>
+      <p class="wiz-panel-subtitle">
+        {{ formModelo.nome }} · Código {{ formModelo.codigoProduto }} · {{ selectedOrder.planta?.nome || 'Planta selecionada' }}.
+      </p>
+    </header>
+
+    <div v-if="errorModelagem || errorMaquinas" class="wiz-error-banner" role="alert">
+      <AlertCircle :size="16" aria-hidden="true" />
+      <span>{{ errorModelagem || errorMaquinas }}</span>
     </div>
 
-    <div class="form-group caixa-choice">
-      <span class="form-label">Este modelo possui Caixa Teste? <span class="required">*</span></span>
-      <div class="choice-row">
-        <label>
-          <input type="radio" :checked="caixaTeste === true" @change="$emit('update:caixaTeste', true)" /> Sim
-        </label>
-        <label>
-          <input type="radio" :checked="caixaTeste === false" @change="$emit('update:caixaTeste', false)" /> Não
-        </label>
-      </div>
+    <div v-if="loadingDetalhesModelagem" class="loading-box" role="status">
+      <Loader2 :size="22" class="wiz-spinner" aria-hidden="true" />
+      <span>Carregando peças, sub-setores de corte e rota do modelo...</span>
     </div>
 
-    <div v-if="!podeCadastrarPecasLivres" class="pecas-locked-note" role="note">
-      <AlertCircle :size="15" aria-hidden="true" />
-      <span>Peças carregadas da Ficha Técnica oficial. Apenas usuários com permissão <strong>ADMINISTRAR_MODELOS</strong> podem adicionar ou remover peças manualmente.</span>
-    </div>
-
-    <div v-if="podeCadastrarPecasLivres" ref="autocompleteContainerRef" class="pecas-autocomplete-container">
-      <label for="buscarPeca" class="form-label">Adicionar peça do catálogo</label>
-      <div class="autocomplete-wrap">
-        <Search :size="16" class="ac-icon" aria-hidden="true" />
-        <input
-          id="buscarPeca"
-          v-model="searchPecaText"
-          class="ac-input"
-          type="search"
-          autocomplete="off"
-          placeholder="Buscar por número ou nome da peça..."
-          aria-autocomplete="list"
-          :aria-expanded="showAutocomplete"
-          @focus="showAutocomplete = true"
-          @input="showAutocomplete = true; autocompleteIndex = 0"
-          @keydown.down.prevent="navigateAutocomplete(1)"
-          @keydown.up.prevent="navigateAutocomplete(-1)"
-          @keydown.enter.prevent="addHighlightedPiece"
-          @keydown.esc="showAutocomplete = false"
-        />
-      </div>
-      <div v-if="showAutocomplete" class="ac-dropdown" role="listbox">
-        <div v-if="loadingCatalogo" class="ac-empty">Carregando catálogo...</div>
-        <div v-else-if="errorCatalogo" class="ac-empty">
-          {{ errorCatalogo }}
-          <button type="button" class="link-button" @click="$emit('recarregar-catalogo')">Tentar novamente</button>
+    <div v-else class="blocks-stack">
+      <!-- Bloco 1: Caixa Teste (sempre visível no topo, em destaque) -->
+      <section class="block-card block-card--highlight" aria-labelledby="caixa-teste-heading">
+        <div class="caixa-top">
+          <div class="caixa-icon" aria-hidden="true">
+            <PackageCheck :size="18" />
+          </div>
+          <div>
+            <h2 id="caixa-teste-heading" class="block-title">
+              Este modelo possui Caixa Teste? <span class="required">*</span>
+            </h2>
+            <p class="block-desc">Gera fluxo e tickets de Caixa Teste junto com o Lote Principal.</p>
+          </div>
         </div>
-        <div v-else-if="filteredCatalogo.length === 0" class="ac-empty">Nenhuma peça encontrada.</div>
-        <button
-          v-for="(item, index) in filteredCatalogo"
-          v-else
-          :key="item.id"
-          type="button"
-          role="option"
-          :aria-selected="index === autocompleteIndex"
-          class="ac-item"
-          :class="{ highlighted: index === autocompleteIndex }"
-          @mousedown.prevent="selectPeca(item)"
-        >
-          <span class="ac-badge">{{ item.numero }}</span>
-          <span class="ac-name">{{ item.nome }}</span>
-          <span v-if="item.codigoOriginal" class="ac-ref">Ref.: {{ item.codigoOriginal }}</span>
-        </button>
-      </div>
-    </div>
 
-    <div class="pecas-selected-list">
-      <div class="pecas-list-header">
-        <span class="pecas-list-title">Peças atribuídas ao modelo ({{ pecasSelecionadas.length }})</span>
-        <span class="field-hint">Lectra e Ponte são obrigatórios</span>
-      </div>
-      <div v-if="pecasSelecionadas.length === 0" class="pecas-empty">
-        <Scissors :size="26" />
-        <p>Busque no catálogo e adicione as peças do modelo.</p>
-      </div>
-      <div v-else class="pecas-table-wrap">
-        <table class="pecas-table">
-          <thead>
-            <tr>
-              <th>Número</th>
-              <th>Peça</th>
-              <th>Sub-setor de corte</th>
-              <th>Ação</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(peca, index) in pecasSelecionadas" :key="peca.catalogoPecaId">
-              <td><span class="peca-num-badge">{{ peca.numero }}</span></td>
-              <td><strong>{{ peca.nome }}</strong></td>
-              <td>
-                <select
-                  :value="peca.setorCorteOpcaoId"
-                  class="maquina-select"
-                  :disabled="loadingMaquinas"
-                  @change="$emit('update-setor-peca', index, ($event.target as HTMLSelectElement).value)"
-                >
-                  <option value="">Selecione...</option>
-                  <option v-for="maquina in maquinasCorte" :key="maquina.id" :value="maquina.id">{{ maquina.label }}</option>
-                </select>
-              </td>
-              <td>
-                <button
-                  v-if="podeCadastrarPecasLivres"
-                  type="button"
-                  class="btn-remove-peca"
-                  :disabled="!!peca.id"
-                  :title="peca.id ? 'Esta peça já está vinculada ao modelo' : 'Remover peça'"
-                  @click="$emit('remover-peca', index)"
-                >
-                  <Trash2 :size="14" />
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+        <div class="choice-grid" role="radiogroup" aria-labelledby="caixa-teste-heading">
+          <label class="choice-pill" :class="{ 'choice-pill--selected': caixaTeste === true }">
+            <input
+              type="radio"
+              name="caixa-teste-modelagem"
+              :checked="caixaTeste === true"
+              :disabled="loadingModelagem"
+              @change="$emit('update:caixaTeste', true)"
+            />
+            <span>Sim</span>
+          </label>
+          <label class="choice-pill" :class="{ 'choice-pill--selected': caixaTeste === false }">
+            <input
+              type="radio"
+              name="caixa-teste-modelagem"
+              :checked="caixaTeste === false"
+              :disabled="loadingModelagem"
+              @change="$emit('update:caixaTeste', false)"
+            />
+            <span>Não</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Bloco 2: Máquina de corte das peças (recolhível) -->
+      <section class="block-card" aria-labelledby="corte-pecas-heading">
+        <div class="block-head">
+          <div class="block-head-main">
+            <div class="block-title-row">
+              <Scissors :size="16" class="block-icon" aria-hidden="true" />
+              <h2 id="corte-pecas-heading" class="block-title">Máquina de corte das peças</h2>
+            </div>
+            <div class="summary-row">
+              <span class="summary-count">{{ resumoPecasTexto }}</span>
+              <span
+                v-for="item in resumoSubsetoresCalculado"
+                :key="item.id"
+                class="summary-chip"
+              >
+                {{ item.label }} ({{ item.count }})
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn-toggle-section"
+            :aria-expanded="pecasAberto"
+            @click="pecasAberto = !pecasAberto"
+          >
+            <ChevronDown v-if="pecasAberto" :size="15" aria-hidden="true" />
+            <ChevronRight v-else :size="15" aria-hidden="true" />
+            <span>{{ pecasAberto ? 'Recolher' : 'Abrir' }}</span>
+          </button>
+        </div>
+
+        <div v-if="pecasAberto" class="block-body">
+          <div v-if="pecasSelecionadas.length === 0" class="empty-box">
+            Nenhuma peça importada encontrada para este modelo.
+          </div>
+
+          <div v-else class="pecas-table-wrap">
+            <table class="pecas-table">
+              <thead>
+                <tr>
+                  <th>Número</th>
+                  <th>Peça</th>
+                  <th>Sub-setor de corte</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(peca, index) in pecasSelecionadas" :key="peca.id || peca.catalogoPecaId">
+                  <td><span class="peca-num-badge">{{ peca.numero }}</span></td>
+                  <td><strong>{{ peca.nome }}</strong></td>
+                  <td>
+                    <select
+                      :value="peca.setorCorteOpcaoId"
+                      class="maquina-select"
+                      :aria-label="`Sub-setor de corte da peça ${peca.nome}`"
+                      :disabled="loadingMaquinas || loadingModelagem"
+                      @change="$emit('update-setor-peca', index, ($event.target as HTMLSelectElement).value)"
+                    >
+                      <option value="">Selecione...</option>
+                      <option v-for="maquina in maquinasCorte" :key="maquina.id" :value="maquina.id">
+                        {{ maquina.label }}
+                      </option>
+                    </select>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bloco 3: Rota e tempos por etapa (recolhível, FECHADO por padrão) -->
+      <section class="block-card" aria-labelledby="rota-tempos-heading">
+        <div class="block-head">
+          <div class="block-head-main">
+            <div class="block-title-row">
+              <Route :size="16" class="block-icon" aria-hidden="true" />
+              <h2 id="rota-tempos-heading" class="block-title">
+                Rota e tempos por etapa ({{ rotaAgrupadaModelagem.length }} etapas)
+              </h2>
+            </div>
+            <div class="summary-row">
+              <span v-if="temposConfigurados" class="sla-configured-badge">
+                Tempos já configurados — abra apenas se precisar ajustar
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn-toggle-section"
+            :aria-expanded="rotaAberto"
+            @click="rotaAberto = !rotaAberto"
+          >
+            <ChevronDown v-if="rotaAberto" :size="15" aria-hidden="true" />
+            <ChevronRight v-else :size="15" aria-hidden="true" />
+            <span>{{ rotaAberto ? 'Recolher' : 'Abrir' }}</span>
+          </button>
+        </div>
+
+        <div v-if="rotaAgrupadaModelagem.length > 0" class="route-strip" aria-label="Resumo da rota">
+          <template v-for="(grupo, idx) in rotaAgrupadaModelagem" :key="`strip-${grupo.key}`">
+            <span class="route-strip-pill">{{ grupo.label }}</span>
+            <ChevronRight
+              v-if="idx < rotaAgrupadaModelagem.length - 1"
+              :size="13"
+              class="route-strip-arrow"
+              aria-hidden="true"
+            />
+          </template>
+        </div>
+
+        <div v-if="rotaAberto" class="block-body">
+          <div v-if="rotaAgrupadaModelagem.length === 0" class="empty-box">
+            Nenhuma etapa de rota encontrada para este modelo nesta planta.
+          </div>
+
+          <div v-else class="rota-list">
+            <div v-for="(grupo, idx) in rotaAgrupadaModelagem" :key="grupo.key" class="rota-row">
+              <div class="rota-info">
+                <span class="rota-seq">#{{ idx + 1 }}</span>
+                <div>
+                  <span class="rota-nome">{{ grupo.label }}</span>
+                  <span v-if="grupo.sublabel" class="rota-sub">{{ grupo.sublabel }}</span>
+                </div>
+              </div>
+              <label class="sla-field">
+                <Clock :size="14" class="sla-icon" aria-hidden="true" />
+                <input
+                  type="number"
+                  min="1"
+                  max="168"
+                  step="1"
+                  inputmode="numeric"
+                  class="sla-input"
+                  :value="grupo.slaHoras"
+                  :disabled="loadingModelagem"
+                  :aria-label="`SLA em horas para ${grupo.label}`"
+                  @input="$emit('update-sla-grupo', grupo.setorIds, ($event.target as HTMLInputElement).value)"
+                />
+                <span>h</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
 
     <div class="wiz-footer-actions">
-      <button type="button" class="btn-secondary" @click="$emit('voltar')">
-        <ArrowLeft :size="16" /> Voltar à fila
+      <button type="button" class="btn-secondary" :disabled="loadingModelagem" @click="$emit('voltar')">
+        <ArrowLeft :size="16" aria-hidden="true" /> Voltar à fila
       </button>
       <button
+        id="btn-salvar-vinculos-liberar-producao"
         type="button"
         class="btn-primary"
-        :disabled="loadingPecas || loadingCatalogo || loadingMaquinas"
-        @click="$emit('avancar')"
+        :disabled="loadingModelagem || loadingDetalhesModelagem || loadingMaquinas"
+        @click="$emit('salvar')"
       >
-        <Loader2 v-if="loadingPecas" :size="16" class="wiz-spinner" />
-        Salvar peças e avançar para rota
-        <ArrowRight v-if="!loadingPecas" :size="16" />
+        <Loader2 v-if="loadingModelagem" :size="16" class="wiz-spinner" aria-hidden="true" />
+        <CheckCircle v-else :size="16" aria-hidden="true" />
+        <span>Salvar Vínculos e Liberar para Produção</span>
       </button>
     </div>
   </section>
 </template>
 
 <style scoped>
-.wiz-panel-header { margin-bottom: 1.3rem; }
-.wiz-panel-title { margin: .2rem 0 .35rem; color: #0f172a; font-size: 1.3rem; font-weight: 800; letter-spacing: -.035em; }
-.wiz-panel-subtitle { margin: 0; max-width: 58rem; color: #64748b; font-size: .88rem; line-height: 1.55; }
-.eyebrow { margin: 0; color: #1d4ed8; font-size: .65rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
-.form-group { display: flex; flex-direction: column; gap: .45rem; min-width: 0; }
-.form-label { display: flex; align-items: center; gap: .35rem; color: #334155; font-size: .75rem; font-weight: 750; }
+.wiz-panel-header { margin-bottom: 1.25rem; }
+.wiz-panel-title { margin: .2rem 0 .35rem; color: #0f172a; font-size: 1.3rem; font-weight: 800; letter-spacing: -.03em; }
+.wiz-panel-subtitle { margin: 0; max-width: 58rem; color: #475569; font-size: .88rem; line-height: 1.5; }
+.eyebrow { margin: 0; color: #1d4ed8; font-size: .68rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.loading-box { display: flex; align-items: center; justify-content: center; gap: .75rem; min-height: 10rem; color: #475569; font-size: .86rem; }
+.blocks-stack { display: flex; flex-direction: column; gap: 1rem; }
+
+.block-card { padding: 1.1rem 1.15rem; border: 1px solid #e2e8f0; border-radius: .9rem; background: #fff; }
+.block-card--highlight { border-color: #bfdbfe; background: #f8fbff; }
+
+.caixa-top { display: flex; align-items: flex-start; gap: .75rem; margin-bottom: .9rem; }
+.caixa-icon { width: 2.25rem; height: 2.25rem; border-radius: .65rem; background: #dbeafe; color: #1d4ed8; display: grid; place-items: center; flex-shrink: 0; }
+.block-title-row { display: flex; align-items: center; gap: .45rem; }
+.block-icon { color: #334155; flex-shrink: 0; }
+.block-title { margin: 0; color: #0f172a; font-size: .95rem; font-weight: 800; }
+.block-desc { margin: .2rem 0 0; color: #475569; font-size: .82rem; line-height: 1.45; }
 .required { color: #dc2626; }
-.field-hint { color: #94a3b8; font-size: .7rem; line-height: 1.4; }
-.link-button { border: 0; padding: 0; background: transparent; color: #1d4ed8; font: inherit; font-size: .7rem; font-weight: 700; cursor: pointer; }
-.wiz-footer-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid #e2e8f0; }
-.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.55rem; border-radius: .65rem; padding: .6rem .9rem; font: inherit; font-size: .78rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
+
+.choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 12rem)); gap: .75rem; }
+.choice-pill { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; padding: .55rem 1rem; border: 1.5px solid #cbd5e1; border-radius: .7rem; background: #fff; color: #1e293b; font-size: .9rem; font-weight: 750; cursor: pointer; transition: border-color .15s, background .15s; }
+.choice-pill:hover { border-color: #93c5fd; }
+.choice-pill--selected { border-color: #1d4ed8; background: #eff6ff; color: #1e3a8a; }
+.choice-pill input { accent-color: #1d4ed8; width: 1rem; height: 1rem; }
+
+.block-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .85rem; flex-wrap: wrap; }
+.block-head-main { display: flex; flex-direction: column; gap: .45rem; min-width: 0; flex: 1; }
+.summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.summary-count { font-size: .8rem; font-weight: 700; color: #334155; }
+.summary-chip { display: inline-flex; align-items: center; padding: .18rem .55rem; border-radius: 999px; background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; font-size: .74rem; font-weight: 650; }
+.sla-configured-badge { display: inline-flex; align-items: center; padding: .22rem .65rem; border-radius: 999px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: .75rem; font-weight: 700; }
+
+.btn-toggle-section { display: inline-flex; align-items: center; gap: .35rem; min-height: 2.5rem; padding: .45rem .85rem; border: 1px solid #cbd5e1; border-radius: .65rem; background: #f8fafc; color: #1e293b; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; flex-shrink: 0; transition: background .15s, border-color .15s; }
+.btn-toggle-section:hover { background: #f1f5f9; border-color: #94a3b8; }
+
+.route-strip { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid #f1f5f9; }
+.route-strip-pill { display: inline-flex; align-items: center; padding: .22rem .55rem; border-radius: .45rem; background: #f8fafc; border: 1px solid #e2e8f0; color: #1e293b; font-size: .75rem; font-weight: 650; }
+.route-strip-arrow { color: #94a3b8; flex-shrink: 0; }
+
+.block-body { margin-top: .85rem; padding-top: .85rem; border-top: 1px solid #f1f5f9; }
+.empty-box { padding: 1.1rem; border: 1px dashed #cbd5e1; border-radius: .65rem; background: #f8fafc; text-align: center; color: #475569; font-size: .82rem; }
+.pecas-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: .65rem; background: #fff; }
+.pecas-table { width: 100%; border-collapse: collapse; min-width: 28rem; }
+.pecas-table th { padding: .65rem .75rem; background: #f8fafc; color: #475569; font-size: .7rem; text-align: left; text-transform: uppercase; letter-spacing: .05em; }
+.pecas-table td { padding: .6rem .75rem; border-top: 1px solid #f1f5f9; font-size: .84rem; color: #0f172a; }
+.peca-num-badge { display: inline-grid; min-width: 2.3rem; place-items: center; border-radius: .35rem; padding: .18rem .4rem; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font: 750 .72rem ui-monospace, SFMono-Regular, monospace; }
+.maquina-select { width: 100%; min-height: 2.6rem; border: 1px solid #cbd5e1; border-radius: .5rem; padding: .45rem .6rem; background: #fff; color: #0f172a; font: inherit; font-size: .84rem; }
+
+.rota-list { display: flex; flex-direction: column; gap: .5rem; }
+.rota-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; padding: .65rem .85rem; border: 1px solid #e2e8f0; border-radius: .65rem; background: #f8fafc; }
+.rota-info { display: flex; align-items: center; gap: .6rem; min-width: 0; }
+.rota-seq { font-family: ui-monospace, SFMono-Regular, monospace; font-size: .76rem; font-weight: 800; color: #1d4ed8; }
+.rota-nome { font-size: .85rem; font-weight: 700; color: #0f172a; }
+.rota-sub { margin-left: .45rem; font-size: .74rem; color: #475569; font-weight: 600; }
+.sla-field { display: inline-flex; align-items: center; gap: .35rem; font-size: .82rem; font-weight: 700; color: #334155; }
+.sla-icon { color: #64748b; }
+.sla-input { width: 4.5rem; min-height: 2.35rem; padding: .3rem .4rem; border: 1px solid #cbd5e1; border-radius: .45rem; background: #fff; text-align: center; font: inherit; font-size: .84rem; font-weight: 700; color: #0f172a; }
+
+.wiz-footer-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .75rem; margin-top: 1.35rem; padding-top: 1rem; border-top: 1px solid #e2e8f0; }
+.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; border-radius: .65rem; padding: .6rem 1.1rem; font: inherit; font-size: .84rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
 .btn-primary { border: 1px solid #1e3a8a; background: #1e3a8a; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
 .btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
 .btn-primary:disabled, .btn-secondary:disabled { opacity: .55; cursor: not-allowed; }
-.wiz-error-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid #fecaca; border-radius: .65rem; background: #fef2f2; color: #b91c1c; font-size: .8rem; }
-.caixa-choice { margin-bottom: 1.1rem; padding: .85rem 1rem; border: 1px solid #e2e8f0; border-radius: .75rem; background: #f8fafc; }
-.pecas-locked-note { display: flex; align-items: center; gap: .5rem; margin-bottom: 1rem; padding: .7rem .9rem; border: 1px solid #cbd5e1; border-radius: .65rem; background: #f8fafc; color: #334155; font-size: .78rem; }
-.choice-row { display: flex; gap: 1.2rem; }
-.choice-row label { display: inline-flex; align-items: center; gap: .45rem; color: #334155; font-size: .82rem; font-weight: 700; cursor: pointer; }
-.choice-row input { accent-color: #1d4ed8; }
-.pecas-autocomplete-container { position: relative; z-index: 20; margin-bottom: 1.15rem; }
-.autocomplete-wrap { position: relative; margin-top: .4rem; }
-.ac-icon { position: absolute; left: .75rem; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
-.ac-input { width: 100%; height: 2.7rem; border: 1px solid #cbd5e1; border-radius: .65rem; padding: .65rem .8rem .65rem 2.3rem; color: #0f172a; font: inherit; font-size: .84rem; outline: none; }
-.ac-input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
-.ac-dropdown { position: absolute; z-index: 100; top: calc(100% + .3rem); left: 0; right: 0; max-height: 19rem; overflow: auto; border: 1px solid #cbd5e1; border-radius: .7rem; background: #fff; box-shadow: 0 14px 34px rgba(15, 23, 42, .18); }
-.ac-item { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 2.7rem; padding: .55rem .7rem; border: 0; border-bottom: 1px solid #f1f5f9; background: #fff; text-align: left; color: #1e293b; cursor: pointer; }
-.ac-item:hover, .ac-item.highlighted { background: #eff6ff; }
-.ac-empty { padding: .8rem; color: #64748b; font-size: .78rem; }
-.ac-badge, .peca-num-badge { display: inline-grid; min-width: 2.25rem; place-items: center; border-radius: .35rem; padding: .18rem .35rem; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font: 750 .68rem ui-monospace, SFMono-Regular, monospace; }
-.ac-name { flex: 1; font-size: .8rem; font-weight: 650; }
-.ac-ref { color: #94a3b8; font-size: .68rem; }
-.pecas-selected-list { margin-top: 1rem; padding: 1rem; border: 1px solid #e2e8f0; border-radius: .8rem; background: #f8fafc; }
-.pecas-list-header { display: flex; justify-content: space-between; align-items: center; gap: .6rem; margin-bottom: .7rem; }
-.pecas-list-title { color: #334155; font-size: .72rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
-.pecas-empty { display: flex; align-items: center; justify-content: center; gap: .65rem; min-height: 6rem; border: 1px dashed #cbd5e1; border-radius: .6rem; color: #94a3b8; font-size: .8rem; text-align: center; }
-.pecas-empty p { margin: .5rem; }
-.pecas-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: .65rem; background: #fff; }
-.pecas-table { width: 100%; border-collapse: collapse; min-width: 35rem; }
-.pecas-table th { padding: .65rem; background: #f8fafc; color: #64748b; font-size: .65rem; text-align: left; text-transform: uppercase; letter-spacing: .05em; }
-.pecas-table td { padding: .6rem; border-top: 1px solid #f1f5f9; font-size: .78rem; }
-.maquina-select { width: 100%; min-height: 2.25rem; border: 1px solid #cbd5e1; border-radius: .5rem; padding: .4rem .55rem; background: #fff; color: #334155; font: inherit; font-size: .75rem; }
-.btn-remove-peca { display: grid; place-items: center; width: 2rem; height: 2rem; margin: auto; border: 0; border-radius: .5rem; background: transparent; color: #64748b; cursor: pointer; }
-.btn-remove-peca:hover:not(:disabled) { background: #fee2e2; color: #b91c1c; }
-.btn-remove-peca:disabled { opacity: .35; cursor: not-allowed; }
+.wiz-error-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid #fecaca; border-radius: .65rem; background: #fef2f2; color: #b91c1c; font-size: .82rem; }
 .wiz-spinner { animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 700px) {
+  .choice-grid { grid-template-columns: 1fr 1fr; }
   .wiz-footer-actions { align-items: stretch; }
   .wiz-footer-actions button { flex: 1 1 auto; }
 }

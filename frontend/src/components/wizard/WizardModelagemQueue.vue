@@ -18,7 +18,7 @@ defineEmits<{
       <div>
         <p class="eyebrow">FILA DA MODELAGEM</p>
         <h1 class="wiz-panel-title">Ordens aguardando configuração</h1>
-        <p class="wiz-panel-subtitle">Selecione uma ordem criada pelo PCP para cadastrar peças, definir Caixa Teste e construir a rota da planta.</p>
+        <p class="wiz-panel-subtitle">Selecione uma ordem criada pelo PCP para vincular os sub-setores de corte das peças, revisar rota/SLA e definir Caixa Teste.</p>
       </div>
       <button type="button" class="btn-secondary" @click="$emit('atualizar')">Atualizar fila</button>
     </div>
