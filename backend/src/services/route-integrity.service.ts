@@ -14,7 +14,7 @@ export interface RotaEtapaInput {
 }
 
 export interface PecaCorteInput {
-  setorCorteOpcaoId: string;
+  setorCorteOpcaoId: string | null;
 }
 
 export interface EffectiveRouteEtapa {
@@ -78,10 +78,10 @@ export async function validateRouteIntegrity(
     throw new RouteIntegrityError('Cadastre peças e construa a rota antes de criar a ordem.');
   }
 
-  const opcaoIds = [...new Set(pecas.map((peca) => peca.setorCorteOpcaoId))];
-  if (opcaoIds.some((id) => !id)) {
+  if (pecas.some((peca) => !peca.setorCorteOpcaoId)) {
     throw new RouteIntegrityError('Todas as peças precisam de um sub-setor de corte.');
   }
+  const opcaoIds = [...new Set(pecas.map((peca) => peca.setorCorteOpcaoId).filter((id): id is string => Boolean(id)))];
   const opcoes = await manager.getRepository(ConfigOpcao).find({
     where: { id: In(opcaoIds), ativo: true },
     relations: { categoria: true },
@@ -94,7 +94,7 @@ export async function validateRouteIntegrity(
     if (!planta) throw new RouteIntegrityError('A planta da rota não existe ou está inativa.', 'ROUTE_PLANT_MISMATCH');
   }
   const tipoPorOpcao = new Map(opcoes.map((opcao) => [opcao.id, `CORTE_${opcao.valor.trim().toUpperCase()}`]));
-  const tiposDasPecas = new Set(pecas.map((peca) => tipoPorOpcao.get(peca.setorCorteOpcaoId)!));
+  const tiposDasPecas = new Set(pecas.map((peca) => tipoPorOpcao.get(peca.setorCorteOpcaoId!)!));
   if ([...tiposDasPecas].some((tipo) => !CUT_TYPES.has(tipo))) {
     throw new RouteIntegrityError('Há peças vinculadas a um sub-setor de corte não suportado.');
   }

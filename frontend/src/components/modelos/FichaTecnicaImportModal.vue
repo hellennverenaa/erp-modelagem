@@ -20,6 +20,12 @@ import { authStore } from '../../api/auth.store'
 import type { Planta } from '../../api/config.store'
 import type { Marca } from '../../composables/useGestaoModelos'
 import { gerarUuidV4 } from '../../composables/useKioskQueue'
+import {
+  converterSlaParaMinutos,
+  formatarValorSlaParaUnidade,
+  inferirUnidadeSla,
+  type SlaUnidade,
+} from '../../utils/sla'
 
 export interface FichaTecnicaAlerta {
   tipo: string
@@ -35,13 +41,13 @@ export interface FichaTecnicaPecaPreview {
   descricao: string | null
   camadas: string | null
   componenteOrigem: string | null
-  setorCorteOpcaoId: string
-  setorCorteOpcaoValor: string
-  setorCorteOpcaoLabel: string
+  setorCorteOpcaoId: string | null
+  setorCorteOpcaoValor: string | null
+  setorCorteOpcaoLabel: string | null
 }
 
 export interface FichaTecnicaRotaEtapaPreview {
-  setorId: string
+  setorId: string | null
   setorNome: string
   setorTipo: string | null
   ordem: number
@@ -50,6 +56,17 @@ export interface FichaTecnicaRotaEtapaPreview {
   tipoExecucao: 'SEQUENCIAL' | 'PARALELO'
   bipagemApenasSaida: boolean
   origemProcesso: string
+  pendenteModelagem?: boolean
+}
+
+export interface FichaTecnicaModeloExistenteResumo {
+  id: string
+  codigoProduto: string
+  nome: string
+  marcaId: string
+  marcaNome: string | null
+  status: string
+  ativo: boolean
 }
 
 export interface FichaTecnicaPreviewResult {
@@ -60,6 +77,8 @@ export interface FichaTecnicaPreviewResult {
     cor: string | null
     existenteId: string | null
   }
+  modeloJaExiste?: boolean
+  modeloExistente?: FichaTecnicaModeloExistenteResumo | null
   marca: { id: string; nome: string } | null
   marcaInferidaNome?: string | null
   marcaSeraCriadaAutomaticamente?: boolean
@@ -97,6 +116,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   imported: [result: FichaTecnicaImportResult]
+  'use-existing-model': [modeloId: string]
   error: [message: string]
 }>()
 
@@ -116,6 +136,7 @@ const incluirPreFabricado = ref(false)
 const incluirVulcanizado = ref(false)
 const pecasEditable = ref<FichaTecnicaPecaPreview[]>([])
 const rotaEditable = ref<FichaTecnicaRotaEtapaPreview[]>([])
+const unidadesPorGrupo = ref<Record<string, SlaUnidade>>({})
 
 const showPecasEditor = ref(false)
 const showRotaEditor = ref(false)
@@ -127,8 +148,9 @@ interface RotaEtapaAgrupada {
   label: string
   sublabel: string | null
   setorIds: string[]
-  slaHoras: number
+  slaAlvoMin: number
   isParallel: boolean
+  isPendenteModelagem: boolean
 }
 
 let previewAbortController: AbortController | null = null
@@ -147,6 +169,18 @@ const marcaIdentificada = computed(
   () => Boolean(preview.value?.marca?.id) || marcaSeraCriadaAutomaticamente.value,
 )
 
+const modeloJaExiste = computed(() =>
+  Boolean(preview.value?.modeloJaExiste || preview.value?.modelo?.existenteId),
+)
+
+const modeloExistenteId = computed(
+  () => preview.value?.modeloExistente?.id || preview.value?.modelo?.existenteId || '',
+)
+
+const alertasVisiveis = computed(() =>
+  (preview.value?.alertas || []).filter((a) => a.tipo !== 'MODELO_JA_CADASTRADO'),
+)
+
 const rotaAgrupada = computed<RotaEtapaAgrupada[]>(() => {
   const etapasOrdenadas = [...rotaEditable.value].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
   const groups = new Map<number, FichaTecnicaRotaEtapaPreview[]>()
@@ -163,18 +197,47 @@ const rotaAgrupada = computed<RotaEtapaAgrupada[]>(() => {
 
   return Array.from(groups.entries()).map(([ordem, etapas]) => {
     const primeira = etapas[0]
-    const slaHoras = primeira?.slaAlvoMin ? Math.max(1, Math.round(primeira.slaAlvoMin / 60)) : 0
+    const isPendenteModelagem = etapas.some(
+      (e) => e.pendenteModelagem || e.setorTipo === 'CORTE_AUTOMATICO_PENDENTE' || !e.setorId,
+    )
+    if (isPendenteModelagem) {
+      return {
+        key: `ordem-${ordem}`,
+        ordem,
+        label: 'Corte Automático',
+        sublabel: 'Máquinas de corte definidas pela Modelagem',
+        setorIds: [],
+        slaAlvoMin: primeira?.slaAlvoMin || 0,
+        isParallel: false,
+        isPendenteModelagem: true,
+      }
+    }
     return {
       key: `ordem-${ordem}`,
       ordem,
       label: etapas.map((e) => e.setorNome).join(' · '),
       sublabel: etapas.length > 1 ? 'Em paralelo' : null,
-      setorIds: etapas.map((e) => e.setorId),
-      slaHoras,
+      setorIds: etapas.map((e) => e.setorId).filter((id): id is string => Boolean(id)),
+      slaAlvoMin: primeira?.slaAlvoMin || 0,
       isParallel: etapas.some((e) => e.tipoExecucao === 'PARALELO'),
+      isPendenteModelagem: false,
     }
   })
 })
+
+watch(
+  rotaAgrupada,
+  (grupos) => {
+    const next: Record<string, SlaUnidade> = { ...unidadesPorGrupo.value }
+    for (const grupo of grupos) {
+      if (!grupo.isPendenteModelagem && !next[grupo.key]) {
+        next[grupo.key] = inferirUnidadeSla(grupo.slaAlvoMin).unidade
+      }
+    }
+    unidadesPorGrupo.value = next
+  },
+  { immediate: true },
+)
 
 const filteredPecasEditable = computed(() => {
   const q = searchPeca.value.trim().toLowerCase()
@@ -187,11 +250,20 @@ const filteredPecasEditable = computed(() => {
   )
 })
 
-const canConfirm = computed(() => {
-  if (!preview.value || loadingPreview.value || loadingImport.value) return false
+const canConfirmNew = computed(() => {
+  if (!preview.value || modeloJaExiste.value || loadingPreview.value || loadingImport.value) {
+    return false
+  }
   if (!selectedMarcaId.value && !marcaSeraCriadaAutomaticamente.value) return false
   if (pecasEditable.value.length === 0 || rotaEditable.value.length === 0) return false
   return true
+})
+
+const canUpdateExisting = computed(() => {
+  if (!preview.value || !modeloJaExiste.value || loadingPreview.value || loadingImport.value) {
+    return false
+  }
+  return rotaEditable.value.length > 0
 })
 
 function resetState() {
@@ -210,6 +282,7 @@ function resetState() {
   incluirVulcanizado.value = false
   pecasEditable.value = []
   rotaEditable.value = []
+  unidadesPorGrupo.value = {}
   showPecasEditor.value = false
   showRotaEditor.value = false
   searchPeca.value = ''
@@ -251,22 +324,36 @@ watch(
   },
 )
 
-function updateGroupSlaHoras(setorIds: string[], horasRaw: number | string) {
-  const parsed = Number(horasRaw)
+function getUnidadeGrupo(grupo: RotaEtapaAgrupada): SlaUnidade {
+  return unidadesPorGrupo.value[grupo.key] ?? inferirUnidadeSla(grupo.slaAlvoMin).unidade
+}
+
+function getValorExibidoGrupo(grupo: RotaEtapaAgrupada): number {
+  const unidade = getUnidadeGrupo(grupo)
+  return formatarValorSlaParaUnidade(grupo.slaAlvoMin, unidade)
+}
+
+function updateGroupSla(setorIds: string[], valorRaw: number | string, unidade: SlaUnidade) {
+  const parsed = Number(valorRaw)
   if (!Number.isFinite(parsed) || parsed <= 0) return
-  const horasInteiras = Math.max(1, Math.min(168, Math.round(parsed)))
-  const slaMin = horasInteiras * 60
+  const slaMin = converterSlaParaMinutos(parsed, unidade)
   for (const etapa of rotaEditable.value) {
-    if (setorIds.includes(etapa.setorId)) {
+    if (etapa.setorId && setorIds.includes(etapa.setorId)) {
       etapa.slaAlvoMin = slaMin
     }
   }
 }
 
+function onChangeUnidadeGrupo(grupo: RotaEtapaAgrupada, novaUnidade: SlaUnidade) {
+  unidadesPorGrupo.value = { ...unidadesPorGrupo.value, [grupo.key]: novaUnidade }
+  const novoValor = formatarValorSlaParaUnidade(grupo.slaAlvoMin, novaUnidade)
+  updateGroupSla(grupo.setorIds, novoValor, novaUnidade)
+}
+
 function buildSlasMap(): Record<string, number> {
   const map: Record<string, number> = {}
   for (const r of rotaEditable.value) {
-    if (r.setorId && r.slaAlvoMin > 0) {
+    if (r.setorId && !r.pendenteModelagem && r.slaAlvoMin > 0) {
       map[r.setorId] = r.slaAlvoMin
     }
   }
@@ -315,7 +402,7 @@ async function requestPreview(file: File, preserveEdits = false) {
     pecasEditable.value = data.pecas.map((p) => ({ ...p }))
     rotaEditable.value = data.rotaSugerida.map((r) => ({
       ...r,
-      slaAlvoMin: previousSlas[r.setorId] ?? r.slaAlvoMin,
+      slaAlvoMin: (r.setorId ? previousSlas[r.setorId] : undefined) ?? r.slaAlvoMin,
     }))
     step.value = 2
   } catch (err: any) {
@@ -372,10 +459,17 @@ function toggleVulcanizado() {
   void requestPreview(selectedFile.value, true)
 }
 
-async function handleConfirmImport() {
-  if (!preview.value || loadingImport.value) return
+function handleUseExistingModel() {
+  if (!modeloExistenteId.value || loadingImport.value) return
+  emit('use-existing-model', modeloExistenteId.value)
+  emit('update:modelValue', false)
+}
 
-  if (!selectedMarcaId.value && !marcaSeraCriadaAutomaticamente.value) {
+async function handleConfirmImport(modoAtualizacao?: 'ATUALIZAR_PERMITIDOS') {
+  if (!preview.value || loadingImport.value) return
+  if (modeloJaExiste.value && modoAtualizacao !== 'ATUALIZAR_PERMITIDOS') return
+
+  if (!selectedMarcaId.value && !marcaSeraCriadaAutomaticamente.value && !modeloJaExiste.value) {
     errorBanner.value = 'Selecione a marca do modelo antes de confirmar a importação.'
     return
   }
@@ -387,11 +481,16 @@ async function handleConfirmImport() {
   }
 
   try {
+    const slasPorSetor = buildSlasMap()
     const payload = {
       ...(activePlantaId.value ? { plantaId: activePlantaId.value } : {}),
       ...(selectedMarcaId.value
         ? { marcaId: selectedMarcaId.value }
-        : { marcaInferidaNome: preview.value.marcaInferidaNome }),
+        : preview.value.marcaInferidaNome
+          ? { marcaInferidaNome: preview.value.marcaInferidaNome }
+          : {}),
+      ...(modoAtualizacao ? { modoAtualizacao } : {}),
+      ...(Object.keys(slasPorSetor).length > 0 ? { slasPorSetor } : {}),
       modelo: {
         codigoProduto: preview.value.modelo.codigoProduto,
         nome: preview.value.modelo.nome,
@@ -403,14 +502,16 @@ async function handleConfirmImport() {
         setorCorteOpcaoId: p.setorCorteOpcaoId,
         descricao: p.descricao,
       })),
-      rota: rotaEditable.value.map((r, idx) => ({
-        setorId: r.setorId,
-        ordem: r.ordem || idx + 1,
-        slaAlvoMin: Math.max(1, Math.min(10080, Math.round(r.slaAlvoMin || 1))),
-        obrigatorio: r.obrigatorio,
-        tipoExecucao: r.tipoExecucao,
-        bipagemApenasSaida: r.bipagemApenasSaida,
-      })),
+      rota: rotaEditable.value
+        .filter((r) => Boolean(r.setorId) && !r.pendenteModelagem)
+        .map((r, idx) => ({
+          setorId: r.setorId!,
+          ordem: r.ordem || idx + 1,
+          slaAlvoMin: Math.max(1, Math.min(10080, Math.round(r.slaAlvoMin || 1))),
+          obrigatorio: r.obrigatorio,
+          tipoExecucao: r.tipoExecucao,
+          bipagemApenasSaida: r.bipagemApenasSaida,
+        })),
       incluirPreFabricado: incluirPreFabricado.value,
       incluirVulcanizado: incluirVulcanizado.value,
     }
@@ -454,30 +555,30 @@ async function handleConfirmImport() {
         @click.self="closeModal"
       >
         <div
-          class="ft-panel bg-white border border-slate-200 rounded-2xl shadow-2xl max-h-[90vh] w-full max-w-2xl flex flex-col overflow-hidden"
+          class="ft-panel bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[90vh] w-full max-w-2xl flex flex-col overflow-hidden"
         >
-          <!-- Cabeçalho branco limpo (idêntico ao ModeloWizardModal.vue) -->
-          <div class="bg-white border-b border-slate-100 px-6 py-5 flex items-center justify-between shrink-0">
+          <!-- Cabeçalho sóbrio -->
+          <div class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between shrink-0">
             <div class="flex items-center gap-3">
               <div
-                class="w-10 h-10 rounded-xl bg-brand-primary text-white flex items-center justify-center shrink-0"
+                class="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0"
                 aria-hidden="true"
               >
                 <FileSpreadsheet :size="18" />
               </div>
               <div>
-                <h2 id="ft-modal-title" class="text-lg font-bold text-slate-900 leading-tight">
+                <h2 id="ft-modal-title" class="text-base font-bold text-slate-900 leading-tight">
                   Importar Ficha Técnica
                 </h2>
-                <p class="text-xs font-medium text-slate-500 mt-0.5">
-                  <span class="font-bold text-slate-900">Passo {{ step }} de 2</span>
+                <p class="text-xs text-slate-500 mt-0.5">
+                  <span class="font-semibold text-slate-800">Passo {{ step }} de 2</span>
                   — {{ step === 1 ? 'Arquivo do ERP' : 'Conferência rápida' }}
                 </p>
               </div>
             </div>
             <button
               type="button"
-              class="w-8 h-8 flex items-center justify-center border border-slate-200 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
+              class="w-8 h-8 flex items-center justify-center border border-slate-200 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
               :disabled="loadingImport"
               aria-label="Fechar modal de importação"
               @click="closeModal"
@@ -486,11 +587,11 @@ async function handleConfirmImport() {
             </button>
           </div>
 
-          <!-- Corpo central com scroll suave -->
-          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 space-y-5">
+          <!-- Corpo central -->
+          <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 space-y-4">
             <div
               v-if="errorBanner"
-              class="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+              class="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
               role="alert"
             >
               <AlertTriangle :size="16" class="shrink-0 mt-0.5" aria-hidden="true" />
@@ -500,13 +601,13 @@ async function handleConfirmImport() {
             <!-- PASSO 1: ARQUIVO DO ERP -->
             <template v-if="step === 1">
               <div v-if="showPlantaSelector" class="space-y-1.5">
-                <label for="ft-planta-select" class="block text-xs font-bold text-slate-700">
+                <label for="ft-planta-select" class="block text-xs font-semibold text-slate-700">
                   Planta de Destino
                 </label>
                 <select
                   id="ft-planta-select"
                   v-model="selectedPlantaId"
-                  class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
+                  class="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
                 >
                   <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
                     {{ planta.nome }}{{ planta.cidade ? ` — ${planta.cidade}` : '' }}
@@ -515,11 +616,11 @@ async function handleConfirmImport() {
               </div>
 
               <div
-                class="border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors"
+                class="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors"
                 :class="
                   isDragging
-                    ? 'border-blue-600 bg-blue-50/40'
-                    : 'border-slate-300 hover:border-blue-600 hover:bg-blue-50/40'
+                    ? 'border-slate-500 bg-slate-50'
+                    : 'border-slate-300 hover:border-slate-400 hover:bg-slate-50/70'
                 "
                 @dragover.prevent="isDragging = true"
                 @dragleave.prevent="isDragging = false"
@@ -535,13 +636,13 @@ async function handleConfirmImport() {
                   @change="handleFileChange"
                 />
                 <div
-                  class="w-12 h-12 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center mx-auto mb-3"
+                  class="w-11 h-11 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center mx-auto mb-3"
                   aria-hidden="true"
                 >
-                  <Loader2 v-if="loadingPreview" :size="24" class="animate-spin text-slate-900" />
-                  <Upload v-else :size="24" />
+                  <Loader2 v-if="loadingPreview" :size="22" class="animate-spin text-slate-800" />
+                  <Upload v-else :size="22" />
                 </div>
-                <p class="text-sm font-bold text-slate-900">
+                <p class="text-sm font-semibold text-slate-900">
                   {{
                     loadingPreview
                       ? 'Analisando ficha técnica CTORE002...'
@@ -551,33 +652,69 @@ async function handleConfirmImport() {
                 <p class="text-xs text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
                   Envie o arquivo exportado diretamente do ERP — não é necessário editar ou formatar a planilha.
                 </p>
-                <span
-                  class="inline-block mt-3 text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md"
-                >
+                <span class="block mt-3 text-[11px] font-medium text-slate-500">
                   Formato suportado: CSV
                 </span>
               </div>
             </template>
 
-            <!-- PASSO 2: CONFERÊNCIA RÁPIDA (4 BLOCOS LIMPOS) -->
+            <!-- PASSO 2: CONFERÊNCIA RÁPIDA -->
             <template v-else-if="preview">
+              <!-- Trava para modelo já existente -->
               <div
-                v-if="preview.alertas.length > 0"
-                class="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
+                v-if="modeloJaExiste"
+                class="rounded-lg border border-slate-300 bg-slate-50 p-4 space-y-3"
+                role="alert"
+              >
+                <div class="flex items-start gap-2.5 text-xs text-slate-800">
+                  <AlertTriangle :size="16" class="shrink-0 mt-0.5 text-slate-700" aria-hidden="true" />
+                  <p class="font-semibold leading-relaxed">
+                    Este modelo já está cadastrado no sistema. Não é possível importar a mesma ficha novamente.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    id="btn-usar-modelo-existente"
+                    type="button"
+                    class="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-3.5 py-2 rounded-lg transition-colors disabled:opacity-50"
+                    :disabled="!modeloExistenteId || loadingImport"
+                    @click="handleUseExistingModel"
+                  >
+                    Usar modelo já cadastrado
+                  </button>
+                  <button
+                    id="btn-atualizar-permitidos-modelo"
+                    type="button"
+                    class="bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-semibold text-xs px-3.5 py-2 rounded-lg transition-colors disabled:opacity-50"
+                    :disabled="!canUpdateExisting"
+                    @click="handleConfirmImport('ATUALIZAR_PERMITIDOS')"
+                  >
+                    {{
+                      loadingImport
+                        ? 'Atualizando...'
+                        : 'Atualizar apenas Pré-Fabricado / Vulcanizado / Tempos'
+                    }}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                v-if="alertasVisiveis.length > 0"
+                class="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700"
                 role="status"
               >
-                <AlertTriangle :size="16" class="shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
+                <AlertTriangle :size="15" class="shrink-0 mt-0.5 text-slate-500" aria-hidden="true" />
                 <ul class="space-y-1 list-disc list-inside">
-                  <li v-for="(alerta, i) in preview.alertas" :key="i">{{ alerta.mensagem }}</li>
+                  <li v-for="(alerta, i) in alertasVisiveis" :key="i">{{ alerta.mensagem }}</li>
                 </ul>
               </div>
 
               <!-- a) Identificação do Modelo -->
-              <section class="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <section class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div class="flex items-start justify-between gap-3">
                   <div class="flex items-center gap-2.5 min-w-0">
                     <span
-                      class="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/70 font-mono text-xs font-bold shrink-0"
+                      class="px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200 font-mono text-xs font-semibold shrink-0"
                     >
                       {{ preview.modelo.codigoProduto }}
                     </span>
@@ -585,15 +722,8 @@ async function handleConfirmImport() {
                       {{ preview.modelo.nome }}
                     </h3>
                   </div>
-                  <span
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0"
-                    :class="
-                      preview.modelo.existenteId
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-emerald-100 text-emerald-800'
-                    "
-                  >
-                    {{ preview.modelo.existenteId ? 'Atualizar Existente' : 'Novo Modelo' }}
+                  <span class="text-xs font-medium text-slate-500 shrink-0">
+                    {{ modeloJaExiste ? 'Modelo já cadastrado' : 'Novo modelo' }}
                   </span>
                 </div>
 
@@ -604,14 +734,14 @@ async function handleConfirmImport() {
                     </span>
                     <div
                       v-if="marcaIdentificada"
-                      class="mt-0.5 flex flex-wrap items-center gap-1.5"
+                      class="mt-0.5 space-y-0.5"
                     >
-                      <span class="text-sm font-semibold text-slate-900">
+                      <span class="block text-sm font-semibold text-slate-900">
                         {{ preview.marca?.nome || preview.marcaInferidaNome }}
                       </span>
                       <span
                         v-if="marcaSeraCriadaAutomaticamente"
-                        class="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-700"
+                        class="block text-xs text-slate-500"
                       >
                         Nova marca — será cadastrada automaticamente
                       </span>
@@ -619,8 +749,7 @@ async function handleConfirmImport() {
                     <select
                       v-else
                       v-model="selectedMarcaId"
-                      class="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-sm text-slate-900 bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                      :class="!selectedMarcaId ? 'border-amber-400 bg-amber-50/40' : 'border-slate-200'"
+                      class="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
                       aria-label="Marca do modelo"
                     >
                       <option value="" disabled>Selecione a marca...</option>
@@ -648,8 +777,8 @@ async function handleConfirmImport() {
                 </div>
               </section>
 
-              <!-- b) Duas perguntas simples com switch/toggle claro -->
-              <section class="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden">
+              <!-- b) Duas perguntas simples -->
+              <section class="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden">
                 <button
                   type="button"
                   role="switch"
@@ -667,12 +796,12 @@ async function handleConfirmImport() {
                     </span>
                   </div>
                   <span
-                    class="relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors"
-                    :class="incluirPreFabricado ? 'bg-brand-primary' : 'bg-slate-200'"
+                    class="relative inline-flex h-5 w-10 shrink-0 rounded-full border-2 border-transparent transition-colors"
+                    :class="incluirPreFabricado ? 'bg-slate-900' : 'bg-slate-200'"
                     aria-hidden="true"
                   >
                     <span
-                      class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform"
+                      class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transition-transform"
                       :class="incluirPreFabricado ? 'translate-x-5' : 'translate-x-0'"
                     />
                   </span>
@@ -695,12 +824,12 @@ async function handleConfirmImport() {
                     </span>
                   </div>
                   <span
-                    class="relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors"
-                    :class="incluirVulcanizado ? 'bg-brand-primary' : 'bg-slate-200'"
+                    class="relative inline-flex h-5 w-10 shrink-0 rounded-full border-2 border-transparent transition-colors"
+                    :class="incluirVulcanizado ? 'bg-slate-900' : 'bg-slate-200'"
                     aria-hidden="true"
                   >
                     <span
-                      class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform"
+                      class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transition-transform"
                       :class="incluirVulcanizado ? 'translate-x-5' : 'translate-x-0'"
                     />
                   </span>
@@ -708,7 +837,7 @@ async function handleConfirmImport() {
               </section>
 
               <!-- c) Bloco de Peças do Corte (RECOLHIDO por padrão) -->
-              <section class="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <section class="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
                 <div class="flex items-start justify-between gap-3">
                   <div class="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <Scissors :size="16" class="text-slate-600 shrink-0" aria-hidden="true" />
@@ -734,7 +863,7 @@ async function handleConfirmImport() {
 
                   <button
                     type="button"
-                    class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-slate-900 transition-colors"
+                    class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 transition-colors"
                     :aria-expanded="showPecasEditor"
                     @click="showPecasEditor = !showPecasEditor"
                   >
@@ -748,7 +877,6 @@ async function handleConfirmImport() {
                   </button>
 
                   <div v-if="showPecasEditor" class="pt-3 border-t border-slate-100 space-y-3">
-                    <!-- Busca simples -->
                     <div class="relative">
                       <Search
                         :size="14"
@@ -763,7 +891,6 @@ async function handleConfirmImport() {
                       />
                     </div>
 
-                    <!-- Lista compacta somente leitura -->
                     <div class="max-h-60 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
                       <div
                         v-if="filteredPecasEditable.length === 0"
@@ -777,7 +904,7 @@ async function handleConfirmImport() {
                         class="px-3 py-2 flex items-center gap-2 bg-white min-w-0"
                       >
                         <span
-                          class="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200/70 font-mono text-[11px] font-bold shrink-0"
+                          class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono text-[11px] font-semibold shrink-0"
                         >
                           {{ peca.numero }}
                         </span>
@@ -785,7 +912,7 @@ async function handleConfirmImport() {
                           <span class="block text-xs font-semibold text-slate-900 truncate">
                             {{ peca.nome }}
                           </span>
-                          <span class="block text-[11px] text-slate-400">
+                          <span class="block text-[11px] text-slate-500">
                             ERP {{ peca.codigoPecaErp }}
                             <template v-if="peca.camadas"> · {{ peca.camadas }}</template>
                           </span>
@@ -797,7 +924,7 @@ async function handleConfirmImport() {
               </section>
 
               <!-- d) Bloco da Rota de Produção (RECOLHIDO por padrão) -->
-              <section class="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <section class="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
                 <div class="flex items-center justify-between gap-3">
                   <div class="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <Route :size="16" class="text-slate-600 shrink-0" aria-hidden="true" />
@@ -805,7 +932,7 @@ async function handleConfirmImport() {
                   </div>
                   <span
                     v-if="loadingPreview"
-                    class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500"
+                    class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500"
                   >
                     <Loader2 :size="12" class="animate-spin" aria-hidden="true" />
                     Atualizando...
@@ -820,10 +947,10 @@ async function handleConfirmImport() {
                   <div class="flex flex-wrap items-center gap-1.5">
                     <template v-for="(grupo, idx) in rotaAgrupada" :key="grupo.key">
                       <span
-                        class="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800"
+                        class="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800"
                       >
                         <span>{{ grupo.label }}</span>
-                        <span v-if="grupo.sublabel" class="text-[11px] font-medium text-slate-500">
+                        <span v-if="grupo.sublabel" class="text-[11px] font-normal text-slate-500">
                           ({{ grupo.sublabel }})
                         </span>
                       </span>
@@ -837,12 +964,12 @@ async function handleConfirmImport() {
                   </div>
 
                   <p class="text-xs text-slate-500 leading-relaxed">
-                    Os sub-setores definitivos de corte serão definidos pela Modelagem ao vincular as peças.
+                    Máquinas de corte definidas pela Modelagem ao vincular as peças.
                   </p>
 
                   <button
                     type="button"
-                    class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-slate-900 transition-colors"
+                    class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 transition-colors"
                     :aria-expanded="showRotaEditor"
                     @click="showRotaEditor = !showRotaEditor"
                   >
@@ -865,7 +992,7 @@ async function handleConfirmImport() {
                       class="py-2.5 flex items-center justify-between gap-3 flex-wrap"
                     >
                       <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-xs font-mono font-bold text-slate-400 shrink-0">
+                        <span class="text-xs font-mono font-semibold text-slate-400 shrink-0">
                           #{{ idx + 1 }}
                         </span>
                         <div class="min-w-0">
@@ -874,34 +1001,53 @@ async function handleConfirmImport() {
                           </span>
                           <span
                             v-if="grupo.sublabel"
-                            class="ml-1.5 text-[11px] font-medium text-slate-500"
+                            class="ml-1.5 text-[11px] font-normal text-slate-500"
                           >
                             ({{ grupo.sublabel }})
                           </span>
                         </div>
                       </div>
 
-                      <div class="flex items-center gap-1.5 shrink-0 text-xs text-slate-600">
+                      <span
+                        v-if="grupo.isPendenteModelagem"
+                        class="text-xs text-slate-500 shrink-0"
+                      >
+                        Definido na Modelagem
+                      </span>
+
+                      <div v-else class="flex items-center gap-1.5 shrink-0 text-xs text-slate-600">
                         <Clock :size="13" class="text-slate-400" aria-hidden="true" />
-                        <label class="inline-flex items-center gap-1">
-                          <input
-                            type="number"
-                            min="1"
-                            max="168"
-                            step="1"
-                            inputmode="numeric"
-                            class="w-16 rounded-md border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                            :value="grupo.slaHoras"
-                            :aria-label="`Horas de SLA para ${grupo.label}`"
-                            @input="
-                              updateGroupSlaHoras(
-                                grupo.setorIds,
-                                ($event.target as HTMLInputElement).value,
-                              )
-                            "
-                          />
-                          <span>h</span>
-                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          :max="getUnidadeGrupo(grupo) === 'h' ? 168 : 10080"
+                          step="1"
+                          inputmode="numeric"
+                          class="w-16 rounded border border-slate-200 px-1.5 py-1 text-center text-xs font-semibold text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
+                          :value="getValorExibidoGrupo(grupo)"
+                          :aria-label="`SLA para ${grupo.label}`"
+                          @input="
+                            updateGroupSla(
+                              grupo.setorIds,
+                              ($event.target as HTMLInputElement).value,
+                              getUnidadeGrupo(grupo),
+                            )
+                          "
+                        />
+                        <select
+                          :value="getUnidadeGrupo(grupo)"
+                          class="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+                          :aria-label="`Unidade de SLA para ${grupo.label}`"
+                          @change="
+                            onChangeUnidadeGrupo(
+                              grupo,
+                              ($event.target as HTMLSelectElement).value as SlaUnidade,
+                            )
+                          "
+                        >
+                          <option value="h">h</option>
+                          <option value="min">min</option>
+                        </select>
                       </div>
                     </div>
                   </div>
@@ -911,11 +1057,11 @@ async function handleConfirmImport() {
           </div>
 
           <!-- Rodapé fixo -->
-          <div class="bg-white border-t border-slate-100 px-6 py-4 flex items-center justify-between gap-3 shrink-0">
+          <div class="bg-white border-t border-slate-200 px-6 py-4 flex items-center justify-between gap-3 shrink-0">
             <button
               v-if="step === 1"
               type="button"
-              class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50"
+              class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
               :disabled="loadingImport"
               @click="closeModal"
             >
@@ -924,7 +1070,7 @@ async function handleConfirmImport() {
             <button
               v-else
               type="button"
-              class="inline-flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50"
+              class="inline-flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
               :disabled="loadingImport || loadingPreview"
               @click="step = 1"
             >
@@ -935,18 +1081,19 @@ async function handleConfirmImport() {
             <div v-if="step === 2" class="flex items-center gap-2.5">
               <button
                 type="button"
-                class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50"
+                class="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-sm px-4 py-2 rounded-lg transition-colors disabled:opacity-50"
                 :disabled="loadingImport"
                 @click="closeModal"
               >
                 Cancelar
               </button>
               <button
+                v-if="!modeloJaExiste"
                 id="btn-confirmar-importacao-ctore002"
                 type="button"
-                class="bg-brand-primary hover:bg-brand-primary-hover text-white font-bold text-sm px-5 py-2.5 rounded-xl inline-flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                :disabled="!canConfirm"
-                @click="handleConfirmImport"
+                class="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm px-5 py-2 rounded-lg inline-flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                :disabled="!canConfirmNew"
+                @click="handleConfirmImport()"
               >
                 <Loader2 v-if="loadingImport" :size="15" class="animate-spin" aria-hidden="true" />
                 <CheckCircle2 v-else :size="15" aria-hidden="true" />

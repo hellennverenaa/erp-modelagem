@@ -268,6 +268,16 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
               SETOR_MONTAGEM,
             ];
             return {
+              findOne: vi.fn(async ({ where }: any = {}) => {
+                return (
+                  allSetores.find(
+                    (s) =>
+                      (!where?.plantaId || s.plantaId === where.plantaId) &&
+                      (!where?.tipoOpcaoId || s.tipoOpcaoId === where.tipoOpcaoId) &&
+                      (where?.ativo === undefined || s.ativo === where.ativo),
+                  ) ?? null
+                );
+              }),
               find: vi.fn(async ({ where }: any = {}) => {
                 let res = allSetores;
                 const ids: string[] | undefined = where?.id?._value;
@@ -325,7 +335,9 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     );
 
     expect(importado.totalPecas).toBe(2);
-    expect(importado.totalEtapasRota).toBe(4);
+    // Na importação inicial, NÃO há Corte Lectra nem Corte Dublagem gravados na rota
+    expect(importado.totalEtapasRota).toBe(2);
+    expect(dbState.pecas.every((p) => p.setorCorteOpcaoId === null)).toBe(true);
     expect(dbState.pecas[0].descricao).toContain('Camadas: 2 CAMADAS');
 
     // 3. PCP tenta criar ordem em outra planta -> bloqueado por PlantaScopeError
@@ -366,7 +378,17 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
       })),
     }));
 
-    // 5. Modelagem conclui a pendência em chamada única: atualiza subsetor de corte das peças existentes, define possuiCaixaTeste, ajusta SLA e libera
+    // 4b. Modelagem NÃO consegue finalizar enquanto houver peça com setorCorteOpcaoId = null
+    await expect(
+      loteService.finalizarConfiguracaoModelagem(
+        ordemCriada.id,
+        { possuiCaixaTeste: true },
+        PLANTA_SEST,
+        false,
+      ),
+    ).rejects.toMatchObject({ code: 'PECAS_SEM_SETOR_CORTE' });
+
+    // 5. Modelagem conclui a pendência em chamada única: atualiza subsetor de corte das peças existentes, define possuiCaixaTeste, ajusta SLA (em minutos) e libera
     const pecaForro = dbState.pecas.find((p) => p.catalogoPecaId === CAT_PECA_027.id)!;
     const pecaGaspea = dbState.pecas.find((p) => p.catalogoPecaId === CAT_PECA_026.id)!;
 
@@ -379,7 +401,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
           { id: pecaForro.id, setorCorteOpcaoId: SUBSETOR_PONTE.id },
         ],
         slasPorSetor: {
-          [SETOR_COSTURA.id]: 300,
+          [SETOR_COSTURA.id]: 5,
         },
       },
       PLANTA_SEST,
@@ -398,7 +420,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
       [SETOR_CORTE_DUBLAGEM.id]: 180,
       [SETOR_CORTE_PONTE.id]: 260,
       [SETOR_CORTE_LECTRA.id]: 240,
-      [SETOR_COSTURA.id]: 300,
+      [SETOR_COSTURA.id]: 5,
       [SETOR_MONTAGEM.id]: 530,
     });
     expect(ordemLiberada.rotaSnapshot?.slasPorSetor).toEqual(ordemLiberada.slasPorSetor);
@@ -444,9 +466,57 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
             ]),
           };
         }
-        if (entity === Setor) {
+        if (entity === ConfigOpcao) {
           return {
-            find: vi.fn(async () => [SETOR_COSTURA, SETOR_MONTAGEM]),
+            createQueryBuilder: vi.fn(() => {
+              let slug = '';
+              let idsFilter: string[] | null = null;
+              const qb: any = {
+                innerJoin: vi.fn().mockReturnThis(),
+                where: vi.fn((_sql: string, params: any) => {
+                  if (params?.slug) slug = params.slug;
+                  if (params?.opcaoIds) idsFilter = params.opcaoIds;
+                  return qb;
+                }),
+                andWhere: vi.fn((_sql: string, params: any) => {
+                  if (params?.slug) slug = params.slug;
+                  if (params?.opcaoIds) idsFilter = params.opcaoIds;
+                  return qb;
+                }),
+                getMany: vi.fn(async () => {
+                  if (slug === 'setor_tipo') {
+                    return [
+                      { id: 't-dub', valor: 'CORTE_DUBLAGEM', ativo: true },
+                      { id: 't-lectra', valor: 'CORTE_LECTRA', ativo: true },
+                      { id: 't-ponte', valor: 'CORTE_PONTE', ativo: true },
+                    ];
+                  }
+                  const subsetores = [SUBSETOR_LECTRA, SUBSETOR_PONTE];
+                  return idsFilter ? subsetores.filter((s) => idsFilter!.includes(s.id)) : subsetores;
+                }),
+              };
+              return qb;
+            }),
+          };
+        }
+        if (entity === Setor) {
+          const allSetores = [SETOR_CORTE_DUBLAGEM, SETOR_CORTE_LECTRA, SETOR_CORTE_PONTE, SETOR_COSTURA, SETOR_MONTAGEM];
+          return {
+            findOne: vi.fn(async ({ where }: any = {}) =>
+              allSetores.find(
+                (s) =>
+                  (!where?.plantaId || s.plantaId === where.plantaId) &&
+                  (!where?.tipoOpcaoId || s.tipoOpcaoId === where.tipoOpcaoId),
+              ) ?? null,
+            ),
+            find: vi.fn(async ({ where }: any = {}) => {
+              let res = allSetores;
+              const ids: string[] | undefined = where?.id?._value;
+              if (ids) res = res.filter((s) => ids.includes(s.id));
+              const tipoIds: string[] | undefined = where?.tipoOpcaoId?._value;
+              if (tipoIds) res = res.filter((s) => tipoIds.includes(s.tipoOpcaoId));
+              return res;
+            }),
           };
         }
         if (entity === RotaModelo) {
@@ -497,9 +567,9 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     );
 
     expect(validateRouteIntegrity).toHaveBeenCalled();
-    expect(rotasSalvas).toHaveLength(2);
-    expect(rotasSalvas[0]).toMatchObject({ setorId: SETOR_COSTURA.id, versao: 2, slaAlvoMin: 400 });
-    expect(rotasSalvas[1]).toMatchObject({ setorId: SETOR_MONTAGEM.id, versao: 2, slaAlvoMin: 530 });
+    expect(rotasSalvas.length).toBeGreaterThanOrEqual(4);
+    expect(rotasSalvas.find((r) => r.setorId === SETOR_COSTURA.id)).toMatchObject({ setorId: SETOR_COSTURA.id, versao: 2, slaAlvoMin: 400 });
+    expect(rotasSalvas.find((r) => r.setorId === SETOR_MONTAGEM.id)).toMatchObject({ setorId: SETOR_MONTAGEM.id, versao: 2, slaAlvoMin: 530 });
     expect(res.rotaVersao).toBe(2);
     expect(res.status).toBe(OrdemTesteStatus.AGUARDANDO_MATERIAL);
   });

@@ -288,6 +288,10 @@ export const importarFichaTecnicaFormFieldsSchema = z
     marcaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
     incluirPreFabricado: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
     incluirVulcanizado: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    modoAtualizacao: z.preprocess(
+      emptyStringToUndefined,
+      z.enum(['BLOQUEAR', 'ATUALIZAR_PERMITIDOS']).optional(),
+    ),
     pecasOverrides: parseOptionalJsonField(z.record(z.string(), z.string().uuid())),
     slasPorSetor: parseOptionalJsonField(z.record(z.string(), z.number().int().min(1).max(10080))),
   })
@@ -299,6 +303,8 @@ export const importarFichaTecnicaJsonBodySchema = z
     marcaId: z.string().uuid({ message: 'marcaId deve ser um UUID válido.' }).nullable().optional(),
     marcaNome: z.string().trim().min(1).max(100).nullable().optional(),
     marcaInferidaNome: z.string().trim().min(1).max(100).nullable().optional(),
+    modoAtualizacao: z.enum(['BLOQUEAR', 'ATUALIZAR_PERMITIDOS']).optional(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
     modelo: z
       .object({
         codigoProduto: z.string().trim().min(1, 'Código do produto é obrigatório.').max(50),
@@ -322,12 +328,13 @@ export const importarFichaTecnicaJsonBodySchema = z
       .array(
         z
           .object({
-            setorId: z.string().uuid(),
+            setorId: z.string().uuid().nullable().optional(),
             ordem: z.number().int().min(1),
             slaAlvoMin: z.number().int().min(1).max(10080).optional(),
             obrigatorio: z.boolean().optional(),
             tipoExecucao: z.nativeEnum(TipoExecucao).optional(),
             bipagemApenasSaida: z.boolean().optional(),
+            pendenteModelagem: z.boolean().optional(),
           })
           .strict(),
       )

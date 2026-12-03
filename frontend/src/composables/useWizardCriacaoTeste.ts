@@ -3,6 +3,7 @@ import api, { isTransientApiFailure } from '../api/axios'
 import { authStore } from '../api/auth.store'
 import { configStore, type Setor } from '../api/config.store'
 import { toDateInputValue } from '../utils/date'
+import { converterSlaParaMinutos, type SlaUnidade } from '../utils/sla'
 import { gerarUuidV4 } from './useKioskQueue'
 import type { FichaTecnicaImportResult } from '../components/modelos/FichaTecnicaImportModal.vue'
 
@@ -75,6 +76,7 @@ export interface RotaModelagemGrupo {
   label: string
   sublabel: string | null
   setorIds: string[]
+  slaAlvoMin: number
   slaHoras: number
   isParallel: boolean
 }
@@ -210,13 +212,15 @@ export function useWizardCriacaoTeste() {
     }
     return Array.from(grupos.entries()).map(([ordem, etapas]) => {
       const primeira = etapas[0]
+      const slaAlvoMin = primeira?.slaAlvoMin ?? 0
       return {
         key: `ordem-${ordem}`,
         ordem,
         label: etapas.map((e) => e.setorNome).join(' · '),
         sublabel: etapas.length > 1 ? 'Em paralelo' : null,
         setorIds: etapas.map((e) => e.setorId),
-        slaHoras: primeira?.slaAlvoMin ? Math.max(1, Math.round(primeira.slaAlvoMin / 60)) : 0,
+        slaAlvoMin,
+        slaHoras: slaAlvoMin ? Math.max(1, Math.round(slaAlvoMin / 60)) : 0,
         isParallel: etapas.some((e) => e.tipoExecucao === 'PARALELO'),
       }
     })
@@ -318,6 +322,16 @@ export function useWizardCriacaoTeste() {
     }
   }
 
+  async function usarModeloExistenteDaImportacao(modeloId: string) {
+    showImportModal.value = false
+    if (!modeloId) return
+    selectedExistingModelId.value = modeloId
+    await selecionarModeloExistente()
+    if (activeModelId.value === modeloId && currentStep.value !== 2) {
+      currentStep.value = 2
+    }
+  }
+
   async function selecionarModeloExistente() {
     if (!selectedExistingModelId.value || loadingModelo.value) return
     loadingModelo.value = true
@@ -355,7 +369,7 @@ export function useWizardCriacaoTeste() {
           maqMap.get(p.setorCorteOpcaoId) ||
           p.setorCorteOpcao?.label ||
           p.setorCorteOpcao?.valor ||
-          'Corte',
+          'A definir na Modelagem',
       }))
 
       const rotaBruta = Array.isArray(rotaRes.data?.rota) ? rotaRes.data.rota : []
@@ -569,11 +583,14 @@ export function useWizardCriacaoTeste() {
     }
   }
 
-  function atualizarSlaGrupoModelagem(setorIds: string[], horasRaw: number | string) {
-    const parsed = Number(horasRaw)
+  function atualizarSlaGrupoModelagem(
+    setorIds: string[],
+    valorRaw: number | string,
+    unidade: SlaUnidade = 'h',
+  ) {
+    const parsed = Number(valorRaw)
     if (!Number.isFinite(parsed) || parsed <= 0) return
-    const horasInteiras = Math.max(1, Math.min(168, Math.round(parsed)))
-    const slaMin = horasInteiras * 60
+    const slaMin = converterSlaParaMinutos(parsed, unidade)
     for (const etapa of rotaModelagem.value) {
       if (setorIds.includes(etapa.setorId)) {
         etapa.slaAlvoMin = slaMin
@@ -689,6 +706,7 @@ export function useWizardCriacaoTeste() {
         rota: rotaSincronizada.map((etapa) => ({
           setorId: etapa.setorId,
           ordem: etapa.ordem,
+          ...(etapa.slaAlvoMin > 0 ? { slaAlvoMin: etapa.slaAlvoMin } : {}),
           obrigatorio: etapa.obrigatorio,
           tipoExecucao: etapa.tipoExecucao,
           bipagemApenasSaida: etapa.bipagemApenasSaida,
@@ -845,6 +863,7 @@ export function useWizardCriacaoTeste() {
     carregarDadosIniciais,
     abrirImportacaoFichaTecnica,
     handleFichaTecnicaImported,
+    usarModeloExistenteDaImportacao,
     selecionarModeloExistente,
     submitOrdem,
     selecionarOrdemPendente,

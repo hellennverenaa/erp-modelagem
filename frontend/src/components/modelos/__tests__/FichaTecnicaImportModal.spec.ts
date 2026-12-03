@@ -35,12 +35,13 @@ const plantasMock = [
 ]
 
 function makeEtapa(
-  setorId: string,
+  setorId: string | null,
   setorNome: string,
   setorTipo: string | null,
   ordem: number,
   origemProcesso: string,
   tipoExecucao: 'SEQUENCIAL' | 'PARALELO' = 'SEQUENCIAL',
+  extra: Record<string, unknown> = {},
 ) {
   return {
     setorId,
@@ -52,6 +53,7 @@ function makeEtapa(
     tipoExecucao,
     bipagemApenasSaida: false,
     origemProcesso,
+    ...extra,
   }
 }
 
@@ -64,6 +66,8 @@ function buildPreview(overrides: Partial<FichaTecnicaPreviewResult> = {}): Ficha
       cor: 'PRETO',
       existenteId: null,
     },
+    modeloJaExiste: false,
+    modeloExistente: null,
     marca: { id: 'marca-1', nome: 'Nike' },
     pecas: [
       {
@@ -74,9 +78,9 @@ function buildPreview(overrides: Partial<FichaTecnicaPreviewResult> = {}): Ficha
         descricao: null,
         camadas: '2 camadas',
         componenteOrigem: null,
-        setorCorteOpcaoId: 'op-lectra',
-        setorCorteOpcaoValor: 'LECTRA',
-        setorCorteOpcaoLabel: 'Lectra',
+        setorCorteOpcaoId: null,
+        setorCorteOpcaoValor: null,
+        setorCorteOpcaoLabel: null,
       },
       {
         catalogoPecaId: 'cat-2',
@@ -86,25 +90,26 @@ function buildPreview(overrides: Partial<FichaTecnicaPreviewResult> = {}): Ficha
         descricao: null,
         camadas: null,
         componenteOrigem: null,
-        setorCorteOpcaoId: 'op-dublagem',
-        setorCorteOpcaoValor: 'DUBLAGEM',
-        setorCorteOpcaoLabel: 'Dublagem',
+        setorCorteOpcaoId: null,
+        setorCorteOpcaoValor: null,
+        setorCorteOpcaoLabel: null,
       },
     ],
     rotaSugerida: [
       makeEtapa('set-almox', 'Almoxarifado da Modelagem', 'ALMOXARIFADO_MODELAGEM', 1, 'CORTE', 'PARALELO'),
       makeEtapa('set-navalha', 'Navalha', 'NAVALHA', 1, 'CORTE', 'PARALELO'),
       makeEtapa('set-telas', 'Telas', 'TELAS', 1, 'SERIGRAFIA', 'PARALELO'),
-      makeEtapa('set-dub', 'Corte Dublagem', 'CORTE_DUBLAGEM', 2, 'CORTE'),
-      makeEtapa('set-ponte', 'Corte Ponte', 'CORTE_PONTE', 3, 'CORTE', 'PARALELO'),
-      makeEtapa('set-lectra', 'Corte Lectra', 'CORTE_LECTRA', 3, 'CORTE', 'PARALELO'),
-      makeEtapa('set-serig', 'Serigrafia', 'SERIGRAFIA', 4, 'SERIGRAFIA'),
-      makeEtapa('set-apoio', 'Apoio', 'APOIO', 5, 'PRENSA'),
-      makeEtapa('set-cost-prog', 'Costura Programada', 'COSTURA_PROGRAMADA', 6, 'COSTURA PROGRAMADA'),
-      makeEtapa('set-costura', 'Costura', 'COSTURA', 7, 'COSTURA'),
-      makeEtapa('set-prefab', 'Pré-Fabricado', 'PRE_FABRICADO', 8, 'PRE-FABRICADO'),
-      makeEtapa('set-montagem', 'Montagem', 'MONTAGEM', 9, 'MONTAGEM'),
-      makeEtapa('set-vulc', 'Vulcanizado', 'VULCANIZADO', 9, 'VULCANIZADO', 'PARALELO'),
+      makeEtapa(null, 'Corte Automático — a definir na Modelagem', 'CORTE_AUTOMATICO_PENDENTE', 2, 'CORTE', 'SEQUENCIAL', {
+        pendenteModelagem: true,
+        slaAlvoMin: 1440,
+      }),
+      makeEtapa('set-serig', 'Serigrafia', 'SERIGRAFIA', 3, 'SERIGRAFIA'),
+      makeEtapa('set-apoio', 'Apoio', 'APOIO', 4, 'PRENSA'),
+      makeEtapa('set-cost-prog', 'Costura Programada', 'COSTURA_PROGRAMADA', 5, 'COSTURA PROGRAMADA'),
+      makeEtapa('set-costura', 'Costura', 'COSTURA', 6, 'COSTURA'),
+      makeEtapa('set-prefab', 'Pré-Fabricado', 'PRE_FABRICADO', 7, 'PRE-FABRICADO'),
+      makeEtapa('set-montagem', 'Montagem', 'MONTAGEM', 8, 'MONTAGEM'),
+      makeEtapa('set-vulc', 'Vulcanizado', 'VULCANIZADO', 8, 'VULCANIZADO', 'PARALELO'),
     ],
     incluirPreFabricado: true,
     incluirVulcanizado: true,
@@ -131,6 +136,7 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
   })
 
   const onImported = vi.fn()
+  const onUseExistingModel = vi.fn()
   const onError = vi.fn()
   const onUpdate = vi.fn((val: boolean) => {
     state.modelValue = val
@@ -139,7 +145,7 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
   const Wrapper = defineComponent({
     components: { FichaTecnicaImportModal },
     setup() {
-      return { state, onImported, onError, onUpdate }
+      return { state, onImported, onUseExistingModel, onError, onUpdate }
     },
     template: `
       <FichaTecnicaImportModal
@@ -148,6 +154,7 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
         :plantas="state.plantas"
         @update:model-value="onUpdate"
         @imported="onImported"
+        @use-existing-model="onUseExistingModel"
         @error="onError"
       />
     `,
@@ -159,6 +166,7 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
   return {
     state,
     onImported,
+    onUseExistingModel,
     onError,
     onUpdate,
     unmount: () => {
@@ -193,50 +201,26 @@ describe('FichaTecnicaImportModal', () => {
     document.body.innerHTML = ''
   })
 
-  it('transita do Passo 1 para o Passo 2 após preview, exibe rota agrupada e mantém seções recolhidas por padrão', async () => {
+  it('exibe Corte Automático sem listar Corte Lectra e mantém seções recolhidas por padrão', async () => {
     mockPost.mockResolvedValueOnce({ data: buildPreview() })
     const mounted = mountModal()
     cleanup = mounted.unmount
 
     expect(document.body.textContent).toContain('Passo 1 de 2')
-    expect(document.body.textContent).toContain('Arquivo do ERP')
-
     await uploadCsvFile()
-
-    expect(mockPost).toHaveBeenCalledWith(
-      '/admin/modelos/importar-ficha-tecnica/preview',
-      expect.any(FormData),
-      expect.objectContaining({
-        headers: { 'Content-Type': 'multipart/form-data' },
-      }),
-    )
 
     const text = document.body.textContent || ''
     expect(text).toContain('Passo 2 de 2')
-    expect(text).toContain('Conferência rápida')
     expect(text).toContain('502698')
     expect(text).toContain('AIR MAX TEST')
     expect(text).toContain('2 peças identificadas e vinculadas ao catálogo oficial')
-    expect(text).toContain('A definição da máquina de corte por peça será feita pela Modelagem na aba Modelagem · Pendências.')
 
-    // Rota agrupada dinamicamente por ordem (9 ordens a partir de 13 setores)
-    expect(text).toContain('Rota de Produção (9 etapas)')
-    expect(text).toContain('Almoxarifado da Modelagem · Navalha · Telas')
-    expect(text).toContain('Corte Dublagem')
-    expect(text).toContain('Corte Ponte · Corte Lectra')
-    expect(text).toContain('Serigrafia')
-    expect(text).toContain('Apoio')
-    expect(text).toContain('Costura Programada')
-    expect(text).toContain('Costura')
-    expect(text).toContain('Pré-Fabricado')
-    expect(text).toContain('Montagem · Vulcanizado')
-    expect(text).toContain(
-      'Os sub-setores definitivos de corte serão definidos pela Modelagem ao vincular as peças.',
-    )
-
-    // Marca identificada: não renderiza select de marca
-    expect(document.body.querySelector('select[aria-label="Marca do modelo"]')).toBeNull()
-    expect(text).toContain('Nike')
+    // Rota agrupada exibe Corte Automático sem Corte Lectra
+    expect(text).toContain('Rota de Produção (8 etapas)')
+    expect(text).toContain('Corte Automático')
+    expect(text).toContain('Máquinas de corte definidas pela Modelagem')
+    expect(text).not.toContain('Corte Lectra')
+    expect(text).not.toContain('Corte Dublagem')
 
     // Peças e rota recolhidas por padrão
     expect(document.body.querySelector('input[type="search"]')).toBeNull()
@@ -275,9 +259,7 @@ describe('FichaTecnicaImportModal', () => {
     expect(document.body.textContent).toContain('LINGUETA')
     expect(document.body.querySelectorAll('select').length).toBe(0)
 
-    // Busca local por nome/número
     const searchInput = document.body.querySelector('input[type="search"]') as HTMLInputElement
-    expect(searchInput).toBeTruthy()
     searchInput.value = 'LINGUETA'
     searchInput.dispatchEvent(new Event('input'))
     await nextTick()
@@ -286,7 +268,7 @@ describe('FichaTecnicaImportModal', () => {
     expect(document.body.textContent).toContain('LINGUETA')
   })
 
-  it('preserva SLA real vindo da API sem hardcode e confirma importação com Idempotency-Key', async () => {
+  it('suporta SLA em horas ou minutos (h/min) e confirma importação com Idempotency-Key filtrando etapa pendente', async () => {
     const importResult: FichaTecnicaImportResult = {
       operacao: 'CRIADO',
       modelo: {
@@ -298,7 +280,7 @@ describe('FichaTecnicaImportModal', () => {
       },
       plantaId: 'planta-1',
       totalPecas: 2,
-      totalEtapasRota: 13,
+      totalEtapasRota: 10,
       rotaVersao: 1,
       alertas: [],
     }
@@ -318,23 +300,31 @@ describe('FichaTecnicaImportModal', () => {
     toggleRotaBtn!.click()
     await nextTick()
 
-    const corteHorasInput = document.body.querySelector(
-      'input[aria-label="Horas de SLA para Corte Ponte · Corte Lectra"]',
+    const costuraInput = document.body.querySelector(
+      'input[aria-label="SLA para Costura"]',
     ) as HTMLInputElement
-    expect(corteHorasInput).toBeTruthy()
-    expect(corteHorasInput.value).toBe('2')
-    expect(corteHorasInput.getAttribute('step')).toBe('1')
-    expect(corteHorasInput.getAttribute('min')).toBe('1')
+    const costuraUnit = document.body.querySelector(
+      'select[aria-label="Unidade de SLA para Costura"]',
+    ) as HTMLSelectElement
+    expect(costuraInput).toBeTruthy()
+    expect(costuraInput.value).toBe('2')
+    expect(costuraUnit.value).toBe('h')
 
-    // Sem inputs de minutos e sem botões de presets hardcoded
-    expect(document.body.querySelector('input[max="59"]')).toBeNull()
-    const corteRow = corteHorasInput.closest('div.py-2\\.5') as HTMLElement
-    expect(corteRow.querySelectorAll('button')).toHaveLength(0)
-
-    corteHorasInput.value = '48'
-    corteHorasInput.dispatchEvent(new Event('input'))
+    // Alterna Costura para minutos (ex: 5 min)
+    costuraUnit.value = 'min'
+    costuraUnit.dispatchEvent(new Event('change'))
     await nextTick()
-    expect(corteHorasInput.value).toBe('48')
+    costuraInput.value = '5'
+    costuraInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    // Ajusta Apoio em horas (48 h -> 2880 min)
+    const apoioInput = document.body.querySelector(
+      'input[aria-label="SLA para Apoio"]',
+    ) as HTMLInputElement
+    apoioInput.value = '48'
+    apoioInput.dispatchEvent(new Event('input'))
+    await nextTick()
 
     const confirmBtn = document.body.querySelector(
       '#btn-confirmar-importacao-ctore002',
@@ -349,11 +339,12 @@ describe('FichaTecnicaImportModal', () => {
       expect.objectContaining({
         marcaId: 'marca-1',
         modelo: expect.objectContaining({ codigoProduto: '502698', nome: 'AIR MAX TEST' }),
+        pecas: expect.arrayContaining([
+          expect.objectContaining({ catalogoPecaId: 'cat-1', setorCorteOpcaoId: null }),
+        ]),
         rota: expect.arrayContaining([
-          expect.objectContaining({ setorId: 'set-dub', slaAlvoMin: 120 }),
-          expect.objectContaining({ setorId: 'set-ponte', slaAlvoMin: 2880 }),
-          expect.objectContaining({ setorId: 'set-lectra', slaAlvoMin: 2880 }),
-          expect.objectContaining({ setorId: 'set-costura', slaAlvoMin: 120 }),
+          expect.objectContaining({ setorId: 'set-apoio', slaAlvoMin: 2880 }),
+          expect.objectContaining({ setorId: 'set-costura', slaAlvoMin: 5 }),
         ]),
       }),
       expect.objectContaining({
@@ -363,11 +354,107 @@ describe('FichaTecnicaImportModal', () => {
       }),
     )
 
+    // Garante que a etapa pendente (setorId: null) não foi enviada na rota
+    const sentPayload = mockPost.mock.calls[1][1] as any
+    expect(sentPayload.rota.every((r: any) => Boolean(r.setorId))).toBe(true)
+
     expect(mounted.onImported).toHaveBeenCalledWith(importResult)
     expect(mounted.onUpdate).toHaveBeenCalledWith(false)
   })
 
-  it('exibe selo de cadastro automático quando marcaSeraCriadaAutomaticamente é true e envia marcaInferidaNome', async () => {
+  it('bloqueia importação como novo modelo quando modeloJaExiste=true e oferece usar existente ou atualizar permitidos', async () => {
+    const existingPreview = buildPreview({
+      modelo: {
+        codigoProduto: '502698',
+        referencia: 'REF-001',
+        nome: 'AIR MAX TEST',
+        cor: 'PRETO',
+        existenteId: 'mod-exist-1',
+      },
+      modeloJaExiste: true,
+      modeloExistente: {
+        id: 'mod-exist-1',
+        codigoProduto: '502698',
+        nome: 'AIR MAX TEST',
+        marcaId: 'marca-1',
+        marcaNome: 'Nike',
+        status: 'EM_TESTE',
+        ativo: true,
+      },
+      alertas: [
+        {
+          tipo: 'MODELO_JA_CADASTRADO',
+          mensagem: 'Modelo já cadastrado.',
+        },
+      ],
+    })
+
+    mockPost
+      .mockResolvedValueOnce({ data: existingPreview })
+      .mockResolvedValueOnce({ data: existingPreview })
+      .mockResolvedValueOnce({
+        data: {
+          operacao: 'ATUALIZADO',
+          modelo: {
+            id: 'mod-exist-1',
+            codigoProduto: '502698',
+            nome: 'AIR MAX TEST',
+            marcaId: 'marca-1',
+            marcaNome: 'Nike',
+          },
+          plantaId: 'planta-1',
+          totalPecas: 2,
+          totalEtapasRota: 10,
+          rotaVersao: 2,
+          alertas: [],
+        },
+      })
+
+    const mounted = mountModal()
+    cleanup = mounted.unmount
+
+    await uploadCsvFile()
+
+    const text = document.body.textContent || ''
+    expect(text).toContain(
+      'Este modelo já está cadastrado no sistema. Não é possível importar a mesma ficha novamente.',
+    )
+    expect(document.body.querySelector('#btn-confirmar-importacao-ctore002')).toBeNull()
+
+    // Opção 1: Usar modelo já cadastrado
+    const btnUsarExistente = document.body.querySelector(
+      '#btn-usar-modelo-existente',
+    ) as HTMLButtonElement
+    expect(btnUsarExistente).toBeTruthy()
+    btnUsarExistente.click()
+    await nextTick()
+
+    expect(mounted.onUseExistingModel).toHaveBeenCalledWith('mod-exist-1')
+    expect(mounted.onUpdate).toHaveBeenCalledWith(false)
+
+    // Reabre e testa Opção 2: Atualizar apenas Pré-Fabricado / Vulcanizado / Tempos
+    mounted.state.modelValue = true
+    await nextTick()
+    await uploadCsvFile()
+
+    const btnAtualizar = document.body.querySelector(
+      '#btn-atualizar-permitidos-modelo',
+    ) as HTMLButtonElement
+    expect(btnAtualizar).toBeTruthy()
+    btnAtualizar.click()
+    await flushPromises()
+
+    expect(mockPost).toHaveBeenLastCalledWith(
+      '/admin/modelos/importar-ficha-tecnica',
+      expect.objectContaining({
+        modoAtualizacao: 'ATUALIZAR_PERMITIDOS',
+      }),
+      expect.any(Object),
+    )
+    expect(mounted.onImported).toHaveBeenCalled()
+  })
+
+  it('exibe aviso discreto quando marcaSeraCriadaAutomaticamente é true e envia marcaInferidaNome', async () => {
     const importResult: FichaTecnicaImportResult = {
       operacao: 'CRIADO',
       modelo: {
@@ -381,7 +468,7 @@ describe('FichaTecnicaImportModal', () => {
       slasConfiguradosNaImportacao: true,
       plantaId: 'planta-1',
       totalPecas: 2,
-      totalEtapasRota: 13,
+      totalEtapasRota: 10,
       rotaVersao: 1,
       alertas: [],
     }

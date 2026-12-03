@@ -130,7 +130,7 @@ export class RotasController {
             plantaId,
             setorId: item.setorId,
             ordem: item.ordem,
-            slaAlvoMin: slasPorSetor?.[item.setorId] ?? resolveSectorSla(setorPorId.get(item.setorId)?.slaPadraoMin),
+            slaAlvoMin: item.slaAlvoMin ?? slasPorSetor?.[item.setorId] ?? resolveSectorSla(setorPorId.get(item.setorId)?.slaPadraoMin),
             obrigatorio: item.obrigatorio,
             tipoExecucao: item.tipoExecucao,
             bipagemApenasSaida: item.bipagemApenasSaida,

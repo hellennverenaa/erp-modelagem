@@ -65,7 +65,7 @@ export const createLoteBodySchema = z
     possuiCaixaTeste: z.boolean().optional().default(false),
     permitirAvancoParcial: z.boolean().optional().default(false),
     observacoes: z.string().optional().nullable(),
-    slasPorSetor: z.record(z.string(), z.number()).optional().nullable(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
   })
   .strict();
 
@@ -134,7 +134,7 @@ export const finalizarModelagemBodySchema = z
       .min(1)
       .optional(),
     rota: z.array(etapaRotaModelagemSchema).min(1).optional(),
-    slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
   })
   .strict();
 
@@ -149,8 +149,8 @@ export const updateLoteBodySchema = z
 
 export const updateManutencaoBodySchema = z
   .object({
-    slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
-    slas_por_setor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
+    slas_por_setor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
     permitirAvancoParcial: z.boolean().optional(),
     pecas: z
       .array(

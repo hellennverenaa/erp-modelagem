@@ -44,12 +44,12 @@ export class Peca {
 
   // Referência dinâmica a config_opcoes (categoria 'subsetor_corte')
   // Determina para qual subsetor de máquina a peça vai na etapa de distribuição do corte.
-  @Column({ name: 'setor_corte_opcao_id', type: 'uuid' })
-  setorCorteOpcaoId: string;
+  @Column({ name: 'setor_corte_opcao_id', type: 'uuid', nullable: true })
+  setorCorteOpcaoId: string | null;
 
   @ManyToOne(() => ConfigOpcao, { nullable: true })
   @JoinColumn({ name: 'setor_corte_opcao_id' })
-  setorCorteOpcao: ConfigOpcao;
+  setorCorteOpcao: ConfigOpcao | null;
 
   // Rastreamentos associados às bipagens individuais desta peça
   @OneToMany(() => Rastreamento, (rastreamento) => rastreamento.peca)

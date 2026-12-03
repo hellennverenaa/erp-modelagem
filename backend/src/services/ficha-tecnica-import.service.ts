@@ -6,7 +6,6 @@ import { Marca } from '../entities/Marca';
 import { Modelo } from '../entities/Modelo';
 import { Peca } from '../entities/Peca';
 import { Planta } from '../entities/Planta';
-import { Rastreamento } from '../entities/Rastreamento';
 import { RotaModelo, TipoExecucao } from '../entities/RotaModelo';
 import { Setor } from '../entities/Setor';
 import { PlantaScopeError } from '../middlewares/planta-scope';
@@ -14,7 +13,7 @@ import { runWithPostCommit } from '../utils/post-commit';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 import { lockModelConfiguration } from './route-integrity.service';
-import { resolveSectorSla } from './setor.service';
+import { DEFAULT_SLA_PADRAO_MIN, resolveSectorSla } from './setor.service';
 
 export class FichaTecnicaImportError extends Error {
   constructor(
@@ -55,13 +54,13 @@ export interface FichaTecnicaPecaPreview {
   descricao: string | null;
   camadas: string | null;
   componenteOrigem: string | null;
-  setorCorteOpcaoId: string;
-  setorCorteOpcaoValor: string;
-  setorCorteOpcaoLabel: string;
+  setorCorteOpcaoId: string | null;
+  setorCorteOpcaoValor: string | null;
+  setorCorteOpcaoLabel: string | null;
 }
 
 export interface FichaTecnicaRotaEtapaPreview {
-  setorId: string;
+  setorId: string | null;
   setorNome: string;
   setorTipo: string | null;
   ordem: number;
@@ -71,6 +70,7 @@ export interface FichaTecnicaRotaEtapaPreview {
   tipoExecucao: TipoExecucao;
   bipagemApenasSaida: boolean;
   origemProcesso: string;
+  pendenteModelagem?: boolean;
 }
 
 export interface FichaTecnicaSubsetorCortePreview {
@@ -80,8 +80,20 @@ export interface FichaTecnicaSubsetorCortePreview {
   ordem: number;
 }
 
+export interface FichaTecnicaModeloExistenteResumo {
+  id: string;
+  codigoProduto: string;
+  nome: string;
+  marcaId: string;
+  marcaNome: string | null;
+  status: string;
+  ativo: boolean;
+}
+
 export interface FichaTecnicaPreviewResult {
   modelo: FichaTecnicaModeloPreview;
+  modeloJaExiste: boolean;
+  modeloExistente: FichaTecnicaModeloExistenteResumo | null;
   marca: FichaTecnicaMarcaPreview | null;
   marcaInferidaNome: string | null;
   marcaSeraCriadaAutomaticamente: boolean;
@@ -92,6 +104,8 @@ export interface FichaTecnicaPreviewResult {
   incluirVulcanizado: boolean;
   alertas: FichaTecnicaAlerta[];
 }
+
+export type ModoAtualizacaoImportacao = 'BLOQUEAR' | 'ATUALIZAR_PERMITIDOS';
 
 export interface FichaTecnicaPreviewOptions {
   plantaId: string;
@@ -104,6 +118,7 @@ export interface FichaTecnicaPreviewOptions {
 
 export interface ImportarFichaTecnicaCsvInput extends FichaTecnicaPreviewOptions {
   csvBuffer: Buffer | string;
+  modoAtualizacao?: ModoAtualizacaoImportacao;
 }
 
 export interface ImportarFichaTecnicaPreviaInput {
@@ -111,6 +126,8 @@ export interface ImportarFichaTecnicaPreviaInput {
   marcaId?: string | null;
   marcaNome?: string | null;
   marcaInferidaNome?: string | null;
+  modoAtualizacao?: ModoAtualizacaoImportacao;
+  slasPorSetor?: Record<string, number> | null;
   modelo: {
     codigoProduto: string;
     nome: string;
@@ -123,12 +140,13 @@ export interface ImportarFichaTecnicaPreviaInput {
     descricao?: string | null;
   }>;
   rota: Array<{
-    setorId: string;
+    setorId?: string | null;
     ordem: number;
     slaAlvoMin?: number;
     obrigatorio?: boolean;
     tipoExecucao?: TipoExecucao;
     bipagemApenasSaida?: boolean;
+    pendenteModelagem?: boolean;
   }>;
   incluirPreFabricado?: boolean;
   incluirVulcanizado?: boolean;
@@ -488,21 +506,15 @@ function extractCamadasByNumero(rows: Record<string, string>[]): Map<string, str
   return camadasPorNumero;
 }
 
-const ROUTE_BUILDER_CUT_TYPES = [
+const CORTE_ETAPA_TYPES = new Set([
+  'CORTE_DUBLAGEM',
   'CORTE_PONTE',
   'CORTE_LECTRA',
   'CORTE_ATOM',
   'CORTE_CN',
   'CORTE_COURO',
   'CORTE_LASER',
-] as const;
-
-function resolveDefaultSubsetorCorte(
-  opcoesCorte: ConfigOpcao[],
-  opcoesPorValor: Map<string, ConfigOpcao>,
-): ConfigOpcao {
-  return opcoesPorValor.get('LECTRA') ?? opcoesCorte[0];
-}
+]);
 
 function normalizeProcessName(rawProcess: string): string {
   return normalizeText(rawProcess)
@@ -512,18 +524,6 @@ function normalizeProcessName(rawProcess: string): string {
 
 function isApoioProcess(procNorm: string): boolean {
   return /(^|[^A-Z])(PREN|PRENSA|PRENSAGEM|FUSE|APOIO)([^A-Z]|$)/.test(procNorm);
-}
-
-function snapshotPecasModelo(pecas: Peca[]) {
-  return pecas
-    .map((p) => ({
-      id: p.id,
-      catalogoPecaId: p.catalogoPecaId,
-      nome: p.nome,
-      descricao: p.descricao,
-      setorCorteOpcaoId: p.setorCorteOpcaoId,
-    }))
-    .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export class FichaTecnicaImportService {
@@ -560,6 +560,8 @@ export class FichaTecnicaImportService {
           plantaId: input.plantaId,
           marcaId: preview.marca?.id ?? null,
           marcaInferidaNome: preview.marca ? null : preview.marcaInferidaNome,
+          modoAtualizacao: input.modoAtualizacao,
+          slasPorSetor: input.slasPorSetor,
           modelo: {
             codigoProduto: preview.modelo.codigoProduto,
             nome: preview.modelo.nome,
@@ -568,17 +570,19 @@ export class FichaTecnicaImportService {
           },
           pecas: preview.pecas.map((p) => ({
             catalogoPecaId: p.catalogoPecaId,
-            setorCorteOpcaoId: p.setorCorteOpcaoId,
+            setorCorteOpcaoId: null,
             descricao: p.descricao,
           })),
-          rota: preview.rotaSugerida.map((r) => ({
-            setorId: r.setorId,
-            ordem: r.ordem,
-            slaAlvoMin: r.slaAlvoMin,
-            obrigatorio: r.obrigatorio,
-            tipoExecucao: r.tipoExecucao,
-            bipagemApenasSaida: r.bipagemApenasSaida,
-          })),
+          rota: preview.rotaSugerida
+            .filter((r) => Boolean(r.setorId) && !r.pendenteModelagem)
+            .map((r) => ({
+              setorId: r.setorId,
+              ordem: r.ordem,
+              slaAlvoMin: r.slaAlvoMin,
+              obrigatorio: r.obrigatorio,
+              tipoExecucao: r.tipoExecucao,
+              bipagemApenasSaida: r.bipagemApenasSaida,
+            })),
           incluirPreFabricado: preview.incluirPreFabricado,
           incluirVulcanizado: preview.incluirVulcanizado,
         },
@@ -651,10 +655,35 @@ export class FichaTecnicaImportService {
     const [modeloExistente, marcaResolvida] = await Promise.all([
       manager.getRepository(Modelo).findOne({
         where: { codigoProduto },
-        select: { id: true },
+        relations: { marca: true },
       }),
       this.resolveMarca(manager, nome, options.marcaId),
     ]);
+
+    const modeloJaExiste = Boolean(modeloExistente);
+    const modeloExistenteResumo: FichaTecnicaModeloExistenteResumo | null = modeloExistente
+      ? {
+          id: modeloExistente.id,
+          codigoProduto: modeloExistente.codigoProduto,
+          nome: modeloExistente.nome,
+          marcaId: modeloExistente.marcaId,
+          marcaNome: modeloExistente.marca?.nome ?? null,
+          status: modeloExistente.status,
+          ativo: modeloExistente.ativo,
+        }
+      : null;
+
+    if (modeloExistente) {
+      alertas.push({
+        tipo: 'MODELO_JA_CADASTRADO',
+        mensagem: `A ficha técnica do produto "${codigoProduto}" (${modeloExistente.nome}) já foi cadastrada e não pode ser importada novamente como um novo modelo.`,
+        detalhes: {
+          modeloId: modeloExistente.id,
+          codigoProduto: modeloExistente.codigoProduto,
+          nome: modeloExistente.nome,
+        },
+      });
+    }
 
     const marcaInferidaNome = marcaResolvida ? marcaResolvida.nome : extrairNomeMarcaDoProduto(nome);
     const marcaSeraCriadaAutomaticamente = Boolean(!marcaResolvida && marcaInferidaNome);
@@ -709,18 +738,6 @@ export class FichaTecnicaImportService {
       .orderBy('opcao.ordem', 'ASC')
       .getMany();
 
-    if (opcoesCorte.length === 0) {
-      throw new FichaTecnicaImportError(
-        500,
-        'SUBSETOR_CORTE_NOT_CONFIGURED',
-        'Nenhum sub-setor de corte ativo encontrado em config_opcoes.',
-      );
-    }
-
-    const opcoesPorId = new Map(opcoesCorte.map((o) => [o.id, o]));
-    const opcoesPorValor = new Map(opcoesCorte.map((o) => [normalizeText(o.valor), o]));
-    const defaultOpcaoCorte = resolveDefaultSubsetorCorte(opcoesCorte, opcoesPorValor);
-
     const camadasPorNumero = extractCamadasByNumero(rows);
     const candidateNumbers = [...candidatosMap.keys()];
     const numericVariants = [
@@ -759,10 +776,6 @@ export class FichaTecnicaImportService {
         continue;
       }
 
-      const overrideOpcaoId =
-        options.pecasOverrides?.[catalogoPeca.id] ?? options.pecasOverrides?.[candidate.numero];
-      const opcaoFinal = (overrideOpcaoId ? opcoesPorId.get(overrideOpcaoId) : undefined) ?? defaultOpcaoCorte;
-
       const camadas = camadasPorNumero.get(candidate.numero) ?? null;
       const descricaoBase = catalogoPeca.descricao ? catalogoPeca.descricao.trim() : null;
       const descricao = camadas
@@ -777,9 +790,9 @@ export class FichaTecnicaImportService {
         descricao,
         camadas,
         componenteOrigem: candidate.componentes[0] ?? null,
-        setorCorteOpcaoId: opcaoFinal.id,
-        setorCorteOpcaoValor: opcaoFinal.valor,
-        setorCorteOpcaoLabel: opcaoFinal.label,
+        setorCorteOpcaoId: null,
+        setorCorteOpcaoValor: null,
+        setorCorteOpcaoLabel: null,
       });
     }
 
@@ -795,7 +808,6 @@ export class FichaTecnicaImportService {
       manager,
       rows,
       options.plantaId,
-      pecasPreview,
       options,
       alertas,
     );
@@ -808,6 +820,8 @@ export class FichaTecnicaImportService {
         cor,
         existenteId: modeloExistente?.id ?? null,
       },
+      modeloJaExiste,
+      modeloExistente: modeloExistenteResumo,
       marca: marcaResolvida ? { id: marcaResolvida.id, nome: marcaResolvida.nome } : null,
       marcaInferidaNome,
       marcaSeraCriadaAutomaticamente,
@@ -847,7 +861,6 @@ export class FichaTecnicaImportService {
     manager: EntityManager,
     rows: Record<string, string>[],
     plantaId: string,
-    pecas: FichaTecnicaPecaPreview[],
     options: FichaTecnicaPreviewOptions,
     alertas: FichaTecnicaAlerta[],
   ): Promise<{
@@ -934,24 +947,16 @@ export class FichaTecnicaImportService {
       setorPorNome.set(normalizeText(setor.nome), setor);
     }
 
-    const pecasCutTypes = new Set(
-      pecas.map((p) => `CORTE_${normalizeText(p.setorCorteOpcaoValor).replace(/^CORTE_/, '')}`),
-    );
-    const activeCutTypes: string[] = ROUTE_BUILDER_CUT_TYPES.filter((cutType) =>
-      pecasCutTypes.has(cutType),
-    );
-    if (activeCutTypes.length === 0) {
-      activeCutTypes.push('CORTE_LECTRA');
-    }
-
     interface RouteDraftItem {
-      setor: Setor;
+      setor: Setor | null;
+      setorNome?: string;
       setorTipo: string | null;
       origemProcesso: string;
       obrigatorio: boolean;
       tipoExecucao: TipoExecucao;
       bipagemApenasSaida: boolean;
       parallelGroup?: string;
+      pendenteModelagem?: boolean;
     }
 
     const routeDraft: RouteDraftItem[] = [];
@@ -1033,18 +1038,17 @@ export class FichaTecnicaImportService {
           });
         }
 
-        // Bloco Corte Automático seguindo os sub-setores vinculados às peças do modelo
-        pushByTipo('CORTE_DUBLAGEM', proc.processoOriginal, {
+        // Etapa genérica/pendente de Corte Automático: os sub-setores reais serão definidos na Modelagem
+        routeDraft.push({
+          setor: null,
+          setorNome: 'Corte Automático — a definir na Modelagem',
+          setorTipo: 'CORTE_AUTOMATICO_PENDENTE',
+          origemProcesso: proc.processoOriginal,
           obrigatorio: true,
           tipoExecucao: TipoExecucao.SEQUENCIAL,
+          bipagemApenasSaida: false,
+          pendenteModelagem: true,
         });
-        for (const cutType of activeCutTypes) {
-          pushByTipo(cutType, proc.processoOriginal, {
-            obrigatorio: true,
-            tipoExecucao: TipoExecucao.PARALELO,
-            parallelGroup: 'corte_maquinas',
-          });
-        }
       } else if (p === 'SERIGRAFIA') {
         if (!routeDraft.some((item) => item.setorTipo === 'TELAS')) {
           const telasEntry = buildDraftEntry('TELAS', proc.processoOriginal, {
@@ -1215,6 +1219,21 @@ export class FichaTecnicaImportService {
         currentOrdem++;
       }
       lastGroup = item.parallelGroup;
+      if (!item.setor) {
+        return {
+          setorId: null,
+          setorNome: item.setorNome ?? 'Corte Automático — a definir na Modelagem',
+          setorTipo: item.setorTipo,
+          ordem: currentOrdem,
+          slaPadraoMin: DEFAULT_SLA_PADRAO_MIN,
+          slaAlvoMin: DEFAULT_SLA_PADRAO_MIN,
+          obrigatorio: item.obrigatorio,
+          tipoExecucao: item.tipoExecucao,
+          bipagemApenasSaida: item.bipagemApenasSaida,
+          origemProcesso: item.origemProcesso,
+          pendenteModelagem: item.pendenteModelagem ?? true,
+        };
+      }
       return {
         setorId: item.setor.id,
         setorNome: item.setor.nome,
@@ -1334,6 +1353,40 @@ export class FichaTecnicaImportService {
       throw new FichaTecnicaImportError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada ou inativa.');
     }
 
+    const etapasReais = input.rota.filter(
+      (r): r is typeof r & { setorId: string } => Boolean(r.setorId) && !r.pendenteModelagem,
+    );
+    if (etapasReais.length === 0) {
+      throw new FichaTecnicaImportError(400, 'ROTA_OBRIGATORIA', 'Informe ao menos uma etapa de rota.');
+    }
+
+    const modeloRepo = manager.getRepository(Modelo);
+    const existente = await modeloRepo.findOne({ where: { codigoProduto } });
+
+    if (existente) {
+      if (input.modoAtualizacao !== 'ATUALIZAR_PERMITIDOS') {
+        throw new FichaTecnicaImportError(
+          409,
+          'MODELO_JA_CADASTRADO',
+          `O modelo com código "${codigoProduto}" já está cadastrado e não pode ser reimportado como novo.`,
+          {
+            modeloId: existente.id,
+            codigoProduto: existente.codigoProduto,
+            nome: existente.nome,
+          },
+        );
+      }
+
+      return this.atualizarCamposPermitidosModeloExistente(
+        manager,
+        existente,
+        input,
+        etapasReais,
+        auditoria,
+        alertas,
+      );
+    }
+
     const { marca, marcaCriadaAutomaticamente } = await this.resolverOuCriarMarcaNaTransacao(
       manager,
       input,
@@ -1344,11 +1397,8 @@ export class FichaTecnicaImportService {
     if (input.pecas.length === 0) {
       throw new FichaTecnicaImportError(400, 'PECAS_OBRIGATORIAS', 'Informe ao menos uma peça válida do catálogo.');
     }
-    if (input.rota.length === 0) {
-      throw new FichaTecnicaImportError(400, 'ROTA_OBRIGATORIA', 'Informe ao menos uma etapa de rota.');
-    }
 
-    // Validação em lote de catálogo de peças e sub-setores de corte
+    // Validação em lote de catálogo de peças e sub-setores de corte (quando informados explicitamente)
     const catalogoIds = [...new Set(input.pecas.map((p) => p.catalogoPecaId))];
     if (catalogoIds.length !== input.pecas.length) {
       throw new FichaTecnicaImportError(400, 'PECAS_DUPLICADAS', 'Não é permitido repetir a mesma peça do catálogo.');
@@ -1357,25 +1407,21 @@ export class FichaTecnicaImportService {
     const opcoesCorteIds = [
       ...new Set(input.pecas.map((p) => p.setorCorteOpcaoId).filter((id): id is string => Boolean(id))),
     ];
-    const precisaSubsetorPadrao = input.pecas.some((p) => !p.setorCorteOpcaoId);
-    const setorIds = [...new Set(input.rota.map((r) => r.setorId))];
-
-    const opcoesCorteQuery = manager
-      .getRepository(ConfigOpcao)
-      .createQueryBuilder('opcao')
-      .innerJoin('opcao.categoria', 'categoria')
-      .where('opcao.ativo = TRUE')
-      .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
-      .andWhere('categoria.ativo = TRUE')
-      .orderBy('opcao.ordem', 'ASC');
-
-    if (!precisaSubsetorPadrao && opcoesCorteIds.length > 0) {
-      opcoesCorteQuery.andWhere('opcao.id IN (:...opcoesCorteIds)', { opcoesCorteIds });
-    }
+    const setorIds = [...new Set(etapasReais.map((r) => r.setorId))];
 
     const [catalogoPecas, opcoesCorte, setores] = await Promise.all([
       manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), ativo: true } }),
-      opcoesCorteQuery.getMany(),
+      opcoesCorteIds.length > 0
+        ? manager
+            .getRepository(ConfigOpcao)
+            .createQueryBuilder('opcao')
+            .innerJoin('opcao.categoria', 'categoria')
+            .where('opcao.ativo = TRUE')
+            .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
+            .andWhere('categoria.ativo = TRUE')
+            .andWhere('opcao.id IN (:...opcoesCorteIds)', { opcoesCorteIds })
+            .getMany()
+        : Promise.resolve([] as ConfigOpcao[]),
       manager.getRepository(Setor).find({ where: { id: In(setorIds), ativo: true } }),
     ]);
 
@@ -1396,19 +1442,6 @@ export class FichaTecnicaImportService {
       );
     }
 
-    let defaultOpcaoCorteId: string | null = null;
-    if (precisaSubsetorPadrao) {
-      if (opcoesCorte.length === 0) {
-        throw new FichaTecnicaImportError(
-          500,
-          'SUBSETOR_CORTE_NOT_CONFIGURED',
-          'Nenhum sub-setor de corte ativo encontrado em config_opcoes.',
-        );
-      }
-      const opcoesPorValor = new Map(opcoesCorte.map((o) => [normalizeText(o.valor), o]));
-      defaultOpcaoCorteId = resolveDefaultSubsetorCorte(opcoesCorte, opcoesPorValor).id;
-    }
-
     if (setores.length !== setorIds.length) {
       throw new FichaTecnicaImportError(
         400,
@@ -1422,112 +1455,35 @@ export class FichaTecnicaImportService {
       throw new PlantaScopeError('Não é permitido importar rota com setores de outra unidade/planta.');
     }
 
-    const modeloRepo = manager.getRepository(Modelo);
-    const existente = await modeloRepo.findOne({ where: { codigoProduto } });
-    const operacao: 'CRIADO' | 'ATUALIZADO' = existente ? 'ATUALIZADO' : 'CRIADO';
-
-    if (existente) {
-      await lockModelConfiguration(manager, existente.id);
-    }
+    const modelo = await modeloRepo.save(
+      modeloRepo.create({
+        marcaId: marca.id,
+        codigoProduto: codigoProduto.slice(0, 50),
+        nome: nomeModelo.slice(0, 150),
+        temporada: null,
+        dataCorte: null,
+        mfmReferenciaUrl: null,
+        fichaTecnicaUrl: null,
+        ativo: true,
+      }),
+    );
 
     const pecaRepo = manager.getRepository(Peca);
-    const pecasExistentes = existente ? await pecaRepo.find({ where: { modeloId: existente.id } }) : [];
-    const snapshotAnterior = existente
-      ? {
-          modelo: {
-            id: existente.id,
-            marcaId: existente.marcaId,
-            codigoProduto: existente.codigoProduto,
-            nome: existente.nome,
-            ativo: existente.ativo,
-          },
-          pecas: snapshotPecasModelo(pecasExistentes),
-        }
-      : null;
-
-    const modelo = existente
-      ? await modeloRepo.save({
-          ...existente,
-          marcaId: marca.id,
-          nome: nomeModelo.slice(0, 150),
-          ativo: true,
-        })
-      : await modeloRepo.save(
-          modeloRepo.create({
-            marcaId: marca.id,
-            codigoProduto: codigoProduto.slice(0, 50),
-            nome: nomeModelo.slice(0, 150),
-            temporada: null,
-            dataCorte: null,
-            mfmReferenciaUrl: null,
-            fichaTecnicaUrl: null,
-            ativo: true,
-          }),
-        );
-
-    // Verifica rastreamentos históricos em lote antes de remover peças ausentes
-    const pecaIdsExistentes = pecasExistentes.map((p) => p.id);
-    const rastreamentoPorPeca = new Map<string, number>();
-    if (pecaIdsExistentes.length > 0) {
-      const counts = await manager
-        .getRepository(Rastreamento)
-        .createQueryBuilder('r')
-        .select('r.pecaId', 'pecaId')
-        .addSelect('COUNT(r.id)', 'total')
-        .where('r.pecaId IN (:...ids)', { ids: pecaIdsExistentes })
-        .groupBy('r.pecaId')
-        .getRawMany<{ pecaId: string; total: string }>();
-
-      for (const row of counts) {
-        rastreamentoPorPeca.set(row.pecaId, Number(row.total) || 0);
-      }
-    }
-
     const catalogoPorId = new Map(catalogoPecas.map((c) => [c.id, c]));
-    const pecaExistentePorCatalogo = new Map(
-      pecasExistentes
-        .filter((p): p is Peca & { catalogoPecaId: string } => Boolean(p.catalogoPecaId))
-        .map((p) => [p.catalogoPecaId, p]),
-    );
-    const incomingCatalogoIds = new Set(input.pecas.map((p) => p.catalogoPecaId));
 
     const pecasParaSalvar: Peca[] = input.pecas.map((item) => {
       const cat = catalogoPorId.get(item.catalogoPecaId)!;
-      const jaExiste = pecaExistentePorCatalogo.get(item.catalogoPecaId);
-      const entidade = jaExiste ?? pecaRepo.create({ modeloId: modelo.id });
+      const entidade = pecaRepo.create({ modeloId: modelo.id });
       entidade.catalogoPecaId = cat.id;
       entidade.nome = cat.nome.slice(0, 150);
       entidade.descricao = item.descricao !== undefined ? item.descricao : cat.descricao;
-      entidade.setorCorteOpcaoId = item.setorCorteOpcaoId || defaultOpcaoCorteId!;
+      entidade.setorCorteOpcaoId = item.setorCorteOpcaoId ?? null;
       return entidade;
     });
 
     const pecasSalvas = await pecaRepo.save(pecasParaSalvar);
 
-    const pecasParaRemover: Peca[] = [];
-    let pecasPreservadas = 0;
-    for (const oldPeca of pecasExistentes) {
-      if (oldPeca.catalogoPecaId && incomingCatalogoIds.has(oldPeca.catalogoPecaId)) {
-        continue;
-      }
-      const totalRast = rastreamentoPorPeca.get(oldPeca.id) ?? 0;
-      if (totalRast > 0) {
-        pecasPreservadas++;
-        alertas.push({
-          tipo: 'PECA_PRESERVADA_COM_RASTREAMENTO',
-          mensagem: `A peça "${oldPeca.nome}" foi mantida porque possui ${totalRast} rastreamento(s) histórico(s).`,
-          detalhes: { pecaId: oldPeca.id, totalRastreamentos: totalRast },
-        });
-      } else {
-        pecasParaRemover.push(oldPeca);
-      }
-    }
-
-    if (pecasParaRemover.length > 0) {
-      await pecaRepo.remove(pecasParaRemover);
-    }
-
-    // Persistência da nova versão de RotaModelo na planta do usuário
+    // Persistência da rota inicial na planta do usuário (sem chute de sub-setores de corte)
     const rotaRepo = manager.getRepository(RotaModelo);
     const versaoAnteriorRaw = await rotaRepo
       .createQueryBuilder('rota')
@@ -1541,7 +1497,7 @@ export class FichaTecnicaImportService {
     const rotaVersao = Number(versaoAnteriorRaw?.versao || 0) + 1;
     const setorPorId = new Map(setores.map((s) => [s.id, s]));
 
-    const etapasOrdenadas = [...input.rota].sort((a, b) => a.ordem - b.ordem);
+    const etapasOrdenadas = [...etapasReais].sort((a, b) => a.ordem - b.ordem);
     const ordensDistintas = [...new Set(etapasOrdenadas.map((e) => e.ordem))];
     const ordemNormalizadaPorOriginal = new Map(ordensDistintas.map((orig, idx) => [orig, idx + 1]));
 
@@ -1552,7 +1508,7 @@ export class FichaTecnicaImportService {
         plantaId: input.plantaId,
         setorId: setor.id,
         ordem: ordemNormalizadaPorOriginal.get(etapa.ordem) ?? 1,
-        slaAlvoMin: etapa.slaAlvoMin ?? resolveSectorSla(setor.slaPadraoMin),
+        slaAlvoMin: etapa.slaAlvoMin ?? input.slasPorSetor?.[setor.id] ?? resolveSectorSla(setor.slaPadraoMin),
         obrigatorio: etapa.obrigatorio ?? !setor.isCondicional,
         tipoExecucao: etapa.tipoExecucao ?? TipoExecucao.SEQUENCIAL,
         bipagemApenasSaida: etapa.bipagemApenasSaida ?? false,
@@ -1569,16 +1525,21 @@ export class FichaTecnicaImportService {
       acao: 'MODELO_FICHA_TECNICA_IMPORTADA',
       entidadeTipo: 'modelos',
       entidadeId: modelo.id,
-      dadosAnteriores: snapshotAnterior,
+      dadosAnteriores: null,
       dadosNovos: {
-        operacao,
+        operacao: 'CRIADO',
         modelo: {
           id: modelo.id,
           marcaId: modelo.marcaId,
           codigoProduto: modelo.codigoProduto,
           nome: modelo.nome,
         },
-        pecas: snapshotPecasModelo(pecasSalvas),
+        pecas: pecasSalvas.map((p) => ({
+          id: p.id,
+          catalogoPecaId: p.catalogoPecaId,
+          nome: p.nome,
+          setorCorteOpcaoId: p.setorCorteOpcaoId,
+        })),
         rotaVersao,
         etapas: rotasSalvas.map((r) => ({
           setorId: r.setorId,
@@ -1590,7 +1551,7 @@ export class FichaTecnicaImportService {
     });
 
     return {
-      operacao,
+      operacao: 'CRIADO',
       modelo: {
         id: modelo.id,
         codigoProduto: modelo.codigoProduto,
@@ -1602,7 +1563,254 @@ export class FichaTecnicaImportService {
       slasConfiguradosNaImportacao:
         rotasSalvas.length > 0 && rotasSalvas.every((r) => Number(r.slaAlvoMin) > 0),
       plantaId: input.plantaId,
-      totalPecas: pecasSalvas.length + pecasPreservadas,
+      totalPecas: pecasSalvas.length,
+      totalEtapasRota: rotasSalvas.length,
+      rotaVersao,
+      alertas,
+    };
+  }
+
+  /**
+   * Atualiza apenas campos seguros de um modelo já cadastrado (nome/cor, flags Pre-Fabricado/Vulcanizado e SLAs),
+   * preservando o registro do modelo e os vínculos de sub-setor de corte já definidos pela Modelagem.
+   */
+  private async atualizarCamposPermitidosModeloExistente(
+    manager: EntityManager,
+    existente: Modelo,
+    input: ImportarFichaTecnicaPreviaInput,
+    etapasReais: Array<ImportarFichaTecnicaPreviaInput['rota'][number] & { setorId: string }>,
+    auditoria: ContextoAuditoria,
+    alertas: FichaTecnicaAlerta[],
+  ): Promise<FichaTecnicaImportResult> {
+    await lockModelConfiguration(manager, existente.id);
+
+    const setorIdsPayload = [...new Set(etapasReais.map((e) => e.setorId))];
+    const setoresPayload = setorIdsPayload.length
+      ? await manager.getRepository(Setor).find({ where: { id: In(setorIdsPayload), ativo: true } })
+      : [];
+    if (setoresPayload.length !== setorIdsPayload.length) {
+      throw new FichaTecnicaImportError(
+        400,
+        'ROUTE_SECTORS_INVALID',
+        'Um ou mais setores da rota não existem ou estão inativos.',
+      );
+    }
+    if (setoresPayload.some((s) => s.plantaId !== input.plantaId)) {
+      throw new PlantaScopeError('Não é permitido atualizar rota com setores de outra unidade/planta.');
+    }
+
+    const modeloRepo = manager.getRepository(Modelo);
+    const pecasExistentes = await manager.getRepository(Peca).find({ where: { modeloId: existente.id } });
+    const marca = await manager.getRepository(Marca).findOne({
+      where: { id: existente.marcaId },
+      select: { id: true, nome: true },
+    });
+
+    const nomeAnterior = existente.nome;
+    const novoNome = input.modelo.nome.trim().slice(0, 150);
+    if (novoNome && novoNome !== existente.nome) {
+      existente.nome = novoNome;
+      await modeloRepo.save(existente);
+    }
+
+    const rotaRepo = manager.getRepository(RotaModelo);
+    const rotasExistentes = await rotaRepo.find({
+      where: { modeloId: existente.id, plantaId: input.plantaId },
+      relations: { setor: true },
+      order: { ordem: 'ASC' },
+    });
+    const versaoAnterior = rotasExistentes.reduce((maior, r) => Math.max(maior, r.versao || 1), 0);
+    const rotaAtual = rotasExistentes.filter((r) => (r.versao || 1) === versaoAnterior);
+
+    const tiposSetor = await manager
+      .getRepository(ConfigOpcao)
+      .createQueryBuilder('opcao')
+      .innerJoin('opcao.categoria', 'categoria')
+      .where('opcao.ativo = TRUE')
+      .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
+      .andWhere('categoria.ativo = TRUE')
+      .getMany();
+    const tipoValorPorId = new Map(tiposSetor.map((t) => [t.id, normalizeText(t.valor)]));
+
+    const slaOverridePorSetor = new Map<string, number>();
+    for (const etapa of etapasReais) {
+      if (etapa.slaAlvoMin !== undefined && Number.isFinite(etapa.slaAlvoMin)) {
+        slaOverridePorSetor.set(etapa.setorId, etapa.slaAlvoMin);
+      }
+    }
+    if (input.slasPorSetor) {
+      for (const [setorId, slaVal] of Object.entries(input.slasPorSetor)) {
+        if (Number.isFinite(slaVal) && slaVal >= 1) {
+          slaOverridePorSetor.set(setorId, slaVal);
+        }
+      }
+    }
+
+    interface DraftEtapaUpdate {
+      setorId: string;
+      setorTipo: string | null;
+      ordem: number;
+      slaAlvoMin: number;
+      obrigatorio: boolean;
+      tipoExecucao: TipoExecucao;
+      bipagemApenasSaida: boolean;
+    }
+
+    const baseRota: DraftEtapaUpdate[] =
+      rotaAtual.length > 0
+        ? rotaAtual.map((r) => ({
+            setorId: r.setorId,
+            setorTipo: r.setor ? (tipoValorPorId.get(r.setor.tipoOpcaoId) ?? null) : null,
+            ordem: r.ordem,
+            slaAlvoMin: slaOverridePorSetor.get(r.setorId) ?? r.slaAlvoMin,
+            obrigatorio: r.obrigatorio,
+            tipoExecucao: r.tipoExecucao,
+            bipagemApenasSaida: r.bipagemApenasSaida,
+          }))
+        : etapasReais.map((e) => {
+            const setor = setoresPayload.find((s) => s.id === e.setorId)!;
+            return {
+              setorId: setor.id,
+              setorTipo: tipoValorPorId.get(setor.tipoOpcaoId) ?? null,
+              ordem: e.ordem,
+              slaAlvoMin: slaOverridePorSetor.get(setor.id) ?? resolveSectorSla(setor.slaPadraoMin),
+              obrigatorio: e.obrigatorio ?? !setor.isCondicional,
+              tipoExecucao: e.tipoExecucao ?? TipoExecucao.SEQUENCIAL,
+              bipagemApenasSaida: e.bipagemApenasSaida ?? false,
+            };
+          });
+
+    // Preserva sempre os sub-setores de corte configurados pela Modelagem e aplica apenas flags seguras
+    const draft = baseRota.filter((item) => {
+      if (item.setorTipo && CORTE_ETAPA_TYPES.has(item.setorTipo)) return true;
+      if (input.incluirPreFabricado === false && item.setorTipo === 'PRE_FABRICADO') return false;
+      if (input.incluirVulcanizado === false && item.setorTipo === 'VULCANIZADO') return false;
+      return true;
+    });
+
+    const buscarSetorPorTipo = async (tipoValor: string): Promise<Setor | null> => {
+      const tipoOpcao = tiposSetor.find((t) => normalizeText(t.valor) === tipoValor);
+      if (!tipoOpcao) return null;
+      return manager.getRepository(Setor).findOne({
+        where: { plantaId: input.plantaId, tipoOpcaoId: tipoOpcao.id, ativo: true },
+      });
+    };
+
+    if (input.incluirPreFabricado === true && !draft.some((d) => d.setorTipo === 'PRE_FABRICADO')) {
+      const setorPreFab = await buscarSetorPorTipo('PRE_FABRICADO');
+      if (setorPreFab) {
+        const montagemIdx = draft.findIndex((d) => d.setorTipo === 'MONTAGEM');
+        const novaEtapa: DraftEtapaUpdate = {
+          setorId: setorPreFab.id,
+          setorTipo: 'PRE_FABRICADO',
+          ordem: montagemIdx >= 0 ? draft[montagemIdx].ordem : draft.length + 1,
+          slaAlvoMin: slaOverridePorSetor.get(setorPreFab.id) ?? resolveSectorSla(setorPreFab.slaPadraoMin),
+          obrigatorio: true,
+          tipoExecucao: TipoExecucao.SEQUENCIAL,
+          bipagemApenasSaida: false,
+        };
+        if (montagemIdx >= 0) {
+          for (const d of draft.slice(montagemIdx)) {
+            d.ordem += 1;
+          }
+          draft.splice(montagemIdx, 0, novaEtapa);
+        } else {
+          draft.push(novaEtapa);
+        }
+      }
+    }
+
+    if (input.incluirVulcanizado === true && !draft.some((d) => d.setorTipo === 'VULCANIZADO')) {
+      const setorVulc = await buscarSetorPorTipo('VULCANIZADO');
+      if (setorVulc) {
+        const montagemIdx = draft.findIndex((d) => d.setorTipo === 'MONTAGEM');
+        const novaEtapa: DraftEtapaUpdate = {
+          setorId: setorVulc.id,
+          setorTipo: 'VULCANIZADO',
+          ordem: montagemIdx >= 0 ? draft[montagemIdx].ordem : draft.length + 1,
+          slaAlvoMin: slaOverridePorSetor.get(setorVulc.id) ?? resolveSectorSla(setorVulc.slaPadraoMin),
+          obrigatorio: false,
+          tipoExecucao: TipoExecucao.PARALELO,
+          bipagemApenasSaida: false,
+        };
+        if (montagemIdx >= 0) {
+          draft.splice(montagemIdx + 1, 0, novaEtapa);
+        } else {
+          draft.push(novaEtapa);
+        }
+      }
+    }
+
+    const rotaVersao = versaoAnterior + 1;
+    const ordensDistintas = [...new Set(draft.map((d) => d.ordem))].sort((a, b) => a - b);
+    const ordemNormalizada = new Map(ordensDistintas.map((orig, idx) => [orig, idx + 1]));
+
+    const novasRotas = draft.map((d) =>
+      rotaRepo.create({
+        modeloId: existente.id,
+        plantaId: input.plantaId,
+        setorId: d.setorId,
+        ordem: ordemNormalizada.get(d.ordem) ?? 1,
+        slaAlvoMin: d.slaAlvoMin,
+        obrigatorio: d.obrigatorio,
+        tipoExecucao: d.tipoExecucao,
+        bipagemApenasSaida: d.bipagemApenasSaida,
+        versao: rotaVersao,
+      }),
+    );
+
+    const rotasSalvas = await rotaRepo.save(novasRotas);
+
+    await registrarAuditoria(manager, {
+      usuarioId: auditoria.usuarioId ?? null,
+      plantaId: input.plantaId,
+      ipAddress: auditoria.ipAddress ?? null,
+      acao: 'MODELO_FICHA_TECNICA_IMPORTADA',
+      entidadeTipo: 'modelos',
+      entidadeId: existente.id,
+      dadosAnteriores: {
+        modelo: {
+          id: existente.id,
+          codigoProduto: existente.codigoProduto,
+          nome: nomeAnterior,
+        },
+        rotaVersao: versaoAnterior,
+      },
+      dadosNovos: {
+        operacao: 'ATUALIZADO',
+        modoAtualizacao: 'ATUALIZAR_PERMITIDOS',
+        modelo: {
+          id: existente.id,
+          codigoProduto: existente.codigoProduto,
+          nome: existente.nome,
+          cor: input.modelo.cor ?? null,
+        },
+        incluirPreFabricado: input.incluirPreFabricado ?? null,
+        incluirVulcanizado: input.incluirVulcanizado ?? null,
+        rotaVersao,
+        etapas: rotasSalvas.map((r) => ({
+          setorId: r.setorId,
+          ordem: r.ordem,
+          slaAlvoMin: r.slaAlvoMin,
+          obrigatorio: r.obrigatorio,
+        })),
+      },
+    });
+
+    return {
+      operacao: 'ATUALIZADO',
+      modelo: {
+        id: existente.id,
+        codigoProduto: existente.codigoProduto,
+        nome: existente.nome,
+        marcaId: existente.marcaId,
+        marcaNome: marca?.nome ?? '',
+      },
+      marcaCriadaAutomaticamente: false,
+      slasConfiguradosNaImportacao:
+        rotasSalvas.length > 0 && rotasSalvas.every((r) => Number(r.slaAlvoMin) > 0),
+      plantaId: input.plantaId,
+      totalPecas: pecasExistentes.length,
       totalEtapasRota: rotasSalvas.length,
       rotaVersao,
       alertas,

@@ -392,6 +392,7 @@ export class AdminController {
             marcaId: fields.marcaId,
             incluirPreFabricado: fields.incluirPreFabricado,
             incluirVulcanizado: fields.incluirVulcanizado,
+            modoAtualizacao: fields.modoAtualizacao,
             pecasOverrides: fields.pecasOverrides,
             slasPorSetor: fields.slasPorSetor,
           },

@@ -220,8 +220,12 @@ describe('useWizardCriacaoTeste', () => {
     ])
     expect(wizard.rotaAgrupadaModelagem.value[0].setorIds).toEqual(['set-ponte'])
 
-    wizard.atualizarSlaGrupoModelagem(['set-costura'], '12')
+    wizard.atualizarSlaGrupoModelagem(['set-costura'], '5', 'min')
+    expect(wizard.rotaAgrupadaModelagem.value[1].slaAlvoMin).toBe(5)
+
+    wizard.atualizarSlaGrupoModelagem(['set-costura'], '12', 'h')
     expect(wizard.rotaAgrupadaModelagem.value[1].slaHoras).toBe(12)
+    expect(wizard.rotaAgrupadaModelagem.value[1].slaAlvoMin).toBe(720)
 
     // Exige Caixa Teste antes de liberar
     await wizard.salvarVinculosELiberarProducao()
@@ -374,5 +378,39 @@ describe('useWizardCriacaoTeste', () => {
     expect(wizard.modeloPecasResumo.value).toHaveLength(1)
     expect(wizard.modeloRotaResumo.value).toHaveLength(1)
     expect(wizard.currentStep.value).toBe(2)
+  })
+
+  it('usarModeloExistenteDaImportacao fecha modal e carrega modelo existente direto no Passo 2', async () => {
+    const wizard = useWizardCriacaoTeste()
+    wizard.showImportModal.value = true
+    wizard.formOrdem.value.plantaId = 'planta-1'
+
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/admin/modelos/modelo-exist-1') {
+        return Promise.resolve({
+          data: {
+            id: 'modelo-exist-1',
+            nome: 'TENIS EXISTENTE',
+            codigoProduto: '554433',
+            marcaId: 'marca-1',
+            dataCorte: null,
+            pecas: [
+              { id: 'p-1', catalogoPecaId: 'cat-1', setorCorteOpcaoId: null, catalogoPeca: { numero: '01', nome: 'Gáspea' } },
+            ],
+          },
+        })
+      }
+      if (url === '/rotas/modelo-exist-1') {
+        return Promise.resolve({ data: { rota: [] } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    await wizard.usarModeloExistenteDaImportacao('modelo-exist-1')
+
+    expect(wizard.showImportModal.value).toBe(false)
+    expect(wizard.activeModelId.value).toBe('modelo-exist-1')
+    expect(wizard.currentStep.value).toBe(2)
+    expect(wizard.modeloPecasResumo.value[0].setorCorteLabel).toBe('A definir na Modelagem')
   })
 })

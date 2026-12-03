@@ -130,6 +130,7 @@ const CATALOGO_PECAS: CatalogoPeca[] = [
 function createMockManager(overrides?: {
   existingModelo?: Modelo | null;
   existingPecas?: Peca[];
+  existingRotas?: RotaModelo[];
   rastreamentoCounts?: Array<{ pecaId: string; total: string }>;
   setores?: Setor[];
   auditLogs?: any[];
@@ -233,6 +234,16 @@ function createMockManager(overrides?: {
       }
       if (entity === Setor) {
         return {
+          findOne: vi.fn().mockImplementation(async ({ where }: any) => {
+            return (
+              allSetores.find(
+                (s) =>
+                  (!where?.plantaId || s.plantaId === where.plantaId) &&
+                  (!where?.tipoOpcaoId || s.tipoOpcaoId === where.tipoOpcaoId) &&
+                  (where?.ativo === undefined || s.ativo === where.ativo),
+              ) ?? null
+            );
+          }),
           find: vi.fn().mockImplementation(async ({ where }: any) => {
             if (where?.plantaId) {
               return allSetores.filter((s) => s.plantaId === where.plantaId && s.ativo);
@@ -275,6 +286,7 @@ function createMockManager(overrides?: {
       }
       if (entity === RotaModelo) {
         return {
+          find: vi.fn().mockResolvedValue(overrides?.existingRotas ?? []),
           createQueryBuilder: vi.fn(() => {
             const qb: any = {
               select: vi.fn().mockReturnThis(),
@@ -350,6 +362,8 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       plantaId: PLANTA_SEST,
     });
 
+    expect(preview.modeloJaExiste).toBe(false);
+    expect(preview.modeloExistente).toBeNull();
     expect(preview.marca).toEqual({ id: MARCA_NIKE.id, nome: 'NIKE' });
     expect(preview.modelo).toEqual({
       codigoProduto: 'NK-9001',
@@ -366,22 +380,31 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(p026.nome).toBe('GASPEA-1');
     expect(p026.camadas).toBe('4 CAMADAS');
     expect(p026.descricao).toContain('Camadas: 4 CAMADAS');
-    // Subida da ficha desacoplada de escolha manual/heurística por peça: recebe sub-setor padrão (Lectra)
-    expect(preview.pecas.every((p) => p.setorCorteOpcaoId === SUBSETOR_LECTRA.id)).toBe(true);
+    // Peças importadas do CTORE002 devem nascer com setorCorteOpcaoId = null (sem chute para Lectra)
+    expect(
+      preview.pecas.every(
+        (p) => p.setorCorteOpcaoId === null && p.setorCorteOpcaoValor === null && p.setorCorteOpcaoLabel === null,
+      ),
+    ).toBe(true);
 
-    // Rota ordenada por PRC_SEQ (20 -> 25 -> 30 -> 40), sem DISTRIBUICAO e alinhada ao Construtor de Rota
+    // Rota ordenada por PRC_SEQ (20 -> 25 -> 30 -> 40), sem DISTRIBUICAO e sem Corte Lectra/Dublagem inventados
     const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
     expect(tiposRota).not.toContain('DISTRIBUICAO');
+    expect(tiposRota).not.toContain('CORTE_LECTRA');
+    expect(tiposRota).not.toContain('CORTE_DUBLAGEM');
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
-      'CORTE_DUBLAGEM',
-      'CORTE_LECTRA',
+      'CORTE_AUTOMATICO_PENDENTE',
       'APOIO',
       'COSTURA',
       'MONTAGEM',
       'LABORATORIO',
     ]);
+    const etapaCortePendente = preview.rotaSugerida.find((r) => r.setorTipo === 'CORTE_AUTOMATICO_PENDENTE')!;
+    expect(etapaCortePendente.setorId).toBeNull();
+    expect(etapaCortePendente.setorNome).toBe('Corte Automático — a definir na Modelagem');
+    expect(etapaCortePendente.pendenteModelagem).toBe(true);
 
     // Setores em paralelo (mesma ordem) preservam o slaPadraoMin real de cada setor sem médias
     const etapaAlmox = preview.rotaSugerida.find((r) => r.setorTipo === 'ALMOXARIFADO_MODELAGEM')!;
@@ -428,15 +451,14 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(preview.marca).toEqual({ id: MARCA_FILA.id, nome: 'FILA' });
     expect(preview.pecas.map((p) => p.numero)).toEqual(['026', '050']);
     expect(preview.pecas.every((p) => p.camadas === null)).toBe(true);
-    expect(preview.pecas.every((p) => p.setorCorteOpcaoId === SUBSETOR_LECTRA.id)).toBe(true);
+    expect(preview.pecas.every((p) => p.setorCorteOpcaoId === null)).toBe(true);
 
     const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
       'TELAS',
-      'CORTE_DUBLAGEM',
-      'CORTE_LECTRA',
+      'CORTE_AUTOMATICO_PENDENTE',
       'SERIGRAFIA',
       'APOIO',
       'COSTURA_PROGRAMADA',
@@ -446,7 +468,7 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     ]);
   });
 
-  it('inclui Pré-Fabricado e Vulcanizado via flags explícitas, aplica overrides de sub-setor/SLA e valida com routeIntegrity', async () => {
+  it('inclui Pré-Fabricado e Vulcanizado via flags explícitas, suporta SLA em minutos (ex: 5 min) e não cria vínculos falsos de corte na importação', async () => {
     const csvBase = [
       'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
       'UMB-10;U10;CHUTEIRA UMBRO PRO;PRETO;1;CORTE;CABEDAL;PÇ 2026;',
@@ -457,27 +479,24 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
 
     const manager = createMockManager();
     (AppDataSource as any).manager = manager;
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(manager));
 
     const preview = await service.gerarPrevia(csvBase, {
       plantaId: PLANTA_SEST,
       incluirPreFabricado: true,
       incluirVulcanizado: true,
-      pecasOverrides: { '026': SUBSETOR_PONTE.id, '050': SUBSETOR_LASER.id },
-      slasPorSetor: { 's-mont': 720 },
+      slasPorSetor: { 's-mont': 720, 's-cost': 5 },
     });
 
     expect(preview.incluirPreFabricado).toBe(true);
     expect(preview.incluirVulcanizado).toBe(true);
-    expect(preview.pecas.find((p) => p.numero === '026')?.setorCorteOpcaoId).toBe(SUBSETOR_PONTE.id);
-    expect(preview.pecas.find((p) => p.numero === '050')?.setorCorteOpcaoId).toBe(SUBSETOR_LASER.id);
+    expect(preview.pecas.every((p) => p.setorCorteOpcaoId === null)).toBe(true);
 
     const tiposRota = preview.rotaSugerida.map((r) => r.setorTipo);
     expect(tiposRota).toEqual([
       'ALMOXARIFADO_MODELAGEM',
       'NAVALHA',
-      'CORTE_DUBLAGEM',
-      'CORTE_PONTE',
-      'CORTE_LASER',
+      'CORTE_AUTOMATICO_PENDENTE',
       'APOIO',
       'COSTURA',
       'PRE_FABRICADO',
@@ -486,34 +505,25 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'LABORATORIO',
     ]);
     expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaAlvoMin).toBe(720);
+    expect(preview.rotaSugerida.find((r) => r.setorId === 's-cost')?.slaAlvoMin).toBe(5);
     expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaPadraoMin).toBe(530);
 
-    // Prévia com todas as peças em Lectra (sem Ponte) passa na validação do routeIntegrity
-    const previewSomenteLectra = await service.gerarPrevia(csvBase, {
-      plantaId: PLANTA_SEST,
-    });
-    await expect(
-      routeIntegrity.validateRouteIntegrity(
-        manager,
-        previewSomenteLectra.rotaSugerida,
-        previewSomenteLectra.pecas,
-        PLANTA_SEST,
-      ),
-    ).resolves.toBeUndefined();
+    await service.importarDeCsv(
+      {
+        csvBuffer: csvBase,
+        plantaId: PLANTA_SEST,
+        incluirPreFabricado: true,
+        incluirVulcanizado: true,
+        slasPorSetor: { 's-cost': 5, 's-mont': 15 },
+      },
+      { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '127.0.0.1' },
+    );
 
-    // Quando ao menos uma peça está em Ponte e uma em Lectra, a rota gerada também passa
-    const previewPonteLectra = await service.gerarPrevia(csvBase, {
-      plantaId: PLANTA_SEST,
-      pecasOverrides: { '026': SUBSETOR_PONTE.id },
-    });
-    await expect(
-      routeIntegrity.validateRouteIntegrity(
-        manager,
-        previewPonteLectra.rotaSugerida,
-        previewPonteLectra.pecas,
-        PLANTA_SEST,
-      ),
-    ).resolves.toBeUndefined();
+    const txState = manager.__getResult();
+    expect(txState.savedPecas.every((p: Peca) => p.setorCorteOpcaoId === null)).toBe(true);
+    expect(txState.savedRotas.some((r: RotaModelo) => r.setorId === 's-lect' || r.setorId === 's-dub')).toBe(false);
+    expect(txState.savedRotas.find((r: RotaModelo) => r.setorId === 's-cost')?.slaAlvoMin).toBe(5);
+    expect(txState.savedRotas.find((r: RotaModelo) => r.setorId === 's-mont')?.slaAlvoMin).toBe(15);
   });
 
   it('mapeia variações de PREN/FUSE (PREN, FUSE, PRENSA, PREN / FUSE, APOIO) para Apoio sem capturar Pré-Fabricado', async () => {
@@ -572,7 +582,7 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     );
 
     const txState = manager.__getResult();
-    expect(txState.savedPecas[0].setorCorteOpcaoId).toBe(SUBSETOR_LECTRA.id);
+    expect(txState.savedPecas[0].setorCorteOpcaoId).toBeNull();
     expect(txState.savedRotas[0].ordem).toBe(1);
     expect(txState.savedRotas[1].ordem).toBe(1);
     expect(txState.savedRotas[2].ordem).toBe(2);
@@ -610,49 +620,108 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     ).rejects.toThrow(PlantaScopeError);
   });
 
-  it('executa upsert transacional preservando peças com rastreamentos históricos e gravando AuditLog', async () => {
+  it('bloqueia reimportação de ficha já cadastrada com 409 MODELO_JA_CADASTRADO e permite atualização restrita com ATUALIZAR_PERMITIDOS preservando corte da Modelagem', async () => {
     const existingModelo = {
       id: 'mod-exist-1',
       marcaId: MARCA_NIKE.id,
+      marca: MARCA_NIKE,
       codigoProduto: 'NK-9001',
       nome: 'NIKE OLD',
+      status: 'EM_TESTE',
       ativo: true,
     } as Modelo;
 
-    const existingPecaMantida = {
+    const existingPeca = {
       id: 'peca-old-050',
       modeloId: 'mod-exist-1',
       catalogoPecaId: 'cat-050',
       nome: 'LINGUETA-1',
       descricao: null,
-      setorCorteOpcaoId: SUBSETOR_LECTRA.id,
+      setorCorteOpcaoId: SUBSETOR_COURO.id,
     } as Peca;
 
-    const existingPecaRemovivel = {
-      id: 'peca-old-080',
-      modeloId: 'mod-exist-1',
-      catalogoPecaId: 'cat-080',
-      nome: 'TRASEIRO-1',
-      descricao: null,
-      setorCorteOpcaoId: SUBSETOR_LECTRA.id,
-    } as Peca;
+    const setorDub = SETORES_SEST.find((s) => s.id === 's-dub')!;
+    const setorCouro = SETORES_SEST.find((s) => s.id === 's-couro')!;
+    const setorCost = SETORES_SEST.find((s) => s.id === 's-cost')!;
+    const setorMont = SETORES_SEST.find((s) => s.id === 's-mont')!;
+
+    const existingRotas = [
+      { id: 'r-1', modeloId: 'mod-exist-1', plantaId: PLANTA_SEST, setorId: setorDub.id, setor: setorDub, ordem: 1, slaAlvoMin: 180, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false, versao: 1 },
+      { id: 'r-2', modeloId: 'mod-exist-1', plantaId: PLANTA_SEST, setorId: setorCouro.id, setor: setorCouro, ordem: 2, slaAlvoMin: 240, obrigatorio: true, tipoExecucao: 'PARALELO', bipagemApenasSaida: false, versao: 1 },
+      { id: 'r-3', modeloId: 'mod-exist-1', plantaId: PLANTA_SEST, setorId: setorCost.id, setor: setorCost, ordem: 3, slaAlvoMin: 510, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false, versao: 1 },
+      { id: 'r-4', modeloId: 'mod-exist-1', plantaId: PLANTA_SEST, setorId: setorMont.id, setor: setorMont, ordem: 4, slaAlvoMin: 530, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false, versao: 1 },
+    ] as unknown as RotaModelo[];
+
+    const csvExistente = [
+      'CTO_CODPRODUTO;CTO_PROESTRUT;CTO_NOMEPRODUTO;COR_NOME;PRC_SEQ;CTO_NOMEPROCESSO;CTO_NOMECOMPONENTE;CMP_OBS;FIC_OBS',
+      'NK-9001;REF-9001;TENIS NIKE AIR ZOOM V2;VERMELHO;10;CORTE;CABEDAL;PÇ 2026;',
+      'NK-9001;REF-9001;TENIS NIKE AIR ZOOM V2;VERMELHO;20;COSTURA;COSTURA;;',
+      'NK-9001;REF-9001;TENIS NIKE AIR ZOOM V2;VERMELHO;30;MONTAGEM;MONTAGEM;;',
+    ].join('\n');
 
     const manager = createMockManager({
       existingModelo,
-      existingPecas: [existingPecaMantida, existingPecaRemovivel],
-      rastreamentoCounts: [{ pecaId: 'peca-old-050', total: '3' }],
+      existingPecas: [existingPeca],
+      existingRotas,
     });
+    (AppDataSource as any).manager = manager;
     vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(manager));
 
+    // 1. Prévia avisa que o modelo já existe
+    const preview = await service.gerarPrevia(csvExistente, { plantaId: PLANTA_SEST });
+    expect(preview.modeloJaExiste).toBe(true);
+    expect(preview.modeloExistente).toEqual({
+      id: 'mod-exist-1',
+      codigoProduto: 'NK-9001',
+      nome: 'NIKE OLD',
+      marcaId: MARCA_NIKE.id,
+      marcaNome: 'NIKE',
+      status: 'EM_TESTE',
+      ativo: true,
+    });
+    expect(preview.alertas.some((a) => a.tipo === 'MODELO_JA_CADASTRADO')).toBe(true);
+
+    // 2. Confirmação padrão (sem modoAtualizacao) bloqueia com 409 MODELO_JA_CADASTRADO
+    await expect(
+      service.importarDePrevia(
+        {
+          plantaId: PLANTA_SEST,
+          marcaId: MARCA_NIKE.id,
+          modelo: { codigoProduto: 'NK-9001', nome: 'TENIS NIKE AIR ZOOM V2' },
+          pecas: [{ catalogoPecaId: 'cat-026' }],
+          rota: [{ setorId: 's-cost', ordem: 1 }],
+        },
+        { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '10.0.0.1' },
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'MODELO_JA_CADASTRADO',
+    });
+
+    await expect(
+      service.importarDeCsv(
+        { csvBuffer: csvExistente, plantaId: PLANTA_SEST },
+        { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '10.0.0.1' },
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'MODELO_JA_CADASTRADO',
+    });
+
+    // 3. Com modoAtualizacao: 'ATUALIZAR_PERMITIDOS', atualiza apenas campos seguros sem recriar modelo/peças
     const result = await service.importarDePrevia(
       {
         plantaId: PLANTA_SEST,
         marcaId: MARCA_NIKE.id,
-        modelo: { codigoProduto: 'NK-9001', nome: 'TENIS NIKE AIR ZOOM V2' },
-        pecas: [{ catalogoPecaId: 'cat-026', setorCorteOpcaoId: SUBSETOR_COURO.id }],
+        modoAtualizacao: 'ATUALIZAR_PERMITIDOS',
+        incluirPreFabricado: true,
+        incluirVulcanizado: true,
+        slasPorSetor: { [setorCost.id]: 5 },
+        modelo: { codigoProduto: 'NK-9001', nome: 'TENIS NIKE AIR ZOOM V2', cor: 'VERMELHO' },
+        pecas: [{ catalogoPecaId: 'cat-026', setorCorteOpcaoId: null }],
         rota: [
-          { setorId: 's-cost', ordem: 1 },
-          { setorId: 's-mont', ordem: 2 },
+          { setorId: setorCost.id, ordem: 1, slaAlvoMin: 5 },
+          { setorId: setorMont.id, ordem: 2 },
         ],
       },
       { usuarioId: 'usr-1', plantaId: PLANTA_SEST, ipAddress: '10.0.0.1' },
@@ -660,13 +729,16 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
 
     expect(result.operacao).toBe('ATUALIZADO');
     expect(result.rotaVersao).toBe(2);
-    expect(result.totalPecas).toBe(2); // 1 nova/atualizada + 1 preservada por ter rastreamento
-    expect(result.alertas.some((a) => a.tipo === 'PECA_PRESERVADA_COM_RASTREAMENTO')).toBe(true);
+    expect(result.totalPecas).toBe(1);
+    expect(existingPeca.setorCorteOpcaoId).toBe(SUBSETOR_COURO.id);
 
     const txState = manager.__getResult();
-    expect(txState.removedPecas.map((p: Peca) => p.id)).toEqual(['peca-old-080']);
-    expect(txState.savedRotas[0].slaAlvoMin).toBe(510);
-    expect(txState.savedRotas[1].slaAlvoMin).toBe(530);
+    expect(txState.savedPecas).toHaveLength(0);
+    expect(txState.removedPecas).toHaveLength(0);
+    // Preserva CORTE_DUBLAGEM e CORTE_COURO configurados pela Modelagem, inclui PRE_FABRICADO e VULCANIZADO, e salva SLA de 5 min
+    const savedSetorIds = txState.savedRotas.map((r: RotaModelo) => r.setorId);
+    expect(savedSetorIds).toEqual(['s-dub', 's-couro', 's-cost', 's-prefab', 's-mont', 's-vulc']);
+    expect(txState.savedRotas.find((r: RotaModelo) => r.setorId === 's-cost')?.slaAlvoMin).toBe(5);
     expect(txState.savedAuditLogs).toHaveLength(1);
     expect(txState.savedAuditLogs[0].acao).toBe('MODELO_FICHA_TECNICA_IMPORTADA');
     expect(cacheService.del).toHaveBeenCalledWith('pecas:modelo:mod-exist-1');

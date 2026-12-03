@@ -57,6 +57,7 @@ const {
   carregarDadosIniciais,
   abrirImportacaoFichaTecnica,
   handleFichaTecnicaImported,
+  usarModeloExistenteDaImportacao,
   selecionarModeloExistente,
   submitOrdem,
   selecionarOrdemPendente,
@@ -194,6 +195,7 @@ onMounted(carregarDadosIniciais)
       :marcas="marcas"
       :plantas="plantasPermitidas"
       @imported="handleFichaTecnicaImported"
+      @use-existing-model="usarModeloExistenteDaImportacao"
       @error="(msg) => toast('error', msg)"
     />
   </div>
