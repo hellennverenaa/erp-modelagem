@@ -254,11 +254,12 @@ describe('useWizardCriacaoTeste', () => {
           { id: 'p-2', catalogoPecaId: 'cat-2', setorCorteOpcaoId: 'op-ponte' },
         ],
         rota: expect.arrayContaining([
-          expect.objectContaining({ setorId: 'set-ponte', ordem: 2 }),
-          expect.objectContaining({ setorId: 'set-costura', ordem: 3 }),
+          expect.objectContaining({ setorId: 'set-ponte', ordem: 1 }),
+          expect.objectContaining({ setorId: 'set-costura', ordem: 2 }),
         ]),
         slasPorSetor: expect.objectContaining({
-          'set-ponte': 420,
+          'set-ponte': 360,
+          CORTE_AUTOMATICO: 360,
           'set-costura': 720,
         }),
       }),
@@ -412,5 +413,134 @@ describe('useWizardCriacaoTeste', () => {
     expect(wizard.activeModelId.value).toBe('modelo-exist-1')
     expect(wizard.currentStep.value).toBe(2)
     expect(wizard.modeloPecasResumo.value[0].setorCorteLabel).toBe('A definir na Modelagem')
+  })
+
+  it('exibe Corte Automático após Conferência Inicial antes mesmo de vincular peças, agrupa Lectra/Atom/Ponte/CN sem colidir com Pré-Fabricado e envia SLA único', async () => {
+    const wizard = useWizardCriacaoTeste()
+    getMaquinasCorteMock.mockResolvedValueOnce([
+      { id: 'op-lectra', label: 'Corte Lectra', valor: 'LECTRA' },
+      { id: 'op-atom', label: 'Corte Atom', valor: 'ATOM' },
+      { id: 'op-ponte', label: 'Corte Ponte', valor: 'PONTE' },
+      { id: 'op-cn', label: 'Corte CN', valor: 'CN' },
+    ])
+    getSetoresMock.mockResolvedValueOnce([
+      { id: 'set-almox', nome: 'Almoxarifado da Modelagem', plantaId: 'planta-1', tipoOpcaoValor: 'ALMOXARIFADO_MODELAGEM', slaPadraoMin: 95, ordemFluxo: 1, isCondicional: false, ativo: true },
+      { id: 'set-nav', nome: 'Navalha', plantaId: 'planta-1', tipoOpcaoValor: 'NAVALHA', slaPadraoMin: 210, ordemFluxo: 1, isCondicional: false, ativo: true },
+      { id: 'set-lectra', nome: 'Corte Lectra', plantaId: 'planta-1', tipoOpcaoValor: 'CORTE_LECTRA', slaPadraoMin: 240, ordemFluxo: 5, isCondicional: false, ativo: true },
+      { id: 'set-atom', nome: 'Corte Atom', plantaId: 'planta-1', tipoOpcaoValor: 'CORTE_ATOM', slaPadraoMin: 240, ordemFluxo: 5, isCondicional: true, ativo: true },
+      { id: 'set-ponte', nome: 'Corte Ponte', plantaId: 'planta-1', tipoOpcaoValor: 'CORTE_PONTE', slaPadraoMin: 240, ordemFluxo: 5, isCondicional: false, ativo: true },
+      { id: 'set-cn', nome: 'Corte CN', plantaId: 'planta-1', tipoOpcaoValor: 'CORTE_CN', slaPadraoMin: 240, ordemFluxo: 5, isCondicional: true, ativo: true },
+      { id: 'set-costura', nome: 'Costura', plantaId: 'planta-1', tipoOpcaoValor: 'COSTURA', slaPadraoMin: 510, ordemFluxo: 9, isCondicional: false, ativo: true },
+      { id: 'set-prefab', nome: 'Pré-Fabricado', plantaId: 'planta-1', tipoOpcaoValor: 'PRE_FABRICADO', slaPadraoMin: 490, ordemFluxo: 10, isCondicional: true, ativo: true },
+      { id: 'set-montagem', nome: 'Montagem', plantaId: 'planta-1', tipoOpcaoValor: 'MONTAGEM', slaPadraoMin: 530, ordemFluxo: 11, isCondicional: false, ativo: true },
+      { id: 'set-lab', nome: 'Laboratório', plantaId: 'planta-1', tipoOpcaoValor: 'LABORATORIO', slaPadraoMin: 360, ordemFluxo: 12, isCondicional: false, ativo: true },
+    ])
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/admin/modelos/modelo-pf') {
+        return Promise.resolve({
+          data: {
+            id: 'modelo-pf',
+            nome: 'TENIS PREFAB',
+            codigoProduto: 'PF-01',
+            pecas: [
+              { id: 'p-1', catalogoPecaId: 'cat-1', setorCorteOpcaoId: null, catalogoPeca: { numero: '026', nome: 'Gáspea' } },
+              { id: 'p-2', catalogoPecaId: 'cat-2', setorCorteOpcaoId: null, catalogoPeca: { numero: '027', nome: 'Forro' } },
+              { id: 'p-3', catalogoPecaId: 'cat-3', setorCorteOpcaoId: null, catalogoPeca: { numero: '050', nome: 'Lingueta' } },
+              { id: 'p-4', catalogoPecaId: 'cat-4', setorCorteOpcaoId: null, catalogoPeca: { numero: '080', nome: 'Traseiro' } },
+            ],
+          },
+        })
+      }
+      if (url === '/rotas/modelo-pf') {
+        return Promise.resolve({
+          data: {
+            rota: [
+              { setorId: 'set-almox', ordem: 1, slaAlvoMin: 95, obrigatorio: true, tipoExecucao: 'PARALELO', bipagemApenasSaida: false },
+              { setorId: 'set-nav', ordem: 1, slaAlvoMin: 210, obrigatorio: true, tipoExecucao: 'PARALELO', bipagemApenasSaida: false },
+              { setorId: 'set-costura', ordem: 2, slaAlvoMin: 510, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false },
+              { setorId: 'set-prefab', ordem: 3, slaAlvoMin: 490, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false },
+              { setorId: 'set-montagem', ordem: 4, slaAlvoMin: 530, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false },
+              { setorId: 'set-lab', ordem: 5, slaAlvoMin: 360, obrigatorio: true, tipoExecucao: 'SEQUENCIAL', bipagemApenasSaida: false },
+            ],
+            slasPorSetor: { CORTE_AUTOMATICO: 300 },
+            slaCorteAutomaticoMin: 300,
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    await wizard.selecionarOrdemPendente({
+      id: 'ordem-pf',
+      modeloId: 'modelo-pf',
+      plantaId: 'planta-1',
+      codigoBarras: 'OT-PF',
+      status: 'AGUARDANDO_MODELAGEM',
+      possuiCaixaTeste: null,
+      slasPorSetor: { CORTE_AUTOMATICO: 300 },
+    })
+
+    // Antes de vincular qualquer peça, Corte Automático já aparece logo após Conferência Inicial com 300 min
+    expect(wizard.rotaAgrupadaModelagem.value.map((g) => g.label)).toEqual([
+      'Almoxarifado da Modelagem · Navalha',
+      'Corte Automático',
+      'Costura',
+      'Pré-Fabricado',
+      'Montagem',
+      'Laboratório',
+    ])
+    expect(wizard.rotaAgrupadaModelagem.value[1].slaAlvoMin).toBe(300)
+
+    // Vincula as 4 peças em Lectra, Atom, Ponte e CN
+    wizard.atualizarSetorPeca(0, 'op-lectra')
+    wizard.atualizarSetorPeca(1, 'op-atom')
+    wizard.atualizarSetorPeca(2, 'op-ponte')
+    wizard.atualizarSetorPeca(3, 'op-cn')
+
+    expect(wizard.rotaAgrupadaModelagem.value.map((g) => g.label)).toEqual([
+      'Almoxarifado da Modelagem · Navalha',
+      'Corte Automático · Corte Lectra · Corte Atom · Corte Ponte · Corte CN',
+      'Costura',
+      'Pré-Fabricado',
+      'Montagem',
+      'Laboratório',
+    ])
+    const corteGrupo = wizard.rotaAgrupadaModelagem.value[1]
+    const prefabGrupo = wizard.rotaAgrupadaModelagem.value[3]
+    expect(corteGrupo.ordem).toBe(2)
+    expect(prefabGrupo.ordem).toBe(4)
+    expect(corteGrupo.setorIds).toEqual(['set-lectra', 'set-atom', 'set-ponte', 'set-cn'])
+
+    // Edita o SLA único do Corte Automático para 6h (360 min)
+    wizard.atualizarSlaGrupoModelagem(corteGrupo.setorIds, '6', 'h')
+    expect(wizard.rotaAgrupadaModelagem.value[1].slaAlvoMin).toBe(360)
+
+    wizard.caixaTeste.value = true
+    apiPutMock.mockResolvedValueOnce({
+      data: {
+        ordem: { id: 'ordem-pf', codigoBarras: 'OT-PF', status: 'AGUARDANDO_MATERIAL', possuiCaixaTeste: true },
+      },
+    })
+
+    await wizard.salvarVinculosELiberarProducao()
+    expect(apiPutMock).toHaveBeenCalledWith(
+      '/ordens-teste/ordem-pf/modelagem/finalizar',
+      expect.objectContaining({
+        rota: expect.arrayContaining([
+          expect.objectContaining({ setorId: 'set-lectra', ordem: 2, slaAlvoMin: 360 }),
+          expect.objectContaining({ setorId: 'set-atom', ordem: 2, slaAlvoMin: 360 }),
+          expect.objectContaining({ setorId: 'set-ponte', ordem: 2, slaAlvoMin: 360 }),
+          expect.objectContaining({ setorId: 'set-cn', ordem: 2, slaAlvoMin: 360 }),
+          expect.objectContaining({ setorId: 'set-prefab', ordem: 4, slaAlvoMin: 490 }),
+        ]),
+        slasPorSetor: expect.objectContaining({
+          'set-lectra': 360,
+          'set-atom': 360,
+          'set-ponte': 360,
+          'set-cn': 360,
+          CORTE_AUTOMATICO: 360,
+        }),
+      }),
+    )
   })
 })

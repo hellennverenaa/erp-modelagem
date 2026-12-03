@@ -300,6 +300,19 @@ describe('FichaTecnicaImportModal', () => {
     toggleRotaBtn!.click()
     await nextTick()
 
+    const corteInput = document.body.querySelector(
+      'input[aria-label="SLA para Corte Automático"]',
+    ) as HTMLInputElement
+    const corteUnit = document.body.querySelector(
+      'select[aria-label="Unidade de SLA para Corte Automático"]',
+    ) as HTMLSelectElement
+    expect(corteInput).toBeTruthy()
+    expect(corteInput.value).toBe('24')
+    expect(corteUnit.value).toBe('h')
+    corteInput.value = '5'
+    corteInput.dispatchEvent(new Event('input'))
+    await nextTick()
+
     const costuraInput = document.body.querySelector(
       'input[aria-label="SLA para Costura"]',
     ) as HTMLInputElement
@@ -354,9 +367,10 @@ describe('FichaTecnicaImportModal', () => {
       }),
     )
 
-    // Garante que a etapa pendente (setorId: null) não foi enviada na rota
+    // Garante que a etapa pendente (setorId: null) não foi enviada na rota, mas CORTE_AUTOMATICO foi enviado em slasPorSetor
     const sentPayload = mockPost.mock.calls[1][1] as any
     expect(sentPayload.rota.every((r: any) => Boolean(r.setorId))).toBe(true)
+    expect(sentPayload.slasPorSetor.CORTE_AUTOMATICO).toBe(300)
 
     expect(mounted.onImported).toHaveBeenCalledWith(importResult)
     expect(mounted.onUpdate).toHaveBeenCalledWith(false)

@@ -7,6 +7,20 @@ import { converterSlaParaMinutos, type SlaUnidade } from '../utils/sla'
 import { gerarUuidV4 } from './useKioskQueue'
 import type { FichaTecnicaImportResult } from '../components/modelos/FichaTecnicaImportModal.vue'
 
+export const CORTE_AUTOMATICO_SLA_KEY = 'CORTE_AUTOMATICO'
+const CORTE_AUTOMATICO_PENDENTE_KEY = 'CORTE_AUTOMATICO_PENDENTE'
+const CONFERENCIA_INICIAL_TYPES = new Set(['ALMOXARIFADO_MODELAGEM', 'NAVALHA', 'TELAS'])
+const CORTE_DUBLAGEM_TYPE = 'CORTE_DUBLAGEM'
+const CORTE_MACHINE_TYPES = [
+  'CORTE_LECTRA',
+  'CORTE_ATOM',
+  'CORTE_PONTE',
+  'CORTE_CN',
+  'CORTE_COURO',
+  'CORTE_LASER',
+] as const
+const CORTE_MACHINE_TYPES_SET = new Set<string>(CORTE_MACHINE_TYPES)
+
 export interface Marca {
   id: string
   nome: string
@@ -40,6 +54,7 @@ export interface OrdemTeste {
   possuiCaixaTeste: boolean | null
   permitirAvancoParcial?: boolean | null
   observacoes?: string | null
+  slasPorSetor?: Record<string, number> | null
   modelo?: Modelo
   planta?: Planta
 }
@@ -79,6 +94,7 @@ export interface RotaModelagemGrupo {
   slaAlvoMin: number
   slaHoras: number
   isParallel: boolean
+  isCorteAutomatico?: boolean
 }
 
 export interface Toast {
@@ -171,6 +187,7 @@ export function useWizardCriacaoTeste() {
   const pecasSelecionadas = ref<PecaSelecionada[]>([])
   const rotaModelagem = ref<RotaModelagemEtapa[]>([])
   const slasConfiguradosNaImportacao = ref(false)
+  const slaCorteAutomaticoMin = ref<number>(0)
   const slasEditadosPorSetor = ref<Record<string, number>>({})
   const loadingMaquinas = ref(false)
   const errorMaquinas = ref('')
@@ -203,27 +220,87 @@ export function useWizardCriacaoTeste() {
 
   const rotaAgrupadaModelagem = computed<RotaModelagemGrupo[]>(() => {
     const ordenadas = [...rotaModelagem.value].sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
-    const grupos = new Map<number, RotaModelagemEtapa[]>()
+    const conferenciaStages: RotaModelagemEtapa[] = []
+    const dublagemStages: RotaModelagemEtapa[] = []
+    const cutStages: RotaModelagemEtapa[] = []
+    const afterCutStages: RotaModelagemEtapa[] = []
+
     for (const etapa of ordenadas) {
-      const ordem = etapa.ordem ?? 0
-      const bucket = grupos.get(ordem)
-      if (bucket) bucket.push(etapa)
-      else grupos.set(ordem, [etapa])
-    }
-    return Array.from(grupos.entries()).map(([ordem, etapas]) => {
-      const primeira = etapas[0]
-      const slaAlvoMin = primeira?.slaAlvoMin ?? 0
-      return {
-        key: `ordem-${ordem}`,
-        ordem,
-        label: etapas.map((e) => e.setorNome).join(' · '),
-        sublabel: etapas.length > 1 ? 'Em paralelo' : null,
-        setorIds: etapas.map((e) => e.setorId),
-        slaAlvoMin,
-        slaHoras: slaAlvoMin ? Math.max(1, Math.round(slaAlvoMin / 60)) : 0,
-        isParallel: etapas.some((e) => e.tipoExecucao === 'PARALELO'),
+      const tipo = etapa.setorTipo?.toUpperCase() || ''
+      if (CONFERENCIA_INICIAL_TYPES.has(tipo)) {
+        conferenciaStages.push(etapa)
+      } else if (tipo === CORTE_DUBLAGEM_TYPE) {
+        dublagemStages.push(etapa)
+      } else if (CORTE_MACHINE_TYPES_SET.has(tipo)) {
+        cutStages.push(etapa)
+      } else {
+        afterCutStages.push(etapa)
       }
-    })
+    }
+
+    const result: RotaModelagemGrupo[] = []
+    const pushGroupedByOrdem = (stages: RotaModelagemEtapa[], prefix: string) => {
+      const buckets = new Map<number, RotaModelagemEtapa[]>()
+      for (const etapa of stages) {
+        const ordem = etapa.ordem ?? 0
+        const bucket = buckets.get(ordem)
+        if (bucket) bucket.push(etapa)
+        else buckets.set(ordem, [etapa])
+      }
+      for (const [ordem, etapas] of buckets.entries()) {
+        const slaAlvoMin = etapas[0]?.slaAlvoMin ?? 0
+        result.push({
+          key: `${prefix}-ordem-${ordem}`,
+          ordem,
+          label: etapas.map((e) => e.setorNome).join(' · '),
+          sublabel: etapas.length > 1 ? 'Em paralelo' : null,
+          setorIds: etapas.map((e) => e.setorId),
+          slaAlvoMin,
+          slaHoras: slaAlvoMin ? Math.max(1, Math.round(slaAlvoMin / 60)) : 0,
+          isParallel: etapas.length > 1 || etapas.some((e) => e.tipoExecucao === 'PARALELO'),
+        })
+      }
+    }
+
+    pushGroupedByOrdem(conferenciaStages, 'conf')
+    pushGroupedByOrdem(dublagemStages, 'dub')
+
+    if (ordenadas.length > 0 || pecasSelecionadas.value.length > 0) {
+      if (cutStages.length > 0) {
+        const slaAlvoMin = slaCorteAutomaticoMin.value || cutStages[0]?.slaAlvoMin || 0
+        result.push({
+          key: 'corte-automatico',
+          ordem: cutStages[0].ordem,
+          label: `Corte Automático · ${cutStages.map((e) => e.setorNome).join(' · ')}`,
+          sublabel: cutStages.length > 1 ? 'Em paralelo' : null,
+          setorIds: cutStages.map((e) => e.setorId),
+          slaAlvoMin,
+          slaHoras: slaAlvoMin ? Math.max(1, Math.round(slaAlvoMin / 60)) : 0,
+          isParallel: cutStages.length > 1 || cutStages.some((e) => e.tipoExecucao === 'PARALELO'),
+          isCorteAutomatico: true,
+        })
+      } else {
+        const ordemPlaceholder =
+          (dublagemStages[dublagemStages.length - 1]?.ordem ??
+            conferenciaStages[conferenciaStages.length - 1]?.ordem ??
+            0) + 1
+        const slaAlvoMin = slaCorteAutomaticoMin.value
+        result.push({
+          key: 'corte-automatico',
+          ordem: ordemPlaceholder,
+          label: 'Corte Automático',
+          sublabel: 'Máquinas de corte definidas ao vincular as peças',
+          setorIds: [CORTE_AUTOMATICO_SLA_KEY],
+          slaAlvoMin,
+          slaHoras: slaAlvoMin ? Math.max(1, Math.round(slaAlvoMin / 60)) : 0,
+          isParallel: false,
+          isCorteAutomatico: true,
+        })
+      }
+    }
+
+    pushGroupedByOrdem(afterCutStages, 'pos')
+    return result
   })
 
   function toast(type: Toast['type'], message: string) {
@@ -483,6 +560,7 @@ export function useWizardCriacaoTeste() {
     pecasSelecionadas.value = []
     rotaModelagem.value = []
     slasConfiguradosNaImportacao.value = false
+    slaCorteAutomaticoMin.value = 0
     slasEditadosPorSetor.value = {}
     loadingDetalhesModelagem.value = true
     loadingMaquinas.value = true
@@ -503,7 +581,12 @@ export function useWizardCriacaoTeste() {
       const [modeloRes, maquinasList, rotaRes, setoresList] = await Promise.all([
         api.get<Modelo>(`/admin/modelos/${ordem.modeloId}`),
         configStore.getMaquinasCorte(),
-        api.get<{ rota?: any[]; slasConfiguradosNaImportacao?: boolean }>(`/rotas/${ordem.modeloId}`, {
+        api.get<{
+          rota?: any[]
+          slasPorSetor?: Record<string, number>
+          slaCorteAutomaticoMin?: number | null
+          slasConfiguradosNaImportacao?: boolean
+        }>(`/rotas/${ordem.modeloId}`, {
           params: { plantaId: ordem.plantaId },
         }),
         carregarSetoresDaPlanta(ordem.plantaId),
@@ -556,6 +639,33 @@ export function useWizardCriacaoTeste() {
         }
       }
 
+      const slaCorteDaApi =
+        rotaRes.data?.slaCorteAutomaticoMin ??
+        rotaRes.data?.slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY] ??
+        rotaRes.data?.slasPorSetor?.[CORTE_AUTOMATICO_PENDENTE_KEY] ??
+        ordem.slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY] ??
+        ordem.slasPorSetor?.[CORTE_AUTOMATICO_PENDENTE_KEY]
+      const slaCorteDaRota = etapasCarregadas.find(
+        (e) => e.setorTipo && CORTE_MACHINE_TYPES_SET.has(e.setorTipo.toUpperCase()) && e.slaAlvoMin > 0,
+      )?.slaAlvoMin
+      const slaCorteDoSetorPlanta = setoresPlanta.value.find(
+        (s) =>
+          s.tipoOpcaoValor &&
+          CORTE_MACHINE_TYPES_SET.has(s.tipoOpcaoValor.toUpperCase()) &&
+          Number(s.slaPadraoMin) > 0,
+      )?.slaPadraoMin
+      const slaCorteInicial =
+        (typeof slaCorteDaApi === 'number' && Number.isFinite(slaCorteDaApi) && slaCorteDaApi > 0
+          ? slaCorteDaApi
+          : undefined) ??
+        slaCorteDaRota ??
+        (slaCorteDoSetorPlanta ? Number(slaCorteDoSetorPlanta) : 0)
+
+      slaCorteAutomaticoMin.value = slaCorteInicial
+      if (slaCorteInicial > 0) {
+        slasEditadosPorSetor.value[CORTE_AUTOMATICO_SLA_KEY] = slaCorteInicial
+      }
+
       slasConfiguradosNaImportacao.value =
         Boolean(rotaRes.data?.slasConfiguradosNaImportacao) ||
         (etapasCarregadas.length > 0 && etapasCarregadas.every((e) => e.slaAlvoMin > 0))
@@ -591,6 +701,27 @@ export function useWizardCriacaoTeste() {
     const parsed = Number(valorRaw)
     if (!Number.isFinite(parsed) || parsed <= 0) return
     const slaMin = converterSlaParaMinutos(parsed, unidade)
+    const isCorteGroup =
+      setorIds.includes(CORTE_AUTOMATICO_SLA_KEY) ||
+      rotaModelagem.value.some(
+        (e) =>
+          setorIds.includes(e.setorId) &&
+          e.setorTipo &&
+          CORTE_MACHINE_TYPES_SET.has(e.setorTipo.toUpperCase()),
+      )
+
+    if (isCorteGroup) {
+      slaCorteAutomaticoMin.value = slaMin
+      slasEditadosPorSetor.value[CORTE_AUTOMATICO_SLA_KEY] = slaMin
+      for (const etapa of rotaModelagem.value) {
+        if (etapa.setorTipo && CORTE_MACHINE_TYPES_SET.has(etapa.setorTipo.toUpperCase())) {
+          etapa.slaAlvoMin = slaMin
+          slasEditadosPorSetor.value[etapa.setorId] = slaMin
+        }
+      }
+      return
+    }
+
     for (const etapa of rotaModelagem.value) {
       if (setorIds.includes(etapa.setorId)) {
         etapa.slaAlvoMin = slaMin
@@ -606,64 +737,100 @@ export function useWizardCriacaoTeste() {
         `CORTE_${m.valor.trim().toUpperCase().replace(/^CORTE_/, '')}`,
       ]),
     )
-    const todosTiposMaquinaCorte = new Set(
-      Array.from(maquinaPorId.values()).filter((t) => t !== 'CORTE_DUBLAGEM'),
-    )
+    const todosTiposMaquinaCorte = new Set<string>([
+      ...CORTE_MACHINE_TYPES,
+      ...Array.from(maquinaPorId.values()).filter((t) => t !== CORTE_DUBLAGEM_TYPE),
+    ])
     const tiposUsados = new Set(
       pecasSelecionadas.value
         .map((p) => maquinaPorId.get(p.setorCorteOpcaoId))
-        .filter((t): t is string => Boolean(t) && t !== 'CORTE_DUBLAGEM'),
+        .filter((t): t is string => Boolean(t) && t !== CORTE_DUBLAGEM_TYPE),
     )
 
     if (tiposUsados.size === 0) {
       return [...etapasAtuais].sort((a, b) => a.ordem - b.ordem)
     }
 
-    const etapasCorteExistentes = etapasAtuais.filter(
-      (e) => e.setorTipo && todosTiposMaquinaCorte.has(e.setorTipo.toUpperCase()),
-    )
-    const dublagemEtapa = etapasAtuais.find(
-      (e) => e.setorTipo?.toUpperCase() === 'CORTE_DUBLAGEM',
-    )
-    const ordemCorteBase =
-      etapasCorteExistentes[0]?.ordem ??
-      (dublagemEtapa ? dublagemEtapa.ordem + 1 : undefined) ??
-      setoresPlanta.value.find(
-        (s) => s.tipoOpcaoValor && todosTiposMaquinaCorte.has(s.tipoOpcaoValor.toUpperCase()),
-      )?.ordemFluxo ??
-      1
-    const slaCorteReferencia = etapasCorteExistentes.find((e) => e.slaAlvoMin > 0)?.slaAlvoMin ?? 0
+    const etapasExistentesPorTipo = new Map<string, RotaModelagemEtapa>()
+    const nonCutStages: RotaModelagemEtapa[] = []
+    for (const etapa of [...etapasAtuais].sort((a, b) => a.ordem - b.ordem)) {
+      const tipo = etapa.setorTipo?.toUpperCase() || ''
+      if (todosTiposMaquinaCorte.has(tipo)) {
+        if (!etapasExistentesPorTipo.has(tipo)) {
+          etapasExistentesPorTipo.set(tipo, etapa)
+        }
+      } else {
+        nonCutStages.push({ ...etapa })
+      }
+    }
 
-    const filtradas = etapasAtuais.filter((e) => {
-      const tipo = e.setorTipo?.toUpperCase()
-      if (!tipo || !todosTiposMaquinaCorte.has(tipo)) return true
-      return tiposUsados.has(tipo)
-    })
+    const conferenciaStages: RotaModelagemEtapa[] = []
+    const dublagemStages: RotaModelagemEtapa[] = []
+    const afterCutStages: RotaModelagemEtapa[] = []
+    for (const stage of nonCutStages) {
+      const tipo = stage.setorTipo?.toUpperCase() || ''
+      if (CONFERENCIA_INICIAL_TYPES.has(tipo)) {
+        conferenciaStages.push({ ...stage, ordem: 1, tipoExecucao: 'PARALELO' })
+      } else if (tipo === CORTE_DUBLAGEM_TYPE) {
+        dublagemStages.push({ ...stage, tipoExecucao: 'SEQUENCIAL' })
+      } else {
+        afterCutStages.push(stage)
+      }
+    }
 
-    const tiposPresentes = new Set(
-      filtradas.map((e) => e.setorTipo?.toUpperCase()).filter((t): t is string => Boolean(t)),
-    )
+    let currentOrdem = conferenciaStages.length > 0 ? 1 : 0
+    for (const stage of dublagemStages) {
+      stage.ordem = ++currentOrdem
+    }
 
-    for (const tipo of tiposUsados) {
-      if (tiposPresentes.has(tipo)) continue
+    const cutOrdem = ++currentOrdem
+    const orderedTiposUsados = [
+      ...CORTE_MACHINE_TYPES.filter((t) => tiposUsados.has(t)),
+      ...Array.from(tiposUsados).filter((t) => !CORTE_MACHINE_TYPES_SET.has(t)),
+    ]
+
+    const targetCutStages: RotaModelagemEtapa[] = []
+    for (const tipo of orderedTiposUsados) {
       const setor = setoresPlanta.value.find(
         (s) => s.tipoOpcaoValor?.toUpperCase() === tipo && s.ativo !== false,
       )
-      if (!setor) continue
-      const slaSalvo = slasEditadosPorSetor.value[setor.id]
-      filtradas.push({
-        setorId: setor.id,
-        setorNome: setor.nome,
+      const etapaExistente = etapasExistentesPorTipo.get(tipo)
+      const setorId = setor?.id ?? etapaExistente?.setorId
+      if (!setorId) continue
+      const slaAlvoMin =
+        slaCorteAutomaticoMin.value ||
+        Number(setor?.slaPadraoMin) ||
+        etapaExistente?.slaAlvoMin ||
+        0
+      targetCutStages.push({
+        setorId,
+        setorNome: setor?.nome ?? etapaExistente?.setorNome ?? tipo,
         setorTipo: tipo,
-        ordem: ordemCorteBase,
-        slaAlvoMin: slaSalvo || Number(setor.slaPadraoMin) || slaCorteReferencia || 0,
-        obrigatorio: !setor.isCondicional,
+        ordem: cutOrdem,
+        slaAlvoMin,
+        obrigatorio: true,
         tipoExecucao: 'PARALELO',
         bipagemApenasSaida: false,
       })
     }
 
-    return filtradas.sort((a, b) => a.ordem - b.ordem)
+    let prevOriginalOrdem: number | null = null
+    let prevWasParallel = false
+    for (const stage of afterCutStages) {
+      const isParallel = stage.tipoExecucao === 'PARALELO'
+      const canShareOrder =
+        prevOriginalOrdem !== null &&
+        stage.ordem === prevOriginalOrdem &&
+        (isParallel || prevWasParallel)
+      if (!canShareOrder) {
+        currentOrdem++
+      }
+      prevOriginalOrdem = stage.ordem
+      prevWasParallel = isParallel
+      stage.ordem = currentOrdem
+    }
+
+    return [...conferenciaStages, ...dublagemStages, ...targetCutStages, ...afterCutStages]
   }
 
   async function salvarVinculosELiberarProducao() {
@@ -694,6 +861,9 @@ export function useWizardCriacaoTeste() {
         if (etapa.slaAlvoMin > 0) {
           slasPorSetor[etapa.setorId] = etapa.slaAlvoMin
         }
+      }
+      if (slaCorteAutomaticoMin.value > 0) {
+        slasPorSetor[CORTE_AUTOMATICO_SLA_KEY] = slaCorteAutomaticoMin.value
       }
 
       const { data } = await api.put(`/ordens-teste/${selectedOrder.value.id}/modelagem/finalizar`, {
@@ -803,6 +973,7 @@ export function useWizardCriacaoTeste() {
     currentStep.value = 0
     pecasSelecionadas.value = []
     rotaModelagem.value = []
+    slaCorteAutomaticoMin.value = 0
     caixaTeste.value = null
     pendingOrdemIdempotencyKey = null
     carregarOrdensPendentes()

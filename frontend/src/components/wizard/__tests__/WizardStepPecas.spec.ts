@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, nextTick, reactive } from 'vue'
 import WizardStepPecas from '../WizardStepPecas.vue'
+import type { RotaModelagemGrupo } from '../../../composables/useWizardCriacaoTeste'
 
 function mountStepPecas(overrides: Record<string, unknown> = {}) {
   const container = document.createElement('div')
@@ -72,7 +73,7 @@ function mountStepPecas(overrides: Record<string, unknown> = {}) {
         slaHoras: 1,
         isParallel: false,
       },
-    ],
+    ] as RotaModelagemGrupo[],
     slasConfiguradosNaImportacao: true,
     loadingMaquinas: false,
     loadingDetalhesModelagem: false,
@@ -232,5 +233,76 @@ describe('WizardStepPecas', () => {
     expect(selects).toHaveLength(2)
     expect((selects[0] as HTMLSelectElement).value).toBe('')
     expect((selects[0] as HTMLSelectElement).options[0].textContent).toBe('Selecione a máquina...')
+  })
+
+  it('exibe um único campo de tempo para Corte Automático antes e depois de vincular Lectra, Atom, Ponte e CN', async () => {
+    const mounted = mountStepPecas({
+      rotaAgrupadaModelagem: [
+        {
+          key: 'conf-ordem-1',
+          ordem: 1,
+          label: 'Almoxarifado da Modelagem · Navalha',
+          sublabel: 'Em paralelo',
+          setorIds: ['set-almox', 'set-nav'],
+          slaAlvoMin: 120,
+          slaHoras: 2,
+          isParallel: true,
+        },
+        {
+          key: 'corte-automatico',
+          ordem: 2,
+          label: 'Corte Automático',
+          sublabel: 'Máquinas de corte definidas ao vincular as peças',
+          setorIds: ['CORTE_AUTOMATICO'],
+          slaAlvoMin: 300,
+          slaHoras: 5,
+          isParallel: false,
+          isCorteAutomatico: true,
+        },
+        {
+          key: 'pos-ordem-3',
+          ordem: 3,
+          label: 'Pré-Fabricado',
+          sublabel: null,
+          setorIds: ['set-prefab'],
+          slaAlvoMin: 480,
+          slaHoras: 8,
+          isParallel: false,
+        },
+      ],
+    })
+    cleanup = mounted.unmount
+
+    const toggleBtns = Array.from(mounted.container.querySelectorAll('button.btn-toggle-section'))
+    ;(toggleBtns[1] as HTMLButtonElement).click()
+    await nextTick()
+
+    const corteInputAntes = mounted.container.querySelector(
+      'input[aria-label="SLA para Corte Automático"]',
+    ) as HTMLInputElement
+    expect(corteInputAntes).toBeTruthy()
+    expect(corteInputAntes.value).toBe('5')
+
+    // Atualiza para múltiplas máquinas vinculadas -> continua com um único input de tempo
+    mounted.state.rotaAgrupadaModelagem[1] = {
+      key: 'corte-automatico',
+      ordem: 2,
+      label: 'Corte Automático · Corte Lectra · Corte Atom · Corte Ponte · Corte CN',
+      sublabel: 'Em paralelo',
+      setorIds: ['set-lectra', 'set-atom', 'set-ponte', 'set-cn'],
+      slaAlvoMin: 300,
+      slaHoras: 5,
+      isParallel: true,
+      isCorteAutomatico: true,
+    }
+    await nextTick()
+
+    const slaInputs = mounted.container.querySelectorAll('input[type="number"]')
+    expect(slaInputs).toHaveLength(3)
+    const corteInputDepois = mounted.container.querySelector(
+      'input[aria-label="SLA para Corte Automático · Corte Lectra · Corte Atom · Corte Ponte · Corte CN"]',
+    ) as HTMLInputElement
+    expect(corteInputDepois).toBeTruthy()
+    expect(corteInputDepois.value).toBe('5')
   })
 })

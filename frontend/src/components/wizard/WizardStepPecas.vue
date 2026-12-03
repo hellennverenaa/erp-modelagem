@@ -58,6 +58,7 @@ watch(
   () => {
     pecasAberto.value = false
     rotaAberto.value = false
+    unidadesPorGrupo.value = {}
   },
 )
 
@@ -65,7 +66,7 @@ function getSlaMinGrupo(grupo: RotaModelagemGrupo): number {
   if (typeof grupo.slaAlvoMin === 'number' && grupo.slaAlvoMin > 0) {
     return grupo.slaAlvoMin
   }
-  return grupo.slaHoras > 0 ? grupo.slaHoras * 60 : 60
+  return grupo.slaHoras > 0 ? grupo.slaHoras * 60 : 0
 }
 
 watch(

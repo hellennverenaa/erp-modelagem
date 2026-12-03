@@ -141,6 +141,7 @@ const unidadesPorGrupo = ref<Record<string, SlaUnidade>>({})
 const showPecasEditor = ref(false)
 const showRotaEditor = ref(false)
 const searchPeca = ref('')
+const CORTE_AUTOMATICO_SLA_KEY = 'CORTE_AUTOMATICO'
 
 interface RotaEtapaAgrupada {
   key: string
@@ -206,7 +207,7 @@ const rotaAgrupada = computed<RotaEtapaAgrupada[]>(() => {
         ordem,
         label: 'Corte Automático',
         sublabel: 'Máquinas de corte definidas pela Modelagem',
-        setorIds: [],
+        setorIds: [CORTE_AUTOMATICO_SLA_KEY],
         slaAlvoMin: primeira?.slaAlvoMin || 0,
         isParallel: false,
         isPendenteModelagem: true,
@@ -230,7 +231,7 @@ watch(
   (grupos) => {
     const next: Record<string, SlaUnidade> = { ...unidadesPorGrupo.value }
     for (const grupo of grupos) {
-      if (!grupo.isPendenteModelagem && !next[grupo.key]) {
+      if (!next[grupo.key]) {
         next[grupo.key] = inferirUnidadeSla(grupo.slaAlvoMin).unidade
       }
     }
@@ -337,8 +338,11 @@ function updateGroupSla(setorIds: string[], valorRaw: number | string, unidade: 
   const parsed = Number(valorRaw)
   if (!Number.isFinite(parsed) || parsed <= 0) return
   const slaMin = converterSlaParaMinutos(parsed, unidade)
+  const isCorteAutomatico = setorIds.includes(CORTE_AUTOMATICO_SLA_KEY)
   for (const etapa of rotaEditable.value) {
-    if (etapa.setorId && setorIds.includes(etapa.setorId)) {
+    const isPendente =
+      etapa.pendenteModelagem || etapa.setorTipo === 'CORTE_AUTOMATICO_PENDENTE' || !etapa.setorId
+    if ((isCorteAutomatico && isPendente) || (etapa.setorId && setorIds.includes(etapa.setorId))) {
       etapa.slaAlvoMin = slaMin
     }
   }
@@ -353,7 +357,11 @@ function onChangeUnidadeGrupo(grupo: RotaEtapaAgrupada, novaUnidade: SlaUnidade)
 function buildSlasMap(): Record<string, number> {
   const map: Record<string, number> = {}
   for (const r of rotaEditable.value) {
-    if (r.setorId && !r.pendenteModelagem && r.slaAlvoMin > 0) {
+    const isPendente =
+      r.pendenteModelagem || r.setorTipo === 'CORTE_AUTOMATICO_PENDENTE' || !r.setorId
+    if (isPendente && r.slaAlvoMin > 0) {
+      map[CORTE_AUTOMATICO_SLA_KEY] = r.slaAlvoMin
+    } else if (r.setorId && !r.pendenteModelagem && r.slaAlvoMin > 0) {
       map[r.setorId] = r.slaAlvoMin
     }
   }
@@ -400,10 +408,19 @@ async function requestPreview(file: File, preserveEdits = false) {
       selectedMarcaId.value = data.marca?.id || ''
     }
     pecasEditable.value = data.pecas.map((p) => ({ ...p }))
-    rotaEditable.value = data.rotaSugerida.map((r) => ({
-      ...r,
-      slaAlvoMin: (r.setorId ? previousSlas[r.setorId] : undefined) ?? r.slaAlvoMin,
-    }))
+    rotaEditable.value = data.rotaSugerida.map((r) => {
+      const isPendente =
+        r.pendenteModelagem || r.setorTipo === 'CORTE_AUTOMATICO_PENDENTE' || !r.setorId
+      const slaPreservado = isPendente
+        ? previousSlas[CORTE_AUTOMATICO_SLA_KEY]
+        : r.setorId
+          ? previousSlas[r.setorId]
+          : undefined
+      return {
+        ...r,
+        slaAlvoMin: slaPreservado ?? r.slaAlvoMin,
+      }
+    })
     step.value = 2
   } catch (err: any) {
     if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
@@ -1008,14 +1025,7 @@ async function handleConfirmImport(modoAtualizacao?: 'ATUALIZAR_PERMITIDOS') {
                         </div>
                       </div>
 
-                      <span
-                        v-if="grupo.isPendenteModelagem"
-                        class="text-xs text-slate-500 shrink-0"
-                      >
-                        Definido na Modelagem
-                      </span>
-
-                      <div v-else class="flex items-center gap-1.5 shrink-0 text-xs text-slate-600">
+                      <div class="flex items-center gap-1.5 shrink-0 text-xs text-slate-600">
                         <Clock :size="13" class="text-slate-400" aria-hidden="true" />
                         <input
                           type="number"
