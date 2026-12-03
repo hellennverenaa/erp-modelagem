@@ -10,6 +10,7 @@ import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scop
 import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
 import { cacheService } from '../services/cache.service';
+import { resolveSectorSla } from '../services/setor.service';
 import {
   GetRotaQuery,
   getRotaQuerySchema,
@@ -121,6 +122,7 @@ export class RotasController {
               order: { ordem: 'ASC' },
             })
           : [];
+        const setorPorId = new Map(setoresExistentes.map((setor) => [setor.id, setor]));
         const versao = versaoExistente + 1;
         const novosItens = rota.map((item) => {
           return rotaRepo.create({
@@ -128,7 +130,7 @@ export class RotasController {
             plantaId,
             setorId: item.setorId,
             ordem: item.ordem,
-            slaAlvoMin: slasPorSetor?.[item.setorId] ?? 120,
+            slaAlvoMin: slasPorSetor?.[item.setorId] ?? resolveSectorSla(setorPorId.get(item.setorId)?.slaPadraoMin),
             obrigatorio: item.obrigatorio,
             tipoExecucao: item.tipoExecucao,
             bipagemApenasSaida: item.bipagemApenasSaida,

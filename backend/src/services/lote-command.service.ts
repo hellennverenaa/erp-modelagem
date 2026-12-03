@@ -4,7 +4,7 @@ import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Modelo } from '../entities/Modelo';
 import { Planta } from '../entities/Planta';
-import { RotaModelo } from '../entities/RotaModelo';
+import { RotaModelo, TipoExecucao } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
 import { AuditLog } from '../entities/AuditLog';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
@@ -14,12 +14,15 @@ import {
   lockModelConfiguration,
   RouteIntegrityError,
   validatePersistedModelRoute,
+  validateRouteIntegrity,
 } from './route-integrity.service';
 import { saveModelPieces, ModelPieceInput } from './model-pieces.service';
 import { getSetorCorteOpcaoEfetiva, mapearSubsetoresParaTiposDeSetor } from './ordem-pecas.service';
 import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
 import { formatarAuditLogLote } from './lote-query.service';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+import { cacheService } from './cache.service';
+import { resolveSectorSla } from './setor.service';
 import { parseDateOnly } from '../utils/date.utils';
 import { runWithPostCommit } from '../utils/post-commit';
 import { webSocketService } from './websocket.service';
@@ -50,6 +53,20 @@ export interface SalvarConfiguracaoPecasDTO {
 }
 
 export interface FinalizarModelagemDTO {
+  possuiCaixaTeste?: boolean;
+  pecas?: Array<{
+    id: string;
+    setorCorteOpcaoId: string;
+    catalogoPecaId?: string;
+  }>;
+  rota?: Array<{
+    setorId: string;
+    ordem: number;
+    slaAlvoMin?: number;
+    obrigatorio?: boolean;
+    tipoExecucao?: TipoExecucao;
+    bipagemApenasSaida?: boolean;
+  }>;
   slasPorSetor?: Record<string, number> | null;
 }
 
@@ -593,7 +610,7 @@ export class LoteCommandService {
       throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
-    return await AppDataSource.transaction(async (manager) => {
+    return await runWithPostCommit(async (manager, onCommit) => {
       const repo = manager.getRepository(OrdemTeste);
       const encontrada = await repo.findOne({ where: { id: ordemId }, select: { id: true, modeloId: true, plantaId: true } });
       if (!encontrada) {
@@ -624,6 +641,11 @@ export class LoteCommandService {
       ordem.possuiCaixaTeste = dados.possuiCaixaTeste;
       await repo.save(ordem);
 
+      onCommit(async () => {
+        await cacheService.del(`pecas:modelo:${ordem.modeloId}`);
+        await cacheService.delByPattern(`rota:${ordem.modeloId}:*`);
+      });
+
       return { ordem, pecas };
     });
   }
@@ -636,12 +658,13 @@ export class LoteCommandService {
     dados: FinalizarModelagemDTO,
     usuarioPlantaId?: string,
     acessoTodasPlantas = false,
+    contextoAuditoria?: ContextoAuditoria,
   ): Promise<OrdemTeste> {
     if (!acessoTodasPlantas && !usuarioPlantaId) {
       throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
-    return await AppDataSource.transaction(async (manager) => {
+    return await runWithPostCommit(async (manager, onCommit) => {
       const repo = manager.getRepository(OrdemTeste);
       const encontrada = await repo.findOne({ where: { id: ordemId }, select: { id: true, modeloId: true, plantaId: true } });
       if (!encontrada) {
@@ -665,6 +688,10 @@ export class LoteCommandService {
         );
       }
 
+      if (dados.possuiCaixaTeste !== undefined) {
+        atual.possuiCaixaTeste = dados.possuiCaixaTeste;
+      }
+
       if (atual.possuiCaixaTeste === null) {
         throw new LoteCommandError(
           400,
@@ -673,12 +700,163 @@ export class LoteCommandService {
         );
       }
 
-      await validatePersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+      const pecaRepo = manager.getRepository(Peca);
+      let pecasAtuais: Peca[] | null = null;
+
+      if (dados.pecas?.length) {
+        if (new Set(dados.pecas.map((item) => item.id)).size !== dados.pecas.length) {
+          throw new LoteCommandError(400, 'PECA_DUPLICADA', 'A mesma peça foi informada mais de uma vez.');
+        }
+
+        pecasAtuais = await pecaRepo.find({ where: { modeloId: atual.modeloId } });
+        const pecasPorId = new Map(pecasAtuais.map((peca) => [peca.id, peca]));
+
+        for (const item of dados.pecas) {
+          const pecaExistente = pecasPorId.get(item.id);
+          if (!pecaExistente) {
+            throw new LoteCommandError(400, 'PECA_FORA_DO_MODELO', 'Uma das peças informadas não pertence ao modelo desta ordem.');
+          }
+          if (item.catalogoPecaId && pecaExistente.catalogoPecaId !== item.catalogoPecaId) {
+            throw new LoteCommandError(400, 'PECA_CATALOGO_DIVERGENTE', 'O catalogoPecaId informado não corresponde à peça do modelo.');
+          }
+        }
+
+        const opcaoIds = [...new Set(dados.pecas.map((item) => item.setorCorteOpcaoId))];
+        const opcoesCorte = await manager
+          .getRepository(ConfigOpcao)
+          .createQueryBuilder('opcao')
+          .innerJoin('opcao.categoria', 'categoria')
+          .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+          .andWhere('opcao.ativo = TRUE')
+          .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
+          .andWhere('categoria.ativo = TRUE')
+          .getMany();
+
+        if (opcoesCorte.length !== opcaoIds.length) {
+          throw new LoteCommandError(400, 'OPCAO_CORTE_INVALIDA', 'Um ou mais sub-setores de corte informados são inválidos ou inativos.');
+        }
+
+        const snapshotAnterior = pecasAtuais
+          .map((p) => ({ id: p.id, catalogoPecaId: p.catalogoPecaId, setorCorteOpcaoId: p.setorCorteOpcaoId }))
+          .sort((a, b) => a.id.localeCompare(b.id));
+
+        const pecasModificadas: Peca[] = [];
+        for (const item of dados.pecas) {
+          const peca = pecasPorId.get(item.id)!;
+          if (peca.setorCorteOpcaoId !== item.setorCorteOpcaoId) {
+            peca.setorCorteOpcaoId = item.setorCorteOpcaoId;
+            pecasModificadas.push(peca);
+          }
+        }
+
+        if (pecasModificadas.length > 0) {
+          await pecaRepo.save(pecasModificadas);
+          if (contextoAuditoria) {
+            const snapshotNovo = pecasAtuais
+              .map((p) => ({ id: p.id, catalogoPecaId: p.catalogoPecaId, setorCorteOpcaoId: p.setorCorteOpcaoId }))
+              .sort((a, b) => a.id.localeCompare(b.id));
+            await registrarAuditoria(manager, {
+              usuarioId: contextoAuditoria.usuarioId ?? null,
+              plantaId: atual.plantaId,
+              ipAddress: contextoAuditoria.ipAddress ?? null,
+              acao: 'PECAS_MODELO_ALTERADAS',
+              entidadeTipo: 'modelos',
+              entidadeId: atual.modeloId,
+              dadosAnteriores: { pecas: snapshotAnterior },
+              dadosNovos: { pecas: snapshotNovo },
+            });
+          }
+        }
+      }
+
+      if (dados.rota?.length) {
+        const setorIds = [...new Set(dados.rota.map((etapa) => etapa.setorId))];
+        const setores = await manager.getRepository(Setor).find({
+          where: { id: In(setorIds), ativo: true },
+        });
+        if (setores.length !== setorIds.length) {
+          throw new RouteIntegrityError('A rota contém setores inexistentes ou inativos.');
+        }
+        if (setores.some((setor) => setor.plantaId !== atual.plantaId)) {
+          throw new PlantaScopeError('Não é permitido salvar rota com setores de outra unidade/planta.');
+        }
+
+        const pecasParaValidacao = pecasAtuais ?? await pecaRepo.find({ where: { modeloId: atual.modeloId } });
+        await validateRouteIntegrity(manager, dados.rota, pecasParaValidacao, atual.plantaId);
+
+        const rotaRepo = manager.getRepository(RotaModelo);
+        const versaoAnteriorRaw = await rotaRepo
+          .createQueryBuilder('rota')
+          .select('COALESCE(MAX(rota.versao), 0)', 'versao')
+          .where('rota.modeloId = :modeloId AND rota.plantaId = :plantaId', {
+            modeloId: atual.modeloId,
+            plantaId: atual.plantaId,
+          })
+          .getRawOne<{ versao: string }>();
+
+        const versaoExistente = Number(versaoAnteriorRaw?.versao || 0);
+        const novaVersao = versaoExistente + 1;
+        const setorPorId = new Map(setores.map((s) => [s.id, s]));
+
+        const novasEtapas = dados.rota.map((etapa) => {
+          const setor = setorPorId.get(etapa.setorId)!;
+          return rotaRepo.create({
+            modeloId: atual.modeloId,
+            plantaId: atual.plantaId,
+            setorId: setor.id,
+            ordem: etapa.ordem,
+            slaAlvoMin: etapa.slaAlvoMin ?? dados.slasPorSetor?.[etapa.setorId] ?? resolveSectorSla(setor.slaPadraoMin),
+            obrigatorio: etapa.obrigatorio ?? !setor.isCondicional,
+            tipoExecucao: etapa.tipoExecucao ?? TipoExecucao.SEQUENCIAL,
+            bipagemApenasSaida: etapa.bipagemApenasSaida ?? false,
+            versao: novaVersao,
+          });
+        });
+
+        await rotaRepo.save(novasEtapas);
+
+        if (contextoAuditoria) {
+          await registrarAuditoria(manager, {
+            usuarioId: contextoAuditoria.usuarioId ?? null,
+            plantaId: atual.plantaId,
+            ipAddress: contextoAuditoria.ipAddress ?? null,
+            acao: versaoExistente > 0 ? 'ROTA_ATUALIZADA' : 'ROTA_CRIADA',
+            entidadeTipo: 'modelos',
+            entidadeId: atual.modeloId,
+            dadosAnteriores: versaoExistente > 0 ? { versao: versaoExistente } : null,
+            dadosNovos: {
+              versao: novaVersao,
+              etapas: novasEtapas.map((e) => ({
+                setorId: e.setorId,
+                ordem: e.ordem,
+                slaAlvoMin: e.slaAlvoMin,
+                obrigatorio: e.obrigatorio,
+                tipoExecucao: e.tipoExecucao,
+                bipagemApenasSaida: e.bipagemApenasSaida,
+              })),
+            },
+          });
+        }
+      } else {
+        await validatePersistedModelRoute(manager, atual.modeloId, atual.plantaId);
+      }
+
       const { versao, etapas } = await getPersistedModelRoute(manager, atual.modeloId, atual.plantaId);
 
-      const slasPorSetor = { ...(dados.slasPorSetor || {}) };
+      const slasPorSetor: Record<string, number> = {};
+      const etapasComSlaAtualizado: RotaModelo[] = [];
       for (const etapa of etapas) {
-        slasPorSetor[etapa.setorId] = etapa.slaAlvoMin;
+        const override = dados.slasPorSetor?.[etapa.setorId];
+        const slaEfetivo = override !== undefined && Number.isFinite(override) ? override : etapa.slaAlvoMin;
+        slasPorSetor[etapa.setorId] = slaEfetivo;
+        if (etapa.slaAlvoMin !== slaEfetivo) {
+          etapa.slaAlvoMin = slaEfetivo;
+          etapasComSlaAtualizado.push(etapa);
+        }
+      }
+
+      if (etapasComSlaAtualizado.length > 0) {
+        await manager.getRepository(RotaModelo).save(etapasComSlaAtualizado);
       }
 
       atual.rotaVersao = versao;
@@ -701,6 +879,12 @@ export class LoteCommandService {
 
       const ordemSalva = await repo.save(atual);
       await garantirTicketsSetorDaOrdem(manager, ordemSalva);
+
+      onCommit(async () => {
+        await cacheService.del(`pecas:modelo:${atual.modeloId}`);
+        await cacheService.delByPattern(`rota:${atual.modeloId}:*`);
+        webSocketService.emit('dashboard:update', { action: 'ordem:modelagem_finalizada', ordemTesteId: ordemSalva.id });
+      });
 
       return ordemSalva;
     });

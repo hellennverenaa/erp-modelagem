@@ -80,9 +80,10 @@ export async function saveModelPieces(
       throw new ModelPiecesError(`O nome da peça ${catalogoPeca.numero} excede 150 caracteres.`);
     }
     const peca = item.id ? porId.get(item.id)! : repo.create({ modeloId });
+    const mesmoCatalogo = Boolean(item.id && peca.catalogoPecaId === catalogoPeca.id);
     peca.catalogoPecaId = catalogoPeca.id;
     peca.nome = catalogoPeca.nome;
-    peca.descricao = catalogoPeca.descricao;
+    peca.descricao = mesmoCatalogo && peca.descricao ? peca.descricao : catalogoPeca.descricao;
     peca.setorCorteOpcaoId = item.setorCorteOpcaoId;
     return peca;
   });

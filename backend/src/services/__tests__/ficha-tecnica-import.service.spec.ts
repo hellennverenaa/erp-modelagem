@@ -376,9 +376,18 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(etapaApoio.origemProcesso).toBe('PREN/FUSE');
 
     const etapaCostura = preview.rotaSugerida.find((r) => r.setorTipo === 'COSTURA')!;
+    expect(etapaCostura.slaPadraoMin).toBe(510);
     expect(etapaCostura.slaAlvoMin).toBe(510); // SLA do banco
     const etapaMontagem = preview.rotaSugerida.find((r) => r.setorTipo === 'MONTAGEM')!;
+    expect(etapaMontagem.slaPadraoMin).toBe(530);
     expect(etapaMontagem.slaAlvoMin).toBe(530);
+    expect(preview.subsetoresCorte).toEqual([
+      { id: SUBSETOR_PONTE.id, valor: SUBSETOR_PONTE.valor, label: SUBSETOR_PONTE.label, ordem: SUBSETOR_PONTE.ordem },
+      { id: SUBSETOR_LECTRA.id, valor: SUBSETOR_LECTRA.valor, label: SUBSETOR_LECTRA.label, ordem: SUBSETOR_LECTRA.ordem },
+      { id: SUBSETOR_COURO.id, valor: SUBSETOR_COURO.valor, label: SUBSETOR_COURO.label, ordem: SUBSETOR_COURO.ordem },
+      { id: SUBSETOR_LASER.id, valor: SUBSETOR_LASER.valor, label: SUBSETOR_LASER.label, ordem: SUBSETOR_LASER.ordem },
+      { id: SUBSETOR_DUBLAGEM.id, valor: SUBSETOR_DUBLAGEM.valor, label: SUBSETOR_DUBLAGEM.label, ordem: SUBSETOR_DUBLAGEM.ordem },
+    ]);
   });
 
   it('processa CSV estilo Fila (apenas PÇ 2XXX sem camadas, ignora fitas na COSTURA e inclui Telas com Serigrafia)', async () => {
@@ -460,6 +469,7 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
       'LABORATORIO',
     ]);
     expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaAlvoMin).toBe(720);
+    expect(preview.rotaSugerida.find((r) => r.setorId === 's-mont')?.slaPadraoMin).toBe(530);
 
     // Quando ao menos uma peça está em Ponte e uma em Lectra, a rota gerada passa na validação estrita do routeIntegrity
     const previewPonteLectra = await service.gerarPrevia(csvBase, {

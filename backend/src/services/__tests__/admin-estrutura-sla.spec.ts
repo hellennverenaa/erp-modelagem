@@ -85,4 +85,33 @@ describe('SLA por Setor & Default prioridadePcp', () => {
     expect(atualizado.slaPadraoMin).toBe(360);
     expect(setorRepoMock.save).toHaveBeenCalledWith(expect.objectContaining({ slaPadraoMin: 360 }));
   });
+
+  it('filtra listarConfigOpcoes por cat.slug e cat.ativo = true para subsetor_corte', async () => {
+    const opcoesEsperadas = [
+      { id: 'opt-lectra', valor: 'LECTRA', label: 'Corte Lectra', ordem: 1, ativo: true },
+      { id: 'opt-ponte', valor: 'PONTE', label: 'Corte Ponte', ordem: 2, ativo: true },
+    ] as ConfigOpcao[];
+
+    const qbMock = {
+      innerJoin: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue(opcoesEsperadas),
+    };
+
+    vi.spyOn(AppDataSource, 'getRepository').mockImplementation((entity: unknown) => {
+      if (entity === ConfigOpcao) return { createQueryBuilder: () => qbMock } as never;
+      throw new Error('Unexpected repository');
+    });
+
+    const service = new AdminEstruturaService();
+    const resultado = await service.listarConfigOpcoes('subsetor_corte');
+
+    expect(qbMock.innerJoin).toHaveBeenCalledWith('co.categoria', 'cat');
+    expect(qbMock.where).toHaveBeenCalledWith('cat.slug = :categoria', { categoria: 'subsetor_corte' });
+    expect(qbMock.andWhere).toHaveBeenCalledWith('cat.ativo = true');
+    expect(qbMock.andWhere).toHaveBeenCalledWith('co.ativo = true');
+    expect(resultado).toEqual(opcoesEsperadas);
+  });
 });

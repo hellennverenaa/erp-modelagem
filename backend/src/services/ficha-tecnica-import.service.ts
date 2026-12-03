@@ -14,7 +14,7 @@ import { runWithPostCommit } from '../utils/post-commit';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 import { lockModelConfiguration } from './route-integrity.service';
-import { DEFAULT_SLA_PADRAO_MIN } from './setor.service';
+import { resolveSectorSla } from './setor.service';
 
 export class FichaTecnicaImportError extends Error {
   constructor(
@@ -65,6 +65,7 @@ export interface FichaTecnicaRotaEtapaPreview {
   setorNome: string;
   setorTipo: string | null;
   ordem: number;
+  slaPadraoMin: number;
   slaAlvoMin: number;
   obrigatorio: boolean;
   tipoExecucao: TipoExecucao;
@@ -72,11 +73,19 @@ export interface FichaTecnicaRotaEtapaPreview {
   origemProcesso: string;
 }
 
+export interface FichaTecnicaSubsetorCortePreview {
+  id: string;
+  valor: string;
+  label: string;
+  ordem: number;
+}
+
 export interface FichaTecnicaPreviewResult {
   modelo: FichaTecnicaModeloPreview;
   marca: FichaTecnicaMarcaPreview | null;
   pecas: FichaTecnicaPecaPreview[];
   rotaSugerida: FichaTecnicaRotaEtapaPreview[];
+  subsetoresCorte: FichaTecnicaSubsetorCortePreview[];
   incluirPreFabricado: boolean;
   incluirVulcanizado: boolean;
   alertas: FichaTecnicaAlerta[];
@@ -371,12 +380,6 @@ function resolveDefaultSubsetorCorte(
   opcoesPorValor: Map<string, ConfigOpcao>,
 ): ConfigOpcao {
   return opcoesPorValor.get('LECTRA') ?? opcoesCorte[0];
-}
-
-function resolveSectorSla(slaPadraoMin?: number | null): number {
-  return typeof slaPadraoMin === 'number' && Number.isFinite(slaPadraoMin) && slaPadraoMin > 0
-    ? slaPadraoMin
-    : DEFAULT_SLA_PADRAO_MIN;
 }
 
 function normalizeProcessName(rawProcess: string): string {
@@ -676,6 +679,12 @@ export class FichaTecnicaImportService {
       marca: marcaResolvida ? { id: marcaResolvida.id, nome: marcaResolvida.nome } : null,
       pecas: pecasPreview,
       rotaSugerida,
+      subsetoresCorte: opcoesCorte.map((o) => ({
+        id: o.id,
+        valor: o.valor,
+        label: o.label,
+        ordem: o.ordem,
+      })),
       incluirPreFabricado,
       incluirVulcanizado,
       alertas,
@@ -1085,6 +1094,7 @@ export class FichaTecnicaImportService {
         setorNome: item.setor.nome,
         setorTipo: item.setorTipo,
         ordem: currentOrdem,
+        slaPadraoMin: resolveSectorSla(item.setor.slaPadraoMin),
         slaAlvoMin: options.slasPorSetor?.[item.setor.id] ?? resolveSectorSla(item.setor.slaPadraoMin),
         obrigatorio: item.obrigatorio,
         tipoExecucao: item.tipoExecucao,

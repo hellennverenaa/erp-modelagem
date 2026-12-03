@@ -193,6 +193,7 @@ export class ConfiguracoesController {
         .createQueryBuilder('o')
         .innerJoin('o.categoria', 'c')
         .where('c.slug = :categoria', { categoria })
+        .andWhere('c.ativo = true')
         .andWhere('o.ativo = true')
         .orderBy('o.ordem', 'ASC')
         .getMany();

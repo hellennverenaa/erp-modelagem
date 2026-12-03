@@ -83,8 +83,9 @@ export class AdminEstruturaService {
     if (categoria) {
       return configOpcaoRepo
         .createQueryBuilder('co')
-        .leftJoin('co.categoria', 'cat')
-        .where('cat.valor = :categoria', { categoria })
+        .innerJoin('co.categoria', 'cat')
+        .where('cat.slug = :categoria', { categoria })
+        .andWhere('cat.ativo = true')
         .andWhere('co.ativo = true')
         .orderBy('co.ordem', 'ASC')
         .getMany();

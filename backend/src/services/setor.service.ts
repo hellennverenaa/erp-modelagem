@@ -15,6 +15,12 @@ export interface SetorConfigPadrao {
 
 export const DEFAULT_SLA_PADRAO_MIN = 1440;
 
+export function resolveSectorSla(slaPadraoMin?: number | null): number {
+  return typeof slaPadraoMin === 'number' && Number.isFinite(slaPadraoMin) && slaPadraoMin > 0
+    ? slaPadraoMin
+    : DEFAULT_SLA_PADRAO_MIN;
+}
+
 export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
   { nome: 'Almoxarifado da Modelagem', tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },
   { nome: 'Navalha', tipo: 'NAVALHA', ordem: 1, condicional: false, slaPadraoMin: DEFAULT_SLA_PADRAO_MIN },

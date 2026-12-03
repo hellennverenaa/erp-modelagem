@@ -13,6 +13,7 @@ import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
 import { FinalizarNovoTesteInput } from '../schemas/novo-teste.schema';
 import { validateRouteIntegrity } from './route-integrity.service';
 import { registrarAuditoria } from './auditoria.service';
+import { resolveSectorSla } from './setor.service';
 
 export class NovoTesteServiceError extends Error {
   constructor(
@@ -87,7 +88,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
     const setorIds = [...new Set(input.rota.map((etapa) => etapa.setorId))];
     const setores = await manager.getRepository(Setor).find({
       where: { id: In(setorIds), ativo: true },
-      select: { id: true, nome: true },
+      select: { id: true, nome: true, slaPadraoMin: true },
     });
     if (setores.length !== setorIds.length) {
       throw new NovoTesteServiceError(
@@ -96,6 +97,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
         'ROUTE_SECTORS_INVALID',
       );
     }
+    const slaPadraoPorSetorId = new Map(setores.map((s) => [s.id, resolveSectorSla(s.slaPadraoMin)]));
     await validateRouteIntegrity(manager, input.rota, input.pecas, input.ordem.plantaId);
 
     const modeloRepo = manager.getRepository(Modelo);
@@ -159,7 +161,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       plantaId: input.ordem.plantaId,
       setorId: etapa.setorId,
       ordem: etapa.ordem,
-      slaAlvoMin: input.ordem.slasPorSetor?.[etapa.setorId] ?? 120,
+      slaAlvoMin: input.ordem.slasPorSetor?.[etapa.setorId] ?? slaPadraoPorSetorId.get(etapa.setorId) ?? resolveSectorSla(null),
       obrigatorio: etapa.obrigatorio,
       tipoExecucao: etapa.tipoExecucao,
       bipagemApenasSaida: etapa.bipagemApenasSaida,

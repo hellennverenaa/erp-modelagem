@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { OrdemTesteStatus } from '../entities/OrdemTeste';
+import { TipoExecucao } from '../entities/RotaModelo';
 
 export function emptyStringToUndefined(val: unknown): unknown {
   return typeof val === 'string' && val.trim() === '' ? undefined : val;
@@ -71,7 +72,7 @@ export const createLoteBodySchema = z
 export const criarOrdemPcpBodySchema = z
   .object({
     modeloId: z.string().uuid({ message: 'modeloId deve ser um UUID válido.' }),
-    plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
+    plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }).optional(),
     prioridadePcp: z.preprocess(
       (val) => (val === null || (typeof val === 'string' && val.trim() === '') ? undefined : val),
       z.enum(['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE']).optional().default('NORMAL'),
@@ -106,8 +107,33 @@ export const salvarConfiguracaoPecasBodySchema = z
   })
   .strict();
 
+const etapaRotaModelagemSchema = z
+  .object({
+    setorId: z.string().uuid(),
+    ordem: z.number().int().min(1),
+    slaAlvoMin: z.number().int().min(1).max(10080).optional(),
+    obrigatorio: z.boolean().optional(),
+    tipoExecucao: z.nativeEnum(TipoExecucao).optional(),
+    bipagemApenasSaida: z.boolean().optional(),
+  })
+  .strict();
+
 export const finalizarModelagemBodySchema = z
   .object({
+    possuiCaixaTeste: z.boolean().optional(),
+    pecas: z
+      .array(
+        z
+          .object({
+            id: z.string().uuid(),
+            setorCorteOpcaoId: z.string().uuid(),
+            catalogoPecaId: z.string().uuid().optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
+    rota: z.array(etapaRotaModelagemSchema).min(1).optional(),
     slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
   })
   .strict();

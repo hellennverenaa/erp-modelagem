@@ -142,8 +142,8 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
 
     mockSetorRepo = {
       find: vi.fn().mockResolvedValue([
-        { id: '44444444-4444-4444-8444-444444444441', nome: 'Corte Lectra', ativo: true },
-        { id: '44444444-4444-4444-8444-444444444442', nome: 'Costura', ativo: true },
+        { id: '44444444-4444-4444-8444-444444444441', nome: 'Corte Lectra', slaPadraoMin: 240, ativo: true },
+        { id: '44444444-4444-4444-8444-444444444442', nome: 'Costura', slaPadraoMin: 480, ativo: true },
       ]),
     };
 
@@ -318,7 +318,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
         plantaId: baseInput.ordem.plantaId,
         setorId: '44444444-4444-4444-8444-444444444442',
         ordem: 2,
-        slaAlvoMin: 120, // fallback default 120 min quando não informado em slasPorSetor
+        slaAlvoMin: 480, // slaPadraoMin real do setor Costura quando não informado em slasPorSetor
         obrigatorio: true,
         tipoExecucao: TipoExecucao.PARALELO,
         bipagemApenasSaida: true,
@@ -347,7 +347,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
         ],
         slasPorSetor: {
           '44444444-4444-4444-8444-444444444441': 90,
-          '44444444-4444-4444-8444-444444444442': 120,
+          '44444444-4444-4444-8444-444444444442': 480,
         },
       };
 

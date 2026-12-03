@@ -74,9 +74,19 @@ export class LotesController {
     }
 
     try {
+      if (parsed.data.plantaId) {
+        assertPlantaAccess(req, parsed.data.plantaId, 'Não é permitido criar uma ordem em outra planta.');
+      }
+      const plantaId = resolvePlantaScope(req, parsed.data.plantaId ?? null);
+      if (!plantaId) {
+        return res.status(400).json({
+          error: 'Informe a planta de destino para criar a ordem.',
+          code: 'PLANTA_OBRIGATORIA',
+        });
+      }
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
       const ordem = await loteCommandService.criarOrdemPcp(
-        parsed.data,
+        { ...parsed.data, plantaId },
         {
           userId: req.user.userId,
           perfilId: req.user.perfilId,
@@ -116,10 +126,11 @@ export class LotesController {
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
+      const scopedPlantaId = resolvePlantaScope(req);
       const result = await loteCommandService.salvarConfiguracaoPecasModelagem(
         idParsed.data.id,
         parsed.data,
-        req.user?.plantaId,
+        scopedPlantaId ?? undefined,
         acessoTodasPlantas,
         {
           usuarioId: req.user?.userId ?? null,
@@ -149,16 +160,31 @@ export class LotesController {
       : finalizarModelagemBodySchema.safeParse(req.body ?? {});
 
     if (!idParsed.success || !parsed.success) {
-      return res.status(400).json({ error: 'Dados inválidos para finalizar a configuração da Modelagem.', code: 'VALIDATION_ERROR' });
+      return res.status(400).json({
+        error: 'Dados inválidos para finalizar a configuração da Modelagem.',
+        code: 'VALIDATION_ERROR',
+        detalhes: [
+          ...(idParsed.success ? [] : idParsed.error.issues),
+          ...(parsed.success ? [] : parsed.error.issues),
+        ].map((issue) => ({
+          campo: issue.path.join('.') || 'body',
+          mensagem: issue.message,
+        })),
+      });
     }
 
     try {
       const acessoTodasPlantas = await possuiAcessoTodasPlantas(req);
+      const scopedPlantaId = resolvePlantaScope(req);
       const ordem = await loteCommandService.finalizarConfiguracaoModelagem(
         idParsed.data.id,
         parsed.data,
-        req.user?.plantaId,
+        scopedPlantaId ?? undefined,
         acessoTodasPlantas,
+        {
+          usuarioId: req.user?.userId ?? null,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        },
       );
       return res.json({ message: 'Modelagem concluída. A ordem foi liberada para produção.', ordem });
     } catch (error: any) {
