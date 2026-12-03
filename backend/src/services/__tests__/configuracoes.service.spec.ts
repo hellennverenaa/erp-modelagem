@@ -10,6 +10,7 @@ import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../../entities/ConfiguracaoHistorico';
 import { ConfigCategoria } from '../../entities/ConfigCategoria';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { AuditLog } from '../../entities/AuditLog';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -177,6 +178,11 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       mockConfigRepo.findOne.mockResolvedValue(configExistente);
 
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+
       (AppDataSource.transaction as any).mockImplementation(async (callback: any) => {
         const txConfigRepo = {
           save: vi.fn((data: any) => Promise.resolve(data)),
@@ -189,17 +195,30 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
           getRepository: (entity: any) => {
             if (entity === ConfiguracaoSistema) return txConfigRepo;
             if (entity === ConfiguracaoHistorico) return txHistoricoRepo;
+            if (entity === AuditLog) return txAuditRepo;
             return null;
           },
         });
       });
 
       const usuario = { id: 'usr-1', nome: 'Operador Teste' };
-      const atualizado = await service.atualizar('SLA_PADRAO', { valor: 35, justificativa: 'Ajuste de capacidade' }, usuario);
+      const atualizado = await service.atualizar('SLA_PADRAO', { valor: 35, justificativa: 'Ajuste de capacidade' }, usuario, {
+        usuarioId: 'usr-1',
+        plantaId: 'planta-1',
+      });
 
       expect(atualizado.valorJson).toBe(35);
       expect(atualizado.versao).toBe(2);
       expect(atualizado.atualizadoPorId).toBe('usr-1');
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIGURACAO_SISTEMA_ATUALIZADA',
+          entidadeTipo: 'configuracoes_sistema',
+          entidadeId: 'cfg-uuid-1',
+          usuarioId: 'usr-1',
+          plantaId: 'planta-1',
+        }),
+      );
     });
 
     it('deve retornar sem disparar transação se o valor for idêntico ao atual', async () => {
@@ -311,14 +330,31 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   });
 
   describe('criarOpcao', () => {
-    it('deve criar e persistir opcao vinculada a categoria pelo slug', async () => {
+    it('deve criar e persistir opcao vinculada a categoria pelo slug com AuditLog', async () => {
       mockCategoriaRepo.findOne.mockResolvedValue({ id: 'cat-uuid-1', slug: 'subsetor_corte' });
       mockOpcaoRepo.count.mockResolvedValue(2);
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
 
-      const res = await service.criarOpcao('subsetor_corte', {
-        valor: 'NOVA_MAQUINA',
-        label: 'Nova Máquina',
-      });
+      const res = await service.criarOpcao(
+        'subsetor_corte',
+        {
+          valor: 'NOVA_MAQUINA',
+          label: 'Nova Máquina',
+        },
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
+      );
 
       expect(mockOpcaoRepo.create).toHaveBeenCalledWith({
         categoriaId: 'cat-uuid-1',
@@ -328,6 +364,14 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
         ativo: true,
       });
       expect(res).toBeDefined();
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_CRIADA',
+          entidadeTipo: 'config_opcoes',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
     });
 
     it('deve lançar erro se a categoria não for encontrada', async () => {
@@ -340,16 +384,42 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   });
 
   describe('atualizarOpcao', () => {
-    it('deve atualizar label e status ativo de uma opcao existente', async () => {
-      const mockOpcao = { id: 'op-1', label: 'Antigo', ativo: true, ordem: 1 };
+    it('deve atualizar label e status ativo de uma opcao existente com AuditLog', async () => {
+      const mockOpcao = { id: 'op-1', valor: 'ANTIGO', label: 'Antigo', ativo: true, ordem: 1 };
       mockOpcaoRepo.findOne.mockResolvedValue(mockOpcao);
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
 
-      const res = await service.atualizarOpcao('op-1', { label: 'Novo', ativo: false });
+      const res = await service.atualizarOpcao(
+        'op-1',
+        { label: 'Novo', ativo: false },
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
+      );
 
       expect(mockOpcao.label).toBe('Novo');
       expect(mockOpcao.ativo).toBe(false);
       expect(mockOpcaoRepo.save).toHaveBeenCalledWith(mockOpcao);
       expect(res).toEqual(mockOpcao);
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_INATIVADA',
+          entidadeTipo: 'config_opcoes',
+          entidadeId: 'op-1',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
     });
 
     it('deve lançar erro se opcao nao for localizada', async () => {

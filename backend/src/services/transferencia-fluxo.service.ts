@@ -582,6 +582,24 @@ export class TransferenciaFluxoService {
 
     const eventoSalvo = await eventoRepo.save(evento);
 
+    await registrarAuditoria(manager, {
+      usuarioId: dto.operadorId,
+      plantaId: ordem.plantaId,
+      acao: 'TRANSFERENCIA_REGISTRADA',
+      entidadeTipo: 'eventos_transferencia',
+      entidadeId: eventoSalvo.id,
+      dadosAnteriores: null,
+      dadosNovos: {
+        ordemTesteId,
+        tipoLote,
+        declaracao: dto.declaracao,
+        setorOrigemId,
+        setorDestinoId,
+        observacao: observacaoNormalizada,
+        descricao: `Transferência ${dto.declaracao.toLowerCase()} registrada na ordem ${ordem.codigoBarras}.`,
+      },
+    });
+
     // 10. Estado consolidado real após a operação
     const { setoresAbertos, setoresConcluidos } = await this.obterEstadoSetores(
       manager,
@@ -758,6 +776,22 @@ export class TransferenciaFluxoService {
       observacao: dto.observacao?.trim() || null,
       createdAt: new Date(),
     }));
+
+    await registrarAuditoria(manager, {
+      usuarioId: dto.operadorId,
+      plantaId: ordem.plantaId,
+      acao: 'CONCLUSAO_ULTIMO_SETOR',
+      entidadeTipo: 'eventos_transferencia',
+      entidadeId: eventoSalvo.id,
+      dadosAnteriores: null,
+      dadosNovos: {
+        ordemTesteId: ordem.id,
+        tipoLote,
+        setorId: ticket.setorId,
+        observacao: dto.observacao?.trim() || null,
+        descricao: `Conclusão final do último setor registrada na ordem ${ordem.codigoBarras}.`,
+      },
+    });
 
     const { setoresAbertos, setoresConcluidos } = await this.obterEstadoSetores(
       manager,

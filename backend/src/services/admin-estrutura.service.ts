@@ -9,6 +9,8 @@ import { AuditLog } from '../entities/AuditLog';
 import { PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { assertPlantaScopeMatch } from '../middlewares/planta-scope';
 import { AdminRbacService } from './admin-rbac.service';
+import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+import { cacheService } from './cache.service';
 
 export class AdminEstruturaError extends Error {
   constructor(
@@ -59,6 +61,7 @@ export class AdminEstruturaService {
       slaPadraoMin?: number;
     },
     scope?: { plantaId?: string | null; isAdminAutomacao?: boolean },
+    auditoria?: ContextoAuditoria,
   ) {
     const setorRepo = AppDataSource.getRepository(Setor);
     const setor = await setorRepo.findOne({ where: { id } });
@@ -69,13 +72,50 @@ export class AdminEstruturaService {
       assertPlantaScopeMatch(scope.plantaId, setor.plantaId, Boolean(scope.isAdminAutomacao));
     }
 
+    const dadosAnteriores = {
+      nome: setor.nome,
+      ativo: setor.ativo,
+      ordemFluxo: setor.ordemFluxo,
+      isCondicional: setor.isCondicional,
+      slaPadraoMin: setor.slaPadraoMin,
+    };
+
     if (payload.ativo !== undefined) setor.ativo = Boolean(payload.ativo);
     if (payload.nome !== undefined) setor.nome = String(payload.nome).trim();
     if (payload.ordemFluxo !== undefined) setor.ordemFluxo = Number(payload.ordemFluxo);
     if (payload.isCondicional !== undefined) setor.isCondicional = Boolean(payload.isCondicional);
     if (payload.slaPadraoMin !== undefined) setor.slaPadraoMin = Number(payload.slaPadraoMin);
 
-    return setorRepo.save(setor);
+    const dadosNovos = {
+      nome: setor.nome,
+      ativo: setor.ativo,
+      ordemFluxo: setor.ordemFluxo,
+      isCondicional: setor.isCondicional,
+      slaPadraoMin: setor.slaPadraoMin,
+    };
+
+    const atualizado = await AppDataSource.transaction(async (manager) => {
+      const salvo = await manager.getRepository(Setor).save(setor);
+      if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria?.usuarioId ?? null,
+          plantaId: salvo.plantaId,
+          ipAddress: auditoria?.ipAddress ?? null,
+          acao: 'SETOR_ATUALIZADO',
+          entidadeTipo: 'setores',
+          entidadeId: salvo.id,
+          dadosAnteriores,
+          dadosNovos: {
+            ...dadosNovos,
+            descricao: `Setor "${salvo.nome}" atualizado (SLA padrão: ${salvo.slaPadraoMin} min, ativo: ${salvo.ativo ? 'sim' : 'não'}).`,
+          },
+        });
+      }
+      return salvo;
+    });
+
+    await cacheService.delByPattern('rota:*');
+    return atualizado;
   }
 
   public async listarConfigOpcoes(categoria?: string): Promise<ConfigOpcao[]> {
@@ -108,6 +148,7 @@ export class AdminEstruturaService {
     id: string,
     payload: { ativo?: boolean; nome?: string; endereco?: string; cidade?: string; estado?: string },
     scope?: { plantaId?: string | null; isAdminAutomacao?: boolean },
+    auditoria?: ContextoAuditoria,
   ) {
     const plantaRepo = AppDataSource.getRepository(Planta);
     const planta = await plantaRepo.findOne({ where: { id } });
@@ -118,13 +159,47 @@ export class AdminEstruturaService {
       assertPlantaScopeMatch(scope.plantaId, planta.id, Boolean(scope.isAdminAutomacao));
     }
 
+    const dadosAnteriores = {
+      nome: planta.nome,
+      ativo: planta.ativo,
+      endereco: planta.endereco,
+      cidade: planta.cidade,
+      estado: planta.estado,
+    };
+
     if (payload.ativo !== undefined) planta.ativo = Boolean(payload.ativo);
     if (payload.nome !== undefined) planta.nome = String(payload.nome).trim();
     if (payload.endereco !== undefined) planta.endereco = String(payload.endereco).trim();
     if (payload.cidade !== undefined) planta.cidade = String(payload.cidade).trim();
     if (payload.estado !== undefined) planta.estado = String(payload.estado).trim();
 
-    return plantaRepo.save(planta);
+    const dadosNovos = {
+      nome: planta.nome,
+      ativo: planta.ativo,
+      endereco: planta.endereco,
+      cidade: planta.cidade,
+      estado: planta.estado,
+    };
+
+    return AppDataSource.transaction(async (manager) => {
+      const salva = await manager.getRepository(Planta).save(planta);
+      if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria?.usuarioId ?? null,
+          plantaId: salva.id,
+          ipAddress: auditoria?.ipAddress ?? null,
+          acao: 'PLANTA_ATUALIZADA',
+          entidadeTipo: 'plantas',
+          entidadeId: salva.id,
+          dadosAnteriores,
+          dadosNovos: {
+            ...dadosNovos,
+            descricao: `Planta "${salva.nome}" atualizada (ativa: ${salva.ativo ? 'sim' : 'não'}).`,
+          },
+        });
+      }
+      return salva;
+    });
   }
 
   public async listarUsuarios(automationActor: boolean, plantaId?: string | null) {

@@ -79,9 +79,21 @@ router.get(
  *         description: Acesso ou escopo de planta negado
  */
 router.get(
+  '/',
+  validateRequest({ query: filtrosMovimentacoesHistoricoQuerySchema }),
+  historicoController.getMovimentacoes,
+);
+
+router.get(
   '/movimentacoes',
   validateRequest({ query: filtrosMovimentacoesHistoricoQuerySchema }),
   historicoController.getMovimentacoes,
+);
+
+router.get(
+  '/exportar',
+  validateRequest({ query: filtrosMovimentacoesHistoricoQuerySchema }),
+  historicoController.exportarMovimentacoes,
 );
 
 export default router;

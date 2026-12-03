@@ -122,11 +122,17 @@ export class AdminRbacService {
       const criado = await manager.getRepository(Perfil).save(perfil);
       await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
         usuarioId: contexto.usuarioId || null,
+        plantaId: contexto.plantaId ?? null,
         acao: 'RBAC_PERFIL_CRIADO',
         entidadeTipo: 'perfis',
         entidadeId: criado.id,
         dadosAnteriores: null,
-        dadosNovos: { nome: criado.nome, descricao: criado.descricao, ativo: criado.ativo },
+        dadosNovos: {
+          nome: criado.nome,
+          descricaoPerfil: criado.descricao,
+          ativo: criado.ativo,
+          descricao: `Perfil RBAC "${criado.nome}" criado.`,
+        },
         ipAddress: contexto.ipAddress || null,
       }));
       return criado;
@@ -209,11 +215,16 @@ export class AdminRbacService {
       if (JSON.stringify(anteriores) !== JSON.stringify(novos)) {
         await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
           usuarioId: contexto.usuarioId || null,
+          plantaId: contexto.plantaId ?? null,
           acao: 'RBAC_PERFIL_ATUALIZADO',
           entidadeTipo: 'perfis',
           entidadeId: atualizado.id,
           dadosAnteriores: anteriores,
-          dadosNovos: novos,
+          dadosNovos: {
+            ...novos,
+            descricaoPerfil: atualizado.descricao,
+            descricao: `Perfil RBAC "${atualizado.nome}" atualizado.`,
+          },
           ipAddress: contexto.ipAddress || null,
         }));
       }
@@ -291,10 +302,14 @@ export class AdminRbacService {
       }
 
       const sectorIds = [...new Set(itemsToSave.map(({ setorId }) => setorId).filter((id): id is string => !!id))];
+      const setorPlantaPorId = new Map<string, string>();
       if (sectorIds.length > 0) {
         const sectors = await manager.getRepository(Setor).findBy({ id: In(sectorIds), ativo: true });
         if (sectors.length !== sectorIds.length) {
           throw new AdminRbacError('Um ou mais setores não existem ou estão inativos.', 404, 'SETOR_NOT_FOUND');
+        }
+        for (const sector of sectors) {
+          setorPlantaPorId.set(sector.id, sector.plantaId);
         }
       }
 
@@ -318,8 +333,12 @@ export class AdminRbacService {
         }
         if (antes?.permitido !== item.permitido) {
           const salvo = await permissionRepo.save(permission);
+          const plantaPermissao = salvo.setorId
+            ? (setorPlantaPorId.get(salvo.setorId) ?? contexto.plantaId ?? null)
+            : (contexto.plantaId ?? null);
           await auditRepo.save(auditRepo.create({
             usuarioId: contexto.usuarioId || null,
+            plantaId: plantaPermissao,
             acao: 'RBAC_PERMISSAO_ALTERADA',
             entidadeTipo: 'perfil_permissoes',
             entidadeId: salvo.id,
@@ -329,6 +348,7 @@ export class AdminRbacService {
               setorId: salvo.setorId,
               acao: salvo.acao,
               permitido: salvo.permitido,
+              descricao: `Permissão "${salvo.acao}" ${salvo.permitido ? 'concedida' : 'revogada'}.`,
             },
             ipAddress: contexto.ipAddress || null,
           }));
@@ -446,11 +466,15 @@ export class AdminRbacService {
       if (JSON.stringify(anteriores) !== JSON.stringify(novos)) {
         await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
           usuarioId: contexto.usuarioId || null,
+          plantaId: atualizado.plantaId ?? contexto.plantaId ?? null,
           acao: 'RBAC_USUARIO_ATUALIZADO',
           entidadeTipo: 'usuarios',
           entidadeId: atualizado.id,
           dadosAnteriores: anteriores,
-          dadosNovos: novos,
+          dadosNovos: {
+            ...novos,
+            descricao: `Perfil/setor do usuário "${atualizado.nomeCompleto || atualizado.usuario}" atualizado.`,
+          },
           ipAddress: contexto.ipAddress || null,
         }));
       }
@@ -506,11 +530,15 @@ export class AdminRbacService {
       if (anterior !== permitido) {
         await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
           usuarioId: contexto.usuarioId || null,
+          plantaId: atualizado.plantaId ?? contexto.plantaId ?? null,
           acao: 'RBAC_USUARIO_PAUSA_SLA_ALTERADA',
           entidadeTipo: 'usuarios',
           entidadeId: atualizado.id,
           dadosAnteriores: { podeInterromperSla: anterior },
-          dadosNovos: { podeInterromperSla: permitido },
+          dadosNovos: {
+            podeInterromperSla: permitido,
+            descricao: `Permissão de pausa de SLA para "${atualizado.nomeCompleto || atualizado.usuario}" ${permitido ? 'habilitada' : 'revogada'}.`,
+          },
           ipAddress: contexto.ipAddress || null,
         }));
       }

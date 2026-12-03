@@ -2,15 +2,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MarcaService, MarcaServiceError } from '../marca.service';
 import { AppDataSource } from '../../config/database';
 import { Marca } from '../../entities/Marca';
+import { AuditLog } from '../../entities/AuditLog';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
     getRepository: vi.fn(),
+    transaction: vi.fn(),
   },
 }));
 
 describe('MarcaService - Normalização, Validação e Gestão de Marcas', () => {
   let mockMarcaRepo: any;
+  let mockAuditRepo: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -22,10 +25,25 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
       save: vi.fn((data: any) => Promise.resolve(data)),
     };
 
+    mockAuditRepo = {
+      create: vi.fn((data: any) => data),
+      save: vi.fn((data: any) => Promise.resolve(data)),
+    };
+
     (AppDataSource.getRepository as any).mockImplementation((entity: any) => {
       if (entity === Marca) return mockMarcaRepo;
       throw new Error(`Repositório não mockado: ${entity.name}`);
     });
+
+    (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+      callback({
+        getRepository: (entity: any) => {
+          if (entity === Marca) return mockMarcaRepo;
+          if (entity === AuditLog) return mockAuditRepo;
+          throw new Error(`Repositório tx não mockado: ${entity.name}`);
+        },
+      }),
+    );
   });
 
   describe('normalização e comparação de nomes', () => {
@@ -49,12 +67,20 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
     });
 
-    it('deve cadastrar nova marca quando nome for inédito', async () => {
+    it('deve cadastrar nova marca quando nome for inédito e gravar AuditLog', async () => {
       mockMarcaRepo.find.mockResolvedValueOnce([{ id: 'm-1', nome: 'NIKE' }]);
 
-      const nova = await MarcaService.criarMarca('Adidas');
+      const nova = await MarcaService.criarMarca('Adidas', { usuarioId: 'usr-admin', plantaId: null });
       expect(nova.nome).toBe('Adidas');
       expect(nova.ativo).toBe(true);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'MARCA_CRIADA',
+          entidadeTipo: 'marcas',
+          entidadeId: 'marca-id',
+          usuarioId: 'usr-admin',
+        }),
+      );
     });
   });
 
@@ -77,6 +103,26 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
       await expect(MarcaService.atualizarMarca('m-1', { nome: 'Olympikus' }))
         .rejects
         .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
+    });
+
+    it('deve inativar marca existente e gravar AuditLog MARCA_INATIVADA', async () => {
+      mockMarcaRepo.findOne.mockResolvedValueOnce({ id: 'm-1', nome: 'Fila', ativo: true });
+
+      const atualizada = await MarcaService.atualizarMarca(
+        'm-1',
+        { ativo: false },
+        { usuarioId: 'usr-admin', plantaId: null },
+      );
+
+      expect(atualizada.ativo).toBe(false);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'MARCA_INATIVADA',
+          entidadeTipo: 'marcas',
+          entidadeId: 'm-1',
+          usuarioId: 'usr-admin',
+        }),
+      );
     });
   });
 });

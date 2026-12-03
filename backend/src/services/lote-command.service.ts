@@ -639,7 +639,7 @@ export class LoteCommandService {
             : null;
 
         const repo = manager.getRepository(OrdemTeste);
-        return await repo.save(
+        const ordemSalva = await repo.save(
           repo.create({
             modeloId: modelo.id,
             plantaId: dados.plantaId,
@@ -657,6 +657,25 @@ export class LoteCommandService {
             slasPorSetor: slaCorteModelo !== null ? { [CORTE_AUTOMATICO_SLA_KEY]: slaCorteModelo } : null,
           }),
         );
+
+        await registrarAuditoria(manager, {
+          usuarioId: usuario.userId,
+          plantaId: dados.plantaId,
+          ipAddress: usuario.ipAddress ?? null,
+          acao: 'ORDEM_PCP_CRIADA',
+          entidadeTipo: 'ordens_teste',
+          entidadeId: ordemSalva.id,
+          dadosAnteriores: null,
+          dadosNovos: {
+            codigoBarras: ordemSalva.codigoBarras,
+            modeloId: ordemSalva.modeloId,
+            prioridadePcp: ordemSalva.prioridadePcp,
+            status: ordemSalva.status,
+            descricao: `Ordem de teste ${ordemSalva.codigoBarras} criada pelo PCP.`,
+          },
+        });
+
+        return ordemSalva;
       });
     } catch (error: any) {
       if (error instanceof LoteCommandError) throw error;
@@ -914,6 +933,27 @@ export class LoteCommandService {
 
       const ordemSalva = await repo.save(atual);
       await garantirTicketsSetorDaOrdem(manager, ordemSalva);
+
+      await registrarAuditoria(manager, {
+        usuarioId: contextoAuditoria?.usuarioId ?? null,
+        plantaId: atual.plantaId,
+        ipAddress: contextoAuditoria?.ipAddress ?? null,
+        acao: 'ORDEM_LIBERADA_MODELAGEM',
+        entidadeTipo: 'ordens_teste',
+        entidadeId: ordemSalva.id,
+        dadosAnteriores: {
+          status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,
+          liberadoProducao: false,
+        },
+        dadosNovos: {
+          codigoBarras: ordemSalva.codigoBarras,
+          status: ordemSalva.status,
+          liberadoProducao: true,
+          rotaVersao: ordemSalva.rotaVersao,
+          possuiCaixaTeste: ordemSalva.possuiCaixaTeste,
+          descricao: `Ordem ${ordemSalva.codigoBarras} configurada e liberada pela Modelagem.`,
+        },
+      });
 
       onCommit(async () => {
         await cacheService.del(`pecas:modelo:${atual.modeloId}`);

@@ -21,6 +21,7 @@ import {
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
+import { registrarAuditoria } from '../services/auditoria.service';
 import {
   CriarOcorrenciaBody,
   criarOcorrenciaBodySchema,
@@ -164,8 +165,28 @@ export class OcorrenciasController {
       ocorrencia.status = StatusOcorrencia.ABERTA;
       ocorrencia.dataOcorrencia = new Date();
 
-      const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
-      const ocorrenciaSalva = await ocorrenciaRepo.save(ocorrencia);
+      const ocorrenciaSalva = await AppDataSource.transaction(async (manager) => {
+        const salva = await manager.getRepository(OcorrenciaProducao).save(ocorrencia);
+        await registrarAuditoria(manager, {
+          usuarioId: operadorId ?? null,
+          plantaId: ot.plantaId,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+          acao: 'OCORRENCIA_REGISTRADA',
+          entidadeTipo: 'ocorrencias_producao',
+          entidadeId: salva.id,
+          dadosAnteriores: null,
+          dadosNovos: {
+            ordemTesteId: salva.ordemTesteId,
+            setorId: salva.setorId,
+            titulo: salva.titulo,
+            tipoOcorrencia: salva.tipoOcorrencia,
+            gravidade: salva.gravidade,
+            interrompeSla: salva.interrompeSla,
+            descricao: `Ocorrência "${salva.titulo}" registrada na ordem ${ot.codigoBarras}.`,
+          },
+        });
+        return salva;
+      });
 
       // Emitir evento via WebSocket
       webSocketService.emit('gargalo:update', { action: 'create', data: ocorrenciaSalva });
@@ -234,7 +255,24 @@ export class OcorrenciasController {
       ocorrencia.resolvidoPorId = req.user.userId;
       ocorrencia.resolucaoDescricao = resolucaoDescricao || 'Resolvido pelo operador';
 
-      await ocorrenciaRepo.save(ocorrencia);
+      const plantaIdOcorrencia = ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId ?? null;
+      await AppDataSource.transaction(async (manager) => {
+        await manager.getRepository(OcorrenciaProducao).save(ocorrencia);
+        await registrarAuditoria(manager, {
+          usuarioId: req.user!.userId,
+          plantaId: plantaIdOcorrencia,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+          acao: 'OCORRENCIA_RESOLVIDA',
+          entidadeTipo: 'ocorrencias_producao',
+          entidadeId: ocorrencia.id,
+          dadosAnteriores: { status: StatusOcorrencia.ABERTA },
+          dadosNovos: {
+            status: StatusOcorrencia.RESOLVIDA,
+            resolucaoDescricao: ocorrencia.resolucaoDescricao,
+            descricao: `Ocorrência "${ocorrencia.titulo}" resolvida.`,
+          },
+        });
+      });
 
       // Emitir evento via WebSocket
       webSocketService.emit('gargalo:update', { action: 'resolve', data: ocorrencia });

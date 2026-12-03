@@ -210,10 +210,19 @@ export class AdminController {
         patchSetorBodySchema.parse(req.body ?? {});
 
       const scopedPlantaId = resolvePlantaScope(req);
-      const atualizado = await adminEstruturaService.atualizarSetor(id, body, {
-        plantaId: scopedPlantaId,
-        isAdminAutomacao: isAdminAutomacao(req.user),
-      });
+      const atualizado = await adminEstruturaService.atualizarSetor(
+        id,
+        body,
+        {
+          plantaId: scopedPlantaId,
+          isAdminAutomacao: isAdminAutomacao(req.user),
+        },
+        {
+          usuarioId: req.user?.userId ?? null,
+          plantaId: scopedPlantaId,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        },
+      );
       return res.json({ mensagem: 'Setor atualizado com sucesso', setor: atualizado });
     } catch (error: any) {
       if (error instanceof PlantaScopeError) {
@@ -461,7 +470,13 @@ export class AdminController {
         (res.locals?.validated?.body as CreateMarcaBody | undefined) ??
         createMarcaBodySchema.parse(req.body ?? {});
 
-      return res.status(201).json(await MarcaService.criarMarca(body.nome));
+      return res.status(201).json(
+        await MarcaService.criarMarca(body.nome, {
+          usuarioId: req.user?.userId ?? null,
+          plantaId: null,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        }),
+      );
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
@@ -479,7 +494,13 @@ export class AdminController {
         (res.locals?.validated?.body as UpdateMarcaBody | undefined) ??
         updateMarcaBodySchema.parse(req.body ?? {});
 
-      return res.json(await MarcaService.atualizarMarca(id, body));
+      return res.json(
+        await MarcaService.atualizarMarca(id, body, {
+          usuarioId: req.user?.userId ?? null,
+          plantaId: null,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        }),
+      );
     } catch (error: any) {
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
@@ -515,10 +536,19 @@ export class AdminController {
         patchPlantaBodySchema.parse(req.body ?? {});
 
       const scopedPlantaId = resolvePlantaScope(req);
-      const atualizado = await adminEstruturaService.atualizarPlanta(id, body, {
-        plantaId: scopedPlantaId,
-        isAdminAutomacao: isAdminAutomacao(req.user),
-      });
+      const atualizado = await adminEstruturaService.atualizarPlanta(
+        id,
+        body,
+        {
+          plantaId: scopedPlantaId,
+          isAdminAutomacao: isAdminAutomacao(req.user),
+        },
+        {
+          usuarioId: req.user?.userId ?? null,
+          plantaId: scopedPlantaId,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        },
+      );
       return res.json({ mensagem: 'Planta atualizada com sucesso', planta: atualizado });
     } catch (error: any) {
       if (error instanceof PlantaScopeError) {

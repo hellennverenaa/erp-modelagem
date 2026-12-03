@@ -16,6 +16,7 @@ import {
 import { transferenciaFluxoService } from './transferencia-fluxo.service';
 import { runWithPostCommit } from '../utils/post-commit';
 import { assertPlantaAccess, PlantaScopeUser } from '../middlewares/planta-scope';
+import { registrarAuditoria } from './auditoria.service';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -154,6 +155,23 @@ export class RastreamentoOperacaoService {
         statusHttp = 201;
       }
 
+      await registrarAuditoria(manager, {
+        usuarioId: input.operadorId,
+        plantaId: ordem.plantaId,
+        acao: 'BIPAGEM_ENTRADA_REGISTRADA',
+        entidadeTipo: 'rastreamentos',
+        entidadeId: salvoPopulado.id,
+        dadosAnteriores: null,
+        dadosNovos: {
+          ordemTesteId: input.ordemTesteId,
+          setorId: input.setorId,
+          setorNome: salvoPopulado.setor?.nome ?? null,
+          tipoLote: input.tipoLote,
+          pecaId: input.pecaId ?? null,
+          descricao: `Entrada registrada no setor ${salvoPopulado.setor?.nome ?? input.setorId}.`,
+        },
+      });
+
       onCommit(() => {
         webSocketService.emit('peca:avanco', { action: 'entrada', data: salvoPopulado });
         webSocketService.emit('rastreamento:atualizado', { action: 'entrada', data: salvoPopulado });
@@ -249,6 +267,24 @@ export class RastreamentoOperacaoService {
           ordem.plantaId,
         );
       }
+
+      await registrarAuditoria(manager, {
+        usuarioId: input.operadorId,
+        plantaId: ordem.plantaId,
+        acao: 'BIPAGEM_SAIDA_REGISTRADA',
+        entidadeTipo: 'rastreamentos',
+        entidadeId: atualizadoPopulado.id,
+        dadosAnteriores: { status: RastreamentoStatus.EM_PROCESSO },
+        dadosNovos: {
+          ordemTesteId: input.ordemTesteId,
+          setorId: input.setorId,
+          setorNome: atualizadoPopulado.setor?.nome ?? null,
+          tipoLote: input.tipoLote,
+          pecaId: input.pecaId ?? null,
+          status: atualizadoPopulado.status,
+          descricao: `Saída registrada do setor ${atualizadoPopulado.setor?.nome ?? input.setorId}.`,
+        },
+      });
 
       onCommit(() => {
         webSocketService.emit('peca:avanco', { action: 'saida', data: atualizadoPopulado });

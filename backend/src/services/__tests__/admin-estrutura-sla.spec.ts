@@ -6,6 +6,9 @@ import { AppDataSource } from '../../config/database';
 import { AdminEstruturaService } from '../admin-estrutura.service';
 import { Setor } from '../../entities/Setor';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { Planta } from '../../entities/Planta';
+import { AuditLog } from '../../entities/AuditLog';
+import { cacheService } from '../cache.service';
 
 describe('SLA por Setor & Default prioridadePcp', () => {
   beforeEach(() => {
@@ -69,21 +72,102 @@ describe('SLA por Setor & Default prioridadePcp', () => {
         { id: mockSetor.tipoOpcaoId, valor: 'COSTURA', label: 'Costura' } as ConfigOpcao,
       ]),
     };
+    const auditRepoMock = {
+      create: vi.fn((data: any) => data),
+      save: vi.fn().mockImplementation(async (data: any) => data),
+    };
 
     vi.spyOn(AppDataSource, 'getRepository').mockImplementation((entity: unknown) => {
       if (entity === Setor) return setorRepoMock as never;
       if (entity === ConfigOpcao) return opcaoRepoMock as never;
       throw new Error('Unexpected repository');
     });
+    vi.spyOn(AppDataSource, 'transaction').mockImplementation(async (callback: any) =>
+      callback({
+        getRepository: (entity: unknown) => {
+          if (entity === Setor) return setorRepoMock;
+          if (entity === AuditLog) return auditRepoMock;
+          throw new Error('Unexpected tx repository');
+        },
+      }),
+    );
+    vi.spyOn(cacheService, 'delByPattern').mockResolvedValue(undefined);
 
     const service = new AdminEstruturaService();
     const listagem = await service.listarSetores(false);
     expect(listagem).toHaveLength(1);
     expect(listagem[0].slaPadraoMin).toBe(480);
 
-    const atualizado = await service.atualizarSetor(mockSetor.id, { slaPadraoMin: 360 });
+    const atualizado = await service.atualizarSetor(
+      mockSetor.id,
+      { slaPadraoMin: 360 },
+      undefined,
+      { usuarioId: 'user-admin', plantaId: mockSetor.plantaId },
+    );
     expect(atualizado.slaPadraoMin).toBe(360);
     expect(setorRepoMock.save).toHaveBeenCalledWith(expect.objectContaining({ slaPadraoMin: 360 }));
+    expect(auditRepoMock.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'SETOR_ATUALIZADO',
+        entidadeTipo: 'setores',
+        entidadeId: mockSetor.id,
+        plantaId: mockSetor.plantaId,
+        usuarioId: 'user-admin',
+      }),
+    );
+  });
+
+  it('registra AuditLog ao atualizar planta em atualizarPlanta', async () => {
+    const mockPlanta = {
+      id: '01950f40-0000-7000-8000-000000000099',
+      nome: 'Unidade Sul',
+      ativo: true,
+      endereco: 'Rua A',
+      cidade: 'SJE',
+      estado: 'SC',
+    } as Planta;
+
+    const plantaRepoMock = {
+      findOne: vi.fn().mockResolvedValue(mockPlanta),
+      save: vi.fn().mockImplementation(async (p: Planta) => p),
+    };
+    const auditRepoMock = {
+      create: vi.fn((data: any) => data),
+      save: vi.fn().mockImplementation(async (data: any) => data),
+    };
+
+    vi.spyOn(AppDataSource, 'getRepository').mockImplementation((entity: unknown) => {
+      if (entity === Planta) return plantaRepoMock as never;
+      throw new Error('Unexpected repository');
+    });
+    vi.spyOn(AppDataSource, 'transaction').mockImplementation(async (callback: any) =>
+      callback({
+        getRepository: (entity: unknown) => {
+          if (entity === Planta) return plantaRepoMock;
+          if (entity === AuditLog) return auditRepoMock;
+          throw new Error('Unexpected tx repository');
+        },
+      }),
+    );
+
+    const service = new AdminEstruturaService();
+    const atualizada = await service.atualizarPlanta(
+      mockPlanta.id,
+      { ativo: false },
+      undefined,
+      { usuarioId: 'user-admin', plantaId: mockPlanta.id },
+    );
+
+    expect(atualizada.ativo).toBe(false);
+    expect(auditRepoMock.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'PLANTA_ATUALIZADA',
+        entidadeTipo: 'plantas',
+        entidadeId: mockPlanta.id,
+        plantaId: mockPlanta.id,
+        usuarioId: 'user-admin',
+      }),
+    );
   });
 
   it('filtra listarConfigOpcoes por cat.slug e cat.ativo = true para subsetor_corte', async () => {

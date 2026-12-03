@@ -11,7 +11,18 @@ export type CategoriaHistorico =
   | 'OCORRENCIA'
   | 'RETRABALHO'
   | 'CHECKLIST'
-  | 'CORTE_APOIO';
+  | 'CORTE_APOIO'
+  | 'MODELAGEM_ROTAS'
+  | 'RBAC';
+
+export type ModuloHistorico =
+  | 'TODOS'
+  | 'PRODUCAO'
+  | 'MODELAGEM_ROTAS'
+  | 'ORDENS'
+  | 'QUALIDADE'
+  | 'CONFIGURACOES'
+  | 'RBAC';
 
 export interface EscopoHistorico {
   acessoTodasPlantas: boolean;
@@ -25,7 +36,8 @@ export interface FiltrosHistorico {
   dataFim?: string;
   plantaId?: string;
   setorId?: string;
-  categoria?: CategoriaHistorico;
+  categoria?: CategoriaHistorico | ModuloHistorico;
+  modulo?: ModuloHistorico;
   busca?: string;
 }
 
@@ -57,27 +69,55 @@ WITH eventos AS (
   SELECT
     'auditoria:' || auditoria.id::text AS id,
     auditoria.created_at AS data_hora,
-    'CONFIGURACAO'::text AS categoria,
+    CASE
+      WHEN auditoria.acao LIKE 'RBAC\\_%' ESCAPE '\\' OR auditoria.entidade_tipo IN ('perfis', 'perfil_permissoes', 'usuarios') THEN 'RBAC'
+      WHEN auditoria.acao LIKE 'ROTA\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'MODELO\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'PECAS\\_MODELO\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'PECA\\_CATALOGO\\_%' ESCAPE '\\' THEN 'MODELAGEM_ROTAS'
+      WHEN auditoria.acao LIKE 'ORDEM\\_%' ESCAPE '\\' OR auditoria.acao IN ('SLA_ALTERADO', 'PECA_REMANEJADA', 'MODO_FLUXO_ALTERADO') THEN 'ORDEM'
+      ELSE 'CONFIGURACAO'
+    END::text AS categoria,
     auditoria.acao,
-    CASE auditoria.acao
-      WHEN 'MODELO_CRIADO' THEN 'Modelo criado'
-      WHEN 'MODELO_PREVISAO_CORTE_ALTERADA' THEN 'Previsão de corte alterada'
-      WHEN 'PECAS_MODELO_CRIADAS' THEN 'Peças do modelo cadastradas'
-      WHEN 'PECAS_MODELO_ALTERADAS' THEN 'Peças do modelo alteradas'
-      WHEN 'ROTA_CRIADA' THEN 'Rota criada'
-      WHEN 'ROTA_ATUALIZADA' THEN 'Rota atualizada'
-      WHEN 'PECA_CATALOGO_CRIADA' THEN 'Peça adicionada ao catálogo'
-      WHEN 'SLA_ALTERADO' THEN 'SLA da ordem alterado'
-      WHEN 'PECA_REMANEJADA' THEN 'Peça remanejada na ordem'
-      WHEN 'SETOR_REABERTO_FLUXO_PARCIAL' THEN 'Setor reaberto no fluxo parcial'
-      ELSE 'Alteração de configuração registrada'
-    END AS descricao,
+    COALESCE(
+      NULLIF(BTRIM(auditoria.dados_novos->>'descricao'), ''),
+      CASE auditoria.acao
+        WHEN 'MODELO_CRIADO' THEN 'Modelo criado'
+        WHEN 'MODELO_PREVISAO_CORTE_ALTERADA' THEN 'Previsão de corte alterada'
+        WHEN 'MODELO_FICHA_TECNICA_IMPORTADA' THEN 'Ficha técnica importada'
+        WHEN 'PECAS_MODELO_CRIADAS' THEN 'Peças do modelo cadastradas'
+        WHEN 'PECAS_MODELO_ALTERADAS' THEN 'Peças do modelo alteradas'
+        WHEN 'ROTA_CRIADA' THEN 'Rota criada'
+        WHEN 'ROTA_ATUALIZADA' THEN 'Rota atualizada'
+        WHEN 'ROTA_MODELO_ATUALIZADA' THEN 'Rota do modelo atualizada'
+        WHEN 'PECA_CATALOGO_CRIADA' THEN 'Peça adicionada ao catálogo'
+        WHEN 'SLA_ALTERADO' THEN 'SLA da ordem alterado'
+        WHEN 'PECA_REMANEJADA' THEN 'Peça remanejada na ordem'
+        WHEN 'MODO_FLUXO_ALTERADO' THEN 'Modo de fluxo alterado'
+        WHEN 'SETOR_REABERTO_FLUXO_PARCIAL' THEN 'Setor reaberto no fluxo parcial'
+        WHEN 'ORDEM_LIBERADA_MODELAGEM' THEN 'Ordem liberada pela Modelagem'
+        WHEN 'SETOR_ATUALIZADO' THEN 'Setor atualizado'
+        WHEN 'PLANTA_ATUALIZADA' THEN 'Planta atualizada'
+        WHEN 'CONFIGURACAO_SISTEMA_ATUALIZADA' THEN 'Configuração do sistema atualizada'
+        WHEN 'CONFIG_OPCAO_CRIADA' THEN 'Opção de configuração criada'
+        WHEN 'CONFIG_OPCAO_ATUALIZADA' THEN 'Opção de configuração atualizada'
+        WHEN 'CONFIG_OPCAO_INATIVADA' THEN 'Opção de configuração inativada'
+        WHEN 'MARCA_CRIADA' THEN 'Marca cadastrada'
+        WHEN 'MARCA_ATUALIZADA' THEN 'Marca atualizada'
+        WHEN 'MARCA_INATIVADA' THEN 'Marca inativada'
+        WHEN 'MARCA_CRIADA_AUTOMATICAMENTE' THEN 'Marca criada automaticamente'
+        WHEN 'MARCA_REATIVADA_AUTOMATICAMENTE' THEN 'Marca reativada automaticamente'
+        WHEN 'RBAC_PERFIL_CRIADO' THEN 'Perfil RBAC criado'
+        WHEN 'RBAC_PERFIL_ATUALIZADO' THEN 'Perfil RBAC atualizado'
+        WHEN 'RBAC_PERMISSAO_ALTERADA' THEN 'Permissão RBAC alterada'
+        WHEN 'RBAC_USUARIO_ATUALIZADO' THEN 'Perfil/setor de usuário atualizado'
+        WHEN 'RBAC_USUARIO_PAUSA_SLA_ALTERADA' THEN 'Permissão de pausa de SLA alterada'
+        ELSE 'Alteração de configuração registrada'
+      END
+    ) AS descricao,
     auditoria.usuario_id::text AS usuario_id,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario) AS usuario_nome,
     auditoria.planta_id::text AS planta_id,
     planta.nome AS planta_nome,
-    NULL::text AS setor_id,
-    NULL::text AS setor_nome,
+    setor.id::text AS setor_id,
+    setor.nome AS setor_nome,
     ordem.id::text AS ordem_id,
     ordem.codigo_barras AS codigo_ordem,
     auditoria.entidade_tipo,
@@ -89,8 +129,20 @@ WITH eventos AS (
   FROM audit_log auditoria
   LEFT JOIN usuarios usuario ON usuario.id = auditoria.usuario_id
   LEFT JOIN plantas planta ON planta.id = auditoria.planta_id
+  LEFT JOIN setores setor ON auditoria.entidade_tipo = 'setores' AND setor.id = auditoria.entidade_id
   LEFT JOIN ordens_teste ordem
     ON auditoria.entidade_tipo = 'ordens_teste' AND ordem.id = auditoria.entidade_id
+  WHERE auditoria.acao NOT IN (
+    'BIPAGEM_ENTRADA_REGISTRADA',
+    'BIPAGEM_SAIDA_REGISTRADA',
+    'TRANSFERENCIA_REGISTRADA',
+    'CONCLUSAO_ULTIMO_SETOR',
+    'INSPECAO_REGISTRADA',
+    'OCORRENCIA_REGISTRADA',
+    'OCORRENCIA_RESOLVIDA',
+    'RETRABALHO_REGISTRADO',
+    'ORDEM_PCP_CRIADA'
+  )
 
   UNION ALL
 
@@ -726,6 +778,7 @@ WITH eventos AS (
 
 const rotulosCategorias: Array<{ chave: CategoriaHistorico; nome: string }> = [
   { chave: 'CONFIGURACAO', nome: 'Configuração' },
+  { chave: 'MODELAGEM_ROTAS', nome: 'Modelagem e Rotas' },
   { chave: 'ORDEM', nome: 'Ordem' },
   { chave: 'BIPAGEM', nome: 'Bipagem' },
   { chave: 'QUALIDADE', nome: 'Qualidade' },
@@ -733,6 +786,17 @@ const rotulosCategorias: Array<{ chave: CategoriaHistorico; nome: string }> = [
   { chave: 'RETRABALHO', nome: 'Retrabalho' },
   { chave: 'CHECKLIST', nome: 'Checklist' },
   { chave: 'CORTE_APOIO', nome: 'Corte e Apoio' },
+  { chave: 'RBAC', nome: 'RBAC e Acessos' },
+];
+
+const rotulosModulos: Array<{ chave: ModuloHistorico; nome: string }> = [
+  { chave: 'TODOS', nome: 'Todos os Módulos' },
+  { chave: 'PRODUCAO', nome: 'Produção e Bipagem' },
+  { chave: 'MODELAGEM_ROTAS', nome: 'Modelagem e Rotas' },
+  { chave: 'ORDENS', nome: 'Ordens de Teste' },
+  { chave: 'QUALIDADE', nome: 'Qualidade e Ocorrências' },
+  { chave: 'CONFIGURACOES', nome: 'Configurações do Sistema' },
+  { chave: 'RBAC', nome: 'RBAC e Acessos' },
 ];
 
 export async function buscarOpcoesHistorico(escopo: EscopoHistorico) {
@@ -757,8 +821,11 @@ export async function buscarOpcoesHistorico(escopo: EscopoHistorico) {
     plantas: plantas.map(({ id, nome, ativo }) => ({ id, nome, ativo })),
     setores: setores.map(({ id, nome, plantaId }) => ({ id, nome, plantaId })),
     categorias: rotulosCategorias,
+    modulos: rotulosModulos,
   };
 }
+
+const MODULOS_FILTER_ONLY = new Set<string>(['TODOS', 'PRODUCAO', 'ORDENS', 'CONFIGURACOES']);
 
 function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   const valores: unknown[] = [];
@@ -771,7 +838,7 @@ function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   if (escopo.plantaId) {
     const planta = parametro(escopo.plantaId);
     condicoes.push(`(evento.planta_id = ${planta} OR (
-      evento.planta_id IS NULL AND evento.entidade_tipo IN ('modelos', 'catalogo_pecas')
+      evento.planta_id IS NULL AND evento.entidade_tipo IN ('modelos', 'catalogo_pecas', 'marcas', 'config_opcoes', 'configuracoes_sistema', 'perfis', 'perfil_permissoes')
     ))`);
   }
 
@@ -784,7 +851,27 @@ function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   if (filtros.dataFim) {
     condicoes.push(`evento.data_hora < (${parametro(filtros.dataFim)}::date + INTERVAL '1 day')`);
   }
-  if (filtros.categoria) {
+
+  const moduloAtivo = filtros.modulo
+    ?? (filtros.categoria && MODULOS_FILTER_ONLY.has(filtros.categoria)
+      ? (filtros.categoria as ModuloHistorico)
+      : undefined);
+
+  if (moduloAtivo && moduloAtivo !== 'TODOS') {
+    if (moduloAtivo === 'PRODUCAO') {
+      condicoes.push(`evento.categoria IN ('BIPAGEM', 'CORTE_APOIO', 'CHECKLIST')`);
+    } else if (moduloAtivo === 'MODELAGEM_ROTAS') {
+      condicoes.push(`evento.categoria = 'MODELAGEM_ROTAS'`);
+    } else if (moduloAtivo === 'ORDENS') {
+      condicoes.push(`evento.categoria = 'ORDEM'`);
+    } else if (moduloAtivo === 'QUALIDADE') {
+      condicoes.push(`evento.categoria IN ('QUALIDADE', 'OCORRENCIA', 'RETRABALHO')`);
+    } else if (moduloAtivo === 'CONFIGURACOES') {
+      condicoes.push(`evento.categoria = 'CONFIGURACAO'`);
+    } else if (moduloAtivo === 'RBAC') {
+      condicoes.push(`evento.categoria = 'RBAC'`);
+    }
+  } else if (filtros.categoria && filtros.categoria !== 'TODOS') {
     condicoes.push(`evento.categoria = ${parametro(filtros.categoria)}`);
   }
   if (filtros.busca) {
@@ -831,6 +918,33 @@ function rotularAcao(acao: string): string {
     TRANSFERENCIA_FINAL: 'Transferência final',
     TRANSFERENCIA_CONCLUSAO_FINAL: 'Conclusão final do último setor',
     SETOR_REABERTO_FLUXO_PARCIAL: 'Setor reaberto no fluxo parcial',
+    ROTA_CRIADA: 'Rota criada',
+    ROTA_ATUALIZADA: 'Rota atualizada',
+    ROTA_MODELO_ATUALIZADA: 'Rota do modelo atualizada',
+    MODELO_CRIADO: 'Modelo criado',
+    MODELO_PREVISAO_CORTE_ALTERADA: 'Previsão de corte alterada',
+    MODELO_FICHA_TECNICA_IMPORTADA: 'Ficha técnica importada',
+    PECAS_MODELO_CRIADAS: 'Peças do modelo cadastradas',
+    PECAS_MODELO_ALTERADAS: 'Peças do modelo alteradas',
+    PECA_CATALOGO_CRIADA: 'Peça adicionada ao catálogo',
+    SLA_ALTERADO: 'SLA da ordem alterado',
+    PECA_REMANEJADA: 'Peça remanejada na ordem',
+    MODO_FLUXO_ALTERADO: 'Modo de fluxo alterado',
+    ORDEM_LIBERADA_MODELAGEM: 'Ordem liberada pela Modelagem',
+    SETOR_ATUALIZADO: 'Setor atualizado',
+    PLANTA_ATUALIZADA: 'Planta atualizada',
+    CONFIGURACAO_SISTEMA_ATUALIZADA: 'Configuração do sistema atualizada',
+    CONFIG_OPCAO_CRIADA: 'Opção de configuração criada',
+    CONFIG_OPCAO_ATUALIZADA: 'Opção de configuração atualizada',
+    CONFIG_OPCAO_INATIVADA: 'Opção de configuração inativada',
+    MARCA_CRIADA: 'Marca cadastrada',
+    MARCA_ATUALIZADA: 'Marca atualizada',
+    MARCA_INATIVADA: 'Marca inativada',
+    RBAC_PERFIL_CRIADO: 'Perfil RBAC criado',
+    RBAC_PERFIL_ATUALIZADO: 'Perfil RBAC atualizado',
+    RBAC_PERMISSAO_ALTERADA: 'Permissão RBAC alterada',
+    RBAC_USUARIO_ATUALIZADO: 'Perfil/setor de usuário atualizado',
+    RBAC_USUARIO_PAUSA_SLA_ALTERADA: 'Permissão de pausa de SLA alterada',
   };
   return rotulos[acao] ?? acao.toLocaleLowerCase('pt-BR').replace(/_/g, ' ');
 }
@@ -893,6 +1007,55 @@ export async function buscarMovimentacoes(
     total,
     totalPaginas: Math.ceil(total / filtros.limite),
   };
+}
+
+export async function exportarMovimentacoesCsv(
+  escopo: EscopoHistorico,
+  filtros: FiltrosHistorico,
+): Promise<string> {
+  if (!escopo.acessoTodasPlantas && !escopo.plantaId) {
+    throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+  }
+  const { valores, where } = prepararFiltros(escopo, filtros);
+  const limiteExportacao = Math.min(Math.max(filtros.limite || 1000, 1), 5000);
+  const sql = `${EVENTOS_SQL}
+    SELECT evento.*, 0::bigint AS total_linhas FROM eventos evento
+    WHERE ${where}
+    ORDER BY evento.data_hora DESC, evento.id DESC
+    LIMIT $${valores.length + 1}`;
+  const linhas = await AppDataSource.query(sql, [...valores, limiteExportacao]) as LinhaEvento[];
+
+  const escapeCsv = (valor: unknown): string => {
+    const str = String(valor ?? '').replace(/\r?\n/g, ' ');
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
+  const cabecalho = [
+    'Data/Hora',
+    'Categoria',
+    'Ação',
+    'Descrição',
+    'Usuário',
+    'Planta',
+    'Setor',
+    'Ordem',
+    'Entidade',
+  ].join(';');
+
+  const corpo = linhas.map((evento) => [
+    evento.data_hora instanceof Date ? evento.data_hora.toISOString() : String(evento.data_hora),
+    evento.categoria,
+    rotularAcao(evento.acao),
+    evento.descricao,
+    evento.usuario_nome ?? '',
+    evento.planta_nome ?? '',
+    evento.setor_nome ?? '',
+    evento.codigo_ordem ?? '',
+    `${evento.entidade_tipo}:${evento.entidade_id}`,
+  ].map(escapeCsv).join(';'));
+
+  return [cabecalho, ...corpo].join('\n');
 }
 
 export async function buscarSetorHistorico(setorId: string) {

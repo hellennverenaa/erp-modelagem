@@ -3,6 +3,7 @@ import { ConfiguracaoSistema, TipoConfiguracao, EscopoConfiguracao } from '../en
 import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
 import { ConfigCategoria } from '../entities/ConfigCategoria';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 
 export interface AtualizarConfiguracaoDTO {
   valor: any;
@@ -164,7 +165,8 @@ export class ConfiguracoesService {
   public async atualizar(
     chave: string,
     dto: AtualizarConfiguracaoDTO,
-    usuario: ContextoUsuarioOperador
+    usuario: ContextoUsuarioOperador,
+    auditoria?: ContextoAuditoria,
   ): Promise<ConfiguracaoSistema> {
     const chaveNormalizada = chave.trim().toUpperCase();
 
@@ -179,6 +181,7 @@ export class ConfiguracoesService {
 
     const valorConvertido = this.validarEConverterValor(config.tipo, dto.valor);
     const valorAnterior = config.valorJson;
+    const versaoAnterior = config.versao;
 
     // Se o valor for idêntico, retorna sem disparar histórico redundante
     if (JSON.stringify(valorAnterior) === JSON.stringify(valorConvertido)) {
@@ -206,7 +209,30 @@ export class ConfiguracoesService {
       config.atualizadoPorId = usuario.id;
       config.updatedAt = new Date();
 
-      return configTxRepo.save(config);
+      const salva = await configTxRepo.save(config);
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria?.usuarioId ?? usuario.id,
+        plantaId: config.escopo === 'planta' ? (config.escopoId ?? null) : (auditoria?.plantaId ?? null),
+        ipAddress: auditoria?.ipAddress ?? null,
+        acao: 'CONFIGURACAO_SISTEMA_ATUALIZADA',
+        entidadeTipo: 'configuracoes_sistema',
+        entidadeId: salva.id,
+        dadosAnteriores: {
+          chave: salva.chave,
+          valor: valorAnterior,
+          versao: versaoAnterior,
+        },
+        dadosNovos: {
+          chave: salva.chave,
+          valor: valorConvertido,
+          versao: salva.versao,
+          justificativa: dto.justificativa?.trim() || null,
+          descricao: `Configuração "${salva.chave}" atualizada para v${salva.versao}.`,
+        },
+      });
+
+      return salva;
     });
   }
 
@@ -261,7 +287,8 @@ export class ConfiguracoesService {
    */
   public async criarOpcao(
     categoriaIdOuSlug: string,
-    dados: { valor: string; label: string; ordem?: number }
+    dados: { valor: string; label: string; ordem?: number },
+    auditoria?: ContextoAuditoria,
   ): Promise<ConfigOpcao> {
     const catRepo = AppDataSource.getRepository(ConfigCategoria);
     const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
@@ -285,7 +312,28 @@ export class ConfiguracoesService {
       ativo: true,
     });
 
-    return opcaoRepo.save(novaOpcao);
+    return AppDataSource.transaction(async (manager) => {
+      const salva = await manager.getRepository(ConfigOpcao).save(novaOpcao);
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria?.usuarioId ?? null,
+        plantaId: auditoria?.plantaId ?? null,
+        ipAddress: auditoria?.ipAddress ?? null,
+        acao: 'CONFIG_OPCAO_CRIADA',
+        entidadeTipo: 'config_opcoes',
+        entidadeId: salva.id,
+        dadosAnteriores: null,
+        dadosNovos: {
+          categoriaId: categoria!.id,
+          categoriaSlug: categoria!.slug,
+          valor: salva.valor,
+          label: salva.label,
+          ordem: salva.ordem,
+          ativo: salva.ativo,
+          descricao: `Opção "${salva.label}" (${salva.valor}) criada na categoria "${categoria!.slug}".`,
+        },
+      });
+      return salva;
+    });
   }
 
   /**
@@ -293,7 +341,8 @@ export class ConfiguracoesService {
    */
   public async atualizarOpcao(
     id: string,
-    dados: { label?: string; ativo?: boolean; ordem?: number }
+    dados: { label?: string; ativo?: boolean; ordem?: number },
+    auditoria?: ContextoAuditoria,
   ): Promise<ConfigOpcao> {
     const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
     const opcao = await opcaoRepo.findOne({ where: { id } });
@@ -301,11 +350,45 @@ export class ConfiguracoesService {
       throw new Error(`Opção com ID '${id}' não encontrada.`);
     }
 
+    const dadosAnteriores = {
+      label: opcao.label,
+      ativo: opcao.ativo,
+      ordem: opcao.ordem,
+    };
+
     if (dados.label !== undefined) opcao.label = dados.label.trim();
     if (dados.ativo !== undefined) opcao.ativo = dados.ativo;
     if (dados.ordem !== undefined) opcao.ordem = dados.ordem;
 
-    return opcaoRepo.save(opcao);
+    const dadosNovos = {
+      label: opcao.label,
+      ativo: opcao.ativo,
+      ordem: opcao.ordem,
+    };
+
+    return AppDataSource.transaction(async (manager) => {
+      const salva = await manager.getRepository(ConfigOpcao).save(opcao);
+      if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+        const inativada = dados.ativo === false && dadosAnteriores.ativo;
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria?.usuarioId ?? null,
+          plantaId: auditoria?.plantaId ?? null,
+          ipAddress: auditoria?.ipAddress ?? null,
+          acao: inativada ? 'CONFIG_OPCAO_INATIVADA' : 'CONFIG_OPCAO_ATUALIZADA',
+          entidadeTipo: 'config_opcoes',
+          entidadeId: salva.id,
+          dadosAnteriores,
+          dadosNovos: {
+            ...dadosNovos,
+            valor: salva.valor,
+            descricao: inativada
+              ? `Opção "${salva.label}" inativada.`
+              : `Opção "${salva.label}" atualizada.`,
+          },
+        });
+      }
+      return salva;
+    });
   }
 }
 

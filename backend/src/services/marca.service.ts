@@ -1,5 +1,6 @@
 import { AppDataSource } from '../config/database';
 import { Marca } from '../entities/Marca';
+import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 
 export class MarcaServiceError extends Error {
   constructor(
@@ -35,7 +36,7 @@ export class MarcaService {
   /**
    * Cria uma nova marca com verificação case-insensitive de duplicidade.
    */
-  public static async criarMarca(nomeRaw: string): Promise<Marca> {
+  public static async criarMarca(nomeRaw: string, auditoria?: ContextoAuditoria): Promise<Marca> {
     const nome = this.normalizarNome(nomeRaw);
     const marcaRepo = AppDataSource.getRepository(Marca);
     const existentes = await marcaRepo.find({ select: { id: true, nome: true } });
@@ -45,7 +46,24 @@ export class MarcaService {
     }
 
     const marca = marcaRepo.create({ nome, ativo: true });
-    return await marcaRepo.save(marca);
+    return await AppDataSource.transaction(async (manager) => {
+      const salva = await manager.getRepository(Marca).save(marca);
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria?.usuarioId ?? null,
+        plantaId: auditoria?.plantaId ?? null,
+        ipAddress: auditoria?.ipAddress ?? null,
+        acao: 'MARCA_CRIADA',
+        entidadeTipo: 'marcas',
+        entidadeId: salva.id,
+        dadosAnteriores: null,
+        dadosNovos: {
+          nome: salva.nome,
+          ativo: salva.ativo,
+          descricao: `Marca "${salva.nome}" cadastrada.`,
+        },
+      });
+      return salva;
+    });
   }
 
   /**
@@ -53,13 +71,16 @@ export class MarcaService {
    */
   public static async atualizarMarca(
     id: string,
-    dados: { nome?: string; ativo?: boolean }
+    dados: { nome?: string; ativo?: boolean },
+    auditoria?: ContextoAuditoria,
   ): Promise<Marca> {
     const marcaRepo = AppDataSource.getRepository(Marca);
     const marca = await marcaRepo.findOne({ where: { id } });
     if (!marca) {
       throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
     }
+
+    const dadosAnteriores = { nome: marca.nome, ativo: marca.ativo };
 
     if (dados.nome !== undefined) {
       const nome = this.normalizarNome(dados.nome);
@@ -74,6 +95,29 @@ export class MarcaService {
       marca.ativo = dados.ativo;
     }
 
-    return await marcaRepo.save(marca);
+    const dadosNovos = { nome: marca.nome, ativo: marca.ativo };
+
+    return await AppDataSource.transaction(async (manager) => {
+      const salva = await manager.getRepository(Marca).save(marca);
+      if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+        const inativada = dados.ativo === false && dadosAnteriores.ativo;
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria?.usuarioId ?? null,
+          plantaId: auditoria?.plantaId ?? null,
+          ipAddress: auditoria?.ipAddress ?? null,
+          acao: inativada ? 'MARCA_INATIVADA' : 'MARCA_ATUALIZADA',
+          entidadeTipo: 'marcas',
+          entidadeId: salva.id,
+          dadosAnteriores,
+          dadosNovos: {
+            ...dadosNovos,
+            descricao: inativada
+              ? `Marca "${salva.nome}" inativada.`
+              : `Marca "${salva.nome}" atualizada.`,
+          },
+        });
+      }
+      return salva;
+    });
   }
 }

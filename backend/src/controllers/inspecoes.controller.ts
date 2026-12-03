@@ -23,6 +23,7 @@ import { TrackingDomainError } from '../services/tracking-state-machine.service'
 import { Setor } from '../entities/Setor';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
+import { registrarAuditoria } from '../services/auditoria.service';
 import {
   CreateInspecaoBody,
   createInspecaoBodySchema,
@@ -319,6 +320,25 @@ export class InspecoesController {
 
         const savedInspecao = await transactionalEntityManager.save(Inspecao, inspecao);
 
+        await registrarAuditoria(transactionalEntityManager, {
+          usuarioId: req.user!.userId,
+          plantaId: ordem.plantaId,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+          acao: 'INSPECAO_REGISTRADA',
+          entidadeTipo: 'inspecoes',
+          entidadeId: savedInspecao.id,
+          dadosAnteriores: null,
+          dadosNovos: {
+            ordemTesteId,
+            setorId,
+            tipoInspecao,
+            tipoLote,
+            resultado,
+            observacoes: observacoes || null,
+            descricao: `Inspeção de qualidade (${resultado}) registrada na ordem ${ordem.codigoBarras}.`,
+          },
+        });
+
         // Se for REPROVADO, executa o fluxo do Retrabalho Cirúrgico
         if (resultado === ResultadoInspecao.REPROVADO) {
           if (!setorDestinoId) {
@@ -383,7 +403,24 @@ export class InspecoesController {
           retrabalho.descricao = descricaoDefeito || observacoes || 'Retrabalho iniciado por rejeição em inspeção.';
           retrabalho.status = 'PENDENTE';
 
-          await transactionalEntityManager.save(Retrabalho, retrabalho);
+          const savedRetrabalho = await transactionalEntityManager.save(Retrabalho, retrabalho);
+
+          await registrarAuditoria(transactionalEntityManager, {
+            usuarioId: req.user!.userId,
+            plantaId: ordem.plantaId,
+            ipAddress: req.ip || req.socket.remoteAddress || null,
+            acao: 'RETRABALHO_REGISTRADO',
+            entidadeTipo: 'retrabalhos',
+            entidadeId: savedRetrabalho.id,
+            dadosAnteriores: null,
+            dadosNovos: {
+              ordemTesteId,
+              setorOrigemId: setorId,
+              setorDestinoId,
+              pecaId,
+              descricao: `Retrabalho registrado por reprovação em inspeção na ordem ${ordem.codigoBarras}.`,
+            },
+          });
 
           // 4. Busca o Rastreamento ativo no setor atual e altera seu status para EM_RETRABALHO
           const activeRast = await transactionalEntityManager.findOne(Rastreamento, {
@@ -567,7 +604,24 @@ export class InspecoesController {
         retrabalho.descricao = descricaoDefeito;
         retrabalho.status = 'PENDENTE';
 
-        return await transactionalEntityManager.save(Retrabalho, retrabalho);
+        const savedRetrabalho = await transactionalEntityManager.save(Retrabalho, retrabalho);
+        await registrarAuditoria(transactionalEntityManager, {
+          usuarioId: req.user!.userId,
+          plantaId: ordemPlantaId ?? null,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+          acao: 'RETRABALHO_REGISTRADO',
+          entidadeTipo: 'retrabalhos',
+          entidadeId: savedRetrabalho.id,
+          dadosAnteriores: null,
+          dadosNovos: {
+            ordemTesteId: inspecao.ordemTesteId,
+            setorOrigemId: inspecao.setorId,
+            setorDestinoId,
+            pecaId: divergencia.pecaId,
+            descricao: `Retrabalho cirúrgico aberto: ${descricaoDefeito}`,
+          },
+        });
+        return savedRetrabalho;
       });
 
       webSocketService.emit('dashboard:update', {});

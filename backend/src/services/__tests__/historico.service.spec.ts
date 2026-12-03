@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppDataSource } from '../../config/database';
-import { buscarMovimentacoes } from '../historico.service';
+import { buscarMovimentacoes, exportarMovimentacoesCsv } from '../historico.service';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -63,7 +63,9 @@ describe('buscarMovimentacoes', () => {
     const chamadas = vi.mocked(AppDataSource.query).mock.calls;
     const consultaPaginada = String(chamadas[0][0]);
     expect(consultaPaginada).toContain('evento.planta_id = $1');
-    expect(consultaPaginada).toContain("evento.entidade_tipo IN ('modelos', 'catalogo_pecas')");
+    expect(consultaPaginada).toContain(
+      "evento.entidade_tipo IN ('modelos', 'catalogo_pecas', 'marcas', 'config_opcoes', 'configuracoes_sistema', 'perfis', 'perfil_permissoes')",
+    );
     expect(consultaPaginada).toContain('evento.setor_id = $2');
     expect(consultaPaginada).toContain('rastreamento."tipoLote"');
     expect(consultaPaginada).toContain('inspecao."tipoInspecao"');
@@ -158,5 +160,142 @@ describe('buscarMovimentacoes', () => {
 
     expect(resultado.itens[0].rotuloAcao).toBe('Transferência parcial');
     expect(resultado.itens[1].rotuloAcao).toBe('Setor reaberto no fluxo parcial');
+  });
+
+  it('retorna bipagens e alterações de configurações/rotas na mesma timeline isolada por planta', async () => {
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([
+      {
+        id: 'auditoria:aud-rota-1',
+        data_hora: '2026-10-20T14:00:00.000Z',
+        categoria: 'MODELAGEM_ROTAS',
+        acao: 'ROTA_MODELO_ATUALIZADA',
+        descricao: 'Rota do modelo MOD-01 atualizada (v2) com 6 etapas.',
+        usuario_id: 'usr-mod',
+        usuario_nome: 'Modelista',
+        planta_id: 'planta-1',
+        planta_nome: 'Planta A',
+        setor_id: null,
+        setor_nome: null,
+        ordem_id: null,
+        codigo_ordem: null,
+        entidade_tipo: 'modelos',
+        entidade_id: 'mod-1',
+        dados_anteriores: { versao: 1 },
+        dados_novos: { versao: 2 },
+        detalhes: { versao: 2 },
+        responsavel_nome: null,
+        total_linhas: '3',
+      },
+      {
+        id: 'auditoria:aud-setor-1',
+        data_hora: '2026-10-20T13:30:00.000Z',
+        categoria: 'CONFIGURACAO',
+        acao: 'SETOR_ATUALIZADO',
+        descricao: 'Setor "Costura" atualizado (SLA padrão: 360 min, ativo: sim).',
+        usuario_id: 'usr-admin',
+        usuario_nome: 'Admin',
+        planta_id: 'planta-1',
+        planta_nome: 'Planta A',
+        setor_id: 'setor-costura',
+        setor_nome: 'Costura',
+        ordem_id: null,
+        codigo_ordem: null,
+        entidade_tipo: 'setores',
+        entidade_id: 'setor-costura',
+        dados_anteriores: { slaPadraoMin: 480 },
+        dados_novos: { slaPadraoMin: 360 },
+        detalhes: { slaPadraoMin: 360 },
+        responsavel_nome: null,
+        total_linhas: '3',
+      },
+      {
+        id: 'bipagem-entrada:rast-1',
+        data_hora: '2026-10-20T13:00:00.000Z',
+        categoria: 'BIPAGEM',
+        acao: 'BIPAGEM_ENTRADA',
+        descricao: 'Entrada registrada no setor',
+        usuario_id: 'usr-op',
+        usuario_nome: 'Operador',
+        planta_id: 'planta-1',
+        planta_nome: 'Planta A',
+        setor_id: 'setor-costura',
+        setor_nome: 'Costura',
+        ordem_id: 'ord-1',
+        codigo_ordem: 'OP-100',
+        entidade_tipo: 'rastreamentos',
+        entidade_id: 'rast-1',
+        dados_anteriores: null,
+        dados_novos: null,
+        detalhes: { tipoLote: 'LOTE_PRINCIPAL' },
+        responsavel_nome: null,
+        total_linhas: '3',
+      },
+    ]);
+
+    const resultado = await buscarMovimentacoes(
+      { acessoTodasPlantas: false, plantaId: 'planta-1' },
+      { pagina: 1, limite: 25, modulo: 'TODOS' },
+    );
+
+    expect(resultado.itens).toHaveLength(3);
+    expect(resultado.itens.map((i) => i.acao)).toEqual([
+      'ROTA_MODELO_ATUALIZADA',
+      'SETOR_ATUALIZADO',
+      'BIPAGEM_ENTRADA',
+    ]);
+    expect(resultado.itens[0].rotuloAcao).toBe('Rota do modelo atualizada');
+    expect(resultado.itens[1].rotuloAcao).toBe('Setor atualizado');
+    const sql = String(vi.mocked(AppDataSource.query).mock.calls[0][0]);
+    expect(sql).toContain('evento.planta_id = $1');
+  });
+
+  it('aplica corretamente filtros por módulo (PRODUCAO, MODELAGEM_ROTAS, CONFIGURACOES, RBAC)', async () => {
+    vi.mocked(AppDataSource.query).mockResolvedValue([]);
+
+    await buscarMovimentacoes({ acessoTodasPlantas: true, plantaId: null }, { pagina: 1, limite: 10, modulo: 'PRODUCAO' });
+    await buscarMovimentacoes({ acessoTodasPlantas: true, plantaId: null }, { pagina: 1, limite: 10, modulo: 'MODELAGEM_ROTAS' });
+    await buscarMovimentacoes({ acessoTodasPlantas: true, plantaId: null }, { pagina: 1, limite: 10, modulo: 'CONFIGURACOES' });
+    await buscarMovimentacoes({ acessoTodasPlantas: true, plantaId: null }, { pagina: 1, limite: 10, modulo: 'RBAC' });
+
+    const calls = vi.mocked(AppDataSource.query).mock.calls;
+    expect(String(calls[0][0])).toContain("evento.categoria IN ('BIPAGEM', 'CORTE_APOIO', 'CHECKLIST')");
+    expect(String(calls[1][0])).toContain("evento.categoria = 'MODELAGEM_ROTAS'");
+    expect(String(calls[2][0])).toContain("evento.categoria = 'CONFIGURACAO'");
+    expect(String(calls[3][0])).toContain("evento.categoria = 'RBAC'");
+  });
+
+  it('exporta movimentações em CSV respeitando escopo e sanitizando fórmulas', async () => {
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([
+      {
+        id: 'auditoria:1',
+        data_hora: '2026-10-20T14:00:00.000Z',
+        categoria: 'CONFIGURACAO',
+        acao: 'SETOR_ATUALIZADO',
+        descricao: '=CMD() Teste',
+        usuario_id: 'u1',
+        usuario_nome: 'Admin',
+        planta_id: 'planta-1',
+        planta_nome: 'Planta A',
+        setor_id: 's1',
+        setor_nome: 'Costura',
+        ordem_id: null,
+        codigo_ordem: null,
+        entidade_tipo: 'setores',
+        entidade_id: 's1',
+        dados_anteriores: null,
+        dados_novos: null,
+        detalhes: null,
+        responsavel_nome: null,
+        total_linhas: '1',
+      },
+    ]);
+
+    const csv = await exportarMovimentacoesCsv(
+      { acessoTodasPlantas: false, plantaId: 'planta-1' },
+      { pagina: 1, limite: 100, modulo: 'CONFIGURACOES' },
+    );
+
+    expect(csv).toContain('Data/Hora;Categoria;Ação;Descrição');
+    expect(csv).toContain(`"'=CMD() Teste"`);
   });
 });

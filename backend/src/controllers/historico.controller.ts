@@ -13,7 +13,9 @@ import {
   buscarSetorHistorico,
   CategoriaHistorico,
   EscopoHistorico,
+  exportarMovimentacoesCsv,
   FiltrosHistorico,
+  ModuloHistorico,
 } from '../services/historico.service';
 import {
   FiltrosMovimentacoesHistoricoQuery,
@@ -84,7 +86,8 @@ export class HistoricoController {
         filtrosMovimentacoesHistoricoQuerySchema.parse(req.query ?? {});
       const filtros: FiltrosHistorico = {
         ...query,
-        categoria: query.categoria as CategoriaHistorico | undefined,
+        categoria: query.categoria as CategoriaHistorico | ModuloHistorico | undefined,
+        modulo: query.modulo as ModuloHistorico | undefined,
       };
       const escopo = await this.resolverEscopo(req, filtros.plantaId);
 
@@ -101,6 +104,37 @@ export class HistoricoController {
       return res.json(await buscarMovimentacoes(escopo, filtros));
     } catch (error) {
       return this.responderErro(error, res, 'Erro ao buscar movimentações');
+    }
+  };
+
+  public exportarMovimentacoes = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const query =
+        (res.locals?.validated?.query as FiltrosMovimentacoesHistoricoQuery | undefined) ??
+        filtrosMovimentacoesHistoricoQuerySchema.parse(req.query ?? {});
+      const filtros: FiltrosHistorico = {
+        ...query,
+        categoria: query.categoria as CategoriaHistorico | ModuloHistorico | undefined,
+        modulo: query.modulo as ModuloHistorico | undefined,
+      };
+      const escopo = await this.resolverEscopo(req, filtros.plantaId);
+
+      if (filtros.setorId) {
+        const setor = await buscarSetorHistorico(filtros.setorId);
+        if (!setor) {
+          return res.status(400).json({ error: 'O setor informado não foi encontrado.', code: 'SETOR_INVALIDO' });
+        }
+        if (escopo.plantaId && setor.plantaId !== escopo.plantaId) {
+          throw new PlantaScopeError('O setor informado está fora do escopo autorizado.');
+        }
+      }
+
+      const csv = await exportarMovimentacoesCsv(escopo, filtros);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="historico-movimentacoes.csv"');
+      return res.status(200).send(`\uFEFF${csv}`);
+    } catch (error) {
+      return this.responderErro(error, res, 'Erro ao exportar movimentações');
     }
   };
 }
