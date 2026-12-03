@@ -9,6 +9,7 @@ import StatusBadge from '../components/ui/StatusBadge.vue'
 
 type CategoriaHistorico =
   | 'CONFIGURACAO'
+  | 'MODELAGEM_ROTAS'
   | 'ORDEM'
   | 'BIPAGEM'
   | 'QUALIDADE'
@@ -16,6 +17,16 @@ type CategoriaHistorico =
   | 'RETRABALHO'
   | 'CHECKLIST'
   | 'CORTE_APOIO'
+  | 'RBAC'
+
+type ModuloHistorico =
+  | 'TODOS'
+  | 'MODELAGEM_ROTAS'
+  | 'PRODUCAO'
+  | 'ORDENS'
+  | 'QUALIDADE'
+  | 'CONFIGURACOES'
+  | 'RBAC'
 
 interface OpcaoHistorico {
   id: string
@@ -30,7 +41,18 @@ interface OpcoesFiltro {
   plantas: OpcaoHistorico[]
   setores: OpcaoHistorico[]
   categorias: Array<{ chave: CategoriaHistorico; nome: string }>
+  modulos: Array<{ chave: ModuloHistorico; nome: string }>
 }
+
+const CATEGORIAS_MODULO: Array<{ chave: ModuloHistorico; label: string }> = [
+  { chave: 'TODOS', label: 'Todos' },
+  { chave: 'MODELAGEM_ROTAS', label: 'Modelagem e Rotas' },
+  { chave: 'PRODUCAO', label: 'Produção' },
+  { chave: 'ORDENS', label: 'Ordens' },
+  { chave: 'QUALIDADE', label: 'Qualidade' },
+  { chave: 'CONFIGURACOES', label: 'Configurações' },
+  { chave: 'RBAC', label: 'Acessos' },
+]
 
 interface EventoHistorico {
   id: string
@@ -56,11 +78,13 @@ const opcoes = ref<OpcoesFiltro>({
   plantas: [],
   setores: [],
   categorias: [],
+  modulos: [],
 })
 const filtros = ref({
   plantaId: '',
   setorId: '',
   categoria: '' as CategoriaHistorico | '',
+  modulo: 'TODOS' as ModuloHistorico,
   dataInicio: '',
   dataFim: '',
   busca: '',
@@ -99,6 +123,7 @@ async function carregarOpcoes() {
       plantas: Array.isArray(data.plantas) ? data.plantas : [],
       setores: Array.isArray(data.setores) ? data.setores : [],
       categorias: Array.isArray(data.categorias) ? data.categorias : [],
+      modulos: Array.isArray(data.modulos) ? data.modulos : [],
     }
   } catch {
     erroFiltros.value = true
@@ -124,7 +149,11 @@ async function carregarEventos() {
   }
   if (filtros.value.plantaId) params.plantaId = filtros.value.plantaId
   if (filtros.value.setorId) params.setorId = filtros.value.setorId
-  if (filtros.value.categoria) params.categoria = filtros.value.categoria
+  if (filtros.value.modulo && filtros.value.modulo !== 'TODOS') {
+    params.modulo = filtros.value.modulo
+  } else if (filtros.value.categoria) {
+    params.categoria = filtros.value.categoria
+  }
   if (filtros.value.dataInicio) params.dataInicio = filtros.value.dataInicio
   if (filtros.value.dataFim) params.dataFim = filtros.value.dataFim
   if (filtros.value.busca.trim()) params.busca = filtros.value.busca.trim()
@@ -152,8 +181,24 @@ async function aplicarFiltros() {
   await carregarEventos()
 }
 
+async function selecionarModulo(modulo: ModuloHistorico) {
+  if (filtros.value.modulo === modulo) return
+  filtros.value.modulo = modulo
+  filtros.value.categoria = ''
+  pagina.value = 1
+  await carregarEventos()
+}
+
 async function limparFiltros() {
-  filtros.value = { plantaId: '', setorId: '', categoria: '', dataInicio: '', dataFim: '', busca: '' }
+  filtros.value = {
+    plantaId: '',
+    setorId: '',
+    categoria: '',
+    modulo: 'TODOS',
+    dataInicio: '',
+    dataFim: '',
+    busca: '',
+  }
   pagina.value = 1
   await carregarOpcoes()
   await carregarEventos()
@@ -206,6 +251,16 @@ function formatarTipoEntidade(tipo: string) {
     retrabalhos: 'Retrabalho',
     etapas_corte: 'Etapa de Corte',
     etapas_apoio: 'Etapa de Apoio',
+    setores: 'Setor',
+    plantas: 'Planta',
+    configuracoes_sistema: 'Configuração do sistema',
+    config_opcoes: 'Catálogo auxiliar',
+    marcas: 'Marca',
+    perfis: 'Perfil de acesso',
+    perfil_permissoes: 'Permissões RBAC',
+    usuarios: 'Usuário',
+    eventos_transferencia: 'Transferência',
+    rotas_modelo: 'Rota de modelo',
   }
   return nomes[tipo] ?? tipo.replace(/_/g, ' ')
 }
@@ -241,7 +296,21 @@ onUnmounted(() => {
       </template>
     </PageHeader>
 
-    <form class="mt-4" @submit.prevent="aplicarFiltros">
+    <div class="category-pills" role="group" aria-label="Filtrar histórico por categoria">
+      <button
+        v-for="cat in CATEGORIAS_MODULO"
+        :key="cat.chave"
+        type="button"
+        class="category-pill"
+        :class="{ 'category-pill--active': filtros.modulo === cat.chave }"
+        :aria-pressed="filtros.modulo === cat.chave"
+        @click="selecionarModulo(cat.chave)"
+      >
+        {{ cat.label }}
+      </button>
+    </div>
+
+    <form class="mt-2" @submit.prevent="aplicarFiltros">
       <FilterBar
         v-model="filtros.busca"
         placeholder="Ordem, pessoa, evento ou setor"
@@ -274,17 +343,6 @@ onUnmounted(() => {
           >
             <option value="">Todos os setores</option>
             <option v-for="setor in setoresVisiveis" :key="setor.id" :value="setor.id">{{ setor.nome }}</option>
-          </select>
-
-          <select
-            v-model="filtros.categoria"
-            aria-label="Categoria"
-            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
-          >
-            <option value="">Todas categorias</option>
-            <option v-for="categoria in opcoes.categorias" :key="categoria.chave" :value="categoria.chave">
-              {{ categoria.nome }}
-            </option>
           </select>
 
           <input
@@ -356,7 +414,7 @@ onUnmounted(() => {
               <p class="event-description">{{ evento.descricao }}</p>
             </div>
             <div class="event-meta">
-              <span>{{ evento.usuario?.nome || (evento.responsavel ? `Responsável: ${evento.responsavel}` : 'Usuário não identificado') }}</span>
+              <span>{{ evento.usuario?.nome || (evento.responsavel ? `Responsável: ${evento.responsavel}` : 'Sistema') }}</span>
               <span v-if="evento.planta?.nome">{{ evento.planta.nome }}</span>
               <span v-if="evento.setor?.nome">{{ evento.setor.nome }}</span>
               <span v-if="evento.ordem?.codigoBarras">Ordem {{ evento.ordem.codigoBarras }}</span>
@@ -415,6 +473,47 @@ onUnmounted(() => {
   width: 100%;
   padding: 0 0 1.5rem;
   color: #172033;
+}
+
+.category-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+.category-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.125rem;
+  padding: 0.35rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #475569;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.category-pill:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.category-pill--active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.category-pill--active:hover {
+  background: #1e293b;
+  border-color: #1e293b;
+  color: #ffffff;
 }
 
 .page-header,

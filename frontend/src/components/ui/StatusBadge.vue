@@ -95,6 +95,7 @@ const STATUS_MAP: Record<string, { label: string; variant: StatusVariant }> = {
 
   // Categorias de Histórico
   CONFIGURACAO: { label: 'Configuração', variant: 'indigo' },
+  MODELAGEM_ROTAS: { label: 'Modelagem e Rotas', variant: 'indigo' },
   ORDEM: { label: 'Ordem', variant: 'info' },
   BIPAGEM: { label: 'Bipagem', variant: 'info' },
   QUALIDADE: { label: 'Qualidade', variant: 'success' },
@@ -102,6 +103,7 @@ const STATUS_MAP: Record<string, { label: string; variant: StatusVariant }> = {
   RETRABALHO: { label: 'Retrabalho', variant: 'orange' },
   CHECKLIST: { label: 'Checklist', variant: 'success' },
   CORTE_APOIO: { label: 'Corte e Apoio', variant: 'purple' },
+  RBAC: { label: 'RBAC e Acessos', variant: 'warning' },
 }
 
 const VARIANT_CLASSES: Record<StatusVariant, { pill: string; dot: string }> = {
