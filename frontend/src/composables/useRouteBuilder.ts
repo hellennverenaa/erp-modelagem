@@ -595,9 +595,16 @@ export function useRouteBuilder(
     }
 
     const maquinas = maquinasAtivas.value
-    if (!maquinas.lectra || !maquinas.ponte) {
+    const temCorteValido =
+      maquinas.lectra ||
+      maquinas.ponte ||
+      maquinas.atom ||
+      maquinas.cn ||
+      maquinas.couro ||
+      maquinas.laser
+    if (!temCorteValido) {
       showToast(
-        'Vincule ao menos uma peça a Lectra e uma à Ponte antes de montar a rota.',
+        'Vincule ao menos uma peça a um sub-setor de corte válido antes de montar a rota.',
         'error',
       )
       return
@@ -617,8 +624,8 @@ export function useRouteBuilder(
       'Navalha',
       ...(toggleSerigrafia.value ? ['Telas'] : []),
       'Corte Dublagem',
-      'Corte Ponte',
-      'Corte Lectra',
+      ...(maquinas.ponte ? ['Corte Ponte'] : []),
+      ...(maquinas.lectra ? ['Corte Lectra'] : []),
       ...(maquinas.atom ? ['Corte Atom'] : []),
       ...(maquinas.cn ? ['Corte CN'] : []),
       ...(maquinas.couro ? ['Corte Couro'] : []),
@@ -678,20 +685,24 @@ export function useRouteBuilder(
     })
 
     const subsetoresOrdem = currentOrdem
-    rotaSalvar.push({
-      setorId: getId('Corte Ponte'),
-      ordem: subsetoresOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'PARALELO',
-      bipagemApenasSaida: false,
-    })
-    rotaSalvar.push({
-      setorId: getId('Corte Lectra'),
-      ordem: subsetoresOrdem,
-      obrigatorio: true,
-      tipoExecucao: 'PARALELO',
-      bipagemApenasSaida: false,
-    })
+    if (maquinas.ponte) {
+      rotaSalvar.push({
+        setorId: getId('Corte Ponte'),
+        ordem: subsetoresOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'PARALELO',
+        bipagemApenasSaida: false,
+      })
+    }
+    if (maquinas.lectra) {
+      rotaSalvar.push({
+        setorId: getId('Corte Lectra'),
+        ordem: subsetoresOrdem,
+        obrigatorio: true,
+        tipoExecucao: 'PARALELO',
+        bipagemApenasSaida: false,
+      })
+    }
     if (maquinas.atom) {
       rotaSalvar.push({
         setorId: getId('Corte Atom'),

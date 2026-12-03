@@ -116,6 +116,7 @@ const emit = defineEmits<{
                 style="margin-top: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.375rem"
               >
                 <span
+                  v-if="maquinasAtivas.ponte"
                   class="badge badge--fixo"
                   style="
                     font-size: 0.6875rem;
@@ -127,6 +128,7 @@ const emit = defineEmits<{
                   Ponte
                 </span>
                 <span
+                  v-if="maquinasAtivas.lectra"
                   class="badge badge--fixo"
                   style="
                     font-size: 0.6875rem;
