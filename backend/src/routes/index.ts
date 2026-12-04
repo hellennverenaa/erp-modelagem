@@ -44,11 +44,13 @@ router.use('/corte', verificaToken, exigirPermissao('TELA_BIPAGEM'), corteRoutes
 router.use('/apoio', verificaToken, exigirPermissao('TELA_BIPAGEM'), apoioRoutes);
 router.use('/ocorrencias', verificaToken, exigirPermissao('TELA_BIPAGEM'), ocorrenciasRoutes);
 router.use('/dossies', verificaToken, exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']), dossieRoutes);
-router.use('/configuracoes', verificaToken, exigirAlgumaPermissao([
+router.use('/configuracoes', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
 ]), configuracoesRoutes);
-router.use('/config', verificaToken, exigirAlgumaPermissao([
+router.use('/config', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
 ]), configuracoesRoutes);
 router.use('/dashboard', verificaToken, exigirPermissao('TELA_TORRE_CONTROLE'), dashboardRoutes);
 router.use('/admin', verificaToken, adminRoutes);

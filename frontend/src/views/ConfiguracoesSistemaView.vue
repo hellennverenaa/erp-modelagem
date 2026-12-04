@@ -5,28 +5,23 @@ import {
   Building2,
   Workflow,
   Tag,
-  ShieldCheck,
-  Activity,
   RefreshCw,
   Plus,
-  X,
-  Check,
   AlertCircle,
   CheckCircle2,
   XCircle,
-  GitFork,
-  Clock,
-  ChevronRight,
   Loader2
 } from '@lucide/vue'
-import { useConfiguracoesSistema } from '../composables/useConfiguracoesSistema'
+import {
+  MARCAS_CATALOGO_SLUG,
+  type UnidadeSla,
+  useConfiguracoesSistema,
+} from '../composables/useConfiguracoesSistema'
 import ConfigEditModal from '../components/configuracoes/ConfigEditModal.vue'
 import ConfigNovaOpcaoModal from '../components/configuracoes/ConfigNovaOpcaoModal.vue'
-import ConfigHistoricoTab from '../components/configuracoes/ConfigHistoricoTab.vue'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
 
 const {
   activeTab,
@@ -43,9 +38,14 @@ const {
   plantaFiltroSetores,
   slaDrafts,
   savingSetorSlaId,
+  mutatingPlantaId,
+  mutatingSetorId,
+  mutatingTransicaoId,
+  mutatingOpcaoId,
+  mutatingMarcaId,
   searchFluxo,
-  searchHistorico,
   selectedCategoriaSlug,
+  isMarcasTab,
   showEditModal,
   editingConfig,
   editValor,
@@ -61,24 +61,28 @@ const {
   configsSlasQualidade,
   transicoesFiltradas,
   categoriaAtiva,
-  historicoFiltrado,
+  opcoesCategoriaAtiva,
   carregarTodosDados,
-  formatarValorVisual,
-  formatarSlaMinutos,
-  updateSlaDraft,
+  apresentarConfiguracao,
+  formatarIdentificadorFluxo,
+  formatarPermissaoFluxo,
+  updateSlaDraftValor,
+  updateSlaDraftUnidade,
   getSlaDraftTotal,
   salvarSlaSetor,
   abrirModalEdicao,
   fecharModalEdicao,
   salvarEdicaoConfiguracao,
-  toggleConfiguracaoBooleana,
   toggleStatusPlanta,
   toggleStatusSetor,
   toggleFlagTransicao,
   toggleStatusOpcao,
+  excluirOpcao,
   abrirModalNovaOpcao,
   fecharModalNovaOpcao,
   salvarNovaOpcao,
+  toggleStatusMarca,
+  excluirMarca,
   recarregarMarcas,
 } = useConfiguracoesSistema()
 </script>
@@ -88,7 +92,7 @@ const {
     <!-- Header Principal -->
     <PageHeader
       title="Configurações do Sistema"
-      subtitle="Gestão unificada de parâmetros industriais, regras da esteira, plantas, SLAs e catálogos auxiliares."
+      subtitle="Plantas, setores, parâmetros operacionais, catálogos e regras da esteira."
       :icon="Settings"
       :breadcrumbs="[{ label: 'Administração' }, { label: 'Configurações' }]"
     >
@@ -106,19 +110,8 @@ const {
       </template>
     </PageHeader>
 
-    <!-- Barra de Navegação por Abas (Accessible Tablist) -->
+    <!-- Barra de Navegação por Abas (4 Abas Claras) -->
     <nav class="config-tabs-nav" role="tablist" aria-label="Abas de Configuração">
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === 'geral'"
-        :class="['tab-btn', { active: activeTab === 'geral' }]"
-        @click="activeTab = 'geral'"
-      >
-        <Sliders :size="16" />
-        <span>Geral & Industrial</span>
-      </button>
-
       <button
         type="button"
         role="tab"
@@ -126,19 +119,19 @@ const {
         :class="['tab-btn', { active: activeTab === 'plantas_setores' }]"
         @click="activeTab = 'plantas_setores'"
       >
-        <Building2 :size="16" />
+        <Building2 :size="16" aria-hidden="true" />
         <span>Plantas e Setores</span>
       </button>
 
       <button
         type="button"
         role="tab"
-        :aria-selected="activeTab === 'regras_fluxo'"
-        :class="['tab-btn', { active: activeTab === 'regras_fluxo' }]"
-        @click="activeTab = 'regras_fluxo'"
+        :aria-selected="activeTab === 'parametros'"
+        :class="['tab-btn', { active: activeTab === 'parametros' }]"
+        @click="activeTab = 'parametros'"
       >
-        <Workflow :size="16" />
-        <span>Regras de Fluxo & Esteira</span>
+        <Sliders :size="16" aria-hidden="true" />
+        <span>Parâmetros</span>
       </button>
 
       <button
@@ -148,130 +141,44 @@ const {
         :class="['tab-btn', { active: activeTab === 'catalogos' }]"
         @click="activeTab = 'catalogos'"
       >
-        <Tag :size="16" />
-        <span>Catálogos Auxiliares</span>
+        <Tag :size="16" aria-hidden="true" />
+        <span>Catálogos e Marcas</span>
       </button>
 
       <button
         type="button"
         role="tab"
-        :aria-selected="activeTab === 'slas_qualidade'"
-        :class="['tab-btn', { active: activeTab === 'slas_qualidade' }]"
-        @click="activeTab = 'slas_qualidade'"
+        :aria-selected="activeTab === 'regras_fluxo'"
+        :class="['tab-btn', { active: activeTab === 'regras_fluxo' }]"
+        @click="activeTab = 'regras_fluxo'"
       >
-        <ShieldCheck :size="16" />
-        <span>SLAs & Qualidade</span>
-      </button>
-
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="activeTab === 'historico'"
-        :class="['tab-btn', { active: activeTab === 'historico' }]"
-        @click="activeTab = 'historico'"
-      >
-        <Activity :size="16" />
-        <span>Auditoria & Histórico</span>
+        <Workflow :size="16" aria-hidden="true" />
+        <span>Regras da Esteira</span>
       </button>
     </nav>
 
     <!-- Conteúdo Principal -->
     <main class="config-content">
-      <!-- ─── ABA 1: Geral & Parâmetros Industriais ────────────────────── -->
-      <section v-if="activeTab === 'geral'" class="tab-pane" aria-labelledby="aba-geral">
+      <!-- ─── ABA 1: Plantas e Setores (Empilhado 100% Largura) ─────────── -->
+      <section v-if="activeTab === 'plantas_setores'" class="tab-pane">
         <div class="pane-header">
-          <div>
-            <h2 class="pane-title">Parâmetros Gerais e Industriais</h2>
-            <p class="pane-subtitle">
-              Regras centrais de produção, emissão de etiquetas e parametrizações fabris com versionamento.
-            </p>
-          </div>
-        </div>
-
-        <div v-if="loading" class="loading-state">
-          <Loader2 :size="28" class="spin-anim" />
-          <span>Carregando parâmetros...</span>
-        </div>
-
-        <div v-else class="config-cards-grid">
-          <div
-            v-for="config in configsGerais"
-            :key="config.id"
-            class="config-card"
-            :class="{ 'card-disabled': !config.ativo }"
-          >
-            <div class="card-top">
-              <span class="category-pill">{{ config.categoria.toUpperCase() }}</span>
-              <span class="scope-pill">Escopo {{ config.escopo }}</span>
-              <span class="version-tag">v{{ config.versao }}</span>
-            </div>
-
-            <div class="card-body">
-              <h3 class="config-key">{{ config.chave }}</h3>
-              <p class="config-desc">{{ config.descricao }}</p>
-
-              <div class="config-value-box">
-                <span class="value-label">Valor Vigente:</span>
-                <span
-                  class="value-content"
-                  :class="{
-                    'bool-true': config.tipo === 'boolean' && config.valorJson === true,
-                    'bool-false': config.tipo === 'boolean' && config.valorJson === false
-                  }"
-                >
-                  {{ formatarValorVisual(config.valorJson) }}
-                </span>
-              </div>
-            </div>
-
-            <div class="card-footer">
-              <div v-if="config.tipo === 'boolean'" class="toggle-wrap">
-                <button
-                  type="button"
-                  class="btn-toggle"
-                  :class="{ active: config.valorJson === true }"
-                  :disabled="!podeEditar || !config.editavel"
-                  @click="toggleConfiguracaoBooleana(config)"
-                  :title="config.valorJson ? 'Clique para desativar' : 'Clique para ativar'"
-                >
-                  <span class="toggle-indicator"></span>
-                  <span class="toggle-text">{{ config.valorJson ? 'ATIVADO' : 'DESATIVADO' }}</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                class="btn-edit"
-                :disabled="!podeEditar || !config.editavel"
-                @click="abrirModalEdicao(config)"
-              >
-                <span>Ajustar Parâmetro</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ─── ABA 2: Plantas e Setores ─────────────────────────────────── -->
-      <section v-else-if="activeTab === 'plantas_setores'" class="tab-pane">
-        <div class="pane-header">
-          <div>
-            <h2 class="pane-title">Plantas Industriais e Setores Fabris</h2>
-            <p class="pane-subtitle">
-              Configuração de unidades fabris, alinhamento sequencial da esteira e ativação de etapas.
-            </p>
-          </div>
+          <h2 class="pane-title">Plantas e Setores</h2>
           <div class="stats-pills">
             <span class="stat-pill"><strong>{{ plantas.length }}</strong> Plantas</span>
             <span class="stat-pill"><strong>{{ setores.length }}</strong> Setores</span>
           </div>
         </div>
 
-        <div class="split-tables-grid">
-          <!-- Coluna 1: Plantas -->
+        <div v-if="loading" class="loading-state">
+          <Loader2 :size="28" class="spin-anim" />
+          <span>Carregando plantas e setores...</span>
+        </div>
+
+        <div v-else class="stacked-panels">
+          <!-- Bloco Superior: Plantas Fabris -->
           <div class="panel-section">
             <div class="section-title-wrap">
-              <Building2 :size="18" />
+              <Building2 :size="18" aria-hidden="true" />
               <h3>Plantas Fabris</h3>
             </div>
             <div class="table-container">
@@ -280,34 +187,43 @@ const {
                   <tr>
                     <th>Nome da Planta</th>
                     <th>Localidade</th>
-                    <th style="width: 100px; text-align: center;">Status</th>
+                    <th style="width: 110px; text-align: center;">Status</th>
+                    <th style="width: 130px; text-align: right;">Ações</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="p in plantas" :key="p.id">
-                    <td class="font-bold text-slate-800">{{ p.nome }}</td>
+                    <td class="font-semibold text-slate-900">{{ p.nome }}</td>
                     <td class="text-slate-500">{{ p.cidade ? `${p.cidade}/${p.estado || ''}` : '-' }}</td>
                     <td style="text-align: center;">
+                      <span class="neutral-badge" :class="{ 'is-muted': !p.ativo }">
+                        {{ p.ativo ? 'Ativa' : 'Inativa' }}
+                      </span>
+                    </td>
+                    <td style="text-align: right;">
                       <button
                         type="button"
-                        class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
-                        :disabled="!podeEditar"
+                        class="btn-action-neutral"
+                        :disabled="!podeEditar || mutatingPlantaId === p.id"
                         @click="toggleStatusPlanta(p)"
                       >
-                        <StatusBadge :status="p.ativo ? 'ATIVA' : 'INATIVA'" size="xs" />
+                        {{ mutatingPlantaId === p.id ? 'Salvando...' : (p.ativo ? 'Inativar' : 'Ativar') }}
                       </button>
                     </td>
+                  </tr>
+                  <tr v-if="plantas.length === 0">
+                    <td colspan="4" class="empty-cell">Nenhuma planta cadastrada no sistema.</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </div>
 
-          <!-- Coluna 2: Setores -->
+          <!-- Bloco Inferior: Setores da Linha de Produção (5 colunas limpas) -->
           <div class="panel-section">
             <div class="section-title-wrap" style="justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
               <div style="display: flex; align-items: center; gap: 0.5rem;">
-                <Workflow :size="18" />
+                <Workflow :size="18" aria-hidden="true" />
                 <h3>Setores da Linha de Produção ({{ setoresVisiveis.length }})</h3>
               </div>
               <select
@@ -324,52 +240,48 @@ const {
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th style="width: 60px;">Ordem</th>
+                    <th style="width: 72px; text-align: center;">Ordem</th>
                     <th>Setor</th>
-                    <th>Tipo</th>
-                    <th>SLA Padrão (h / min)</th>
-                    <th style="width: 80px; text-align: center;">Condicional</th>
-                    <th style="width: 90px; text-align: center;">Status</th>
+                    <th style="width: 140px;">Regra</th>
+                    <th style="width: 240px;">Tempo Padrão</th>
+                    <th style="width: 170px; text-align: right;">Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="s in setoresVisiveis" :key="s.id">
-                    <td class="font-mono text-center font-bold text-slate-700">#{{ s.ordemFluxo }}</td>
-                    <td class="font-medium text-slate-800">{{ s.nome }}</td>
-                    <td>
-                      <span class="sub-pill">{{ s.tipoOpcaoLabel || s.tipoOpcaoValor || '-' }}</span>
+                    <td class="font-mono text-center font-semibold text-slate-700 whitespace-nowrap">#{{ s.ordemFluxo }}</td>
+                    <td class="font-medium text-slate-900 whitespace-nowrap">{{ s.nome }}</td>
+                    <td class="whitespace-nowrap">
+                      <span class="text-xs font-medium text-slate-600">
+                        {{ s.isCondicional ? 'Condicional' : 'Obrigatório' }}
+                      </span>
                     </td>
-                    <td>
-                      <div class="flex items-center gap-1.5">
+                    <td class="whitespace-nowrap">
+                      <div class="inline-flex items-center gap-1.5">
                         <input
                           type="number"
-                          min="0"
-                          max="168"
-                          class="w-12 rounded border border-slate-300 px-1.5 py-1 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums"
-                          :value="slaDrafts[s.id]?.horas ?? 8"
+                          min="1"
+                          :max="slaDrafts[s.id]?.unidade === 'h' ? 168 : 10080"
+                          class="w-16 rounded border border-slate-300 px-2 py-1 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums"
+                          :value="slaDrafts[s.id]?.valor ?? 8"
                           :disabled="!podeEditar || savingSetorSlaId === s.id"
-                          :aria-label="`Horas SLA padrão de ${s.nome}`"
-                          @input="updateSlaDraft(s.id, 'horas', ($event.target as HTMLInputElement).value)"
+                          :aria-label="`Tempo padrão de ${s.nome}`"
+                          @input="updateSlaDraftValor(s.id, ($event.target as HTMLInputElement).value)"
                         />
-                        <span class="text-xs text-slate-500">h</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="59"
-                          class="w-12 rounded border border-slate-300 px-1.5 py-1 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums"
-                          :value="slaDrafts[s.id]?.minutos ?? 0"
+                        <select
+                          class="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-medium text-slate-700"
+                          :value="slaDrafts[s.id]?.unidade ?? 'h'"
                           :disabled="!podeEditar || savingSetorSlaId === s.id"
-                          :aria-label="`Minutos SLA padrão de ${s.nome}`"
-                          @input="updateSlaDraft(s.id, 'minutos', ($event.target as HTMLInputElement).value)"
-                        />
-                        <span class="text-xs text-slate-500">m</span>
-                        <span class="ml-1 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                          ({{ formatarSlaMinutos(s.slaPadraoMin) }})
-                        </span>
+                          :aria-label="`Unidade do tempo padrão de ${s.nome}`"
+                          @change="updateSlaDraftUnidade(s.id, ($event.target as HTMLSelectElement).value as UnidadeSla)"
+                        >
+                          <option value="h">h</option>
+                          <option value="min">min</option>
+                        </select>
                         <button
                           v-if="podeEditar && getSlaDraftTotal(s.id) !== (s.slaPadraoMin || 480)"
                           type="button"
-                          class="ml-1 rounded bg-brand-primary px-2 py-1 text-[11px] font-bold text-white hover:bg-brand-primary-hover disabled:opacity-50"
+                          class="btn-save-inline"
                           :disabled="savingSetorSlaId === s.id"
                           @click="salvarSlaSetor(s)"
                         >
@@ -377,20 +289,24 @@ const {
                         </button>
                       </div>
                     </td>
-                    <td style="text-align: center;">
-                      <span v-if="s.isCondicional" class="badge-tag-amber">Condicional</span>
-                      <span v-else class="text-slate-400 text-xs">Padrão</span>
+                    <td class="whitespace-nowrap" style="text-align: right;">
+                      <div class="inline-flex items-center justify-end gap-2">
+                        <span class="text-xs" :class="s.ativo ? 'text-slate-700 font-medium' : 'text-slate-400'">
+                          {{ s.ativo ? 'Ativo' : 'Inativo' }}
+                        </span>
+                        <button
+                          type="button"
+                          class="btn-action-neutral"
+                          :disabled="!podeEditar || mutatingSetorId === s.id"
+                          @click="toggleStatusSetor(s)"
+                        >
+                          {{ mutatingSetorId === s.id ? 'Salvando...' : (s.ativo ? 'Inativar' : 'Ativar') }}
+                        </button>
+                      </div>
                     </td>
-                    <td style="text-align: center;">
-                      <button
-                        type="button"
-                        class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
-                        :disabled="!podeEditar"
-                        @click="toggleStatusSetor(s)"
-                      >
-                        <StatusBadge :status="s.ativo ? 'ATIVO' : 'INATIVO'" size="xs" />
-                      </button>
-                    </td>
+                  </tr>
+                  <tr v-if="setoresVisiveis.length === 0">
+                    <td colspan="5" class="empty-cell">Nenhum setor encontrado.</td>
                   </tr>
                 </tbody>
               </table>
@@ -399,230 +315,147 @@ const {
         </div>
       </section>
 
-      <!-- ─── ABA 3: Regras de Fluxo e Transições ───────────────────────── -->
-      <section v-else-if="activeTab === 'regras_fluxo'" class="tab-pane">
+      <!-- ─── ABA 2: Parâmetros (Lista Vertical Limpa) ──────────────────── -->
+      <section v-else-if="activeTab === 'parametros'" class="tab-pane">
         <div class="pane-header">
-          <div>
-            <h2 class="pane-title">Matriz de Transições de Fluxo</h2>
-            <p class="pane-subtitle">
-              Validações formais do ciclo de vida da ordem de teste. Garante integridade de esteira e gates de qualidade.
-            </p>
-          </div>
-          <div class="dual-mode-badge" title="Arquitetura Task-048">
-            <GitFork :size="16" />
-            <span>Modo Dual: Fluxo Total & Transferências Parciais (Task-048)</span>
-          </div>
+          <h2 class="pane-title">Parâmetros do Sistema</h2>
         </div>
 
-        <!-- Banner Explicativo da Máquina de Estados -->
-        <div class="workflow-banner">
-          <div class="workflow-chain">
-            <div class="chain-step">
-              <span class="step-num">01</span>
-              <span class="step-label">Modelagem</span>
-            </div>
-            <ChevronRight :size="16" class="chain-arrow" />
-            <div class="chain-step">
-              <span class="step-num">02</span>
-              <span class="step-label">Almoxarifado</span>
-            </div>
-            <ChevronRight :size="16" class="chain-arrow" />
-            <div class="chain-step">
-              <span class="step-num">03</span>
-              <span class="step-label">Corte</span>
-            </div>
-            <ChevronRight :size="16" class="chain-arrow" />
-            <div class="chain-step highlight-step">
-              <span class="step-num">04</span>
-              <span class="step-label">Inspeção Qualidade</span>
-            </div>
-            <ChevronRight :size="16" class="chain-arrow" />
-            <div class="chain-step">
-              <span class="step-num">05</span>
-              <span class="step-label">Apoio (Serigrafia/Bordado)</span>
-            </div>
-            <ChevronRight :size="16" class="chain-arrow" />
-            <div class="chain-step">
-              <span class="step-num">06</span>
-              <span class="step-label">Expedição</span>
-            </div>
-          </div>
+        <div v-if="loading" class="loading-state">
+          <Loader2 :size="28" class="spin-anim" />
+          <span>Carregando parâmetros...</span>
         </div>
 
-        <!-- Barra de Busca -->
-        <FilterBar
-          v-model="searchFluxo"
-          class="mb-3"
-          placeholder="Buscar por status de origem, destino ou ação..."
-          aria-label="Filtrar transições"
-          :results-label="`${transicoesFiltradas.length} regras cadastradas`"
-        />
+        <div v-else class="params-stack">
+          <div class="params-section">
+            <h3 class="params-section-title">Produção e Etiquetas</h3>
+            <div class="params-list">
+              <div
+                v-for="config in configsGerais"
+                :key="config.id"
+                class="param-row"
+                :class="{ 'param-row-disabled': !config.ativo }"
+              >
+                <div class="param-info">
+                  <div class="param-title">{{ apresentarConfiguracao(config).titulo }}</div>
+                  <p class="param-desc">{{ apresentarConfiguracao(config).descricao }}</p>
+                </div>
+                <div class="param-actions">
+                  <span class="param-value">{{ apresentarConfiguracao(config).valorFormatado }}</span>
+                  <button
+                    type="button"
+                    class="btn-action-neutral"
+                    :disabled="!podeEditar || !config.editavel"
+                    @click="abrirModalEdicao(config)"
+                  >
+                    Alterar
+                  </button>
+                </div>
+              </div>
+              <div v-if="configsGerais.length === 0" class="param-empty">
+                Nenhum parâmetro de produção e etiquetas cadastrado.
+              </div>
+            </div>
+          </div>
 
-        <!-- Tabela de Transições -->
-        <div class="table-container">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width: 50px;">Seq</th>
-                <th>Status Origem</th>
-                <th>Ação Disparadora</th>
-                <th>Status Destino</th>
-                <th>Permissão Mínima</th>
-                <th style="text-align: center;">Exige Checklist</th>
-                <th style="text-align: center;">Bloqueia Divergência</th>
-                <th style="text-align: center; width: 90px;">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="t in transicoesFiltradas" :key="t.id">
-                <td class="font-mono text-center font-bold text-slate-700">#{{ t.ordem }}</td>
-                <td>
-                  <span class="badge-status-origin">{{ t.statusOrigem }}</span>
-                </td>
-                <td class="font-medium text-slate-800">
-                  <span class="action-tag">{{ t.acaoNecessaria }}</span>
-                </td>
-                <td>
-                  <span class="badge-status-dest">{{ t.statusDestino }}</span>
-                </td>
-                <td>
-                  <span v-if="t.permissaoNecessaria" class="rbac-pill">{{ t.permissaoNecessaria }}</span>
-                  <span v-else class="text-slate-400 text-xs">Qualquer Operador</span>
-                </td>
-                <td style="text-align: center;">
+          <div class="params-section">
+            <h3 class="params-section-title">Prazos e Qualidade</h3>
+            <div class="params-list">
+              <div
+                v-for="config in configsSlasQualidade"
+                :key="config.id"
+                class="param-row"
+                :class="{ 'param-row-disabled': !config.ativo }"
+              >
+                <div class="param-info">
+                  <div class="param-title">{{ apresentarConfiguracao(config).titulo }}</div>
+                  <p class="param-desc">{{ apresentarConfiguracao(config).descricao }}</p>
+                </div>
+                <div class="param-actions">
+                  <span class="param-value">{{ apresentarConfiguracao(config).valorFormatado }}</span>
                   <button
                     type="button"
-                    class="flag-toggle-btn"
-                    :class="{ active: t.exigeChecklist }"
-                    :disabled="!podeEditar"
-                    @click="toggleFlagTransicao(t, 'exigeChecklist')"
-                    :title="t.exigeChecklist ? 'Desativar obrigatoriedade de checklist' : 'Exigir checklist aprovado'"
+                    class="btn-action-neutral"
+                    :disabled="!podeEditar || !config.editavel"
+                    @click="abrirModalEdicao(config)"
                   >
-                    <Check v-if="t.exigeChecklist" :size="14" />
-                    <X v-else :size="14" />
+                    Alterar
                   </button>
-                </td>
-                <td style="text-align: center;">
-                  <button
-                    type="button"
-                    class="flag-toggle-btn flag-alert"
-                    :class="{ active: t.bloqueiaSeDivergencia }"
-                    :disabled="!podeEditar"
-                    @click="toggleFlagTransicao(t, 'bloqueiaSeDivergencia')"
-                    :title="t.bloqueiaSeDivergencia ? 'Desativar bloqueio por divergência' : 'Bloquear se houver divergência aberta'"
-                  >
-                    <AlertCircle :size="14" />
-                  </button>
-                </td>
-                <td style="text-align: center;">
-                  <button
-                    type="button"
-                    class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
-                    :disabled="!podeEditar"
-                    @click="toggleFlagTransicao(t, 'ativo')"
-                  >
-                    <StatusBadge :status="t.ativo ? 'ATIVA' : 'INATIVA'" size="xs" />
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                </div>
+              </div>
+              <div v-if="configsSlasQualidade.length === 0" class="param-empty">
+                Nenhum parâmetro de prazos e qualidade cadastrado.
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- ─── ABA 4: Catálogos Auxiliares ──────────────────────────────── -->
+      <!-- ─── ABA 3: Catálogos e Marcas ────────────────────────────────── -->
       <section v-else-if="activeTab === 'catalogos'" class="tab-pane">
         <div class="pane-header">
-          <div>
-            <h2 class="pane-title">Catálogos Auxiliares e Opções Paramétricas</h2>
-            <p class="pane-subtitle">
-              Gestão de listas suspensas (subtipos de corte, tipos de setores, materiais e opções de formulários).
-            </p>
-          </div>
+          <h2 class="pane-title">Catálogos e Marcas</h2>
           <button
+            v-if="isMarcasTab"
+            type="button"
+            class="btn-primary"
+            :disabled="!podeEditar"
+            @click="showBrandManagerModal = true"
+          >
+            <Plus :size="16" aria-hidden="true" />
+            <span>Gerenciar Marcas</span>
+          </button>
+          <button
+            v-else-if="categoriaAtiva"
             type="button"
             class="btn-primary"
             :disabled="!podeEditar"
             @click="abrirModalNovaOpcao"
           >
-            <Plus :size="16" />
+            <Plus :size="16" aria-hidden="true" />
             <span>Nova Opção</span>
           </button>
         </div>
 
-        <!-- Seletor de Categoria (Pills) -->
-        <div class="category-tabs-bar">
+        <!-- Seletor de Categoria (Sub-abas exclusivas) -->
+        <div class="category-tabs-bar" role="tablist" aria-label="Categorias dos catálogos auxiliares">
           <button
             v-for="cat in categorias"
             :key="cat.id"
             type="button"
+            role="tab"
+            :aria-selected="selectedCategoriaSlug === cat.slug"
             :class="['cat-tab-btn', { active: selectedCategoriaSlug === cat.slug }]"
             @click="selectedCategoriaSlug = cat.slug"
           >
-            <Tag :size="14" />
+            <Tag :size="14" aria-hidden="true" />
             <span>{{ cat.nomeExibicao }}</span>
             <span class="cat-count">({{ cat.opcoes?.length || 0 }})</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="isMarcasTab"
+            :class="['cat-tab-btn', { active: isMarcasTab }]"
+            @click="selectedCategoriaSlug = MARCAS_CATALOGO_SLUG"
+          >
+            <Tag :size="14" aria-hidden="true" />
+            <span>Marcas</span>
+            <span class="cat-count">({{ marcas.length }})</span>
+          </button>
         </div>
 
-        <!-- Tabela de Opções da Categoria Selecionada -->
-        <div v-if="categoriaAtiva" class="table-container mt-4">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width: 60px;">Ordem</th>
-                <th>Código / Valor Interno</th>
-                <th>Rótulo de Exibição (Label)</th>
-                <th style="width: 100px; text-align: center;">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="op in categoriaAtiva.opcoes" :key="op.id">
-                <td class="font-mono text-center font-bold text-slate-700">#{{ op.ordem }}</td>
-                <td class="font-mono font-medium text-slate-900">{{ op.valor }}</td>
-                <td class="font-medium text-slate-700">{{ op.label }}</td>
-                <td style="text-align: center;">
-                  <button
-                    type="button"
-                    class="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-60"
-                    :disabled="!podeEditar"
-                    @click="toggleStatusOpcao(op)"
-                  >
-                    <StatusBadge :status="op.ativo ? 'ATIVO' : 'INATIVO'" size="xs" />
-                  </button>
-                </td>
-              </tr>
-              <tr v-if="!categoriaAtiva.opcoes || categoriaAtiva.opcoes.length === 0">
-                <td colspan="4" class="empty-cell">Nenhuma opção cadastrada nesta categoria.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- Seção de Marcas (conectada à API + BrandManagerModal) -->
-        <div class="panel-section mt-6">
+        <!-- Sub-aba dedicada de Marcas -->
+        <div v-if="isMarcasTab" class="panel-section mt-4">
           <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <Tag :size="16" class="text-slate-700" aria-hidden="true" />
-                <h3 class="text-base font-bold text-slate-900">Marcas</h3>
-                <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                  {{ marcas.length }} {{ marcas.length === 1 ? 'cadastrada' : 'cadastradas' }}
-                </span>
-              </div>
-              <p class="text-xs text-slate-500 mt-0.5">
-                Gerencie marcas para modelos e importações CTORE002 (marcas novas detectadas também são cadastradas automaticamente).
-              </p>
+            <div class="flex items-center gap-2">
+              <Tag :size="16" class="text-slate-600" aria-hidden="true" />
+              <h3 class="text-base font-semibold text-slate-800 m-0">Marcas Cadastradas</h3>
+              <span class="neutral-badge">
+                {{ marcas.length }} {{ marcas.length === 1 ? 'cadastrada' : 'cadastradas' }}
+              </span>
             </div>
-            <button
-              type="button"
-              class="btn-primary"
-              :disabled="!podeEditar"
-              @click="showBrandManagerModal = true"
-            >
-              <Plus :size="16" aria-hidden="true" />
-              <span>Gerenciar Marcas</span>
-            </button>
           </div>
 
           <div class="table-container">
@@ -631,17 +464,104 @@ const {
                 <tr>
                   <th>Nome da Marca</th>
                   <th style="width: 110px; text-align: center;">Status</th>
+                  <th style="width: 180px; text-align: right;">Ações</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="marca in marcas" :key="marca.id">
                   <td class="font-medium text-slate-900">{{ marca.nome }}</td>
                   <td style="text-align: center;">
-                    <StatusBadge :status="marca.ativo ? 'ATIVA' : 'INATIVA'" size="xs" />
+                    <span class="neutral-badge" :class="{ 'is-muted': !marca.ativo }">
+                      {{ marca.ativo ? 'Ativa' : 'Inativa' }}
+                    </span>
+                  </td>
+                  <td style="text-align: right;">
+                    <div class="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        class="btn-action-neutral"
+                        :disabled="!podeEditar || mutatingMarcaId === marca.id"
+                        @click="toggleStatusMarca(marca)"
+                      >
+                        {{ mutatingMarcaId === marca.id ? 'Salvando...' : (marca.ativo ? 'Inativar' : 'Ativar') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-action-neutral btn-action-delete"
+                        :disabled="!podeEditar || mutatingMarcaId === marca.id"
+                        @click="excluirMarca(marca)"
+                      >
+                        Excluir
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 <tr v-if="marcas.length === 0">
-                  <td colspan="2" class="empty-cell">Nenhuma marca cadastrada no sistema.</td>
+                  <td colspan="3" class="empty-cell">Nenhuma marca cadastrada no sistema.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tabela de Opções da Categoria Selecionada -->
+        <div v-else-if="categoriaAtiva" :key="categoriaAtiva.slug" class="panel-section mt-4">
+          <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
+            <div>
+              <h3 class="text-base font-semibold text-slate-800 m-0">{{ categoriaAtiva.nomeExibicao }}</h3>
+              <p v-if="categoriaAtiva.descricao" class="text-xs text-slate-500 mt-0.5 mb-0">
+                {{ categoriaAtiva.descricao }}
+              </p>
+            </div>
+            <span class="neutral-badge">
+              {{ opcoesCategoriaAtiva.length }} {{ opcoesCategoriaAtiva.length === 1 ? 'opção' : 'opções' }}
+            </span>
+          </div>
+
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 60px;">Ordem</th>
+                  <th>Código Interno</th>
+                  <th>Nome de Exibição</th>
+                  <th style="width: 100px; text-align: center;">Status</th>
+                  <th style="width: 180px; text-align: right;">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="op in opcoesCategoriaAtiva" :key="op.id">
+                  <td class="font-mono text-center font-bold text-slate-700">#{{ op.ordem }}</td>
+                  <td class="font-mono font-medium text-slate-900">{{ op.valor }}</td>
+                  <td class="font-medium text-slate-700">{{ op.label }}</td>
+                  <td style="text-align: center;">
+                    <span class="neutral-badge" :class="{ 'is-muted': !op.ativo }">
+                      {{ op.ativo ? 'Ativo' : 'Inativo' }}
+                    </span>
+                  </td>
+                  <td style="text-align: right;">
+                    <div class="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        class="btn-action-neutral"
+                        :disabled="!podeEditar || mutatingOpcaoId === op.id"
+                        @click="toggleStatusOpcao(op)"
+                      >
+                        {{ mutatingOpcaoId === op.id ? 'Salvando...' : (op.ativo ? 'Inativar' : 'Ativar') }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-action-neutral btn-action-delete"
+                        :disabled="!podeEditar || mutatingOpcaoId === op.id"
+                        @click="excluirOpcao(op)"
+                      >
+                        Excluir
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+                <tr v-if="opcoesCategoriaAtiva.length === 0">
+                  <td colspan="5" class="empty-cell">Nenhuma opção cadastrada nesta categoria.</td>
                 </tr>
               </tbody>
             </table>
@@ -649,72 +569,94 @@ const {
         </div>
       </section>
 
-      <!-- ─── ABA 5: SLAs e Qualidade ─────────────────────────────────── -->
-      <section v-else-if="activeTab === 'slas_qualidade'" class="tab-pane">
+      <!-- ─── ABA 4: Regras da Esteira ──────────────────────────────────── -->
+      <section v-else-if="activeTab === 'regras_fluxo'" class="tab-pane">
         <div class="pane-header">
-          <div>
-            <h2 class="pane-title">Políticas de SLA e Gates de Qualidade</h2>
-            <p class="pane-subtitle">
-              Tempo limite de permanência nos postos fabris, tolerâncias de atraso e travas para itens não-conformes.
-            </p>
-          </div>
+          <h2 class="pane-title">Regras da Esteira</h2>
         </div>
 
-        <div class="sla-overview-grid">
-          <div
-            v-for="config in configsSlasQualidade"
-            :key="config.id"
-            class="sla-card"
-          >
-            <div class="sla-card-top">
-              <div class="sla-icon-wrap" :class="config.categoria === 'sla' ? 'icon-clock' : 'icon-shield'">
-                <Clock v-if="config.categoria === 'sla'" :size="20" />
-                <ShieldCheck v-else :size="20" />
-              </div>
-              <div>
-                <span class="sub-pill">{{ config.categoria.toUpperCase() }}</span>
-                <h3 class="sla-card-title">{{ config.chave }}</h3>
-              </div>
-            </div>
+        <!-- Barra de Busca -->
+        <FilterBar
+          v-model="searchFluxo"
+          class="mb-3"
+          placeholder="Buscar por etapa, ação ou responsável..."
+          aria-label="Filtrar regras da esteira"
+          :results-label="`${transicoesFiltradas.length} regras cadastradas`"
+        />
 
-            <p class="sla-card-desc">{{ config.descricao }}</p>
-
-            <div class="sla-metric-box">
-              <span class="metric-label">Valor Vigente</span>
-              <div class="metric-display">
-                <span v-if="config.tipo === 'number'" class="metric-number">
-                  {{ config.valorJson }} <span class="metric-unit">minutos</span>
-                </span>
-                <span
-                  v-else
-                  class="metric-bool"
-                  :class="config.valorJson ? 'metric-true' : 'metric-false'"
-                >
-                  {{ config.valorJson ? 'ATIVADO / BLOQUEANTE' : 'DESATIVADO / PERMISSIVO' }}
-                </span>
-              </div>
-            </div>
-
-            <div class="sla-card-actions">
-              <button
-                type="button"
-                class="btn-primary-outline"
-                :disabled="!podeEditar || !config.editavel"
-                @click="abrirModalEdicao(config)"
-              >
-                <span>Editar Parâmetro</span>
-              </button>
-            </div>
-          </div>
+        <!-- Tabela de Transições -->
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 64px; text-align: center;">Ordem</th>
+                <th>Etapa Atual</th>
+                <th>Ação na Esteira</th>
+                <th>Próxima Etapa</th>
+                <th>Quem Pode Executar</th>
+                <th style="text-align: center;">Exige Checklist</th>
+                <th style="text-align: center;">Bloqueia Divergência</th>
+                <th style="text-align: center; width: 100px;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="t in transicoesFiltradas" :key="t.id">
+                <td class="font-mono text-center font-semibold text-slate-700">#{{ t.ordem }}</td>
+                <td class="text-slate-700 font-medium whitespace-nowrap">
+                  {{ formatarIdentificadorFluxo(t.statusOrigem) }}
+                </td>
+                <td class="font-medium text-slate-900">
+                  <div class="action-tag">{{ formatarIdentificadorFluxo(t.acaoNecessaria) }}</div>
+                  <p v-if="t.descricao" class="text-xs text-slate-500 mt-0.5 mb-0">{{ t.descricao }}</p>
+                </td>
+                <td class="text-slate-900 font-medium whitespace-nowrap">
+                  {{ formatarIdentificadorFluxo(t.statusDestino) }}
+                </td>
+                <td class="text-xs font-medium text-slate-700 whitespace-nowrap">
+                  {{ formatarPermissaoFluxo(t.permissaoNecessaria) }}
+                </td>
+                <td style="text-align: center;">
+                  <button
+                    type="button"
+                    class="flag-label-btn"
+                    :class="{ active: t.exigeChecklist }"
+                    :aria-pressed="t.exigeChecklist"
+                    :disabled="!podeEditar || mutatingTransicaoId === t.id"
+                    @click="toggleFlagTransicao(t, 'exigeChecklist')"
+                  >
+                    {{ t.exigeChecklist ? 'Exige: Sim' : 'Exige: Não' }}
+                  </button>
+                </td>
+                <td style="text-align: center;">
+                  <button
+                    type="button"
+                    class="flag-label-btn"
+                    :class="{ active: t.bloqueiaSeDivergencia }"
+                    :aria-pressed="t.bloqueiaSeDivergencia"
+                    :disabled="!podeEditar || mutatingTransicaoId === t.id"
+                    @click="toggleFlagTransicao(t, 'bloqueiaSeDivergencia')"
+                  >
+                    {{ t.bloqueiaSeDivergencia ? 'Bloqueia: Sim' : 'Bloqueia: Não' }}
+                  </button>
+                </td>
+                <td style="text-align: center;">
+                  <button
+                    type="button"
+                    class="btn-action-neutral"
+                    :disabled="!podeEditar || mutatingTransicaoId === t.id"
+                    @click="toggleFlagTransicao(t, 'ativo')"
+                  >
+                    {{ t.ativo ? 'Ativa' : 'Inativa' }}
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="transicoesFiltradas.length === 0">
+                <td colspan="8" class="empty-cell">Nenhuma regra da esteira encontrada.</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
-
-      <!-- ─── ABA 6: Histórico e Auditoria ────────────────────────────── -->
-      <ConfigHistoricoTab
-        v-else-if="activeTab === 'historico'"
-        v-model:search-historico="searchHistorico"
-        :historico-filtrado="historicoFiltrado"
-      />
     </main>
 
     <!-- ─── Modal de Edição de Configuração ────────────────────────────── -->
@@ -747,6 +689,7 @@ const {
       @close="showBrandManagerModal = false"
       @created="recarregarMarcas"
       @updated="recarregarMarcas"
+      @deleted="recarregarMarcas"
     />
 
     <!-- ─── Toast Container Flutuante ──────────────────────────────────── -->
@@ -774,46 +717,6 @@ const {
   width: 100%;
 }
 
-/* Header */
-.config-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-}
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-.header-icon-wrap {
-  width: 3rem;
-  height: 3rem;
-  background: #1d4ed8;
-  color: #ffffff;
-  border-radius: 0.75rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 6px -1px rgba(29, 78, 216, 0.2);
-}
-.header-title {
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: #0f172a;
-  margin: 0;
-  letter-spacing: -0.025em;
-}
-.header-subtitle {
-  font-size: 0.875rem;
-  color: #64748b;
-  margin: 0.25rem 0 0;
-}
-.header-actions {
-  display: flex;
-  gap: 0.75rem;
-}
-
 /* Botões Globais */
 .btn-refresh {
   display: flex;
@@ -821,17 +724,18 @@ const {
   gap: 0.5rem;
   padding: 0.5rem 1rem;
   background: #ffffff;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
-  color: #334155;
+  color: #475569;
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.15s;
 }
 .btn-refresh:hover:not(:disabled) {
   background: #f8fafc;
-  border-color: #94a3b8;
+  border-color: #cbd5e1;
+  color: #1e293b;
 }
 .btn-primary {
   display: flex;
@@ -845,7 +749,7 @@ const {
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: background 0.15s;
 }
 .btn-primary:hover:not(:disabled) {
   background: #1d4ed8;
@@ -862,255 +766,220 @@ const {
   width: 100%;
   padding: 0.5rem 1rem;
   background: #ffffff;
-  border: 1px solid #2563eb;
-  color: #2563eb;
+  border: 1px solid #e2e8f0;
+  color: #475569;
   border-radius: 0.5rem;
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.15s;
 }
 .btn-primary-outline:hover:not(:disabled) {
-  background: #eff6ff;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
 }
 
 /* Tabs Nav */
 .config-tabs-nav {
   display: flex;
-  gap: 0.5rem;
-  border-bottom: 2px solid #e2e8f0;
-  padding-bottom: 0.25rem;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: 0.375rem;
 }
 .tab-btn {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.625rem 1.125rem;
-  border: none;
-  background: transparent;
-  color: #64748b;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
   font-size: 0.875rem;
   font-weight: 600;
-  border-radius: 0.5rem 0.5rem 0 0;
+  border-radius: 0.5rem;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
   white-space: nowrap;
 }
 .tab-btn:hover {
-  color: #0f172a;
-  background: #f1f5f9;
+  color: #1e293b;
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 .tab-btn.active {
-  color: #2563eb;
+  color: #1d4ed8;
   background: #eff6ff;
-  border-bottom: 2px solid #2563eb;
-  margin-bottom: -0.25rem;
+  border-color: #bfdbfe;
 }
 
 /* Pane Header */
 .pane-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 1.25rem;
+  align-items: center;
+  margin-bottom: 1rem;
   gap: 1rem;
 }
 .pane-title {
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
   font-weight: 700;
-  color: #0f172a;
+  color: #1e293b;
   margin: 0;
 }
-.pane-subtitle {
-  font-size: 0.8125rem;
-  color: #64748b;
-  margin: 0.25rem 0 0;
+.stats-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
-
-/* Cards Grid (Geral) */
-.config-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
-  gap: 1rem;
-}
-.config-card {
+.stat-pill {
+  font-size: 0.75rem;
+  color: #475569;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 0.75rem;
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-  transition: box-shadow 0.2s;
-}
-.config-card:hover {
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.07);
-}
-.card-top {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
-}
-.category-pill {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  padding: 0.125rem 0.5rem;
-  background: #f1f5f9;
-  color: #475569;
-  border-radius: 9999px;
-}
-.scope-pill {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  padding: 0.125rem 0.5rem;
-  background: #e0f2fe;
-  color: #0369a1;
-  border-radius: 9999px;
-}
-.version-tag {
-  font-size: 0.6875rem;
-  font-family: monospace;
-  color: #94a3b8;
-  margin-left: auto;
-}
-.config-key {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: #0f172a;
-  font-family: monospace;
-  margin: 0 0 0.5rem;
-}
-.config-desc {
-  font-size: 0.8125rem;
-  color: #64748b;
-  line-height: 1.4;
-  margin: 0 0 1rem;
-  min-height: 2.5rem;
-}
-.config-value-box {
-  background: #f8fafc;
-  border: 1px solid #f1f5f9;
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1rem;
-}
-.value-label {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #64748b;
-}
-.value-content {
-  font-size: 0.875rem;
-  font-weight: 700;
-  color: #0f172a;
-  font-family: monospace;
-}
-.value-content.bool-true {
-  color: #16a34a;
-}
-.value-content.bool-false {
-  color: #dc2626;
-}
-.card-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  border-top: 1px solid #f1f5f9;
-  padding-top: 0.75rem;
-}
-.btn-edit {
-  padding: 0.375rem 0.75rem;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.375rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #334155;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-edit:hover:not(:disabled) {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-}
-
-/* Toggle Switch */
-.btn-toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
   border-radius: 9999px;
   padding: 0.25rem 0.625rem;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-toggle.active {
-  background: #dcfce7;
-  border-color: #86efac;
-}
-.toggle-indicator {
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: 9999px;
-  background: #94a3b8;
-  transition: background 0.2s;
-}
-.btn-toggle.active .toggle-indicator {
-  background: #16a34a;
-}
-.toggle-text {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  color: #475569;
-}
-.btn-toggle.active .toggle-text {
-  color: #15803d;
 }
 
-/* Plantas e Setores Grid */
-.split-tables-grid {
-  display: grid;
-  grid-template-columns: 1fr 1.3fr;
-  gap: 1.25rem;
+/* Lista Limpa (Parâmetros) */
+.params-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
 }
-@media (max-width: 1024px) {
-  .split-tables-grid {
-    grid-template-columns: 1fr;
+.params-section {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.params-section-title {
+  margin: 0;
+  padding: 0.875rem 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #1e293b;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+.params-list {
+  display: flex;
+  flex-direction: column;
+}
+.param-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid #f1f5f9;
+  transition: background 0.15s;
+}
+.param-row:last-child {
+  border-bottom: none;
+}
+.param-row:hover {
+  background: #f8fafc;
+}
+.param-row-disabled {
+  opacity: 0.6;
+}
+.param-info {
+  flex: 1;
+  min-width: 0;
+}
+.param-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin-bottom: 0.25rem;
+}
+.param-desc {
+  font-size: 0.8125rem;
+  color: #64748b;
+  margin: 0;
+  line-height: 1.4;
+}
+.param-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-shrink: 0;
+}
+.param-value {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #0f172a;
+  white-space: nowrap;
+}
+.param-empty {
+  padding: 1.5rem 1.25rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: #94a3b8;
+}
+@media (max-width: 640px) {
+  .param-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
   }
+  .param-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+/* Plantas e Setores (Empilhado 100%) */
+.stacked-panels {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  width: 100%;
 }
 .panel-section {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   padding: 1rem;
+  width: 100%;
 }
 .section-title-wrap {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   margin-bottom: 0.75rem;
-  color: #0f172a;
+  color: #1e293b;
   font-weight: 700;
 }
 .section-title-wrap h3 {
   margin: 0;
   font-size: 0.9375rem;
 }
+.btn-save-inline {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: #2563eb;
+  border: none;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.btn-save-inline:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+.btn-save-inline:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 
 /* Tabelas */
 .table-container {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   overflow-x: auto;
 }
 .data-table {
@@ -1135,36 +1004,56 @@ const {
 .data-table tr:hover {
   background: #f8fafc;
 }
-.status-badge-btn {
-  padding: 0.125rem 0.5rem;
+.neutral-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.15rem 0.55rem;
   font-size: 0.6875rem;
-  font-weight: 700;
+  font-weight: 600;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 9999px;
-  border: none;
+  white-space: nowrap;
+}
+.neutral-badge.is-muted {
+  color: #64748b;
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+}
+.btn-action-neutral {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.375rem;
   cursor: pointer;
-  transition: opacity 0.2s;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.badge-active {
-  background: #dcfce7;
-  color: #15803d;
+.btn-action-neutral:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
-.badge-inactive {
-  background: #fee2e2;
+.btn-action-neutral:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.btn-action-delete:hover:not(:disabled) {
   color: #b91c1c;
-}
-.badge-tag-amber {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  background: #fef3c7;
-  color: #92400e;
-  padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
+  border-color: #fecaca;
+  background: #fef2f2;
 }
 .sub-pill {
   font-size: 0.75rem;
   font-weight: 600;
   color: #475569;
-  background: #f1f5f9;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   padding: 0.125rem 0.5rem;
   border-radius: 0.25rem;
 }
@@ -1174,139 +1063,39 @@ const {
   padding: 2rem !important;
 }
 
-/* Regras de Fluxo */
-.dual-mode-badge {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #e0f2fe;
-  color: #0369a1;
-  padding: 0.375rem 0.75rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-.workflow-banner {
-  background: #0f172a;
-  border-radius: 0.75rem;
-  padding: 1rem 1.25rem;
-  margin-bottom: 1.25rem;
-  overflow-x: auto;
-}
-.workflow-chain {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-width: 48rem;
-}
-.chain-step {
-  display: flex;
-  flex-direction: column;
-  background: #1e293b;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  border: 1px solid #334155;
-}
-.chain-step.highlight-step {
-  background: #1e3a8a;
-  border-color: #3b82f6;
-}
-.step-num {
-  font-size: 0.6875rem;
-  font-family: monospace;
-  color: #94a3b8;
-}
-.step-label {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #f8fafc;
-}
-.chain-arrow {
-  color: #64748b;
-  flex-shrink: 0;
-}
-.filter-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.75rem;
-  gap: 1rem;
-}
-.search-box {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.5rem;
-  padding: 0.375rem 0.75rem;
-  flex: 1;
-  max-width: 28rem;
-}
-.search-box input {
-  border: none;
-  outline: none;
-  font-size: 0.8125rem;
-  width: 100%;
-}
-.results-count {
-  font-size: 0.75rem;
-  color: #64748b;
-  font-weight: 600;
-}
-.badge-status-origin {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  font-family: monospace;
-  background: #f1f5f9;
-  color: #334155;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-}
-.badge-status-dest {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  font-family: monospace;
-  background: #eff6ff;
-  color: #1e40af;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-}
+/* Regras da Esteira */
 .action-tag {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: #0f172a;
 }
-.rbac-pill {
-  font-size: 0.6875rem;
-  font-weight: 600;
-  background: #fef3c7;
-  color: #92400e;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-}
-.flag-toggle-btn {
-  width: 1.75rem;
-  height: 1.75rem;
+.flag-label-btn {
+  padding: 0.25rem 0.625rem;
   border-radius: 0.375rem;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #94a3b8;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 0.75rem;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.15s;
 }
-.flag-toggle-btn.active {
-  background: #dcfce7;
-  border-color: #86efac;
-  color: #16a34a;
+.flag-label-btn:hover:not(:disabled) {
+  border-color: #cbd5e1;
+  color: #334155;
 }
-.flag-toggle-btn.flag-alert.active {
-  background: #fee2e2;
-  border-color: #fca5a5;
-  color: #dc2626;
+.flag-label-btn.active {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+.flag-label-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* Catálogos Auxiliares */
@@ -1321,294 +1110,27 @@ const {
   gap: 0.375rem;
   padding: 0.375rem 0.75rem;
   border-radius: 9999px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #475569;
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.15s;
+}
+.cat-tab-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
 }
 .cat-tab-btn.active {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
-  color: #ffffff;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
 }
 .cat-count {
   font-size: 0.6875rem;
   opacity: 0.8;
-}
-
-/* SLAs e Qualidade */
-.sla-overview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
-  gap: 1.25rem;
-}
-.sla-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 0.75rem;
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-}
-.sla-card-top {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.75rem;
-}
-.sla-icon-wrap {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 0.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.icon-clock {
-  background: #fef3c7;
-  color: #d97706;
-}
-.icon-shield {
-  background: #dcfce7;
-  color: #16a34a;
-}
-.sla-card-title {
-  font-size: 0.9375rem;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 0.125rem 0 0;
-  font-family: monospace;
-}
-.sla-card-desc {
-  font-size: 0.8125rem;
-  color: #64748b;
-  margin: 0 0 1rem;
-  line-height: 1.4;
-  min-height: 2.5rem;
-}
-.sla-metric-box {
-  background: #f8fafc;
-  border: 1px solid #f1f5f9;
-  border-radius: 0.5rem;
-  padding: 0.75rem;
-  margin-bottom: 1rem;
-}
-.metric-label {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  color: #64748b;
-  text-transform: uppercase;
-}
-.metric-display {
-  margin-top: 0.25rem;
-}
-.metric-number {
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: #0f172a;
-}
-.metric-unit {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: #64748b;
-}
-.metric-bool {
-  font-size: 0.875rem;
-  font-weight: 700;
-}
-.metric-true {
-  color: #16a34a;
-}
-.metric-false {
-  color: #dc2626;
-}
-
-/* Auditoria & Histórico */
-.pill-diff-old {
-  font-size: 0.75rem;
-  font-family: monospace;
-  background: #fee2e2;
-  color: #991b1b;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-}
-.pill-diff-new {
-  font-size: 0.75rem;
-  font-family: monospace;
-  background: #dcfce7;
-  color: #166534;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-}
-
-/* Modais */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  padding: 1rem;
-}
-.modal-card {
-  background: #ffffff;
-  border-radius: 0.75rem;
-  max-width: 32rem;
-  width: 100%;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
-  display: flex;
-  flex-direction: column;
-}
-.modal-header {
-  padding: 1.25rem;
-  border-bottom: 1px solid #e2e8f0;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-.modal-header-icon {
-  width: 2.25rem;
-  height: 2.25rem;
-  background: #eff6ff;
-  color: #2563eb;
-  border-radius: 0.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.modal-title {
-  font-size: 1.125rem;
-  font-weight: 700;
-  color: #0f172a;
-  margin: 0;
-}
-.modal-subtitle {
-  font-size: 0.75rem;
-  font-family: monospace;
-  color: #64748b;
-  margin: 0.125rem 0 0;
-}
-.btn-close {
-  margin-left: auto;
-  border: none;
-  background: transparent;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 0.25rem;
-  border-radius: 0.25rem;
-}
-.btn-close:hover {
-  color: #334155;
-  background: #f1f5f9;
-}
-.modal-body {
-  padding: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.config-modal-desc {
-  font-size: 0.8125rem;
-  color: #64748b;
-  margin: 0;
-}
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-.form-label {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #334155;
-}
-.required-asterisk {
-  color: #dc2626;
-}
-.form-input, .form-textarea {
-  border: 1px solid #cbd5e1;
-  border-radius: 0.375rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
-  color: #0f172a;
-  outline: none;
-  transition: border-color 0.2s;
-}
-.form-input:focus, .form-textarea:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
-}
-.form-hint {
-  font-size: 0.6875rem;
-  color: #64748b;
-}
-.radio-toggle-group {
-  display: flex;
-  gap: 0.5rem;
-}
-.radio-chip {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  padding: 0.5rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.375rem;
-  cursor: pointer;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #475569;
-  transition: all 0.2s;
-}
-.radio-chip.selected {
-  background: #eff6ff;
-  border-color: #3b82f6;
-  color: #1e40af;
-}
-.radio-chip input {
-  display: none;
-}
-.alert-box {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 0.875rem;
-  border-radius: 0.375rem;
-  font-size: 0.8125rem;
-}
-.alert-error {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
-}
-.modal-footer {
-  padding: 1rem 1.25rem;
-  border-top: 1px solid #e2e8f0;
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-.btn-cancel {
-  padding: 0.5rem 1rem;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.5rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: #475569;
-  cursor: pointer;
-}
-.btn-cancel:hover {
-  background: #f1f5f9;
 }
 
 /* Toast Container */
@@ -1629,20 +1151,21 @@ const {
   border-radius: 0.5rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  background: #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
   animation: slideIn 0.2s ease-out;
 }
 .toast-success {
-  background: #0f172a;
-  color: #86efac;
+  border: 1px solid #bbf7d0;
+  color: #166534;
 }
 .toast-error {
-  background: #0f172a;
-  color: #fca5a5;
+  border: 1px solid #fecaca;
+  color: #991b1b;
 }
 .toast-info {
-  background: #0f172a;
-  color: #93c5fd;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
 }
 @keyframes slideIn {
   from {

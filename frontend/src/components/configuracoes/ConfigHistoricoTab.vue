@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { Search } from '@lucide/vue'
 import type { ConfiguracaoHistoricoItem } from '../../api/configuracoes-sistema.service'
-import { formatarDataAuditoria, formatarValorVisual } from '../../composables/useConfiguracoesSistema'
+import {
+  apresentarConfiguracao,
+  formatarDataAuditoria,
+  formatarValorVisual,
+} from '../../composables/useConfiguracoesSistema'
 
 defineProps<{
   searchHistorico: string
@@ -16,12 +20,7 @@ const emit = defineEmits<{
 <template>
   <section class="tab-pane">
     <div class="pane-header">
-      <div>
-        <h2 class="pane-title">Trilha de Auditoria e Versões</h2>
-        <p class="pane-subtitle">
-          Histórico rastreável de todas as mutações de configurações com justificativa operacional e usuário responsável.
-        </p>
-      </div>
+      <h2 class="pane-title">Auditoria de Configurações</h2>
     </div>
 
     <div class="filter-bar">
@@ -56,7 +55,16 @@ const emit = defineEmits<{
               {{ formatarDataAuditoria(h.createdAt) }}
             </td>
             <td class="font-bold text-slate-800">
-              {{ h.configuracao?.chave || 'Configuração' }}
+              <div v-if="h.configuracao">
+                <div>{{ apresentarConfiguracao({
+                  chave: h.configuracao.chave,
+                  descricao: h.configuracao.descricao,
+                  tipo: h.configuracao.tipo as any,
+                  valorJson: h.valorNovo,
+                }).titulo }}</div>
+                <div class="font-mono text-[11px] font-normal text-slate-400">{{ h.configuracao.chave }}</div>
+              </div>
+              <span v-else>Configuração</span>
             </td>
             <td>
               <span class="pill-diff-old">{{ formatarValorVisual(h.valorAnterior) }}</span>
@@ -84,20 +92,15 @@ const emit = defineEmits<{
 .pane-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 1.25rem;
+  align-items: center;
+  margin-bottom: 1rem;
   gap: 1rem;
 }
 .pane-title {
-  font-size: 1.125rem;
+  font-size: 1.0625rem;
   font-weight: 700;
-  color: #0f172a;
+  color: #1e293b;
   margin: 0;
-}
-.pane-subtitle {
-  font-size: 0.8125rem;
-  color: #64748b;
-  margin: 0.25rem 0 0;
 }
 .filter-bar {
   display: flex;
@@ -131,7 +134,7 @@ const emit = defineEmits<{
 .table-container {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   overflow-x: auto;
 }
 .data-table {
@@ -164,16 +167,19 @@ const emit = defineEmits<{
 .pill-diff-old {
   font-size: 0.75rem;
   font-family: monospace;
-  background: #fee2e2;
-  color: #991b1b;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
   padding: 0.125rem 0.375rem;
   border-radius: 0.25rem;
 }
 .pill-diff-new {
   font-size: 0.75rem;
   font-family: monospace;
-  background: #dcfce7;
-  color: #166534;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-weight: 600;
   padding: 0.125rem 0.375rem;
   border-radius: 0.25rem;
 }

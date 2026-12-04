@@ -180,7 +180,7 @@ router.patch(
 router.get(
   '/setores',
   exigirAlgumaPermissaoOuAdminAutomacao([
-    'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+    'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES', 'TELA_CONFIGURACOES',
   ]),
   validateRequest({ query: listarSetoresQuerySchema }),
   adminController.getSetores,
@@ -293,7 +293,7 @@ router.get('/modelos', exigirAlgumaPermissao([
  */
 router.get(
   '/plantas',
-  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']),
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC', 'TELA_CONFIGURACOES']),
   validateRequest({ query: listarPlantasQuerySchema }),
   adminController.getPlantas,
 );
@@ -391,14 +391,14 @@ router.patch(
  *       401:
  *         description: Não autorizado
  */
-router.get('/marcas', exigirAlgumaPermissao(['TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE']), adminController.getMarcas);
+router.get('/marcas', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']), adminController.getMarcas);
 
 /**
  * Operações administrativas do catálogo de marcas. Escritas exigem permissão
  * de edição do catálogo ou do fluxo de nova ordem; referências históricas ficam preservadas.
  */
-router.get('/marcas/gerenciamento', exigirAlgumaPermissao([
-  'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE',
+router.get('/marcas/gerenciamento', exigirAlgumaPermissaoOuAdminAutomacao([
+  'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
 ]), adminController.getTodasMarcas);
 
 /**
@@ -423,8 +423,8 @@ router.get('/marcas/gerenciamento', exigirAlgumaPermissao([
  */
 router.post(
   '/marcas',
-  exigirAlgumaPermissao([
-    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
   ]),
   validateRequest({ body: createMarcaBodySchema }),
   adminController.createMarca,
@@ -458,8 +458,8 @@ router.post(
  */
 router.patch(
   '/marcas/:id',
-  exigirAlgumaPermissao([
-    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
   ]),
   validateRequest({ params: adminIdParamSchema, body: updateMarcaBodySchema }),
   adminController.updateMarca,
@@ -487,8 +487,8 @@ router.patch(
  */
 router.delete(
   '/marcas/:id',
-  exigirAlgumaPermissao([
-    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
   ]),
   validateRequest({ params: adminIdParamSchema }),
   adminController.deleteMarca,

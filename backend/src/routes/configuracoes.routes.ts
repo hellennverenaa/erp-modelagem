@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { ConfiguracoesController } from '../controllers/configuracoes.controller';
-import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema, opcaoIdParamSchema } from '../schemas/configuracoes.schema';
 
@@ -14,6 +14,8 @@ const LEITURA_CONFIGURACOES_PERMISSOES = [
   'TELA_BIPAGEM',
   'TELA_GESTAO_RBAC',
   'TELA_TORRE_CONTROLE',
+  'TELA_CONFIGURACOES',
+  'ADMINISTRAR_CONFIGURACOES',
 ];
 
 const ESCRITA_CONFIGURACOES_PERMISSOES = [
@@ -46,7 +48,7 @@ const ESCRITA_CONFIGURACOES_PERMISSOES = [
  */
 router.get(
   '/',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   validateRequest({ query: filtrosConfiguracaoSchema }),
   configuracoesController.getConfiguracoes.bind(configuracoesController)
 );
@@ -83,7 +85,7 @@ router.get(
  */
 router.get(
   '/categorias',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   configuracoesController.getCategorias.bind(configuracoesController)
 );
 
@@ -161,7 +163,7 @@ router.delete(
  */
 router.get(
   '/opcoes/:categoria',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   configuracoesController.getOpcoesPorCategoria.bind(configuracoesController)
 );
 
@@ -185,7 +187,7 @@ router.get(
  */
 router.get(
   '/:chave',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   configuracoesController.getConfiguracaoPorChave.bind(configuracoesController)
 );
 

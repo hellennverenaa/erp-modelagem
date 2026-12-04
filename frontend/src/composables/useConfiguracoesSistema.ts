@@ -2,7 +2,6 @@ import { computed, onMounted, ref } from 'vue'
 import {
   configuracoesSistemaService,
   type ConfiguracaoSistemaItem,
-  type ConfiguracaoHistoricoItem,
   type TransicaoFluxoItem,
   type ConfigCategoriaItem,
   type ConfigOpcaoItem,
@@ -11,15 +10,23 @@ import {
   type MarcaItem,
 } from '../api/configuracoes-sistema.service'
 import { authStore } from '../api/auth.store'
+import { isAuthSessionRejected } from '../api/axios'
 import { configStore } from '../api/config.store'
 
+export const MARCAS_CATALOGO_SLUG = '__marcas__'
+
 export type ConfigTabId =
-  | 'geral'
   | 'plantas_setores'
-  | 'regras_fluxo'
+  | 'parametros'
   | 'catalogos'
-  | 'slas_qualidade'
-  | 'historico'
+  | 'regras_fluxo'
+
+export type UnidadeSla = 'h' | 'min'
+
+export interface SlaDraft {
+  valor: number
+  unidade: UnidadeSla
+}
 
 export interface ConfigToast {
   id: number
@@ -59,23 +66,177 @@ export function formatarSlaMinutos(min?: number | null): string {
   return `${m}m`
 }
 
-export function splitSlaMinutos(min?: number | null): { horas: number; minutos: number } {
+export function initSlaDraft(min?: number | null): SlaDraft {
   const safe = Math.max(1, Math.round(Number(min) || 480))
+  if (safe >= 60 && safe % 60 === 0) {
+    return { valor: safe / 60, unidade: 'h' }
+  }
+  return { valor: safe, unidade: 'min' }
+}
+
+export interface ConfigApresentacao {
+  titulo: string
+  descricao: string
+  valorFormatado: string
+}
+
+const CONFIG_APRESENTACAO_MAP: Record<
+  string,
+  {
+    titulo: string
+    descricao: string
+    formatarValor?: (valor: any) => string
+  }
+> = {
+  ETIQUETAS_COPIAS_PADRAO: {
+    titulo: 'Quantidade padrão de etiquetas por lote',
+    descricao: 'Define quantas etiquetas são emitidas por padrão para cada lote ou par piloto.',
+    formatarValor: (valor) => {
+      const num = Number(valor)
+      if (isNaN(num)) return formatarValorVisual(valor)
+      return num === 1 ? '1 etiqueta' : `${num} etiquetas`
+    },
+  },
+  EXPEDICAO_HABILITADA: {
+    titulo: 'Etapa de expedição de amostras',
+    descricao: 'Exige confirmação manual da expedição de amostras antes de concluir a esteira.',
+    formatarValor: (valor) => (valor ? 'Ativada' : 'Desativada'),
+  },
+  SLA_PADRAO_SETOR_MINUTOS: {
+    titulo: 'Tempo padrão das etapas',
+    descricao: 'Prazo padrão de referência utilizado quando o setor não possui tempo próprio definido.',
+    formatarValor: (valor) => {
+      const num = Number(valor)
+      if (isNaN(num)) return formatarValorVisual(valor)
+      return `${num} min (${formatarSlaMinutos(num)})`
+    },
+  },
+  SLA_TOLERANCIA_ATRASO_MINUTOS: {
+    titulo: 'Tolerância de atraso',
+    descricao: 'Margem extra em minutos antes de sinalizar que o lote entrou em atraso crítico.',
+    formatarValor: (valor) => {
+      const num = Number(valor)
+      if (isNaN(num)) return formatarValorVisual(valor)
+      return `${num} min`
+    },
+  },
+  OCORRENCIA_GRAVE_PAUSA_SLA: {
+    titulo: 'Pausar tempo em ocorrência grave',
+    descricao: 'Pausa automaticamente a contagem do prazo da etapa enquanto houver ocorrência grave aberta.',
+    formatarValor: (valor) => (valor ? 'Sim — Pausa o tempo' : 'Não — Continua contando'),
+  },
+  QUALIDADE_CHECKLIST_BLOQUEANTE: {
+    titulo: 'Bloquear avanço se qualidade reprovar',
+    descricao: 'Impede que o lote avance para o próximo setor quando o checklist de qualidade reprovar.',
+    formatarValor: (valor) => (valor ? 'Sim — Bloqueia avanço' : 'Não — Permite avanço'),
+  },
+}
+
+export function formatarChaveParaTitulo(chave: string): string {
+  const limpa = String(chave || '').trim()
+  if (!limpa) return 'Parâmetro do sistema'
+  const lower = limpa.toLowerCase().replace(/_/g, ' ')
+  return lower.charAt(0).toUpperCase() + lower.slice(1)
+}
+
+export function apresentarConfiguracao(
+  config: Pick<ConfiguracaoSistemaItem, 'chave' | 'descricao' | 'tipo' | 'valorJson'>
+): ConfigApresentacao {
+  const mapped = CONFIG_APRESENTACAO_MAP[config.chave]
+  if (mapped) {
+    return {
+      titulo: mapped.titulo,
+      descricao: mapped.descricao,
+      valorFormatado: mapped.formatarValor
+        ? mapped.formatarValor(config.valorJson)
+        : formatarValorVisual(config.valorJson),
+    }
+  }
   return {
-    horas: Math.floor(safe / 60),
-    minutos: safe % 60,
+    titulo: formatarChaveParaTitulo(config.chave),
+    descricao: config.descricao || 'Parâmetro operacional configurado no sistema.',
+    valorFormatado:
+      config.tipo === 'boolean'
+        ? config.valorJson
+          ? 'Ativado'
+          : 'Desativado'
+        : formatarValorVisual(config.valorJson),
   }
 }
 
+export function obterLabelCategoria(categoria: string): string {
+  const map: Record<string, string> = {
+    geral: 'Geral',
+    producao: 'Produção',
+    etiquetas: 'Etiquetas',
+    sla: 'Prazos (SLA)',
+    qualidade: 'Qualidade',
+  }
+  return map[categoria?.toLowerCase()] || formatarChaveParaTitulo(categoria)
+}
+
+export function obterLabelEscopo(escopo: string): string {
+  const map: Record<string, string> = {
+    global: 'Todas as plantas',
+    planta: 'Por planta',
+    setor: 'Por setor',
+  }
+  return map[escopo?.toLowerCase()] || escopo
+}
+
+const IDENTIFICADORES_FLUXO_MAP: Record<string, string> = {
+  AGUARDANDO_MODELAGEM: 'Aguardando modelagem',
+  AGUARDANDO_MATERIAL: 'Aguardando material',
+  CONFERENCIA_INICIAL: 'Conferência inicial',
+  EM_CORTE: 'Em corte',
+  INSPECAO_QUALIDADE: 'Inspeção de qualidade',
+  SERIGRAFIA: 'Serigrafia',
+  APOIO: 'Apoio',
+  COSTURA: 'Costura',
+  EM_RETRABALHO: 'Em retrabalho',
+  EXPEDICAO: 'Expedição',
+  CONCLUIDO: 'Concluído',
+  CONFIGURAR_MODELO: 'Configurar modelo',
+  RECEBER_MATERIAL: 'Receber material',
+  BIPAR_ENTRADA_CORTE: 'Bipar entrada no corte',
+  CONCLUIR_CORTE: 'Concluir corte',
+  APROVAR_QUALIDADE: 'Aprovar qualidade',
+  REPROVAR_QUALIDADE: 'Reprovar qualidade',
+}
+
+export function formatarIdentificadorFluxo(codigo?: string | null): string {
+  if (!codigo) return '-'
+  const upper = codigo.trim().toUpperCase()
+  if (IDENTIFICADORES_FLUXO_MAP[upper]) return IDENTIFICADORES_FLUXO_MAP[upper]
+  return formatarChaveParaTitulo(upper)
+}
+
+const PERMISSOES_FLUXO_MAP: Record<string, string> = {
+  EDITAR_MODELOS: 'Modelagem',
+  BIPAR_CORTE: 'Corte',
+  APROVAR_QUALIDADE: 'Qualidade',
+  RECEBER_MATERIAL: 'Almoxarifado',
+  BIPAR_ALMOXARIFADO: 'Almoxarifado',
+  BIPAR_EXPEDICAO: 'Expedição',
+  EXPEDIR_AMOSTRA: 'Expedição',
+  BIPAR_APOIO: 'Apoio',
+  BIPAR_SERIGRAFIA: 'Apoio',
+}
+
+export function formatarPermissaoFluxo(permissao?: string | null): string {
+  if (!permissao || !permissao.trim()) return 'Qualquer operador'
+  const upper = permissao.trim().toUpperCase()
+  return PERMISSOES_FLUXO_MAP[upper] || formatarChaveParaTitulo(upper)
+}
+
 export function useConfiguracoesSistema() {
-  const activeTab = ref<ConfigTabId>('geral')
+  const activeTab = ref<ConfigTabId>('plantas_setores')
   const loading = ref(true)
   const saving = ref(false)
   const toasts = ref<ConfigToast[]>([])
   let toastSeq = 0
 
   const configuracoes = ref<ConfiguracaoSistemaItem[]>([])
-  const historico = ref<ConfiguracaoHistoricoItem[]>([])
   const transicoes = ref<TransicaoFluxoItem[]>([])
   const categorias = ref<ConfigCategoriaItem[]>([])
   const marcas = ref<MarcaItem[]>([])
@@ -84,11 +245,15 @@ export function useConfiguracoesSistema() {
   const showBrandManagerModal = ref(false)
 
   const searchFluxo = ref('')
-  const searchHistorico = ref('')
   const selectedCategoriaSlug = ref<string>('subsetor_corte')
   const plantaFiltroSetores = ref('')
-  const slaDrafts = ref<Record<string, { horas: number; minutos: number }>>({})
+  const slaDrafts = ref<Record<string, SlaDraft>>({})
   const savingSetorSlaId = ref<string | null>(null)
+  const mutatingPlantaId = ref<string | null>(null)
+  const mutatingSetorId = ref<string | null>(null)
+  const mutatingTransicaoId = ref<string | null>(null)
+  const mutatingOpcaoId = ref<string | null>(null)
+  const mutatingMarcaId = ref<string | null>(null)
 
   const isAdminAutomacao = computed(() => authStore.isAdminAutomacao.value)
   const setoresVisiveis = computed(() => {
@@ -127,36 +292,62 @@ export function useConfiguracoesSistema() {
   }
 
   async function carregarTodosDados() {
+    if (authStore.token !== undefined && !authStore.token.value) {
+      loading.value = false
+      return
+    }
+
     loading.value = true
     try {
-      const [configsRes, transicoesRes, categoriasRes, plantasRes, setoresRes, histRes, marcasRes] =
+      const podeLerTransicoes =
+        podeEditar.value || authStore.hasPermission('TELA_TORRE_CONTROLE')
+      const podeLerMarcas =
+        podeEditar.value ||
+        authStore.hasPermission('TELA_CATALOGO_MODELOS') ||
+        authStore.hasPermission('TELA_NOVA_ORDEM_TESTE') ||
+        authStore.hasPermission('TELA_CONFIGURACOES')
+
+      const [configsRes, transicoesRes, categoriasRes, plantasRes, setoresRes, marcasRes] =
         await Promise.all([
           configuracoesSistemaService.listarConfiguracoes(),
-          configuracoesSistemaService.listarTransicoes().catch(() => []),
+          podeLerTransicoes
+            ? configuracoesSistemaService.listarTransicoes().catch(() => [])
+            : Promise.resolve([]),
           configuracoesSistemaService.listarCategorias().catch(() => []),
           configuracoesSistemaService.listarPlantas(true).catch(() => []),
           configuracoesSistemaService.listarSetores(true).catch(() => []),
-          configuracoesSistemaService.obterHistoricoGeral(50).catch(() => []),
-          configuracoesSistemaService.listarMarcas().catch(() => []),
+          podeLerMarcas
+            ? configuracoesSistemaService.listarMarcas().catch(() => [])
+            : Promise.resolve([]),
         ])
 
       configuracoes.value = configsRes
       transicoes.value = transicoesRes
-      categorias.value = categoriasRes
+      categorias.value = categoriasRes.map((cat) => ({
+        ...cat,
+        opcoes: [...(cat.opcoes ?? [])].sort(
+          (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR')
+        ),
+      }))
       plantas.value = plantasRes
       setores.value = setoresRes
       marcas.value = marcasRes
-      const drafts: Record<string, { horas: number; minutos: number }> = {}
+      const drafts: Record<string, SlaDraft> = {}
       for (const s of setoresRes) {
-        drafts[s.id] = splitSlaMinutos(s.slaPadraoMin)
+        drafts[s.id] = initSlaDraft(s.slaPadraoMin)
       }
       slaDrafts.value = drafts
-      historico.value = histRes
 
-      if (categorias.value.length > 0 && !selectedCategoriaSlug.value) {
-        selectedCategoriaSlug.value = categorias.value[0].slug
+      const selecionadaExiste =
+        selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG ||
+        categorias.value.some((c) => c.slug === selectedCategoriaSlug.value)
+      if (!selecionadaExiste) {
+        selectedCategoriaSlug.value = categorias.value[0]?.slug ?? MARCAS_CATALOGO_SLUG
       }
-    } catch {
+    } catch (err: any) {
+      if (isAuthSessionRejected(err) || err?.response?.status === 401) {
+        return
+      }
       addToast('error', 'Erro ao carregar dados das configurações do sistema.')
     } finally {
       loading.value = false
@@ -168,7 +359,7 @@ export function useConfiguracoesSistema() {
   })
 
   const configsGerais = computed(() => {
-    return configuracoes.value.filter((c) => ['geral', 'producao', 'etiquetas'].includes(c.categoria))
+    return configuracoes.value.filter((c) => !['sla', 'qualidade'].includes(c.categoria))
   })
 
   const configsSlasQualidade = computed(() => {
@@ -183,23 +374,24 @@ export function useConfiguracoesSistema() {
         t.statusOrigem.toLowerCase().includes(q) ||
         t.statusDestino.toLowerCase().includes(q) ||
         t.acaoNecessaria.toLowerCase().includes(q) ||
+        formatarIdentificadorFluxo(t.statusOrigem).toLowerCase().includes(q) ||
+        formatarIdentificadorFluxo(t.statusDestino).toLowerCase().includes(q) ||
+        formatarIdentificadorFluxo(t.acaoNecessaria).toLowerCase().includes(q) ||
+        formatarPermissaoFluxo(t.permissaoNecessaria).toLowerCase().includes(q) ||
         (t.descricao && t.descricao.toLowerCase().includes(q))
     )
   })
 
+  const isMarcasTab = computed(() => selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG)
+
   const categoriaAtiva = computed(() => {
+    if (isMarcasTab.value) return null
     return categorias.value.find((c) => c.slug === selectedCategoriaSlug.value) || null
   })
 
-  const historicoFiltrado = computed(() => {
-    const q = searchHistorico.value.trim().toLowerCase()
-    if (!q) return historico.value
-    return historico.value.filter(
-      (h) =>
-        (h.configuracao?.chave && h.configuracao.chave.toLowerCase().includes(q)) ||
-        (h.usuarioNome && h.usuarioNome.toLowerCase().includes(q)) ||
-        (h.justificativa && h.justificativa.toLowerCase().includes(q))
-    )
+  const opcoesCategoriaAtiva = computed(() => {
+    const opcoes = categoriaAtiva.value?.opcoes ?? []
+    return [...opcoes].sort((a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR'))
   })
 
   function abrirModalEdicao(config: ConfiguracaoSistemaItem) {
@@ -251,9 +443,7 @@ export function useConfiguracoesSistema() {
         configuracoes.value[idx] = res.configuracao
       }
 
-      historico.value = await configuracoesSistemaService.obterHistoricoGeral(50)
-
-      addToast('success', `Configuração ${res.configuracao.chave} atualizada com sucesso!`)
+      addToast('success', `${apresentarConfiguracao(res.configuracao).titulo} atualizado com sucesso!`)
       fecharModalEdicao()
     } catch (err: any) {
       editError.value = err.response?.data?.error || err.message || 'Erro ao atualizar configuração.'
@@ -279,45 +469,77 @@ export function useConfiguracoesSistema() {
         configuracoes.value[idx] = res.configuracao
       }
 
-      historico.value = await configuracoesSistemaService.obterHistoricoGeral(50)
-      addToast('success', `${config.chave} agora está ${novoValor ? 'ATIVADA' : 'DESATIVADA'}`)
+      addToast(
+        'success',
+        `${apresentarConfiguracao(res.configuracao).titulo} ${novoValor ? 'ativado' : 'desativado'}.`
+      )
     } catch (err: any) {
       addToast('error', err.response?.data?.error || 'Erro ao alternar configuração.')
     }
   }
 
   async function toggleStatusPlanta(planta: PlantaItem) {
-    if (!podeEditar.value) return
+    if (!podeEditar.value || mutatingPlantaId.value === planta.id) return
     const novoStatus = !planta.ativo
+    const acao = novoStatus ? 'ativar' : 'inativar'
+    if (typeof window !== 'undefined' && !window.confirm(`Deseja ${acao} a planta "${planta.nome}"?`)) {
+      return
+    }
+    mutatingPlantaId.value = planta.id
     try {
       await configuracoesSistemaService.atualizarPlanta(planta.id, { ativo: novoStatus })
       planta.ativo = novoStatus
-      addToast('success', `Planta "${planta.nome}" ${novoStatus ? 'ativada' : 'desativada'}.`)
-    } catch {
-      addToast('error', 'Falha ao atualizar status da planta.')
+      configStore.invalidatePlantas()
+      addToast('success', `Planta "${planta.nome}" ${novoStatus ? 'ativada' : 'inativada'} com sucesso.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Falha ao atualizar status da planta.')
+    } finally {
+      mutatingPlantaId.value = null
     }
   }
 
   async function toggleStatusSetor(setor: SetorItem) {
-    if (!podeEditar.value) return
+    if (!podeEditar.value || mutatingSetorId.value === setor.id) return
     const novoStatus = !setor.ativo
+    mutatingSetorId.value = setor.id
     try {
       await configuracoesSistemaService.atualizarSetor(setor.id, { ativo: novoStatus })
       setor.ativo = novoStatus
-      addToast('success', `Setor "${setor.nome}" ${novoStatus ? 'ativado' : 'desativado'}.`)
-    } catch {
-      addToast('error', 'Falha ao atualizar status do setor.')
+      configStore.invalidateSetores()
+      addToast('success', `Setor "${setor.nome}" ${novoStatus ? 'ativado' : 'inativado'}.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Falha ao atualizar status do setor.')
+    } finally {
+      mutatingSetorId.value = null
     }
   }
 
-  function updateSlaDraft(setorId: string, field: 'horas' | 'minutos', rawVal: string) {
-    const current = slaDrafts.value[setorId] || { horas: 8, minutos: 0 }
-    const num = Math.max(0, Math.round(Number(rawVal) || 0))
+  function updateSlaDraftValor(setorId: string, rawVal: string) {
+    const current = slaDrafts.value[setorId] || { valor: 8, unidade: 'h' as UnidadeSla }
+    const maxVal = current.unidade === 'h' ? 168 : 10080
+    const parsed = Math.round(Number(rawVal) || 0)
+    const valor = Math.min(maxVal, Math.max(1, parsed))
     slaDrafts.value = {
       ...slaDrafts.value,
       [setorId]: {
-        horas: field === 'horas' ? Math.min(168, num) : current.horas,
-        minutos: field === 'minutos' ? Math.min(59, num) : current.minutos,
+        ...current,
+        valor,
+      },
+    }
+  }
+
+  function updateSlaDraftUnidade(setorId: string, novaUnidade: UnidadeSla) {
+    const current = slaDrafts.value[setorId] || { valor: 8, unidade: 'h' as UnidadeSla }
+    if (current.unidade === novaUnidade) return
+    const valorConvertido =
+      novaUnidade === 'min'
+        ? Math.min(10080, Math.max(1, Math.round(current.valor * 60)))
+        : Math.min(168, Math.max(1, Math.round(current.valor / 60)))
+    slaDrafts.value = {
+      ...slaDrafts.value,
+      [setorId]: {
+        valor: valorConvertido,
+        unidade: novaUnidade,
       },
     }
   }
@@ -325,7 +547,7 @@ export function useConfiguracoesSistema() {
   function getSlaDraftTotal(setorId: string): number {
     const d = slaDrafts.value[setorId]
     if (!d) return 480
-    return d.horas * 60 + d.minutos
+    return d.unidade === 'h' ? d.valor * 60 : d.valor
   }
 
   async function salvarSlaSetor(setor: SetorItem) {
@@ -343,7 +565,7 @@ export function useConfiguracoesSistema() {
       setor.slaPadraoMin = res.setor?.slaPadraoMin ?? totalMin
       slaDrafts.value = {
         ...slaDrafts.value,
-        [setor.id]: splitSlaMinutos(setor.slaPadraoMin),
+        [setor.id]: initSlaDraft(setor.slaPadraoMin),
       }
       configStore.invalidateSetores()
       addToast('success', `SLA padrão de "${setor.nome}" atualizado para ${formatarSlaMinutos(setor.slaPadraoMin)}.`)
@@ -358,26 +580,62 @@ export function useConfiguracoesSistema() {
     transicao: TransicaoFluxoItem,
     campo: 'ativo' | 'exigeChecklist' | 'bloqueiaSeDivergencia'
   ) {
-    if (!podeEditar.value) return
+    if (!podeEditar.value || mutatingTransicaoId.value === transicao.id) return
     const novoValor = !transicao[campo]
+    mutatingTransicaoId.value = transicao.id
     try {
       await configuracoesSistemaService.atualizarTransicao(transicao.id, { [campo]: novoValor })
       transicao[campo] = novoValor as never
-      addToast('success', `Regra de transição "${transicao.acaoNecessaria}" atualizada.`)
+      addToast(
+        'success',
+        `Regra "${formatarIdentificadorFluxo(transicao.acaoNecessaria)}" atualizada.`
+      )
     } catch {
       addToast('error', 'Falha ao atualizar regra da esteira.')
+    } finally {
+      mutatingTransicaoId.value = null
     }
   }
 
   async function toggleStatusOpcao(opcao: ConfigOpcaoItem) {
-    if (!podeEditar.value) return
+    if (!podeEditar.value || mutatingOpcaoId.value === opcao.id) return
     const novoStatus = !opcao.ativo
+    mutatingOpcaoId.value = opcao.id
     try {
       await configuracoesSistemaService.atualizarOpcao(opcao.id, { ativo: novoStatus })
       opcao.ativo = novoStatus
-      addToast('success', `Opção "${opcao.label}" ${novoStatus ? 'ativada' : 'desativada'}.`)
-    } catch {
-      addToast('error', 'Falha ao atualizar opção auxiliar.')
+      configStore.invalidateMaquinasCorte()
+      addToast('success', `Opção "${opcao.label}" ${novoStatus ? 'ativada' : 'inativada'}.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Falha ao atualizar opção auxiliar.')
+    } finally {
+      mutatingOpcaoId.value = null
+    }
+  }
+
+  async function excluirOpcao(opcao: ConfigOpcaoItem) {
+    if (!podeEditar.value || mutatingOpcaoId.value === opcao.id) return
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Deseja excluir a opção "${opcao.label}"? Esta ação não pode ser desfeita.`)
+    ) {
+      return
+    }
+    mutatingOpcaoId.value = opcao.id
+    try {
+      await configuracoesSistemaService.excluirOpcao(opcao.id)
+      const slugAtivo = selectedCategoriaSlug.value
+      categorias.value = categorias.value.map((cat) =>
+        cat.slug === slugAtivo
+          ? { ...cat, opcoes: (cat.opcoes ?? []).filter((item) => item.id !== opcao.id) }
+          : cat
+      )
+      configStore.invalidateMaquinasCorte()
+      addToast('success', `Opção "${opcao.label}" excluída com sucesso.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Não foi possível excluir a opção auxiliar.')
+    } finally {
+      mutatingOpcaoId.value = null
     }
   }
 
@@ -415,12 +673,14 @@ export function useConfiguracoesSistema() {
         ordem: novaOpcaoOrdem.value !== null ? Number(novaOpcaoOrdem.value) : undefined,
       })
 
-      const cat = categoriaAtiva.value
-      if (cat) {
-        if (!cat.opcoes) cat.opcoes = []
-        cat.opcoes.push(res.opcao)
-        cat.opcoes.sort((a, b) => a.ordem - b.ordem)
-      }
+      const slugAtivo = selectedCategoriaSlug.value
+      categorias.value = categorias.value.map((cat) => {
+        if (cat.slug !== slugAtivo) return cat
+        const opcoesAtualizadas = [...(cat.opcoes ?? []), res.opcao].sort(
+          (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR')
+        )
+        return { ...cat, opcoes: opcoesAtualizadas }
+      })
 
       addToast('success', `Opção "${res.opcao.label}" adicionada ao catálogo!`)
       fecharModalNovaOpcao()
@@ -428,6 +688,43 @@ export function useConfiguracoesSistema() {
       novaOpcaoError.value = err.response?.data?.error || err.message || 'Erro ao criar opção.'
     } finally {
       saving.value = false
+    }
+  }
+
+  async function toggleStatusMarca(marca: MarcaItem) {
+    if (!podeEditar.value || mutatingMarcaId.value === marca.id) return
+    const novoStatus = !marca.ativo
+    mutatingMarcaId.value = marca.id
+    try {
+      await configuracoesSistemaService.atualizarMarca(marca.id, { ativo: novoStatus })
+      marca.ativo = novoStatus
+      configStore.invalidateMarcas()
+      addToast('success', `Marca "${marca.nome}" ${novoStatus ? 'ativada' : 'inativada'}.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Não foi possível atualizar o status da marca.')
+    } finally {
+      mutatingMarcaId.value = null
+    }
+  }
+
+  async function excluirMarca(marca: MarcaItem) {
+    if (!podeEditar.value || mutatingMarcaId.value === marca.id) return
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(`Deseja excluir a marca "${marca.nome}"? Esta ação não pode ser desfeita.`)
+    ) {
+      return
+    }
+    mutatingMarcaId.value = marca.id
+    try {
+      await configuracoesSistemaService.excluirMarca(marca.id)
+      marcas.value = marcas.value.filter((item) => item.id !== marca.id)
+      configStore.invalidateMarcas()
+      addToast('success', `Marca "${marca.nome}" excluída com sucesso.`)
+    } catch (err: any) {
+      addToast('error', err?.response?.data?.error || 'Não foi possível excluir a marca.')
+    } finally {
+      mutatingMarcaId.value = null
     }
   }
 
@@ -443,7 +740,6 @@ export function useConfiguracoesSistema() {
     saving,
     toasts,
     configuracoes,
-    historico,
     transicoes,
     categorias,
     marcas,
@@ -455,9 +751,14 @@ export function useConfiguracoesSistema() {
     plantaFiltroSetores,
     slaDrafts,
     savingSetorSlaId,
+    mutatingPlantaId,
+    mutatingSetorId,
+    mutatingTransicaoId,
+    mutatingOpcaoId,
+    mutatingMarcaId,
     searchFluxo,
-    searchHistorico,
     selectedCategoriaSlug,
+    isMarcasTab,
     showEditModal,
     editingConfig,
     editValor,
@@ -473,12 +774,18 @@ export function useConfiguracoesSistema() {
     configsSlasQualidade,
     transicoesFiltradas,
     categoriaAtiva,
-    historicoFiltrado,
+    opcoesCategoriaAtiva,
     carregarTodosDados,
     formatarData: formatarDataAuditoria,
     formatarValorVisual,
     formatarSlaMinutos,
-    updateSlaDraft,
+    apresentarConfiguracao,
+    obterLabelCategoria,
+    obterLabelEscopo,
+    formatarIdentificadorFluxo,
+    formatarPermissaoFluxo,
+    updateSlaDraftValor,
+    updateSlaDraftUnidade,
     getSlaDraftTotal,
     salvarSlaSetor,
     abrirModalEdicao,
@@ -489,9 +796,12 @@ export function useConfiguracoesSistema() {
     toggleStatusSetor,
     toggleFlagTransicao,
     toggleStatusOpcao,
+    excluirOpcao,
     abrirModalNovaOpcao,
     fecharModalNovaOpcao,
     salvarNovaOpcao,
+    toggleStatusMarca,
+    excluirMarca,
     recarregarMarcas,
   }
 }

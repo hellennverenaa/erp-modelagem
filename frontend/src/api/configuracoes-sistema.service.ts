@@ -178,6 +178,13 @@ export const configuracoesSistemaService = {
     return data
   },
 
+  async excluirOpcao(id: string): Promise<{ mensagem: string; opcao: ConfigOpcaoItem }> {
+    const { data } = await api.delete<{ mensagem: string; opcao: ConfigOpcaoItem }>(
+      `/configuracoes/opcoes/${encodeURIComponent(id)}`
+    )
+    return data
+  },
+
   async listarPlantas(incluirInativas = true): Promise<PlantaItem[]> {
     const { data } = await api.get<PlantaItem[]>('/admin/plantas', {
       params: { incluirInativas }
@@ -196,10 +203,12 @@ export const configuracoesSistemaService = {
     return data
   },
 
-  async listarSetores(incluirInativos = true): Promise<SetorItem[]> {
-    const { data } = await api.get<SetorItem[]>('/admin/setores', {
-      params: { incluirInativos }
-    })
+  async listarSetores(incluirInativos = true, plantaId?: string): Promise<SetorItem[]> {
+    const params: Record<string, unknown> = { incluirInativos }
+    if (plantaId) {
+      params.plantaId = plantaId
+    }
+    const { data } = await api.get<SetorItem[]>('/admin/setores', { params })
     return data || []
   },
 
@@ -218,9 +227,34 @@ export const configuracoesSistemaService = {
     try {
       const { data } = await api.get<MarcaItem[]>('/admin/marcas/gerenciamento')
       return Array.isArray(data) ? data : []
-    } catch {
-      const { data } = await api.get<MarcaItem[]>('/admin/marcas')
-      return Array.isArray(data) ? data : []
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        try {
+          const { data } = await api.get<MarcaItem[]>('/admin/marcas')
+          return Array.isArray(data) ? data : []
+        } catch {
+          return []
+        }
+      }
+      return []
     }
+  },
+
+  async atualizarMarca(
+    id: string,
+    payload: { nome?: string; ativo?: boolean }
+  ): Promise<MarcaItem> {
+    const { data } = await api.patch<MarcaItem>(
+      `/admin/marcas/${encodeURIComponent(id)}`,
+      payload
+    )
+    return data
+  },
+
+  async excluirMarca(id: string): Promise<{ mensagem: string; marca: MarcaItem }> {
+    const { data } = await api.delete<{ mensagem: string; marca: MarcaItem }>(
+      `/admin/marcas/${encodeURIComponent(id)}`
+    )
+    return data
   }
 }

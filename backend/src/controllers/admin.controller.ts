@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
 import { carregarCatalogoRbac } from '../services/rbac-catalog.service';
 import { ModelPiecesError, ModelPieceInput } from '../services/model-pieces.service';
 import { AdminRbacService, AdminRbacError } from '../services/admin-rbac.service';
@@ -63,10 +64,22 @@ import {
 function isAutomationActor(req: Request): boolean {
   const user = req.user;
   return (
-    !!user &&
-    user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
-    ehUsuarioAdminAutomacao(user.usuario || '')
+    user?.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
+    ehUsuarioAdminAutomacao(user?.usuario)
   );
+}
+
+async function podeGerenciarTodasPlantas(req: Request): Promise<boolean> {
+  if (isAdminAutomacao(req.user)) {
+    return true;
+  }
+  if (req.user?.perfilId) {
+    return perfilPossuiAlgumaPermissao(req.user.perfilId, [
+      'ADMINISTRAR_CONFIGURACOES',
+      'TELA_GESTAO_RBAC',
+    ]);
+  }
+  return false;
 }
 
 function responderErroValidacao(res: Response, error: ZodError, fallbackField: string): Response {
@@ -188,7 +201,10 @@ export class AdminController {
       const { incluirInativos, plantaId } =
         (res.locals?.validated?.query as ListarSetoresQuery | undefined) ??
         listarSetoresQuerySchema.parse(req.query ?? {});
-      const scopedPlantaId = resolvePlantaScope(req, plantaId);
+      const scopedPlantaId =
+        isAdminAutomacao(req.user) && Boolean(incluirInativos) && !plantaId
+          ? null
+          : resolvePlantaScope(req, plantaId);
       return res.json(await adminEstruturaService.listarSetores(Boolean(incluirInativos), scopedPlantaId));
     } catch (error) {
       if (error instanceof PlantaScopeError) {
@@ -535,7 +551,13 @@ export class AdminController {
       const { incluirInativas, plantaId } =
         (res.locals?.validated?.query as ListarPlantasQuery | undefined) ??
         listarPlantasQuerySchema.parse(req.query ?? {});
-      const scopedPlantaId = resolvePlantaScope(req, plantaId);
+      const podeVerTodas =
+        isAdminAutomacao(req.user) ||
+        (Boolean(incluirInativas) && (await podeGerenciarTodasPlantas(req)));
+      const scopedPlantaId =
+        podeVerTodas && !plantaId
+          ? null
+          : resolvePlantaScope(req, plantaId);
       return res.json(await adminEstruturaService.listarPlantas(Boolean(incluirInativas), scopedPlantaId));
     } catch (error) {
       if (error instanceof PlantaScopeError) {
@@ -557,12 +579,13 @@ export class AdminController {
         patchPlantaBodySchema.parse(req.body ?? {});
 
       const scopedPlantaId = resolvePlantaScope(req);
+      const podeAdministrarTodasPlantas = await podeGerenciarTodasPlantas(req);
       const atualizado = await adminEstruturaService.atualizarPlanta(
         id,
         body,
         {
           plantaId: scopedPlantaId,
-          isAdminAutomacao: isAdminAutomacao(req.user),
+          isAdminAutomacao: podeAdministrarTodasPlantas,
         },
         {
           usuarioId: req.user?.userId ?? null,

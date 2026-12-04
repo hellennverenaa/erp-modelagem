@@ -128,8 +128,16 @@ describe('HistoricoMovimentacoesView', () => {
 
     expect(container.textContent).toContain('Rota do modelo atualizada')
     expect(container.textContent).toContain('Permissão RBAC alterada')
-    expect(container.textContent).toContain('Hellen')
-    expect(container.textContent).toContain('Permissões RBAC')
+    expect(container.textContent).toContain('Responsável: Hellen')
+    expect(container.textContent).toContain('Santo Estêvão')
+    expect(container.textContent).toContain('Versão: 1 → 2')
+    expect(container.textContent).toContain('Permissão: Sim')
+    expect(container.querySelectorAll('time').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('.event-summary-list')).toHaveLength(0)
+    expect(container.querySelectorAll('pre')).toHaveLength(0)
+    expect(container.querySelectorAll('details')).toHaveLength(0)
+    expect(container.textContent).not.toContain('"versao"')
+    expect(container.textContent).not.toContain('{')
 
     const buttons = Array.from(container.querySelectorAll('.category-pill')) as HTMLButtonElement[]
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([

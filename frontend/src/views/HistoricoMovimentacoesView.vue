@@ -5,7 +5,6 @@ import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
 
 type CategoriaHistorico =
   | 'CONFIGURACAO'
@@ -232,41 +231,140 @@ function formatarData(valor: string) {
   }).format(data)
 }
 
-function formatarCategoria(categoria: CategoriaHistorico) {
-  return opcoes.value.categorias.find(opcao => opcao.chave === categoria)?.nome ?? categoria
+const CAMPOS_IGNORADOS = new Set([
+  'id',
+  'createdAt',
+  'updatedAt',
+  'created_at',
+  'updated_at',
+  'usuarioId',
+  'usuario_id',
+  'plantaId',
+  'planta_id',
+  'setorId',
+  'setor_id',
+  'ordemId',
+  'ordem_id',
+  'passwordHash',
+  'senhaHash',
+])
+
+const ROTULOS_CAMPOS: Record<string, string> = {
+  versao: 'Versão',
+  ativo: 'Status',
+  nome: 'Nome',
+  permitido: 'Permissão',
+  slaPadraoMin: 'SLA padrão',
+  slaAlvoMin: 'SLA alvo',
+  status: 'Status',
+  justificativa: 'Justificativa',
+  motivo: 'Motivo',
+  observacao: 'Observação',
+  observacoes: 'Observações',
+  valor: 'Valor',
+  valorJson: 'Valor',
+  ordem: 'Ordem',
+  ordemFluxo: 'Ordem no fluxo',
+  exigeChecklist: 'Exige checklist',
+  bloqueiaSeDivergencia: 'Bloqueia divergência',
+  cidade: 'Cidade',
+  estado: 'UF',
+  codigoBarras: 'Código de barras',
+  codigoProduto: 'Código do produto',
+  tipo: 'Tipo',
+  label: 'Rótulo',
 }
 
-function formatarTipoEntidade(tipo: string) {
-  const nomes: Record<string, string> = {
-    modelos: 'Modelo',
-    catalogo_pecas: 'Peça do catálogo',
-    ordens_teste: 'Ordem de teste',
-    rastreamentos: 'Rastreamento',
-    inspecoes: 'Inspeção',
-    ocorrencias_producao: 'Ocorrência',
-    checklists: 'Checklist',
-    validacoes_setor: 'Validação de setor',
-    aprovacoes_finais: 'Aprovação final',
-    divergencias: 'Divergência',
-    retrabalhos: 'Retrabalho',
-    etapas_corte: 'Etapa de Corte',
-    etapas_apoio: 'Etapa de Apoio',
-    setores: 'Setor',
-    plantas: 'Planta',
-    configuracoes_sistema: 'Configuração do sistema',
-    config_opcoes: 'Catálogo auxiliar',
-    marcas: 'Marca',
-    perfis: 'Perfil de acesso',
-    perfil_permissoes: 'Permissões RBAC',
-    usuarios: 'Usuário',
-    eventos_transferencia: 'Transferência',
-    rotas_modelo: 'Rota de modelo',
+function formatarNomeCampo(campo: string): string {
+  if (ROTULOS_CAMPOS[campo]) return ROTULOS_CAMPOS[campo]
+  const comEspacos = campo
+    .replace(/_/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim()
+    .toLowerCase()
+  return comEspacos.charAt(0).toUpperCase() + comEspacos.slice(1)
+}
+
+function formatarValorLegivel(campo: string, valor: unknown): string | null {
+  if (valor === null || valor === undefined || valor === '') return 'Não informado'
+  if (typeof valor === 'boolean') {
+    if (campo === 'ativo') return valor ? 'Ativo' : 'Inativo'
+    return valor ? 'Sim' : 'Não'
   }
-  return nomes[tipo] ?? tipo.replace(/_/g, ' ')
+  if (typeof valor === 'number') {
+    if (campo === 'slaPadraoMin' || campo === 'slaAlvoMin') return `${valor} min`
+    return String(valor)
+  }
+  if (typeof valor === 'string') return valor
+  if (Array.isArray(valor)) {
+    const itens = valor
+      .filter((item) => item === null || typeof item !== 'object')
+      .map((item) => String(item))
+    return itens.length > 0 ? itens.join(', ') : null
+  }
+  return null
 }
 
-function formatarJson(valor: Record<string, unknown> | null) {
-  return valor ? JSON.stringify(valor, null, 2) : ''
+function obterResumoAlteracoes(evento: EventoHistorico): string[] {
+  const linhas: string[] = []
+  const anteriores = evento.dadosAnteriores ?? {}
+  const novos = evento.dadosNovos ?? {}
+  const detalhes = evento.detalhes ?? {}
+
+  const chavesDiff = Array.from(new Set([...Object.keys(anteriores), ...Object.keys(novos)]))
+    .filter((chave) => !CAMPOS_IGNORADOS.has(chave))
+
+  for (const chave of chavesDiff) {
+    const temAntes = chave in anteriores
+    const temDepois = chave in novos
+    const rotulo = formatarNomeCampo(chave)
+
+    if (temAntes && temDepois) {
+      const antesFmt = formatarValorLegivel(chave, anteriores[chave])
+      const depoisFmt = formatarValorLegivel(chave, novos[chave])
+      if (antesFmt !== null && depoisFmt !== null && antesFmt !== depoisFmt) {
+        linhas.push(`${rotulo}: ${antesFmt} → ${depoisFmt}`)
+      }
+    } else if (temDepois) {
+      const depoisFmt = formatarValorLegivel(chave, novos[chave])
+      if (depoisFmt !== null) {
+        linhas.push(`${rotulo}: ${depoisFmt}`)
+      }
+    } else if (temAntes) {
+      const antesFmt = formatarValorLegivel(chave, anteriores[chave])
+      if (antesFmt !== null) {
+        linhas.push(`${rotulo} anterior: ${antesFmt}`)
+      }
+    }
+  }
+
+  for (const [chave, valor] of Object.entries(detalhes)) {
+    if (CAMPOS_IGNORADOS.has(chave)) continue
+    if (chave in novos || chave in anteriores) continue
+    const fmt = formatarValorLegivel(chave, valor)
+    if (fmt !== null) {
+      linhas.push(`${formatarNomeCampo(chave)}: ${fmt}`)
+    }
+  }
+
+  return linhas
+}
+
+function obterLinhaResumo(evento: EventoHistorico): string {
+  const alteracoes = obterResumoAlteracoes(evento)
+  const partes: string[] = []
+  if (evento.descricao?.trim()) {
+    partes.push(evento.descricao.trim())
+  }
+  if (alteracoes.length > 0) {
+    partes.push(alteracoes.join(' · '))
+  }
+  return partes.join(' — ')
+}
+
+function obterLocalEvento(evento: EventoHistorico): string {
+  const partes = [evento.planta?.nome, evento.setor?.nome].filter(Boolean)
+  return partes.join(' / ')
 }
 
 onMounted(async () => {
@@ -282,9 +380,8 @@ onUnmounted(() => {
 <template>
   <section class="history-page">
     <PageHeader
-      eyebrow="Auditoria e produção"
       title="Histórico de Movimentações"
-      subtitle="Alterações de configuração e registros operacionais em uma cronologia."
+      subtitle="Registro cronológico de alterações e movimentações."
       :icon="Activity"
       :breadcrumbs="[{ label: 'Administração' }, { label: 'Histórico de Movimentações' }]"
     >
@@ -360,19 +457,18 @@ onUnmounted(() => {
         </template>
 
         <template #actions>
-          <button class="button button--text" type="button" @click="limparFiltros">Limpar filtros</button>
+          <button class="button button--secondary" type="button" @click="limparFiltros">Limpar filtros</button>
           <button class="button button--primary" type="submit" :disabled="periodoInvalido || carregando">
             Aplicar filtros
           </button>
         </template>
 
-        <template #footer>
+        <template v-if="erroFiltros || periodoInvalido" #footer>
           <p v-if="erroFiltros" class="inline-error" role="alert">
             Não foi possível carregar as opções de filtro.
             <button type="button" class="retry-link" @click="carregarOpcoes">Tentar novamente</button>
           </p>
           <p v-if="periodoInvalido" class="validation-error" role="alert">A data inicial precisa ser anterior ou igual à data final.</p>
-          <p v-else class="filter-hint">O período inclui as datas inicial e final.</p>
         </template>
       </FilterBar>
     </form>
@@ -401,42 +497,14 @@ onUnmounted(() => {
         <li v-for="evento in eventos" :key="evento.id" class="timeline-item">
           <span class="timeline-marker" aria-hidden="true"></span>
           <article class="event-card">
-            <div class="event-topline">
-              <StatusBadge
-                :status="evento.categoria"
-                :label="formatarCategoria(evento.categoria)"
-                size="xs"
-              />
-              <time :datetime="new Date(evento.dataHora).toISOString()">{{ formatarData(evento.dataHora) }}</time>
-            </div>
-            <div class="event-content">
-              <h2>{{ evento.rotuloAcao }}</h2>
-              <p class="event-description">{{ evento.descricao }}</p>
-            </div>
-            <div class="event-meta">
-              <span>{{ evento.usuario?.nome || (evento.responsavel ? `Responsável: ${evento.responsavel}` : 'Sistema') }}</span>
-              <span v-if="evento.planta?.nome">{{ evento.planta.nome }}</span>
-              <span v-if="evento.setor?.nome">{{ evento.setor.nome }}</span>
+            <h2 class="event-title">{{ evento.rotuloAcao }}</h2>
+            <p v-if="obterLinhaResumo(evento)" class="event-change">{{ obterLinhaResumo(evento) }}</p>
+            <footer class="event-meta">
+              <span>Responsável: {{ evento.usuario?.nome || evento.responsavel || 'Sistema' }}</span>
+              <span v-if="obterLocalEvento(evento)">{{ obterLocalEvento(evento) }}</span>
               <span v-if="evento.ordem?.codigoBarras">Ordem {{ evento.ordem.codigoBarras }}</span>
-              <span>{{ formatarTipoEntidade(evento.entidade.tipo) }}</span>
-            </div>
-            <details v-if="evento.detalhes || evento.dadosAnteriores || evento.dadosNovos" class="event-details">
-              <summary>Ver detalhes do registro</summary>
-              <div class="detail-grid">
-                <div v-if="evento.dadosAnteriores" class="detail-block">
-                  <h3>Antes</h3>
-                  <pre>{{ formatarJson(evento.dadosAnteriores) }}</pre>
-                </div>
-                <div v-if="evento.dadosNovos" class="detail-block">
-                  <h3>Depois</h3>
-                  <pre>{{ formatarJson(evento.dadosNovos) }}</pre>
-                </div>
-                <div v-if="evento.detalhes" class="detail-block detail-block--full">
-                  <h3>Dados registrados</h3>
-                  <pre>{{ formatarJson(evento.detalhes) }}</pre>
-                </div>
-              </div>
-            </details>
+              <time :datetime="new Date(evento.dataHora).toISOString()">{{ formatarData(evento.dataHora) }}</time>
+            </footer>
           </article>
         </li>
       </ol>
@@ -469,17 +537,17 @@ onUnmounted(() => {
 .history-page {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.875rem;
   width: 100%;
   padding: 0 0 1.5rem;
-  color: #172033;
+  color: #1e293b;
 }
 
 .category-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 .category-pill {
@@ -501,26 +569,21 @@ onUnmounted(() => {
 .category-pill:hover {
   background: #f8fafc;
   border-color: #cbd5e1;
-  color: #0f172a;
+  color: #1e293b;
 }
 
 .category-pill--active {
-  background: #0f172a;
-  border-color: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
 }
 
 .category-pill--active:hover {
-  background: #1e293b;
-  border-color: #1e293b;
-  color: #ffffff;
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
 }
 
-.page-header,
-.header-title-wrap,
-.filter-heading,
-.filter-footer,
-.event-topline,
 .event-meta,
 .pagination-card,
 .pagination-controls {
@@ -528,161 +591,75 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.page-header {
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.75rem;
-}
-
-.header-title-wrap { min-width: 0; gap: 0.85rem; }
-.header-icon,
-.empty-icon {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  color: #fff;
-  background: #1d4ed8;
-  border-radius: 0.8rem;
-}
-.header-icon { width: 2.8rem; height: 2.8rem; }
-.eyebrow { margin: 0 0 0.18rem; color: #1d4ed8; font-size: 0.69rem; font-weight: 750; letter-spacing: 0.09em; text-transform: uppercase; }
-h1 { margin: 0; color: #111827; font-size: clamp(1.35rem, 2.4vw, 1.8rem); font-weight: 800; letter-spacing: -0.035em; line-height: 1.2; }
-.header-subtitle { margin: 0.35rem 0 0; color: #718096; font-size: 0.88rem; }
-
 .button {
   display: inline-flex;
-  min-height: 2.55rem;
+  min-height: 2.35rem;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  padding: 0.55rem 0.9rem;
+  padding: 0.45rem 0.875rem;
   border: 1px solid transparent;
-  border-radius: 0.65rem;
+  border-radius: 0.5rem;
   cursor: pointer;
   font: inherit;
   font-size: 0.82rem;
-  font-weight: 700;
-  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .button:disabled { cursor: not-allowed; opacity: 0.55; }
-.button--primary { color: white; background: #1d4ed8; }
-.button--primary:hover:not(:disabled) { background: #1e40af; }
-.button--secondary { color: #334155; background: #fff; border-color: #dbe3ee; }
-.button--secondary:hover:not(:disabled) { background: #f8fafc; border-color: #b8c5d6; }
-.button--text { min-height: auto; padding: 0.3rem 0; color: #1d4ed8; background: transparent; }
+.button--primary { color: #ffffff; background: #2563eb; }
+.button--primary:hover:not(:disabled) { background: #1d4ed8; }
+.button--secondary { color: #475569; background: #ffffff; border-color: #e2e8f0; }
+.button--secondary:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; color: #1e293b; }
 .refresh-button { flex: 0 0 auto; }
 .spinning { animation: spin 1s linear infinite; }
 
-.filter-card,
 .event-card,
 .state-card,
 .pagination-card {
-  background: #fff;
+  background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 0.9rem;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.045);
+  border-radius: 0.5rem;
 }
-.filter-card { padding: 1rem 1.1rem 0.95rem; }
-.filter-heading { justify-content: space-between; gap: 1rem; margin-bottom: 0.9rem; }
-.filter-heading > div { display: flex; align-items: baseline; gap: 0.7rem; }
-.filter-heading h2 { margin: 0; color: #253149; font-size: 0.9rem; font-weight: 750; }
-.filter-heading span { color: #8a97aa; font-size: 0.76rem; }
-.filter-grid { display: grid; grid-template-columns: repeat(6, minmax(8rem, 1fr)); gap: 0.7rem; }
-.field { display: flex; min-width: 0; flex-direction: column; gap: 0.35rem; }
-.field--plant { grid-column: span 1; }
-.field--sector { grid-column: span 1; }
-.field--category { grid-column: span 1; }
-.field--search { grid-column: span 2; }
-.field > span { color: #526176; font-size: 0.73rem; font-weight: 700; }
-.field select,
-.field input,
-.search-input-wrap { width: 100%; min-width: 0; height: 2.55rem; color: #263449; background: #fff; border: 1px solid #d8e0eb; border-radius: 0.62rem; font: inherit; font-size: 0.82rem; }
-.field select,
-.field input { padding: 0 0.7rem; }
-.field select:focus,
-.field input:focus,
-.search-input-wrap:focus-within { outline: 2px solid rgba(29, 78, 216, 0.18); border-color: #1d4ed8; }
-.field select:disabled { color: #94a3b8; background: #f8fafc; }
-.search-input-wrap { display: flex; align-items: center; gap: 0.5rem; padding: 0 0.7rem; color: #8491a4; }
-.search-input-wrap input { height: 100%; padding: 0; border: 0; outline: 0; }
-.filter-footer { justify-content: space-between; gap: 0.8rem; margin-top: 0.85rem; }
-.filter-hint,
-.validation-error,
-.inline-error { margin: 0; color: #8794a7; font-size: 0.75rem; }
-.validation-error,
-.inline-error { color: #c2414b; }
-.inline-error { margin-bottom: 0.75rem; }
-.retry-link { padding: 0; color: #b42335; background: none; border: 0; cursor: pointer; font: inherit; font-weight: 700; text-decoration: underline; }
 
-.timeline { position: relative; display: flex; flex-direction: column; gap: 0.8rem; margin: 0; padding: 0 0 0 1.4rem; list-style: none; }
-.timeline::before { position: absolute; top: 1rem; bottom: 1rem; left: 0.36rem; width: 2px; background: #dce4f0; content: ''; }
+.validation-error,
+.inline-error { margin: 0; color: #b91c1c; font-size: 0.75rem; }
+.retry-link { padding: 0; color: #b91c1c; background: none; border: 0; cursor: pointer; font: inherit; font-weight: 700; text-decoration: underline; }
+
+.timeline { position: relative; display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0 0 0 1.15rem; list-style: none; }
+.timeline::before { position: absolute; top: 0.85rem; bottom: 0.85rem; left: 0.3rem; width: 1.5px; background: #e2e8f0; content: ''; }
 .timeline-item { position: relative; min-width: 0; }
-.timeline-marker { position: absolute; top: 1.25rem; left: -1.4rem; width: 0.8rem; height: 0.8rem; background: #1d4ed8; border: 3px solid #eff6ff; border-radius: 50%; box-shadow: 0 0 0 1px #bfdbfe; }
-.event-card { min-width: 0; padding: 0.95rem 1rem 0.85rem; }
-.event-topline { justify-content: space-between; gap: 0.7rem; }
-.event-topline time { color: #7b8798; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-.category-badge { display: inline-flex; align-items: center; padding: 0.25rem 0.55rem; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 99px; font-size: 0.67rem; font-weight: 750; }
-.category-badge--bipagem { color: #0369a1; background: #f0f9ff; border-color: #dbeafe; }
-.category-badge--qualidade { color: #047857; background: #ecfdf5; border-color: #d1fae5; }
-.category-badge--ocorrencia,
-.category-badge--retrabalho { color: #b45309; background: #fffbeb; border-color: #fef3c7; }
-.category-badge--corte_apoio { color: #0369a1; background: #e0f2fe; border-color: #bae6fd; }
-.category-badge--checklist { color: #0f766e; background: #f0fdfa; border-color: #ccfbf1; }
-.event-content { margin: 0.62rem 0; }
-.event-content h2 { margin: 0; color: #172033; font-size: 0.99rem; font-weight: 750; }
-.event-description { margin: 0.18rem 0 0; color: #64748b; font-size: 0.83rem; overflow-wrap: anywhere; }
-.event-meta { display: flex; flex-wrap: wrap; gap: 0.42rem; }
-.event-meta span { padding: 0.24rem 0.5rem; color: #536176; background: #f8fafc; border: 1px solid #edf1f6; border-radius: 99px; font-size: 0.69rem; }
-.event-details { margin-top: 0.7rem; padding-top: 0.55rem; border-top: 1px solid #edf1f6; }
-.event-details summary { width: fit-content; color: #1d4ed8; cursor: pointer; font-size: 0.75rem; font-weight: 700; }
-.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem; margin-top: 0.6rem; }
-.detail-block { min-width: 0; padding: 0.65rem; background: #f8fafc; border: 1px solid #e8edf4; border-radius: 0.6rem; }
-.detail-block--full { grid-column: 1 / -1; }
-.detail-block h3 { margin: 0 0 0.4rem; color: #475569; font-size: 0.72rem; font-weight: 750; }
-.detail-block pre { max-height: 16rem; margin: 0; overflow: auto; color: #334155; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.7rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.timeline-marker { position: absolute; top: 0.95rem; left: -1.15rem; width: 0.625rem; height: 0.625rem; background: #3b82f6; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 0 1px #bfdbfe; }
+.event-card { min-width: 0; padding: 0.7rem 0.9rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.event-title { margin: 0; color: #1e293b; font-size: 0.9rem; font-weight: 600; line-height: 1.3; }
+.event-change { margin: 0; color: #475569; font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; }
+.event-meta { flex-wrap: wrap; gap: 0.35rem 0.65rem; margin-top: 0.15rem; color: #64748b; font-size: 0.74rem; }
+.event-meta > *:not(:last-child)::after { content: '·'; margin-left: 0.65rem; color: #cbd5e1; }
+.event-meta time { font-variant-numeric: tabular-nums; }
 
-.state-card { display: flex; min-height: 10rem; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 1.5rem; text-align: center; }
+.state-card { display: flex; min-height: 9rem; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; padding: 1.5rem; text-align: center; }
 .state-card--error { flex-direction: row; justify-content: space-between; text-align: left; }
-.state-card h2 { margin: 0; color: #253149; font-size: 0.95rem; }
-.state-card p { margin: 0; color: #8491a4; font-size: 0.82rem; }
-.state-card--error h2 { color: #a52a38; }
-.loading-spinner { width: 1.5rem; height: 1.5rem; border: 2px solid #dbe3ee; border-top-color: #1d4ed8; border-radius: 50%; animation: spin 0.8s linear infinite; }
-.empty-icon { width: 2.7rem; height: 2.7rem; margin-bottom: 0.25rem; color: #1d4ed8; background: #eff6ff; }
+.state-card h2 { margin: 0; color: #1e293b; font-size: 0.95rem; }
+.state-card p { margin: 0; color: #64748b; font-size: 0.82rem; }
+.state-card--error h2 { color: #b91c1c; }
+.loading-spinner { width: 1.5rem; height: 1.5rem; border: 2px solid #dbeafe; border-top-color: #2563eb; border-radius: 50%; animation: spin 0.8s linear infinite; }
+.empty-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; margin-bottom: 0.25rem; color: #2563eb; background: #eff6ff; border-radius: 0.5rem; }
 
-.pagination-card { justify-content: space-between; gap: 1rem; margin-top: 1rem; padding: 0.7rem 0.9rem; }
-.page-size { display: inline-flex; align-items: center; gap: 0.4rem; color: #69778a; font-size: 0.76rem; }
-.page-size select { height: 2rem; padding: 0 0.4rem; color: #334155; background: #fff; border: 1px solid #d8e0eb; border-radius: 0.45rem; }
-.pagination-controls { gap: 0.7rem; color: #69778a; font-size: 0.76rem; }
-.page-button { width: 2.2rem; min-height: 2.2rem; padding: 0; }
-.pagination-controls strong { color: #253149; }
+.pagination-card { justify-content: space-between; gap: 1rem; margin-top: 0.5rem; padding: 0.65rem 0.9rem; }
+.page-size { display: inline-flex; align-items: center; gap: 0.4rem; color: #64748b; font-size: 0.76rem; }
+.page-size select { height: 2rem; padding: 0 0.4rem; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 0.45rem; }
+.pagination-controls { gap: 0.7rem; color: #64748b; font-size: 0.76rem; }
+.page-button { width: 2.1rem; min-height: 2.1rem; padding: 0; }
+.pagination-controls strong { color: #1e293b; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
-@media (max-width: 1080px) {
-  .filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .field--search { grid-column: span 2; }
-}
-
 @media (max-width: 640px) {
   .history-page { padding: 0 0 1rem; }
-  .page-header { align-items: flex-start; }
-  .header-title-wrap { align-items: flex-start; }
-  .header-subtitle { max-width: 35ch; font-size: 0.8rem; }
-  .refresh-button { width: 2.6rem; min-width: 2.6rem; padding: 0; overflow: hidden; font-size: 0; gap: 0; }
-  .filter-card { padding: 0.85rem; }
-  .filter-heading > div { align-items: flex-start; flex-direction: column; gap: 0.15rem; }
-  .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .field--plant,
-  .field--sector,
-  .field--category { grid-column: span 1; }
-  .field--search { grid-column: 1 / -1; }
-  .filter-footer { align-items: flex-end; }
-  .filter-footer .button { flex: 0 0 auto; }
-  .timeline { padding-left: 1.1rem; }
-  .timeline-marker { left: -1.1rem; }
-  .event-card { padding: 0.8rem; }
-  .detail-grid { grid-template-columns: 1fr; }
-  .detail-block--full { grid-column: auto; }
+  .refresh-button { width: 2.5rem; min-width: 2.5rem; padding: 0; overflow: hidden; font-size: 0; gap: 0; }
+  .timeline { padding-left: 1rem; }
+  .timeline-marker { left: -1rem; }
+  .event-card { padding: 0.65rem 0.75rem; }
   .state-card--error { align-items: flex-start; flex-direction: column; }
   .pagination-card { align-items: flex-start; flex-direction: column; }
   .pagination-controls { align-self: flex-end; }

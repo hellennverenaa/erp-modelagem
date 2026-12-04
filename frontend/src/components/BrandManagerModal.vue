@@ -14,6 +14,7 @@ const emit = defineEmits<{
   close: []
   created: [marca: Marca]
   updated: [marca: Marca]
+  deleted: [marcaId: string]
 }>()
 
 const marcas = ref<Marca[]>([])
@@ -107,6 +108,29 @@ async function salvarNome(marca: Marca) {
   }
 }
 
+async function excluirMarca(marca: Marca) {
+  if (updatingId.value) return
+  if (
+    typeof window !== 'undefined' &&
+    !window.confirm(`Deseja excluir a marca "${marca.nome}"? Esta ação não pode ser desfeita.`)
+  ) {
+    return
+  }
+
+  updatingId.value = marca.id
+  errorMessage.value = ''
+  try {
+    await api.delete(`/admin/marcas/${marca.id}`)
+    configStore.invalidateMarcas()
+    marcas.value = marcas.value.filter((item) => item.id !== marca.id)
+    emit('deleted', marca.id)
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.error || 'Não foi possível excluir a marca.'
+  } finally {
+    updatingId.value = null
+  }
+}
+
 onMounted(carregarMarcas)
 </script>
 
@@ -120,20 +144,13 @@ onMounted(carregarMarcas)
         aria-labelledby="brand-manager-title"
       >
         <header class="brand-header">
-          <div>
-            <p class="brand-eyebrow">ADMINISTRAÇÃO DO CATÁLOGO</p>
-            <h2 id="brand-manager-title">Gerenciar marcas</h2>
-          </div>
+          <h2 id="brand-manager-title">Gerenciar marcas</h2>
           <button type="button" class="brand-close" aria-label="Fechar" @click="emit('close')">
             <X :size="18" />
           </button>
         </header>
 
         <div class="brand-content">
-          <p class="brand-description">
-            As marcas ativas ficam disponíveis no formulário de criação de modelos.
-          </p>
-
           <form class="brand-form" @submit.prevent="cadastrarMarca">
             <label for="brand-name">Nome da marca</label>
             <div class="brand-form-row">
@@ -195,7 +212,9 @@ onMounted(carregarMarcas)
                 <span class="brand-status" :class="marca.ativo ? 'is-active' : 'is-inactive'">
                   {{ marca.ativo ? 'Ativa' : 'Inativa' }}
                 </span>
-                <button type="button" class="brand-text-button" @click="iniciarEdicao(marca)">Renomear</button>
+                <button type="button" class="brand-text-button" :disabled="updatingId !== null" @click="iniciarEdicao(marca)">
+                  Renomear
+                </button>
                 <button
                   type="button"
                   class="brand-toggle"
@@ -203,7 +222,15 @@ onMounted(carregarMarcas)
                   @click="alternarStatus(marca)"
                 >
                   <Loader2 v-if="updatingId === marca.id" :size="14" class="brand-spin" />
-                  <span v-else>{{ marca.ativo ? 'Desativar' : 'Reativar' }}</span>
+                  <span v-else>{{ marca.ativo ? 'Inativar' : 'Ativar' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="brand-toggle brand-delete"
+                  :disabled="updatingId !== null"
+                  @click="excluirMarca(marca)"
+                >
+                  Excluir
                 </button>
               </template>
             </li>
@@ -239,9 +266,9 @@ onMounted(carregarMarcas)
   overflow: hidden;
   background: #fff;
   border: 1px solid #e2e8f0;
-  border-radius: 0.875rem;
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.25);
-  color: #0f172a;
+  border-radius: 0.5rem;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.16);
+  color: #1e293b;
   font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -254,20 +281,18 @@ onMounted(carregarMarcas)
   border-bottom: 1px solid #f1f5f9;
 }
 
-.brand-header h2 { margin: 0.15rem 0 0; font-size: 1.05rem; font-weight: 800; }
-.brand-eyebrow { margin: 0; color: #64748b; font-size: 0.65rem; font-weight: 800; letter-spacing: 0.08em; }
+.brand-header h2 { margin: 0; font-size: 1.05rem; font-weight: 700; }
 .brand-close { display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid #e2e8f0; border-radius: 0.4rem; background: #fff; color: #475569; cursor: pointer; }
 .brand-content { display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem; overflow-y: auto; }
-.brand-description { margin: 0; color: #64748b; font-size: 0.82rem; line-height: 1.5; }
 .brand-form { display: flex; flex-direction: column; gap: 0.4rem; }
 .brand-form label { font-size: 0.78rem; font-weight: 700; color: #334155; }
 .brand-form-row { display: flex; gap: 0.5rem; }
-.brand-form input { min-width: 0; flex: 1; padding: 0.625rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.45rem; color: #0f172a; font: inherit; font-size: 0.85rem; }
-.brand-form input:focus { outline: 2px solid rgba(29, 78, 216, 0.18); border-color: #1d4ed8; }
-.brand-primary,
-.brand-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.625rem 0.8rem; border: 1px solid #1d4ed8; border-radius: 0.45rem; background: #1d4ed8; color: #fff; font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background 0.15s, border-color 0.15s; }
-.brand-primary:hover:not(:disabled),
-.brand-secondary:hover:not(:disabled) { background: #1e40af; border-color: #1e40af; }
+.brand-form input { min-width: 0; flex: 1; padding: 0.625rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.45rem; color: #1e293b; font: inherit; font-size: 0.85rem; }
+.brand-form input:focus { outline: 2px solid rgba(37, 99, 235, 0.18); border-color: #2563eb; }
+.brand-primary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.625rem 0.8rem; border: 1px solid #2563eb; border-radius: 0.45rem; background: #2563eb; color: #fff; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 0.15s, border-color 0.15s; }
+.brand-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+.brand-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.55rem 1rem; border: 1px solid #cbd5e1; border-radius: 0.45rem; background: #fff; color: #334155; font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background 0.15s, border-color 0.15s; }
+.brand-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; color: #0f172a; }
 .brand-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .brand-error { margin: 0; padding: 0.65rem 0.75rem; border: 1px solid #fecaca; border-radius: 0.45rem; background: #fef2f2; color: #b91c1c; font-size: 0.8rem; }
 .brand-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-top: 0.25rem; }
@@ -282,10 +307,12 @@ onMounted(carregarMarcas)
 .brand-text-button { padding: 0.25rem 0.15rem; border: 0; background: transparent; color: #475569; font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .brand-text-button:hover { color: #0f172a; text-decoration: underline; }
 .brand-text-button:disabled { opacity: 0.5; cursor: wait; }
-.brand-status { padding: 0.18rem 0.45rem; border-radius: 999px; font-size: 0.68rem; font-weight: 700; }
-.brand-status.is-active { background: #dcfce7; color: #166534; }
+.brand-status { padding: 0.18rem 0.5rem; border: 1px solid #e2e8f0; border-radius: 999px; font-size: 0.68rem; font-weight: 600; }
+.brand-status.is-active { background: #f8fafc; color: #334155; }
 .brand-status.is-inactive { background: #f1f5f9; color: #64748b; }
-.brand-toggle { min-width: 4.5rem; padding: 0.35rem 0.45rem; border: 1px solid #cbd5e1; border-radius: 0.4rem; background: #fff; color: #334155; font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+.brand-toggle { min-width: 4.2rem; padding: 0.35rem 0.5rem; border: 1px solid #e2e8f0; border-radius: 0.4rem; background: #fff; color: #475569; font: inherit; font-size: 0.72rem; font-weight: 600; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.brand-toggle:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; color: #1e293b; }
+.brand-delete:hover:not(:disabled) { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
 .brand-toggle:disabled { opacity: 0.55; cursor: wait; }
 .brand-footer { justify-content: flex-end; border-top: 1px solid #f1f5f9; border-bottom: 0; }
 .brand-secondary { padding-inline: 1rem; }

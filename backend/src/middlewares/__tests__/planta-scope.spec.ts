@@ -10,6 +10,8 @@ import {
 import { AppDataSource } from '../../config/database';
 import { OrdemTeste } from '../../entities/OrdemTeste';
 import { Usuario } from '../../entities/Usuario';
+import { Planta } from '../../entities/Planta';
+import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { Setor } from '../../entities/Setor';
 import { OcorrenciaProducao } from '../../entities/OcorrenciaProducao';
 import { Inspecao } from '../../entities/Inspecao';
@@ -325,6 +327,80 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
         expect.objectContaining({
           where: { plantaId: PLANTA_ITABUNA },
         }),
+      );
+    });
+
+    it('AdminController.getPlantas retorna todas as plantas para ADMIN_AUTOMACAO e administradores de configurações, e filtra para usuário comum', async () => {
+      const findPlantasMock = vi.fn().mockResolvedValue([]);
+      const findPermissoesMock = vi.fn().mockResolvedValue([]);
+      const findOnePermissaoMock = vi.fn().mockResolvedValue(null);
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === Planta) return { find: findPlantasMock } as any;
+        if (entity === PerfilPermissao) {
+          return { find: findPermissoesMock, findOne: findOnePermissaoMock } as any;
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new AdminController();
+
+      const reqAdmin = {
+        user: {
+          userId: 'usr-auto',
+          perfilId: 'p-auto',
+          perfilNome: PERFIL_ADMIN_AUTOMACAO,
+          plantaId: PLANTA_SEST,
+          usuario: 'hellen.magalhaes',
+        },
+        query: { incluirInativas: 'true' },
+      } as unknown as Request;
+      const resAdmin = criarResponseMock();
+
+      await controller.getPlantas(reqAdmin, resAdmin);
+
+      expect(findPlantasMock).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} }),
+      );
+
+      findPlantasMock.mockClear();
+      findPermissoesMock.mockResolvedValueOnce([{ acao: 'ADMINISTRAR_CONFIGURACOES', permitido: true }]);
+      const reqAdminConfig = {
+        user: {
+          userId: 'usr-config',
+          perfilId: 'p-config',
+          perfilNome: 'COORDENADOR',
+          plantaId: PLANTA_SEST,
+          usuario: 'coord.sest',
+        },
+        query: { incluirInativas: 'true' },
+      } as unknown as Request;
+      const resAdminConfig = criarResponseMock();
+
+      await controller.getPlantas(reqAdminConfig, resAdminConfig);
+
+      expect(findPlantasMock).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} }),
+      );
+
+      findPlantasMock.mockClear();
+      findPermissoesMock.mockResolvedValueOnce([]);
+      findOnePermissaoMock.mockResolvedValueOnce(null);
+      const reqSest = {
+        user: {
+          userId: 'usr-sest',
+          perfilId: 'p-gestor',
+          perfilNome: 'GESTOR',
+          plantaId: PLANTA_SEST,
+          usuario: 'gestor.sest',
+        },
+        query: { incluirInativas: 'true' },
+      } as unknown as Request;
+      const resSest = criarResponseMock();
+
+      await controller.getPlantas(reqSest, resSest);
+
+      expect(findPlantasMock).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: PLANTA_SEST } }),
       );
     });
 

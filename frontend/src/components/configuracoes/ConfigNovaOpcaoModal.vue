@@ -245,17 +245,17 @@ const emit = defineEmits<{
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 1rem;
-  background: #1d4ed8;
+  background: #2563eb;
   color: #ffffff;
   border: none;
   border-radius: 0.5rem;
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: background 0.15s;
 }
 .btn-primary:hover:not(:disabled) {
-  background: #1e40af;
+  background: #1d4ed8;
 }
 .btn-primary:disabled {
   opacity: 0.6;
