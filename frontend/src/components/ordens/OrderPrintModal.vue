@@ -102,7 +102,10 @@ async function imprimirTickets(ordem: OrdemTeste, grupo: GrupoImpressaoTickets) 
     '<!doctype html><title>Gerando tickets...</title><p style="font:16px sans-serif;padding:24px">Gerando PDF dos tickets...</p>'
   )
   try {
-    const { data } = await api.post(endpoint, payload, { responseType: 'blob' })
+    const { data } = await api.post(endpoint, payload, {
+      responseType: 'blob',
+      timeout: 60000,
+    })
     const pdfUrl = window.URL.createObjectURL(new Blob([data], { type: 'application/pdf' }))
     printWindow.location.replace(pdfUrl)
     setTimeout(() => window.URL.revokeObjectURL(pdfUrl), 60000)
@@ -110,7 +113,10 @@ async function imprimirTickets(ordem: OrdemTeste, grupo: GrupoImpressaoTickets) 
     printWindow.close()
     console.error(`[TicketsSetor] Erro ao gerar PDF do grupo ${grupo}:`, err)
     const responseData = err?.response?.data
-    let message = 'Não foi possível gerar o PDF dos tickets.'
+    let message =
+      err?.code === 'ECONNABORTED'
+        ? 'Tempo limite excedido ao gerar o PDF dos tickets. Tente novamente.'
+        : 'Não foi possível gerar o PDF dos tickets.'
     if (responseData instanceof Blob) {
       const responseText = await responseData.text()
       try {

@@ -509,6 +509,27 @@ export class AdminController {
     }
   }
 
+  public async deleteMarca(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+
+      const marca = await MarcaService.excluirMarca(id, {
+        usuarioId: req.user?.userId ?? null,
+        plantaId: null,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      });
+
+      return res.json({ mensagem: 'Marca excluída com sucesso.', marca });
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
+      if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao excluir marca:');
+      return res.status(500).json({ error: 'Erro ao excluir marca.' });
+    }
+  }
+
   public async getPlantas(req: Request, res: Response): Promise<Response> {
     try {
       const { incluirInativas, plantaId } =

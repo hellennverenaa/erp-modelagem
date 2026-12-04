@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { ConfiguracoesController } from '../controllers/configuracoes.controller';
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
-import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema } from '../schemas/configuracoes.schema';
+import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema, opcaoIdParamSchema } from '../schemas/configuracoes.schema';
 
 const router = Router();
 const configuracoesController = new ConfiguracoesController();
@@ -113,6 +113,34 @@ router.patch(
   '/opcoes/:id',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
   configuracoesController.atualizarOpcao.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes/{id}:
+ *   delete:
+ *     summary: Exclui uma opção auxiliar não vinculada a registros existentes
+ *     tags:
+ *       - configuracoes
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Opção excluída com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Opção não encontrada }
+ *       409: { description: Opção em uso por registros vinculados }
+ */
+router.delete(
+  '/opcoes/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ params: opcaoIdParamSchema }),
+  configuracoesController.excluirOpcao.bind(configuracoesController)
 );
 
 /**

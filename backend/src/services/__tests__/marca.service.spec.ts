@@ -3,6 +3,8 @@ import { MarcaService, MarcaServiceError } from '../marca.service';
 import { AppDataSource } from '../../config/database';
 import { Marca } from '../../entities/Marca';
 import { AuditLog } from '../../entities/AuditLog';
+import { Modelo } from '../../entities/Modelo';
+import { ChecklistTemplate } from '../../entities/ChecklistTemplate';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -118,6 +120,81 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
       expect(mockAuditRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
           acao: 'MARCA_INATIVADA',
+          entidadeTipo: 'marcas',
+          entidadeId: 'm-1',
+          usuarioId: 'usr-admin',
+        }),
+      );
+    });
+  });
+
+  describe('excluirMarca', () => {
+    it('deve retornar 404 quando a marca não existir', async () => {
+      mockMarcaRepo.findOne.mockResolvedValueOnce(null);
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === Marca) return mockMarcaRepo;
+            throw new Error(`Repositório tx não mockado: ${entity.name}`);
+          },
+        }),
+      );
+
+      await expect(MarcaService.excluirMarca('m-inexistente'))
+        .rejects
+        .toThrow(new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND'));
+    });
+
+    it('deve bloquear exclusão (409) quando a marca possuir modelos ou templates vinculados', async () => {
+      mockMarcaRepo.findOne.mockResolvedValueOnce({ id: 'm-1', nome: 'Fila', ativo: true });
+      const mockModeloRepo = { count: vi.fn().mockResolvedValueOnce(2) };
+      const mockTemplateRepo = { count: vi.fn().mockResolvedValueOnce(1) };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === Marca) return mockMarcaRepo;
+            if (entity === Modelo) return mockModeloRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            throw new Error(`Repositório tx não mockado: ${entity.name}`);
+          },
+        }),
+      );
+
+      await expect(MarcaService.excluirMarca('m-1'))
+        .rejects
+        .toThrow(new MarcaServiceError(
+          'Não é possível excluir a marca "Fila" porque ela está vinculada a 2 modelo(s), 1 template(s) de checklist. Inative a marca em vez de excluir.',
+          409,
+          'MARCA_IN_USE',
+        ));
+    });
+
+    it('deve excluir marca sem vínculos e gravar AuditLog MARCA_EXCLUIDA', async () => {
+      mockMarcaRepo.findOne.mockResolvedValueOnce({ id: 'm-1', nome: 'Umbro', ativo: true });
+      mockMarcaRepo.delete = vi.fn().mockResolvedValueOnce({ affected: 1 });
+      const mockModeloRepo = { count: vi.fn().mockResolvedValueOnce(0) };
+      const mockTemplateRepo = { count: vi.fn().mockResolvedValueOnce(0) };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === Marca) return mockMarcaRepo;
+            if (entity === Modelo) return mockModeloRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === AuditLog) return mockAuditRepo;
+            throw new Error(`Repositório tx não mockado: ${entity.name}`);
+          },
+        }),
+      );
+
+      const res = await MarcaService.excluirMarca('m-1', { usuarioId: 'usr-admin', plantaId: null });
+
+      expect(res).toEqual({ id: 'm-1', nome: 'Umbro' });
+      expect(mockMarcaRepo.delete).toHaveBeenCalledWith({ id: 'm-1' });
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'MARCA_EXCLUIDA',
           entidadeTipo: 'marcas',
           entidadeId: 'm-1',
           usuarioId: 'usr-admin',

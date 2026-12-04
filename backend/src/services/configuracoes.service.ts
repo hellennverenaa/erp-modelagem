@@ -3,7 +3,22 @@ import { ConfiguracaoSistema, TipoConfiguracao, EscopoConfiguracao } from '../en
 import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
 import { ConfigCategoria } from '../entities/ConfigCategoria';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { Setor } from '../entities/Setor';
+import { Peca } from '../entities/Peca';
+import { ChecklistTemplate } from '../entities/ChecklistTemplate';
+import { CatalogoItemChecklist } from '../entities/CatalogoItemChecklist';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+
+export class ConfigOpcaoError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number = 400,
+    public readonly code: string = 'CONFIG_OPCAO_ERROR',
+  ) {
+    super(message);
+    this.name = 'ConfigOpcaoError';
+  }
+}
 
 export interface AtualizarConfiguracaoDTO {
   valor: any;
@@ -388,6 +403,83 @@ export class ConfiguracoesService {
         });
       }
       return salva;
+    });
+  }
+
+  /**
+   * Exclui uma opção de catálogo auxiliar caso não possua registros vinculados, gravando auditoria.
+   */
+  public async excluirOpcao(
+    id: string,
+    auditoria?: ContextoAuditoria,
+  ): Promise<{ id: string; valor: string; label: string }> {
+    return AppDataSource.transaction(async (manager) => {
+      const opcaoRepo = manager.getRepository(ConfigOpcao);
+      const opcao = await opcaoRepo.findOne({
+        where: { id },
+        relations: { categoria: true },
+      });
+
+      if (!opcao) {
+        throw new ConfigOpcaoError(`Opção com ID '${id}' não encontrada.`, 404, 'CONFIG_OPCAO_NOT_FOUND');
+      }
+
+      const [setoresCount, pecasCount, templatesCount, itensCatalogoCount] = await Promise.all([
+        manager.getRepository(Setor).count({ where: { tipoOpcaoId: id } }),
+        manager.getRepository(Peca).count({ where: { setorCorteOpcaoId: id } }),
+        manager.getRepository(ChecklistTemplate).count({ where: { setorTipoOpcaoId: id } }),
+        manager.getRepository(CatalogoItemChecklist).count({ where: { setorTipoOpcaoId: id } }),
+      ]);
+
+      const vinculos: string[] = [];
+      if (setoresCount > 0) vinculos.push(`${setoresCount} setor(es)`);
+      if (pecasCount > 0) vinculos.push(`${pecasCount} peça(s)`);
+      if (templatesCount > 0) vinculos.push(`${templatesCount} template(s) de checklist`);
+      if (itensCatalogoCount > 0) vinculos.push(`${itensCatalogoCount} item(ns) de catálogo de checklist`);
+
+      if (vinculos.length > 0) {
+        throw new ConfigOpcaoError(
+          `Não é possível excluir a opção "${opcao.label}" porque ela está vinculada a ${vinculos.join(', ')}. Inative a opção em vez de excluir.`,
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        );
+      }
+
+      try {
+        await opcaoRepo.delete({ id: opcao.id });
+      } catch (err: any) {
+        if (err?.code === '23503') {
+          throw new ConfigOpcaoError(
+            `Não é possível excluir a opção "${opcao.label}" porque ela está vinculada a registros existentes. Inative a opção em vez de excluir.`,
+            409,
+            'CONFIG_OPCAO_IN_USE',
+          );
+        }
+        throw err;
+      }
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria?.usuarioId ?? null,
+        plantaId: auditoria?.plantaId ?? null,
+        ipAddress: auditoria?.ipAddress ?? null,
+        acao: 'CONFIG_OPCAO_EXCLUIDA',
+        entidadeTipo: 'config_opcoes',
+        entidadeId: opcao.id,
+        dadosAnteriores: {
+          categoriaId: opcao.categoriaId,
+          categoriaSlug: opcao.categoria?.slug ?? null,
+          valor: opcao.valor,
+          label: opcao.label,
+          ordem: opcao.ordem,
+          ativo: opcao.ativo,
+        },
+        dadosNovos: {
+          excluida: true,
+          descricao: `Opção "${opcao.label}" (${opcao.valor}) excluída do catálogo auxiliar.`,
+        },
+      });
+
+      return { id: opcao.id, valor: opcao.valor, label: opcao.label };
     });
   }
 }

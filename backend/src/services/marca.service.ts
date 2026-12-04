@@ -1,5 +1,7 @@
 import { AppDataSource } from '../config/database';
 import { Marca } from '../entities/Marca';
+import { Modelo } from '../entities/Modelo';
+import { ChecklistTemplate } from '../entities/ChecklistTemplate';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 
 export class MarcaServiceError extends Error {
@@ -118,6 +120,68 @@ export class MarcaService {
         });
       }
       return salva;
+    });
+  }
+
+  /**
+   * Exclui uma marca caso não possua modelos ou templates vinculados, gravando auditoria.
+   */
+  public static async excluirMarca(
+    id: string,
+    auditoria?: ContextoAuditoria,
+  ): Promise<{ id: string; nome: string }> {
+    return await AppDataSource.transaction(async (manager) => {
+      const marcaRepo = manager.getRepository(Marca);
+      const marca = await marcaRepo.findOne({ where: { id } });
+      if (!marca) {
+        throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
+      }
+
+      const [modelosCount, templatesCount] = await Promise.all([
+        manager.getRepository(Modelo).count({ where: { marcaId: id } }),
+        manager.getRepository(ChecklistTemplate).count({ where: { marcaId: id } }),
+      ]);
+
+      const vinculos: string[] = [];
+      if (modelosCount > 0) vinculos.push(`${modelosCount} modelo(s)`);
+      if (templatesCount > 0) vinculos.push(`${templatesCount} template(s) de checklist`);
+
+      if (vinculos.length > 0) {
+        throw new MarcaServiceError(
+          `Não é possível excluir a marca "${marca.nome}" porque ela está vinculada a ${vinculos.join(', ')}. Inative a marca em vez de excluir.`,
+          409,
+          'MARCA_IN_USE',
+        );
+      }
+
+      try {
+        await marcaRepo.delete({ id: marca.id });
+      } catch (err: any) {
+        if (err?.code === '23503') {
+          throw new MarcaServiceError(
+            `Não é possível excluir a marca "${marca.nome}" porque ela está vinculada a registros existentes. Inative a marca em vez de excluir.`,
+            409,
+            'MARCA_IN_USE',
+          );
+        }
+        throw err;
+      }
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria?.usuarioId ?? null,
+        plantaId: auditoria?.plantaId ?? null,
+        ipAddress: auditoria?.ipAddress ?? null,
+        acao: 'MARCA_EXCLUIDA',
+        entidadeTipo: 'marcas',
+        entidadeId: marca.id,
+        dadosAnteriores: { nome: marca.nome, ativo: marca.ativo },
+        dadosNovos: {
+          excluida: true,
+          descricao: `Marca "${marca.nome}" excluída.`,
+        },
+      });
+
+      return { id: marca.id, nome: marca.nome };
     });
   }
 }

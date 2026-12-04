@@ -12,6 +12,14 @@ export const atualizarConfiguracaoSchema = z.object({
     .optional(),
 });
 
+export const opcaoIdParamSchema = z
+  .object({
+    id: z.string().uuid({ message: 'Identificador da opção inválido.' }),
+  })
+  .strict();
+
+export type OpcaoIdParam = z.infer<typeof opcaoIdParamSchema>;
+
 export const filtrosConfiguracaoSchema = z.object({
   categoria: z.string().trim().optional(),
   escopo: z.enum(['global', 'planta', 'setor']).optional(),

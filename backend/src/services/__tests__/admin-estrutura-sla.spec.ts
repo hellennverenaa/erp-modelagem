@@ -8,6 +8,7 @@ import { Setor } from '../../entities/Setor';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
 import { Planta } from '../../entities/Planta';
 import { AuditLog } from '../../entities/AuditLog';
+import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { cacheService } from '../cache.service';
 
 describe('SLA por Setor & Default prioridadePcp', () => {
@@ -166,6 +167,74 @@ describe('SLA por Setor & Default prioridadePcp', () => {
         entidadeId: mockPlanta.id,
         plantaId: mockPlanta.id,
         usuarioId: 'user-admin',
+      }),
+    );
+
+    const reativada = await service.atualizarPlanta(
+      mockPlanta.id,
+      { ativo: true },
+      { plantaId: mockPlanta.id, isAdminAutomacao: false },
+      { usuarioId: 'user-admin', plantaId: mockPlanta.id },
+    );
+    expect(reativada.ativo).toBe(true);
+  });
+
+  it('bloqueia atualização de planta de outra unidade para usuário comum e permite para ADMIN_AUTOMACAO', async () => {
+    const mockPlanta = {
+      id: '01950f40-0000-7000-8000-000000000088',
+      nome: 'Unidade Norte',
+      ativo: true,
+      endereco: 'Rua B',
+      cidade: 'Igrejinha',
+      estado: 'RS',
+    } as Planta;
+
+    const plantaRepoMock = {
+      findOne: vi.fn().mockResolvedValue(mockPlanta),
+      save: vi.fn().mockImplementation(async (p: Planta) => p),
+    };
+    const auditRepoMock = {
+      create: vi.fn((data: any) => data),
+      save: vi.fn().mockImplementation(async (data: any) => data),
+    };
+
+    vi.spyOn(AppDataSource, 'getRepository').mockImplementation((entity: unknown) => {
+      if (entity === Planta) return plantaRepoMock as never;
+      throw new Error('Unexpected repository');
+    });
+    vi.spyOn(AppDataSource, 'transaction').mockImplementation(async (callback: any) =>
+      callback({
+        getRepository: (entity: unknown) => {
+          if (entity === Planta) return plantaRepoMock;
+          if (entity === AuditLog) return auditRepoMock;
+          throw new Error('Unexpected tx repository');
+        },
+      }),
+    );
+
+    const service = new AdminEstruturaService();
+    await expect(
+      service.atualizarPlanta(
+        mockPlanta.id,
+        { ativo: false },
+        { plantaId: '01950f40-0000-7000-8000-000000000001', isAdminAutomacao: false },
+      ),
+    ).rejects.toThrow(PlantaScopeError);
+
+    const atualizadaGlobal = await service.atualizarPlanta(
+      mockPlanta.id,
+      { ativo: false },
+      { plantaId: '01950f40-0000-7000-8000-000000000001', isAdminAutomacao: true },
+      { usuarioId: 'usr-automacao', plantaId: null },
+    );
+    expect(atualizadaGlobal.ativo).toBe(false);
+    expect(auditRepoMock.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'PLANTA_ATUALIZADA',
+        entidadeTipo: 'plantas',
+        entidadeId: mockPlanta.id,
+        plantaId: mockPlanta.id,
+        usuarioId: 'usr-automacao',
       }),
     );
   });

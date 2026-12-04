@@ -30,23 +30,53 @@ export async function garantirTicketsSetorDaOrdem(manager: EntityManager, ordem:
 
   const ticketsExistentes = await ticketRepo.find({
     where: { ordemTesteId: ordem.id },
-    select: { setorId: true, tipoLote: true },
+    select: { id: true, setorId: true, tipoLote: true, codigoBarras: true, ordemEtapa: true },
   });
   const ticketsExistentesPorChave = new Set(
     ticketsExistentes.map((ticket) => `${ticket.setorId}:${ticket.tipoLote}`),
+  );
+  const codigosUsados = new Set(ticketsExistentes.map((ticket) => ticket.codigoBarras));
+  const ticketsLegados = ticketsExistentes.filter((ticket) =>
+    TicketSetor.isCodigoLegadoOuLongo(ticket.codigoBarras),
   );
   const etapasSemTicket = [...etapasPorSetor.values()].flatMap((etapa) =>
     tiposLote
       .filter((tipoLote) => !ticketsExistentesPorChave.has(`${etapa.setorId}:${tipoLote}`))
       .map((tipoLote) => ({ etapa, tipoLote })),
   );
-  if (etapasSemTicket.length === 0) return;
+  if (etapasSemTicket.length === 0 && ticketsLegados.length === 0) return;
 
-  const tickets = etapasSemTicket.map(({ etapa, tipoLote }) => {
-    const { id, codigoBarras } = TicketSetor.criarCodigoBarras(undefined, tipoLote);
+  const gerarCodigoUnico = (tipoLote: TipoLote, ordemEtapa: number) => {
+    let gerado = TicketSetor.criarCodigoBarras(undefined, tipoLote, {
+      ordemCodigoBarras: ordem.codigoBarras,
+      ordemEtapa,
+    });
+    while (codigosUsados.has(gerado.codigoBarras)) {
+      gerado = TicketSetor.criarCodigoBarras(undefined, tipoLote, {
+        ordemCodigoBarras: ordem.codigoBarras,
+        ordemEtapa,
+      });
+    }
+    codigosUsados.add(gerado.codigoBarras);
+    return gerado;
+  };
+
+  const ticketsParaAtualizar = ticketsLegados.map((ticket) => {
+    const ordemEtapa = ticket.ordemEtapa ?? etapasPorSetor.get(ticket.setorId)?.ordem ?? 0;
+    const gerado = gerarCodigoUnico(ticket.tipoLote, ordemEtapa);
+    return {
+      id: ticket.id,
+      tipoLote: ticket.tipoLote,
+      ordemEtapa,
+      codigoBarras: gerado.codigoBarras,
+    };
+  });
+
+  const ticketsParaInserir = etapasSemTicket.map(({ etapa, tipoLote }) => {
+    const gerado = gerarCodigoUnico(tipoLote, etapa.ordem);
     return ticketRepo.create({
-      id,
-      codigoBarras,
+      id: gerado.id,
+      codigoBarras: gerado.codigoBarras,
       ordemTesteId: ordem.id,
       setorId: etapa.setorId,
       tipoLote,
@@ -56,9 +86,72 @@ export async function garantirTicketsSetorDaOrdem(manager: EntityManager, ordem:
     });
   });
 
-  await ticketRepo.createQueryBuilder()
-    .insert()
-    .values(tickets)
-    .orIgnore()
-    .execute();
+  // Garante ausência de colisão global no banco em uma única query em lote
+  for (let tentativa = 0; tentativa < 5; tentativa++) {
+    const candidatos = [
+      ...ticketsParaAtualizar.map((t) => t.codigoBarras),
+      ...ticketsParaInserir.map((t) => t.codigoBarras),
+    ];
+    if (candidatos.length === 0) break;
+
+    const existentesGlobais = await ticketRepo.find({
+      where: { codigoBarras: In(candidatos) },
+      select: { codigoBarras: true },
+    });
+    const colisoes = new Set(
+      existentesGlobais
+        .map((t) => t.codigoBarras)
+        .filter((code) => candidatos.includes(code)),
+    );
+    if (colisoes.size === 0) break;
+
+    for (const colisao of colisoes) {
+      codigosUsados.add(colisao);
+    }
+    for (const ticket of ticketsParaAtualizar) {
+      if (colisoes.has(ticket.codigoBarras)) {
+        const novo = gerarCodigoUnico(ticket.tipoLote, ticket.ordemEtapa);
+        ticket.codigoBarras = novo.codigoBarras;
+      }
+    }
+    for (const ticket of ticketsParaInserir) {
+      if (colisoes.has(ticket.codigoBarras)) {
+        const novo = gerarCodigoUnico(ticket.tipoLote, ticket.ordemEtapa);
+        ticket.id = novo.id;
+        ticket.codigoBarras = novo.codigoBarras;
+      }
+    }
+  }
+
+  if (ticketsParaAtualizar.length > 0) {
+    const params: Record<string, string | string[]> = {
+      ids: ticketsParaAtualizar.map((t) => t.id),
+    };
+    const casesSql = ticketsParaAtualizar
+      .map((ticket, index) => {
+        const idParam = `id_${index}`;
+        const codeParam = `code_${index}`;
+        params[idParam] = ticket.id;
+        params[codeParam] = ticket.codigoBarras;
+        return `WHEN :${idParam} THEN :${codeParam}`;
+      })
+      .join(' ');
+
+    await ticketRepo
+      .createQueryBuilder()
+      .update(TicketSetor)
+      .set({
+        codigoBarras: () => `CASE id::text ${casesSql} ELSE codigo_barras END`,
+      })
+      .where('id IN (:...ids)', params)
+      .execute();
+  }
+
+  if (ticketsParaInserir.length > 0) {
+    await ticketRepo.createQueryBuilder()
+      .insert()
+      .values(ticketsParaInserir)
+      .orIgnore()
+      .execute();
+  }
 }

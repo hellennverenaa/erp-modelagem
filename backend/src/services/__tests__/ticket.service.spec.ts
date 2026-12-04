@@ -4,6 +4,7 @@ import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { AppDataSource } from '../../config/database';
 import { OrdemTeste } from '../../entities/OrdemTeste';
 import { TicketSetor } from '../../entities/TicketSetor';
+import { TipoLote } from '../../entities/Rastreamento';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -162,6 +163,60 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
       expect(res.setorNome).toBe('Corte Dublagem');
     });
 
+    it('deve aceitar código curto padronizado (LP- / CX-) na leitura física', async () => {
+      mockTicketRepo.findOne.mockResolvedValueOnce({
+        id: 'tkt-curto-1',
+        codigoBarras: 'LP-890123-E2-A4F',
+        ordemTesteId: 'ordem-1',
+        setorId: 'setor-costura',
+        setorNomeSnapshot: 'Costura',
+        setor: { ativo: true },
+        tipoLote: 'LOTE_PRINCIPAL',
+        ordemTeste: {
+          plantaId: 'planta-1',
+          codigoBarras: 'OT-890123',
+          status: 'COSTURA',
+          possuiCaixaTeste: false,
+        },
+      });
+
+      const res = await TicketService.obterTicketPorCodigo('lp-890123-e2-a4f', 'planta-1');
+
+      expect(mockTicketRepo.findOne).toHaveBeenCalledWith({
+        where: { codigoBarras: 'LP-890123-E2-A4F' },
+        relations: { ordemTeste: true, setor: true },
+      });
+      expect(res.codigoBarras).toBe('LP-890123-E2-A4F');
+      expect(res.setorId).toBe('setor-costura');
+    });
+
+    it('deve aceitar código legado longo (TKT-LP-...) na leitura física', async () => {
+      const codigoLegado = 'TKT-LP-01960F12ABCD1234567890ABCDEF12';
+      mockTicketRepo.findOne.mockResolvedValueOnce({
+        id: 'tkt-legado-1',
+        codigoBarras: codigoLegado,
+        ordemTesteId: 'ordem-1',
+        setorId: 'setor-costura',
+        setorNomeSnapshot: 'Costura',
+        setor: { ativo: true },
+        tipoLote: 'LOTE_PRINCIPAL',
+        ordemTeste: {
+          plantaId: 'planta-1',
+          codigoBarras: 'OT-890123',
+          status: 'COSTURA',
+          possuiCaixaTeste: false,
+        },
+      });
+
+      const res = await TicketService.obterTicketPorCodigo(codigoLegado.toLowerCase(), 'planta-1');
+
+      expect(mockTicketRepo.findOne).toHaveBeenCalledWith({
+        where: { codigoBarras: codigoLegado },
+        relations: { ordemTeste: true, setor: true },
+      });
+      expect(res.codigoBarras).toBe(codigoLegado);
+    });
+
     it('deve rejeitar ticket de setor inativo', async () => {
       mockTicketRepo.findOne.mockResolvedValueOnce({
         id: 'tkt-inativo',
@@ -182,6 +237,35 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
       await expect(TicketService.obterTicketPorCodigo('TKT-INATIVO', 'planta-1'))
         .rejects
         .toThrow(new TicketServiceError('Ticket de setor não encontrado.', 404, 'TICKET_SETOR_NOT_FOUND'));
+    });
+  });
+
+  describe('TicketSetor.criarCodigoBarras', () => {
+    it('deve gerar código curto legível para Code 128 com prefixo LP/CX e sufixo único', () => {
+      const lp = TicketSetor.criarCodigoBarras(undefined, TipoLote.LOTE_PRINCIPAL, {
+        ordemCodigoBarras: 'OT-17890123',
+        ordemEtapa: 3,
+      });
+      const cx = TicketSetor.criarCodigoBarras(undefined, TipoLote.CAIXA_TESTE, {
+        ordemCodigoBarras: 'OT-17890123',
+        ordemEtapa: 3,
+      });
+
+      expect(lp.codigoBarras).toMatch(/^LP-890123-E3-[A-Z0-9]{3}$/);
+      expect(cx.codigoBarras).toMatch(/^CX-890123-E3-[A-Z0-9]{3}$/);
+      expect(lp.codigoBarras.length).toBeLessThanOrEqual(18);
+      expect(cx.codigoBarras.length).toBeLessThanOrEqual(18);
+      expect(lp.codigoBarras).not.toBe(cx.codigoBarras);
+    });
+  });
+
+  describe('TicketSetor.isCodigoLegadoOuLongo', () => {
+    it('deve identificar códigos legados TKT- ou longos e aceitar formatos curtos', () => {
+      expect(TicketSetor.isCodigoLegadoOuLongo('TKT-LP-01960F12ABCD1234567890ABCDEF12')).toBe(true);
+      expect(TicketSetor.isCodigoLegadoOuLongo('TKT-CX-1234567890')).toBe(true);
+      expect(TicketSetor.isCodigoLegadoOuLongo('LP-890123-E3-A4F')).toBe(false);
+      expect(TicketSetor.isCodigoLegadoOuLongo('CX-890123-E10-B7K')).toBe(false);
+      expect(TicketSetor.isCodigoLegadoOuLongo('LP-890123-03-A4F9')).toBe(false);
     });
   });
 });

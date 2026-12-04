@@ -698,7 +698,12 @@ watch(codigoLeitura, async (novoCodigo) => {
   if (loteEncontrado) {
     ordemAtiva.value = loteEncontrado
     await carregarRotaDaOrdem(loteEncontrado)
-  } else if (codigo.startsWith('TKT-') || codigo.length >= 8) {
+  } else if (
+    codigo.startsWith('LP-') ||
+    codigo.startsWith('CX-') ||
+    codigo.startsWith('TKT-') ||
+    codigo.length >= 8
+  ) {
     try {
       const { data } = await api.get<{ ticket: TicketSetorLookup }>(
         `/lotes/tickets-setor/codigo/${encodeURIComponent(codigo)}`

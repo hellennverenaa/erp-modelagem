@@ -326,6 +326,8 @@ describe('Sincronização de sub-setores de corte, rotaSnapshot e tickets (Model
     expect(tickets).toHaveLength(20);
     expect(tickets.filter((t: TicketSetor) => t.tipoLote === TipoLote.LOTE_PRINCIPAL).map((t: TicketSetor) => t.setorId)).toEqual(setoresV2);
     expect(tickets.filter((t: TicketSetor) => t.tipoLote === TipoLote.CAIXA_TESTE).map((t: TicketSetor) => t.setorId)).toEqual(setoresV2);
+    expect(tickets.every((t: TicketSetor) => /^(LP|CX)-[A-Z0-9]{6}-E\d+-[A-Z0-9]{3}$/.test(t.codigoBarras))).toBe(true);
+    expect(new Set(tickets.map((t: TicketSetor) => t.codigoBarras)).size).toBe(20);
   });
 
   it('gera apenas tickets LOTE_PRINCIPAL quando possuiCaixaTeste é false', async () => {

@@ -467,6 +467,35 @@ router.patch(
 
 /**
  * @swagger
+ * /api/admin/marcas/{id}:
+ *   delete:
+ *     summary: Exclui uma marca não vinculada a modelos ou templates
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Marca excluída com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Marca não encontrada }
+ *       409: { description: Marca em uso por modelos ou templates }
+ */
+router.delete(
+  '/marcas/:id',
+  exigirAlgumaPermissao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  ]),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.deleteMarca,
+);
+
+/**
+ * @swagger
  * /api/admin/modelos/catalogo:
  *   get:
  *     summary: Lista TODOS os modelos do catálogo (com ou sem ordem de teste)

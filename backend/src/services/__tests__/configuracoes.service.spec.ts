@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   ConfiguracoesService,
+  ConfigOpcaoError,
   ConfiguracaoNaoEncontradaError,
   ConfiguracaoNaoEditavelError,
   ValorConfiguracaoInvalidoError,
@@ -10,6 +11,10 @@ import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../../entities/ConfiguracaoHistorico';
 import { ConfigCategoria } from '../../entities/ConfigCategoria';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { Setor } from '../../entities/Setor';
+import { Peca } from '../../entities/Peca';
+import { ChecklistTemplate } from '../../entities/ChecklistTemplate';
+import { CatalogoItemChecklist } from '../../entities/CatalogoItemChecklist';
 import { AuditLog } from '../../entities/AuditLog';
 
 vi.mock('../../config/database', () => ({
@@ -428,6 +433,108 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
       await expect(
         service.atualizarOpcao('op-inexistente', { ativo: true })
       ).rejects.toThrow("Opção com ID 'op-inexistente' não encontrada.");
+    });
+  });
+
+  describe('excluirOpcao', () => {
+    it('deve lançar 404 (CONFIG_OPCAO_NOT_FOUND) se a opção não existir', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue(null);
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            return null;
+          },
+        }),
+      );
+
+      await expect(service.excluirOpcao('op-inexistente'))
+        .rejects
+        .toThrow(new ConfigOpcaoError("Opção com ID 'op-inexistente' não encontrada.", 404, 'CONFIG_OPCAO_NOT_FOUND'));
+    });
+
+    it('deve bloquear exclusão (409 CONFIG_OPCAO_IN_USE) quando houver vínculos em setores ou peças', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue({
+        id: 'op-1',
+        valor: 'LECTRA',
+        label: 'Corte Lectra',
+        categoriaId: 'cat-1',
+        categoria: { slug: 'subsetor_corte' },
+      });
+      const mockSetorRepo = { count: vi.fn().mockResolvedValue(1) };
+      const mockPecaRepo = { count: vi.fn().mockResolvedValue(3) };
+      const mockTemplateRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockCatalogoRepo = { count: vi.fn().mockResolvedValue(0) };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === Setor) return mockSetorRepo;
+            if (entity === Peca) return mockPecaRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === CatalogoItemChecklist) return mockCatalogoRepo;
+            return null;
+          },
+        }),
+      );
+
+      await expect(service.excluirOpcao('op-1'))
+        .rejects
+        .toThrow(new ConfigOpcaoError(
+          'Não é possível excluir a opção "Corte Lectra" porque ela está vinculada a 1 setor(es), 3 peça(s). Inative a opção em vez de excluir.',
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        ));
+    });
+
+    it('deve excluir opção sem vínculos e gravar AuditLog CONFIG_OPCAO_EXCLUIDA', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue({
+        id: 'op-2',
+        valor: 'TESTE_TMP',
+        label: 'Opção Temporária',
+        ordem: 9,
+        ativo: true,
+        categoriaId: 'cat-1',
+        categoria: { slug: 'subsetor_corte' },
+      });
+      mockOpcaoRepo.delete = vi.fn().mockResolvedValue({ affected: 1 });
+      const mockSetorRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockPecaRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockTemplateRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockCatalogoRepo = { count: vi.fn().mockResolvedValue(0) };
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === Setor) return mockSetorRepo;
+            if (entity === Peca) return mockPecaRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === CatalogoItemChecklist) return mockCatalogoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
+
+      const res = await service.excluirOpcao('op-2', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
+
+      expect(res).toEqual({ id: 'op-2', valor: 'TESTE_TMP', label: 'Opção Temporária' });
+      expect(mockOpcaoRepo.delete).toHaveBeenCalledWith({ id: 'op-2' });
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_EXCLUIDA',
+          entidadeTipo: 'config_opcoes',
+          entidadeId: 'op-2',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
     });
   });
 });

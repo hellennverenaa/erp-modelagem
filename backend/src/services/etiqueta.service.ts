@@ -62,6 +62,25 @@ export class EtiquetaService {
       }
     }
 
+    const resolverCodigoBarras = (etq: EtiquetaDTO): string => {
+      const ticketSetor = etq.tipoEtiqueta === 'SETOR';
+      const ticketCorte = etq.tipoEtiqueta === 'CORTE';
+      const sufixo = etq.tipoLote === 'CAIXA_TESTE' ? '-CX' : '-LP';
+      let codigoBarras = etq.codigoBarras;
+      if (!ticketSetor && !ticketCorte && !codigoBarras.endsWith('-CX') && !codigoBarras.endsWith('-LP')) {
+        codigoBarras += sufixo;
+      }
+      return codigoBarras;
+    };
+
+    // Gera cada código de barras único em paralelo uma única vez
+    const codigosUnicos = [...new Set(etiquetasMultiplicadas.map(resolverCodigoBarras))];
+    const barcodeCache = new Map<string, string>(
+      await Promise.all(
+        codigosUnicos.map(async (codigo) => [codigo, await this.gerarBarcodeBase64(codigo)] as const),
+      ),
+    );
+
     // 2. Dividir em chunks de exatos 10 itens para paginação
     const itemsPerPage = 10;
     const paginas: EtiquetaDTO[][] = [];
@@ -76,13 +95,9 @@ export class EtiquetaService {
       for (const etq of pagina) {
         const ticketSetor = etq.tipoEtiqueta === 'SETOR';
         const ticketCorte = etq.tipoEtiqueta === 'CORTE';
-        const sufixo = etq.tipoLote === 'CAIXA_TESTE' ? '-CX' : '-LP';
-        let codigoBarras = etq.codigoBarras;
-        if (!ticketSetor && !ticketCorte && !codigoBarras.endsWith('-CX') && !codigoBarras.endsWith('-LP')) {
-          codigoBarras += sufixo;
-        }
+        const codigoBarras = resolverCodigoBarras(etq);
 
-        const barcodeData = await this.gerarBarcodeBase64(codigoBarras);
+        const barcodeData = barcodeCache.get(codigoBarras)!;
         const tipoFluxo = etq.tipoLote === 'CAIXA_TESTE' ? 'CAIXA TESTE' : 'LOTE PRINCIPAL';
         const badgeText = ticketCorte
           ? 'CORTE AUTOMÁTICO'

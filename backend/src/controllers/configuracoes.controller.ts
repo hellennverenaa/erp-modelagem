@@ -1,15 +1,22 @@
 import { Request, Response } from 'express';
+import { ZodError } from 'zod';
 import {
   configuracoesService,
+  ConfigOpcaoError,
   ConfiguracaoNaoEncontradaError,
   ConfiguracaoNaoEditavelError,
   ValorConfiguracaoInvalidoError,
 } from '../services/configuracoes.service';
-import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema } from '../schemas/configuracoes.schema';
+import {
+  atualizarConfiguracaoSchema,
+  filtrosConfiguracaoSchema,
+  OpcaoIdParam,
+  opcaoIdParamSchema,
+} from '../schemas/configuracoes.schema';
 import { AppDataSource } from '../config/database';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { logger } from '../config/logger';
-import { resolvePlantaScope } from '../middlewares/planta-scope';
+import { PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 
 export class ConfiguracoesController {
   /**
@@ -202,6 +209,44 @@ export class ConfiguracoesController {
     } catch (error: any) {
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[ConfiguracoesController] Erro ao atualizar opção:');
       return res.status(400).json({ error: error.message || 'Erro ao atualizar opção auxiliar.' });
+    }
+  }
+
+  /**
+   * DELETE /api/configuracoes/opcoes/:id
+   * Exclui uma opção auxiliar quando não houver registros vinculados, gravando auditoria.
+   */
+  public async excluirOpcao(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as OpcaoIdParam | undefined) ??
+        opcaoIdParamSchema.parse(req.params ?? {});
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const opcao = await configuracoesService.excluirOpcao(id, {
+        usuarioId: req.user?.userId ?? null,
+        plantaId,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      });
+      return res.json({ mensagem: 'Opção excluída com sucesso.', opcao });
+    } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Identificador da opção inválido.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'params',
+            mensagem: issue.message,
+          })),
+        });
+      }
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ConfigOpcaoError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[ConfiguracoesController] Erro ao excluir opção:');
+      return res.status(500).json({ error: 'Erro ao excluir opção auxiliar.' });
     }
   }
 

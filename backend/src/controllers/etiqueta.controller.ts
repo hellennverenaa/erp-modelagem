@@ -11,6 +11,7 @@ import { TicketSetor } from '../entities/TicketSetor';
 import { EtiquetaService, EtiquetaDTO } from '../services/etiqueta.service';
 import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
+import { mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
 import { logger } from '../config/logger';
 import { uploadDir } from '../config/uploads';
 import { documentosQueueService } from '../queues/documentos.queue';
@@ -47,6 +48,42 @@ async function buscarOrdemAutorizada(req: Request, ordemTesteId: string, incluir
   return ordem;
 }
 
+async function obterTicketsAtivosDaOrdem(ordem: OrdemTeste): Promise<TicketSetor[]> {
+  const ticketRepo = AppDataSource.getRepository(TicketSetor);
+  let ticketsEncontrados = await ticketRepo.find({
+    where: { ordemTesteId: ordem.id },
+    relations: { setor: true },
+    order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
+  });
+
+  const etapas = ordem.rotaSnapshot?.etapas ?? [];
+  if (etapas.length > 0) {
+    const chavesExistentes = new Set(
+      ticketsEncontrados.map((ticket) => `${ticket.setorId}:${ticket.tipoLote}`),
+    );
+    const tiposLote: TipoLote[] = [TipoLote.LOTE_PRINCIPAL];
+    if (ordem.possuiCaixaTeste) tiposLote.push(TipoLote.CAIXA_TESTE);
+
+    const faltandoTicket = etapas.some((etapa) =>
+      tiposLote.some((tipoLote) => !chavesExistentes.has(`${etapa.setorId}:${tipoLote}`)),
+    );
+    const possuiTicketLegado = ticketsEncontrados.some((ticket) =>
+      TicketSetor.isCodigoLegadoOuLongo(ticket.codigoBarras),
+    );
+
+    if (faltandoTicket || possuiTicketLegado) {
+      await AppDataSource.transaction((manager) => garantirTicketsSetorDaOrdem(manager, ordem));
+      ticketsEncontrados = await ticketRepo.find({
+        where: { ordemTesteId: ordem.id },
+        relations: { setor: true },
+        order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
+      });
+    }
+  }
+
+  return ticketsEncontrados.filter((ticket) => ticket.setor?.ativo);
+}
+
 function mapearTicketSetorParaEtiqueta(ticket: TicketSetor, ordem: OrdemTeste): EtiquetaDTO {
   return {
     codigoPeca: 'TICKET DE SETOR',
@@ -73,7 +110,10 @@ function mapearTicketSetorParaEtiqueta(ticket: TicketSetor, ordem: OrdemTeste): 
   };
 }
 
-async function montarEtiquetasCorte(ordem: OrdemTeste): Promise<EtiquetaDTO[]> {
+export async function montarEtiquetasCorte(
+  ordem: OrdemTeste,
+  ticketsOrdem?: TicketSetor[],
+): Promise<EtiquetaDTO[]> {
   const pecas = ordem.modelo?.pecas || [];
   if (pecas.length === 0) return [];
 
@@ -86,9 +126,33 @@ async function montarEtiquetasCorte(ordem: OrdemTeste): Promise<EtiquetaDTO[]> {
   }
 
   const subsetorIds = [...pecasPorSubsetor.keys()].filter((id) => id !== 'OUTROS');
-  const opcoes = subsetorIds.length
-    ? await AppDataSource.getRepository(ConfigOpcao).find({ where: { id: In(subsetorIds) } })
-    : [];
+  const [opcoes, tiposSetorPorSubsetor, ticketsAtivos] = await Promise.all([
+    subsetorIds.length
+      ? AppDataSource.getRepository(ConfigOpcao).find({ where: { id: In(subsetorIds) } })
+      : Promise.resolve([]),
+    subsetorIds.length
+      ? mapearSubsetoresParaTiposDeSetor(AppDataSource.manager, subsetorIds)
+      : Promise.resolve(new Map<string, string>()),
+    ticketsOrdem
+      ? Promise.resolve(ticketsOrdem)
+      : AppDataSource.getRepository(TicketSetor)
+          .find({
+            where: { ordemTesteId: ordem.id },
+            relations: { setor: true },
+            order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
+          })
+          .then((registros) => registros.filter((ticket) => ticket.setor?.ativo)),
+  ]);
+
+  const ticketCortePorTipoOpcao = new Map<string, TicketSetor>();
+  for (const ticket of ticketsAtivos) {
+    if (ticket.tipoLote === TipoLote.LOTE_PRINCIPAL && ticket.setor?.tipoOpcaoId) {
+      if (!ticketCortePorTipoOpcao.has(ticket.setor.tipoOpcaoId)) {
+        ticketCortePorTipoOpcao.set(ticket.setor.tipoOpcaoId, ticket);
+      }
+    }
+  }
+
   const nomePorId = new Map(opcoes.map((opcao) => [opcao.id, opcao.label || opcao.valor]));
   const etiquetas: EtiquetaDTO[] = [];
   const pecasPorTicket = 6;
@@ -98,6 +162,8 @@ async function montarEtiquetasCorte(ordem: OrdemTeste): Promise<EtiquetaDTO[]> {
     const nomeCorte = nomeOpcao.toLowerCase().startsWith('corte ')
       ? nomeOpcao.replace(/^corte\s+/i, 'Corte — ')
       : `Corte — ${nomeOpcao}`;
+    const tipoOpcaoId = tiposSetorPorSubsetor.get(subsetorId);
+    const ticketCorte = tipoOpcaoId ? ticketCortePorTipoOpcao.get(tipoOpcaoId) : undefined;
     const totalPaginas = Math.ceil(pecasDoGrupo.length / pecasPorTicket);
 
     for (let pagina = 0; pagina < totalPaginas; pagina++) {
@@ -108,7 +174,7 @@ async function montarEtiquetasCorte(ordem: OrdemTeste): Promise<EtiquetaDTO[]> {
         tamanho: 'U',
         quantidade: 1,
         modelo: ordem.modelo?.nome || 'MODELO DASS',
-        versao: 'CORTE',
+        versao: ticketCorte ? `ROTA ${ticketCorte.rotaVersao}` : 'CORTE',
         produtoDescricao: `${ordem.modelo?.codigoProduto || ''} ${ordem.modelo?.nome || ''}`.trim(),
         ordemTeste: ordem.codigoBarras,
         pacote: '1',
@@ -117,10 +183,13 @@ async function montarEtiquetasCorte(ordem: OrdemTeste): Promise<EtiquetaDTO[]> {
         material: 'N/D',
         itens: pecasChunk.map((peca) => peca.nome).join(' • '),
         talao: '1x1',
-        codigoBarras: ordem.codigoBarras,
+        codigoBarras: ticketCorte?.codigoBarras || ordem.codigoBarras,
         plantaNome: ordem.planta?.nome || 'PLANTA DASS',
+        tipoLote: ticketCorte?.tipoLote ?? TipoLote.LOTE_PRINCIPAL,
         tipoEtiqueta: 'CORTE',
         setorNome: nomeGrupo,
+        ordemEtapa: ticketCorte?.ordemEtapa,
+        rotaVersao: ticketCorte?.rotaVersao,
         detalhe: `Peças (${pecasChunk.length}): ${pecasChunk.map((peca) => peca.nome).join(' • ')}`,
         copias: 1,
       });
@@ -326,21 +395,15 @@ export const gerarTicketsSetor = async (req: Request, res: Response): Promise<Re
       return res.status(409).json({ error: 'A rota da ordem ainda não foi congelada.', code: 'ROTA_NAO_CONGELADA' });
     }
 
-    await AppDataSource.transaction((manager) => garantirTicketsSetorDaOrdem(manager, ordem));
-
-    const whereTicket = {
-      ordemTesteId: ordem.id,
-      ...(parsedBody.data.ticketIds ? { id: In(parsedBody.data.ticketIds) } : {}),
-      ...(parsedBody.data.tipoLote ? { tipoLote: parsedBody.data.tipoLote } : {}),
-    };
-    const ticketsEncontrados = await AppDataSource.getRepository(TicketSetor).find({
-      where: whereTicket,
-      relations: { setor: true },
-      order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
+    const ticketsAtivos = await obterTicketsAtivosDaOrdem(ordem);
+    const ticketIdsFiltro = parsedBody.data.ticketIds ? new Set(parsedBody.data.ticketIds) : null;
+    const tickets = ticketsAtivos.filter((ticket) => {
+      if (ticketIdsFiltro && !ticketIdsFiltro.has(ticket.id)) return false;
+      if (parsedBody.data.tipoLote && ticket.tipoLote !== parsedBody.data.tipoLote) return false;
+      return true;
     });
-    const tickets = ticketsEncontrados.filter((ticket) => ticket.setor?.ativo);
 
-    if (parsedBody.data.ticketIds && tickets.length !== new Set(parsedBody.data.ticketIds).size) {
+    if (ticketIdsFiltro && tickets.length !== ticketIdsFiltro.size) {
       return res.status(404).json({ error: 'Um ou mais tickets não pertencem a esta ordem.', code: 'TICKET_SETOR_NOT_FOUND' });
     }
     if (tickets.length === 0) {
@@ -388,7 +451,12 @@ export const gerarTicketsCorte = async (req: Request, res: Response): Promise<Re
     const ordem = await buscarOrdemAutorizada(req, parsedBody.data.ordemTesteId, true);
     if (!ordem) return res.status(404).json({ error: 'Ordem de teste não encontrada.', code: 'LOTE_NOT_FOUND' });
 
-    const etiquetas = await montarEtiquetasCorte(ordem);
+    let ticketsOrdem: TicketSetor[] | undefined;
+    if (ordem.rotaSnapshot?.etapas?.length) {
+      ticketsOrdem = await obterTicketsAtivosDaOrdem(ordem);
+    }
+
+    const etiquetas = await montarEtiquetasCorte(ordem, ticketsOrdem);
     if (etiquetas.length === 0) {
       return res.status(404).json({ error: 'A ordem não possui peças configuradas para o Corte.', code: 'TICKETS_CORTE_NOT_FOUND' });
     }
@@ -436,19 +504,14 @@ async function processarTicketsCompletosDaOrdem(req: Request, res: Response, for
       return res.status(409).json({ error: 'A rota da ordem ainda não foi congelada.', code: 'ROTA_NAO_CONGELADA' });
     }
 
-    await AppDataSource.transaction((manager) => garantirTicketsSetorDaOrdem(manager, ordem));
-    const tickets = await AppDataSource.getRepository(TicketSetor).find({
-      where: { ordemTesteId: ordem.id },
-      relations: { setor: true },
-      order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
-    }).then((registros) => registros.filter((ticket) => ticket.setor?.ativo));
+    const tickets = await obterTicketsAtivosDaOrdem(ordem);
     const ticketsOrdenados = tickets.sort((a, b) => {
       const ordemFluxo = (a.tipoLote === TipoLote.LOTE_PRINCIPAL ? 0 : 1) - (b.tipoLote === TipoLote.LOTE_PRINCIPAL ? 0 : 1);
       return ordemFluxo || a.ordemEtapa - b.ordemEtapa;
     });
     const etiquetas = [
       ...ticketsOrdenados.map((ticket) => mapearTicketSetorParaEtiqueta(ticket, ordem)),
-      ...await montarEtiquetasCorte(ordem),
+      ...await montarEtiquetasCorte(ordem, ticketsOrdenados),
     ];
 
     if (etiquetas.length === 0) {
