@@ -1,191 +1,177 @@
 <script setup lang="ts">
-import { CheckCircle2, RefreshCw, Search, XCircle } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { AlertCircle, ChevronRight, Loader2, Users, X } from '@lucide/vue'
+import FilterBar from '../ui/FilterBar.vue'
 import {
   isContaAdminAutomacao,
   isUsuarioAdminAutomacao,
   type RbacPerfil,
+  type RbacPlanta,
   type RbacSector,
   type RbacUser,
 } from '../../composables/useAdminRbac'
 
-defineProps<{
+export interface UserEditForm {
+  perfilId: string
+  setorId: string
+  plantaId: string
+  ativo: boolean
+  podeInterromperSla: boolean
+}
+
+const props = defineProps<{
   filterText: string
   loadingUsers: boolean
   usersLoadError: string
   filteredUsers: RbacUser[]
   profiles: RbacPerfil[]
   sectors: RbacSector[]
+  plantas: RbacPlanta[]
   isAdminAutomacao: boolean
+  currentUserId: string
   updatingUserProfile: Record<string, boolean>
-  updatingUserSlaPermission: Record<string, boolean>
   showEditModal: boolean
   selectedUser: RbacUser | null
-  formUsuario: { perfilId: string; setorId: string }
+  formUsuario: UserEditForm
+  onSaveUser: () => Promise<{ ok: boolean; error?: string }>
 }>()
 
 const emit = defineEmits<{
   'update:filterText': [value: string]
   refresh: []
-  'change-profile': [userId: string, event: Event]
-  'toggle-sla': [user: RbacUser]
   'open-edit': [user: RbacUser]
   'close-edit': []
-  'save-user': []
-  'update:formUsuario': [value: { perfilId: string; setorId: string }]
+  'update:formUsuario': [value: UserEditForm]
 }>()
 
-function onFilterInput(event: Event) {
-  emit('update:filterText', (event.target as HTMLInputElement).value)
+const modalError = ref('')
+
+watch(
+  () => props.showEditModal,
+  (open) => {
+    if (open) modalError.value = ''
+  },
+)
+
+const isBusy = computed(
+  () => Boolean(props.selectedUser && props.updatingUserProfile[props.selectedUser.id]),
+)
+
+const isProtectedAutomationAccount = computed(() =>
+  Boolean(props.selectedUser && isContaAdminAutomacao(props.selectedUser.usuario)),
+)
+
+const isSelfUser = computed(() =>
+  Boolean(props.selectedUser && props.selectedUser.id === props.currentUserId),
+)
+
+const availableProfilesForUser = computed(() =>
+  props.profiles.filter(
+    (item) =>
+      (item.ativo || item.id === props.selectedUser?.perfil?.id) &&
+      (item.nome !== 'ADMIN_AUTOMACAO' || isProtectedAutomationAccount.value),
+  ),
+)
+
+const sectorsForSelectedPlant = computed(() => {
+  const targetPlantId = props.formUsuario.plantaId || props.selectedUser?.planta?.id || ''
+  return props.sectors.filter((sec) => !sec.plantaId || !targetPlantId || sec.plantaId === targetPlantId)
+})
+
+function updateFormField<K extends keyof UserEditForm>(field: K, value: UserEditForm[K]) {
+  const next: UserEditForm = {
+    ...props.formUsuario,
+    [field]: value,
+  }
+  if (field === 'plantaId') {
+    const validSector = props.sectors.some(
+      (sec) => sec.id === next.setorId && (!sec.plantaId || sec.plantaId === value),
+    )
+    if (!validSector) next.setorId = ''
+  }
+  emit('update:formUsuario', next)
 }
 
-function updateFormField(field: 'perfilId' | 'setorId', value: string, current: { perfilId: string; setorId: string }) {
-  emit('update:formUsuario', {
-    ...current,
-    [field]: value,
-  })
+async function handleSave() {
+  if (isBusy.value) return
+  modalError.value = ''
+  const res = await props.onSaveUser()
+  if (!res.ok && res.error) {
+    modalError.value = res.error
+  }
 }
 </script>
 
 <template>
   <div class="tab-panel" role="tabpanel">
-    <div class="panel-card">
-      <!-- Filter Bar -->
-      <div class="filter-bar">
-        <div class="search-input-wrapper">
-          <Search :size="16" class="search-icon" aria-hidden="true" />
-          <input
-            type="text"
-            :value="filterText"
-            placeholder="Filtrar por nome, usuário, perfil ou cargo..."
-            class="search-input"
-            @input="onFilterInput"
-          />
-        </div>
-        <button
-          class="refresh-btn"
-          type="button"
-          :disabled="loadingUsers"
-          title="Atualizar dados"
-          @click="emit('refresh')"
-        >
-          <RefreshCw :size="16" :class="{ 'spin-anim': loadingUsers }" aria-hidden="true" />
-        </button>
+    <div class="section-block">
+      <div class="section-title-wrap justify-between flex-wrap gap-3">
+        <FilterBar
+          :model-value="filterText"
+          class="flex-1"
+          placeholder="Buscar por nome, usuário, perfil, unidade ou setor..."
+          aria-label="Filtrar colaboradores"
+          @update:model-value="emit('update:filterText', $event)"
+        />
       </div>
 
-      <!-- Table Container -->
-      <div class="table-outer">
+      <div class="table-container">
         <div v-if="loadingUsers" class="loading-state">
-          <RefreshCw :size="32" class="spin-anim loading-spinner" />
-          <span>Carregando lista de colaboradores...</span>
+          <Loader2 :size="26" class="spin-anim loading-spinner" />
+          <span>Carregando colaboradores...</span>
         </div>
 
-        <table v-else class="corp-table">
+        <table v-else class="data-table">
           <thead>
             <tr>
-              <th>Nome Completo</th>
-              <th>Usuário</th>
-              <th class="min-w-[200px]">Cargo</th>
-              <th>Perfil Acesso</th>
-              <th class="min-w-[160px]">Setor Lotação</th>
-              <th>Planta Fabril</th>
-              <th class="text-center">Status</th>
-              <th v-if="isAdminAutomacao" class="text-center">Pausar SLA</th>
-              <th class="text-center">Ações</th>
+              <th>Colaborador</th>
+              <th>Perfil</th>
+              <th>Unidade / Setor</th>
+              <th class="text-right" style="width: 140px;">Status</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="usersLoadError">
-              <td :colspan="isAdminAutomacao ? 9 : 8" class="table-empty" role="alert">
+              <td colspan="4" class="empty-cell" role="alert">
                 {{ usersLoadError }}
               </td>
             </tr>
             <template v-else>
-              <tr v-for="user in filteredUsers" :key="user.id">
-                <td class="td-primary">
-                  <div class="user-meta">
-                    <span class="user-display-name">{{ user.nomeCompleto }}</span>
-                    <span class="user-email">{{ user.email || 'Sem e-mail cadastrado' }}</span>
+              <tr
+                v-for="user in filteredUsers"
+                :key="user.id"
+                class="clickable-row"
+                tabindex="0"
+                @click="emit('open-edit', user)"
+                @keydown.enter.prevent="emit('open-edit', user)"
+              >
+                <td>
+                  <div class="flex flex-col">
+                    <span class="font-semibold text-slate-900">{{ user.nomeCompleto }}</span>
+                    <span class="text-xs text-slate-500">
+                      @{{ user.usuario }}{{ user.cargo ? ` · ${user.cargo}` : '' }}
+                    </span>
                   </div>
                 </td>
-                <td>
-                  <code class="user-code">{{ user.usuario }}</code>
+                <td class="text-sm font-medium text-slate-700">
+                  {{ user.perfil?.nome || '-' }}
                 </td>
-                <td class="min-w-[200px] text-muted">{{ user.cargo }}</td>
-                <td>
-                  <div class="table-select-wrapper">
-                    <select
-                      :value="user.perfil?.id"
-                      class="table-select-profile"
-                      :disabled="updatingUserProfile[user.id] || isContaAdminAutomacao(user.usuario)"
-                      @change="emit('change-profile', user.id, $event)"
-                    >
-                      <option
-                        v-for="prof in profiles.filter(
-                          (item) =>
-                            item.ativo &&
-                            (item.nome !== 'ADMIN_AUTOMACAO' || user.perfil?.nome === item.nome),
-                        )"
-                        :key="prof.id"
-                        :value="prof.id"
-                      >
-                        {{ prof.nome }}
-                      </option>
-                    </select>
-                    <RefreshCw
-                      v-if="updatingUserProfile[user.id]"
-                      :size="12"
-                      class="spin-anim select-spinner"
-                      aria-hidden="true"
-                    />
+                <td class="text-sm text-slate-600">
+                  {{ user.planta?.nome || '-' }} · {{ user.setor?.nome || 'Geral/Global' }}
+                </td>
+                <td class="text-right">
+                  <div class="inline-flex items-center justify-end gap-2">
+                    <span class="neutral-badge" :class="{ 'is-muted': !user.ativo }">
+                      {{ user.ativo ? 'Ativo' : 'Inativo' }}
+                    </span>
+                    <span class="row-manage-hint">
+                      <ChevronRight :size="15" aria-hidden="true" />
+                    </span>
                   </div>
-                </td>
-                <td class="min-w-[160px]">
-                  <span class="text-muted">{{ user.setor?.nome || 'Geral/Global' }}</span>
-                </td>
-                <td class="text-muted">{{ user.planta?.nome || '-' }}</td>
-                <td class="text-center">
-                  <span
-                    :class="[
-                      'status-pill',
-                      user.ativo ? 'status-pill--active' : 'status-pill--inactive',
-                    ]"
-                  >
-                    <CheckCircle2 v-if="user.ativo" :size="12" aria-hidden="true" />
-                    <XCircle v-else :size="12" aria-hidden="true" />
-                    <span>{{ user.ativo ? 'Ativo' : 'Inativo' }}</span>
-                  </span>
-                </td>
-                <td v-if="isAdminAutomacao" class="text-center">
-                  <span v-if="isUsuarioAdminAutomacao(user)" class="text-xs font-medium text-slate-500">
-                    Permanente
-                  </span>
-                  <button
-                    v-else
-                    type="button"
-                    class="matrix-toggle"
-                    :class="{ 'matrix-toggle--active': user.podeInterromperSla }"
-                    role="switch"
-                    :aria-checked="user.podeInterromperSla"
-                    :aria-label="`${user.podeInterromperSla ? 'Revogar' : 'Conceder'} permissão de pausa do SLA para ${user.nomeCompleto}`"
-                    :disabled="updatingUserSlaPermission[user.id]"
-                    @click="emit('toggle-sla', user)"
-                  >
-                    <span class="matrix-toggle-thumb"></span>
-                  </button>
-                </td>
-                <td class="text-center">
-                  <button
-                    type="button"
-                    class="btn-edit-user"
-                    :aria-label="`Editar colaborador ${user.nomeCompleto}`"
-                    @click="emit('open-edit', user)"
-                  >
-                    <span>Editar</span>
-                  </button>
                 </td>
               </tr>
               <tr v-if="filteredUsers.length === 0">
-                <td :colspan="isAdminAutomacao ? 9 : 8" class="table-empty">
+                <td colspan="4" class="empty-cell">
                   Nenhum colaborador corresponde aos filtros de busca.
                 </td>
               </tr>
@@ -195,68 +181,69 @@ function updateFormField(field: 'perfilId' | 'setorId', value: string, current: 
       </div>
     </div>
 
-    <!-- MODAL DE EDICAO DE COLABORADOR -->
-    <Transition name="fade-slide">
-      <div
-        v-if="showEditModal && selectedUser"
-        class="modal-backdrop"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-title"
-      >
-        <div class="modal-window">
-          <header class="modal-header">
-            <h2 id="modal-title" class="modal-title-text">Editar Colaborador</h2>
-            <button
-              type="button"
-              class="btn-close-modal"
-              aria-label="Fechar modal"
-              @click="emit('close-edit')"
-            >
-              &times;
-            </button>
-          </header>
+    <!-- Modal de Gerenciamento do Colaborador -->
+    <Teleport to="body">
+      <Transition name="fade">
+        <div
+          v-if="showEditModal && selectedUser"
+          class="fixed inset-0 z-[10020] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gerenciar Colaborador"
+          @click.self="!isBusy && emit('close-edit')"
+          @keydown.esc="!isBusy && emit('close-edit')"
+        >
+          <section class="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <header class="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                  <Users :size="18" aria-hidden="true" />
+                </div>
+                <div class="min-w-0">
+                  <h3 class="truncate text-base font-semibold text-slate-900">
+                    {{ selectedUser.nomeCompleto }}
+                  </h3>
+                  <p class="truncate text-xs text-slate-500">
+                    @{{ selectedUser.usuario }}{{ selectedUser.cargo ? ` · ${selectedUser.cargo}` : '' }}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+                aria-label="Fechar modal"
+                :disabled="isBusy"
+                @click="emit('close-edit')"
+              >
+                <X :size="18" aria-hidden="true" />
+              </button>
+            </header>
 
-          <main class="modal-body-content">
-            <div class="modal-field-group">
-              <span class="modal-field-label">Nome Completo</span>
-              <strong class="modal-field-val">{{ selectedUser.nomeCompleto }}</strong>
-            </div>
+            <form @submit.prevent="handleSave">
+              <div class="flex flex-col gap-4 p-5">
+                <div
+                  v-if="modalError"
+                  role="alert"
+                  class="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700"
+                >
+                  <AlertCircle :size="16" class="mt-0.5 shrink-0 text-slate-500" aria-hidden="true" />
+                  <span>{{ modalError }}</span>
+                </div>
 
-            <div class="modal-field-group">
-              <span class="modal-field-label">Usuario</span>
-              <code class="modal-field-code">{{ selectedUser.usuario }}</code>
-            </div>
-
-            <div class="modal-field-group">
-              <span class="modal-field-label">Cargo</span>
-              <span class="modal-field-val text-muted">{{ selectedUser.cargo }}</span>
-            </div>
-
-            <form class="modal-form" @submit.prevent="emit('save-user')">
-              <div class="form-input-group">
-                <label for="modal-perfil" class="input-label-tag">Perfil de Acesso</label>
-                <div class="select-wrapper">
+                <div class="flex flex-col gap-1.5">
+                  <label for="modal-perfil" class="text-xs font-semibold text-slate-700">
+                    Perfil de Acesso
+                  </label>
                   <select
                     id="modal-perfil"
                     :value="formUsuario.perfilId"
-                    class="modal-select-input"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
+                    :disabled="isBusy || isProtectedAutomationAccount"
                     required
-                    @change="
-                      updateFormField(
-                        'perfilId',
-                        ($event.target as HTMLSelectElement).value,
-                        formUsuario,
-                      )
-                    "
+                    @change="updateFormField('perfilId', ($event.target as HTMLSelectElement).value)"
                   >
                     <option
-                      v-for="prof in profiles.filter(
-                        (item) =>
-                          item.ativo &&
-                          (item.nome !== 'ADMIN_AUTOMACAO' ||
-                            isContaAdminAutomacao(selectedUser?.usuario || '')),
-                      )"
+                      v-for="prof in availableProfilesForUser"
                       :key="prof.id"
                       :value="prof.id"
                     >
@@ -264,56 +251,129 @@ function updateFormField(field: 'perfilId' | 'setorId', value: string, current: 
                     </option>
                   </select>
                 </div>
-              </div>
 
-              <div class="form-input-group">
-                <label for="modal-setor" class="input-label-tag">Setor de Lotacao</label>
-                <div class="select-wrapper">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div class="flex flex-col gap-1.5">
+                    <label for="modal-planta" class="text-xs font-semibold text-slate-700">
+                      Planta Fabril
+                    </label>
+                    <select
+                      v-if="isAdminAutomacao && plantas.length > 0"
+                      id="modal-planta"
+                      :value="formUsuario.plantaId"
+                      class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                      :disabled="isBusy"
+                      @change="updateFormField('plantaId', ($event.target as HTMLSelectElement).value)"
+                    >
+                      <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
+                        {{ planta.nome }}
+                      </option>
+                    </select>
+                    <div
+                      v-else
+                      class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
+                    >
+                      {{ selectedUser.planta?.nome || '-' }}
+                    </div>
+                  </div>
+
+                  <div class="flex flex-col gap-1.5">
+                    <label for="modal-status" class="text-xs font-semibold text-slate-700">
+                      Status
+                    </label>
+                    <select
+                      id="modal-status"
+                      :value="formUsuario.ativo ? 'ativo' : 'inativo'"
+                      class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
+                      :disabled="isBusy || isProtectedAutomationAccount || isSelfUser"
+                      @change="
+                        updateFormField(
+                          'ativo',
+                          ($event.target as HTMLSelectElement).value === 'ativo',
+                        )
+                      "
+                    >
+                      <option value="ativo">Ativo</option>
+                      <option value="inativo">Inativo</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="modal-setor" class="text-xs font-semibold text-slate-700">
+                    Setor de Lotação
+                  </label>
                   <select
                     id="modal-setor"
                     :value="formUsuario.setorId"
-                    class="modal-select-input"
-                    @change="
-                      updateFormField(
-                        'setorId',
-                        ($event.target as HTMLSelectElement).value,
-                        formUsuario,
-                      )
-                    "
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                    :disabled="isBusy"
+                    @change="updateFormField('setorId', ($event.target as HTMLSelectElement).value)"
                   >
-                    <option value="">Geral / Sem Setor Mapeado</option>
-                    <option v-for="sec in sectors" :key="sec.id" :value="sec.id">
+                    <option value="">Geral / Global</option>
+                    <option v-for="sec in sectorsForSelectedPlant" :key="sec.id" :value="sec.id">
                       {{ sec.nome }}
                     </option>
                   </select>
+                  <p class="text-[11px] text-slate-500">
+                    Define o setor padrão para bipagem e apontamento no chão de fábrica.
+                  </p>
                 </div>
-                <p class="field-hint-text">
-                  Necessario para controle de bipagem e permissoes nos setores do chao de fabrica.
-                </p>
+
+                <div
+                  v-if="isAdminAutomacao"
+                  class="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5"
+                >
+                  <div>
+                    <p class="text-xs font-semibold text-slate-800">Pausar SLA na Esteira</p>
+                    <p class="text-[11px] text-slate-500">
+                      Permite interromper o prazo de etapas em andamento.
+                    </p>
+                  </div>
+                  <span
+                    v-if="isUsuarioAdminAutomacao(selectedUser)"
+                    class="text-xs font-medium text-slate-500"
+                  >
+                    Permanente
+                  </span>
+                  <button
+                    v-else
+                    type="button"
+                    class="matrix-toggle"
+                    :class="{ 'matrix-toggle--active': formUsuario.podeInterromperSla }"
+                    role="switch"
+                    :aria-checked="formUsuario.podeInterromperSla"
+                    aria-label="Permitir pausar SLA"
+                    :disabled="isBusy"
+                    @click="updateFormField('podeInterromperSla', !formUsuario.podeInterromperSla)"
+                  >
+                    <span class="matrix-toggle-thumb"></span>
+                  </button>
+                </div>
               </div>
 
-              <div class="modal-actions-row">
-                <button type="button" class="btn-cancel" @click="emit('close-edit')">
+              <footer class="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+                <button
+                  type="button"
+                  class="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                  :disabled="isBusy"
+                  @click="emit('close-edit')"
+                >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  class="btn-save"
-                  :disabled="updatingUserProfile[selectedUser.id]"
+                  class="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-60"
+                  :disabled="isBusy"
                 >
-                  <RefreshCw
-                    v-if="updatingUserProfile[selectedUser.id]"
-                    :size="14"
-                    class="spin-anim"
-                    aria-hidden="true"
-                  />
-                  <span>Salvar Alteracoes</span>
+                  <Loader2 v-if="isBusy" :size="15" class="animate-spin" aria-hidden="true" />
+                  <span>Salvar alterações</span>
                 </button>
-              </div>
+              </footer>
             </form>
-          </main>
+          </section>
         </div>
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>

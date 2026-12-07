@@ -128,22 +128,19 @@ const emit = defineEmits<{
               <span class="step-panel-kicker">Etapa 1</span>
               <p>Escolha o que este perfil pode consultar e editar em cada tela.</p>
             </div>
-            <div class="table-outer shadow-matrix">
-              <table class="matrix-table">
+            <div class="table-container">
+              <table class="data-table">
                 <thead>
                   <tr>
-                    <th class="sticky-col">Tela</th>
-                    <th class="text-center">Visualizar</th>
-                    <th class="text-center">Editar</th>
+                    <th>Tela</th>
+                    <th class="text-center" style="width: 120px;">Visualizar</th>
+                    <th class="text-center" style="width: 120px;">Editar</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="screen in screenDefinitions" :key="screen.viewPermission">
-                    <td class="sticky-col sector-name-cell">
-                      <div class="sector-meta">
-                        <span class="sector-title-name">{{ screen.label }}</span>
-                        <code class="action-header-code">{{ screen.routePath }}</code>
-                      </div>
+                    <td class="font-medium text-slate-900">
+                      {{ screen.label }}
                     </td>
                     <td class="text-center">
                       <button
@@ -194,7 +191,6 @@ const emit = defineEmits<{
               <div v-for="action in globalActions" :key="action" class="global-action-card">
                 <div class="action-info">
                   <h4 class="action-title-label">{{ getActionLabel(action) }}</h4>
-                  <code class="action-code-tag">{{ action }}</code>
                 </div>
                 <div class="action-control">
                   <button
@@ -221,25 +217,24 @@ const emit = defineEmits<{
                 linha correspondente.
               </p>
             </div>
-            <div v-if="sectors.length" class="table-outer shadow-matrix">
-              <table class="matrix-table sector-matrix-table">
+            <div v-if="sectors.length" class="table-container">
+              <table class="data-table">
                 <thead>
                   <tr>
-                    <th class="sticky-col">Setor de produção</th>
+                    <th>Setor de produção</th>
                     <th v-for="action in sectorActions" :key="action" class="text-center">
-                      <div class="action-header-cell">
-                        <span>{{ getActionLabel(action) }}</span>
-                        <code class="action-header-code">{{ action }}</code>
-                      </div>
+                      {{ getActionLabel(action) }}
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="sector in sectors" :key="sector.id">
-                    <td class="sticky-col sector-name-cell">
-                      <div class="sector-meta">
-                        <span class="sector-title-name">{{ sector.nome }}</span>
-                        <span v-if="sector.isCondicional" class="cond-badge">Condicional</span>
+                    <td>
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-medium text-slate-900">{{ sector.nome }}</span>
+                        <span v-if="sector.isCondicional" class="text-xs text-slate-500">
+                          Condicional
+                        </span>
                       </div>
                     </td>
                     <td v-for="action in sectorActions" :key="action" class="text-center">
@@ -306,7 +301,7 @@ const emit = defineEmits<{
             <div class="wizard-review-actions">
               <button
                 type="button"
-                class="btn-edit-user"
+                class="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 :disabled="loadingRBAC || savingConfiguration"
                 @click="emit('discard')"
               >
@@ -314,7 +309,7 @@ const emit = defineEmits<{
               </button>
               <button
                 type="button"
-                class="btn-save"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700 disabled:opacity-60"
                 :disabled="!pendingChanges.length || savingConfiguration"
                 @click="emit('save')"
               >
@@ -327,7 +322,7 @@ const emit = defineEmits<{
             <button
               v-if="index > 0"
               type="button"
-              class="wizard-back"
+              class="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
               @click="emit('move-step', -1)"
             >
               Voltar
@@ -342,7 +337,7 @@ const emit = defineEmits<{
             <button
               v-if="index < wizardSteps.length - 1"
               type="button"
-              class="btn-save wizard-continue"
+              class="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700"
               @click="emit('move-step', 1)"
             >
               Continuar <ArrowRight :size="15" aria-hidden="true" />

@@ -38,7 +38,15 @@ export interface RbacPerfil {
 export interface RbacSector {
   id: string
   nome: string
+  plantaId?: string
   isCondicional: boolean
+  ativo?: boolean
+}
+
+export interface RbacPlanta {
+  id: string
+  nome: string
+  ativo: boolean
 }
 
 export interface RbacPermission {
@@ -72,16 +80,6 @@ export interface RbacToast {
   id: number
   message: string
   type: 'success' | 'error'
-}
-
-export interface AuditEntry {
-  id: string
-  acao: string
-  entidadeTipo: string
-  dadosAnteriores: Record<string, unknown> | null
-  dadosNovos: Record<string, unknown> | null
-  createdAt: string
-  usuario: { nomeCompleto: string; usuario: string } | null
 }
 
 export type WizardStep = 'telas' | 'globais' | 'setores' | 'revisao'
@@ -142,10 +140,11 @@ export const wizardSteps: Array<{ id: WizardStep; title: string; description: st
 ]
 
 export function useAdminRbac() {
-  const activeTab = ref<'usuarios' | 'permissoes' | 'auditoria'>('usuarios')
+  const activeTab = ref<'usuarios' | 'permissoes'>('usuarios')
   const users = ref<RbacUser[]>([])
   const profiles = ref<RbacPerfil[]>([])
   const sectors = ref<RbacSector[]>([])
+  const plantas = ref<RbacPlanta[]>([])
   const permissions = ref<RbacPermission[]>([])
   const persistedPermissions = ref<RbacPermission[]>([])
   const permissionCatalog = ref<PermissionCatalog>({
@@ -161,6 +160,10 @@ export function useAdminRbac() {
     ),
   )
   const isAdminAutomacao = computed(() => authStore.isAdminAutomacao.value)
+  const currentUserId = computed(() => authStore.user.value?.id || '')
+  const canViewHistorico = computed(() =>
+    isAdminAutomacao.value || authStore.hasPermission('TELA_HISTORICO_MOVIMENTACOES'),
+  )
   const selectableProfiles = computed(() =>
     manageableProfiles.value.filter((profile) => profile.ativo),
   )
@@ -172,6 +175,7 @@ export function useAdminRbac() {
   const showPerfilModal = ref(false)
   const editingPerfilId = ref<string | null>(null)
   const savingPerfil = ref(false)
+  const deletingPerfilId = ref<string | null>(null)
   const formPerfil = ref({ nome: '', descricao: '' })
 
   const loadingUsers = ref(false)
@@ -182,17 +186,16 @@ export function useAdminRbac() {
   const savingConfiguration = ref(false)
   let permissionFetchSequence = 0
 
-  const showAudit = ref(false)
-  const auditLoading = ref(false)
-  const auditError = ref('')
-  const auditItems = ref<AuditEntry[]>([])
-  const auditTotal = ref(0)
-
   const updatingUserProfile = ref<Record<string, boolean>>({})
-  const updatingUserSlaPermission = ref<Record<string, boolean>>({})
   const showEditModal = ref(false)
   const selectedUser = ref<RbacUser | null>(null)
-  const formUsuario = ref({ perfilId: '', setorId: '' })
+  const formUsuario = ref({
+    perfilId: '',
+    setorId: '',
+    plantaId: '',
+    ativo: true,
+    podeInterromperSla: false,
+  })
 
   const toasts = ref<RbacToast[]>([])
   let toastIdCounter = 0
@@ -226,14 +229,18 @@ export function useAdminRbac() {
   async function fetchMetadata() {
     metadataLoadError.value = ''
     try {
-      const [profilesRes, sectorsRes, catalogRes] = await Promise.all([
+      const [profilesRes, sectorsRes, catalogRes, plantasRes] = await Promise.all([
         api.get('/admin/perfis'),
-        api.get('/admin/setores'),
+        api.get('/admin/setores', isAdminAutomacao.value ? { params: { incluirInativos: true } } : undefined),
         api.get('/admin/permissoes/catalogo'),
+        api.get('/admin/plantas'),
       ])
       profiles.value = profilesRes.data
-      sectors.value = sectorsRes.data
+      sectors.value = (Array.isArray(sectorsRes.data) ? sectorsRes.data : []).filter(
+        (sector: RbacSector) => sector.ativo !== false,
+      )
       permissionCatalog.value = catalogRes.data
+      plantas.value = Array.isArray(plantasRes.data) ? plantasRes.data : []
 
       if (!selectableProfiles.value.some((profile) => profile.id === selectedPerfilId.value)) {
         selectedPerfilId.value = selectableProfiles.value[0]?.id || ''
@@ -244,6 +251,10 @@ export function useAdminRbac() {
         'Erro ao carregar perfis, setores e catálogo de permissões.'
       showToast(metadataLoadError.value, 'error')
     }
+  }
+
+  async function recarregarTudo() {
+    await Promise.all([fetchUsers(), fetchMetadata()])
   }
 
   function abrirNovoPerfil() {
@@ -258,18 +269,13 @@ export function useAdminRbac() {
     showPerfilModal.value = true
   }
 
-  async function salvarPerfil() {
-    if (savingConfiguration.value) return
-    if (
-      pendingPermissions.value.length &&
-      !window.confirm('Descartar as alterações não salvas da matriz antes de salvar o perfil?')
-    ) {
-      return
-    }
+  async function salvarPerfil(): Promise<{ ok: boolean; error?: string }> {
+    if (savingConfiguration.value) return { ok: false, error: 'Aguarde o salvamento da matriz.' }
     const nome = formPerfil.value.nome.trim()
     if (nome.length < 2) {
-      showToast('Informe um nome de perfil com pelo menos 2 caracteres.', 'error')
-      return
+      const msg = 'Informe um nome de perfil com pelo menos 2 caracteres.'
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
     }
 
     savingPerfil.value = true
@@ -286,33 +292,23 @@ export function useAdminRbac() {
       await fetchMetadata()
       selectedPerfilId.value = perfilSalvo.id
       showToast(isEditing ? 'Perfil atualizado.' : 'Perfil criado.')
+      return { ok: true }
     } catch (error: any) {
-      showToast(error.response?.data?.error || 'Não foi possível salvar o perfil.', 'error')
+      const msg = error.response?.data?.error || 'Não foi possível salvar o perfil.'
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
     } finally {
       savingPerfil.value = false
     }
   }
 
-  async function alternarStatusPerfil(perfil: RbacPerfil) {
-    if (savingConfiguration.value) return
-    if (
-      pendingPermissions.value.length &&
-      !window.confirm('Descartar as alterações não salvas da matriz?')
-    ) {
-      return
-    }
+  async function alternarStatusPerfil(perfil: RbacPerfil): Promise<{ ok: boolean; error?: string }> {
+    if (savingConfiguration.value) return { ok: false, error: 'Aguarde o salvamento da matriz.' }
     const ativo = !perfil.ativo
     if (!ativo && isPerfilSistema(perfil.nome)) {
-      showToast(`O perfil ${perfil.nome} é protegido.`, 'error')
-      return
-    }
-    if (
-      !ativo &&
-      !window.confirm(
-        `Desativar o perfil ${perfil.nome}? Usuários vinculados precisam ser reatribuídos antes.`,
-      )
-    ) {
-      return
+      const msg = `O perfil ${perfil.nome} é protegido.`
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
     }
 
     try {
@@ -323,11 +319,40 @@ export function useAdminRbac() {
         selectedPerfilId.value = profiles.value.find((item) => item.ativo)?.id || ''
       }
       showToast(ativo ? 'Perfil reativado.' : 'Perfil desativado.')
+      return { ok: true }
     } catch (error: any) {
-      showToast(
-        error.response?.data?.error || 'Não foi possível alterar o status do perfil.',
-        'error',
-      )
+      const msg = error.response?.data?.error || 'Não foi possível alterar o status do perfil.'
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function excluirPerfil(perfil: RbacPerfil): Promise<{ ok: boolean; error?: string }> {
+    if (savingConfiguration.value || deletingPerfilId.value) {
+      return { ok: false, error: 'Operação em andamento.' }
+    }
+    if (isPerfilSistema(perfil.nome)) {
+      const msg = `O perfil ${perfil.nome} é protegido e não pode ser excluído.`
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
+    }
+
+    deletingPerfilId.value = perfil.id
+    try {
+      await api.delete(`/admin/perfis/${perfil.id}`)
+      resetConfigurationDraft()
+      await fetchMetadata()
+      if (selectedPerfilId.value === perfil.id) {
+        selectedPerfilId.value = selectableProfiles.value[0]?.id || ''
+      }
+      showToast('Perfil excluído com sucesso.')
+      return { ok: true }
+    } catch (error: any) {
+      const msg = error.response?.data?.error || 'Não foi possível excluir o perfil.'
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
+    } finally {
+      deletingPerfilId.value = null
     }
   }
 
@@ -377,102 +402,62 @@ export function useAdminRbac() {
     }
   }
 
-  async function alterarPerfilColaborador(usuarioId: string, event: Event) {
-    const target = event.target as HTMLSelectElement
-    const novoPerfilId = target.value
-
-    updatingUserProfile.value[usuarioId] = true
-    try {
-      await api.put(`/admin/usuarios/${usuarioId}/perfil`, {
-        perfilId: novoPerfilId,
-      })
-
-      showToast('Perfil do colaborador atualizado com sucesso.')
-
-      const idx = users.value.findIndex((u) => u.id === usuarioId)
-      if (idx !== -1) {
-        const perfilEncontrado = profiles.value.find((p) => p.id === novoPerfilId)
-        if (perfilEncontrado) {
-          users.value[idx].perfil = {
-            id: perfilEncontrado.id,
-            nome: perfilEncontrado.nome,
-            descricao: perfilEncontrado.descricao,
-          }
-        }
-      }
-    } catch (error: any) {
-      showToast(
-        error.response?.data?.error || 'Falha ao atualizar perfil do colaborador.',
-        'error',
-      )
-      await fetchUsers()
-    } finally {
-      updatingUserProfile.value[usuarioId] = false
-    }
-  }
-
-  async function alternarPermissaoPausaSla(user: RbacUser) {
-    if (
-      !isAdminAutomacao.value ||
-      isUsuarioAdminAutomacao(user) ||
-      updatingUserSlaPermission.value[user.id]
-    ) {
-      return
-    }
-
-    updatingUserSlaPermission.value[user.id] = true
-    try {
-      const { data } = await api.patch(`/admin/usuarios/${user.id}/permissao-pausa-sla`, {
-        permitido: !user.podeInterromperSla,
-      })
-      user.podeInterromperSla = data.podeInterromperSla === true
-      showToast(
-        user.podeInterromperSla
-          ? `Permissão para interromper o SLA concedida a ${user.nomeCompleto}.`
-          : `Permissão para interromper o SLA removida de ${user.nomeCompleto}.`,
-      )
-    } catch (error: any) {
-      showToast(
-        error.response?.data?.error || 'Não foi possível atualizar a permissão de pausa do SLA.',
-        'error',
-      )
-      await fetchUsers()
-    } finally {
-      updatingUserSlaPermission.value[user.id] = false
-    }
-  }
-
   function abrirEditarUsuario(user: RbacUser) {
     selectedUser.value = user
     formUsuario.value = {
       perfilId: user.perfil?.id || '',
       setorId: user.setorId || '',
+      plantaId: user.planta?.id || '',
+      ativo: user.ativo,
+      podeInterromperSla: user.podeInterromperSla,
     }
     showEditModal.value = true
   }
 
-  async function salvarUsuario() {
-    if (!selectedUser.value) return
+  async function salvarUsuario(): Promise<{ ok: boolean; error?: string }> {
+    if (!selectedUser.value) return { ok: false, error: 'Nenhum colaborador selecionado.' }
 
     const id = selectedUser.value.id
+    const anteriorSla = selectedUser.value.podeInterromperSla
+    const ehContaAutomacao = isUsuarioAdminAutomacao(selectedUser.value)
     updatingUserProfile.value[id] = true
     try {
-      const payload = {
+      const payload: {
+        perfilId: string
+        setorId: string | null
+        ativo: boolean
+        plantaId?: string
+      } = {
         perfilId: formUsuario.value.perfilId,
         setorId: formUsuario.value.setorId || null,
+        ativo: formUsuario.value.ativo,
+      }
+      if (isAdminAutomacao.value && formUsuario.value.plantaId) {
+        payload.plantaId = formUsuario.value.plantaId
       }
 
       await api.put(`/admin/usuarios/${id}/perfil`, payload)
 
+      if (
+        isAdminAutomacao.value &&
+        !ehContaAutomacao &&
+        formUsuario.value.podeInterromperSla !== anteriorSla
+      ) {
+        await api.patch(`/admin/usuarios/${id}/permissao-pausa-sla`, {
+          permitido: formUsuario.value.podeInterromperSla,
+        })
+      }
+
       showToast('Colaborador atualizado com sucesso.')
       showEditModal.value = false
       await fetchUsers()
+      return { ok: true }
     } catch (error: any) {
-      showToast(error.response?.data?.error || 'Falha ao atualizar colaborador.', 'error')
+      const msg = error.response?.data?.error || 'Falha ao atualizar colaborador.'
+      showToast(msg, 'error')
+      return { ok: false, error: msg }
     } finally {
-      if (selectedUser.value && selectedUser.value.id === id) {
-        updatingUserProfile.value[id] = false
-      }
+      updatingUserProfile.value[id] = false
     }
   }
 
@@ -670,26 +655,6 @@ export function useAdminRbac() {
     selectedPerfilId.value = target.value
   }
 
-  async function toggleAudit() {
-    showAudit.value = !showAudit.value
-    if (showAudit.value) await fetchAudit(true)
-  }
-
-  async function fetchAudit(reset = false) {
-    auditLoading.value = true
-    auditError.value = ''
-    try {
-      const offset = reset ? 0 : auditItems.value.length
-      const { data } = await api.get('/admin/auditoria/rbac', { params: { offset, limit: 30 } })
-      auditItems.value = reset ? data.items : [...auditItems.value, ...data.items]
-      auditTotal.value = data.total
-    } catch (error: any) {
-      auditError.value = error.response?.data?.error || 'Falha ao carregar auditoria.'
-    } finally {
-      auditLoading.value = false
-    }
-  }
-
   function getActionLabel(action: string): string {
     return (
       [
@@ -707,7 +672,9 @@ export function useAdminRbac() {
         u.nomeCompleto.toLowerCase().includes(query) ||
         u.usuario.toLowerCase().includes(query) ||
         u.cargo.toLowerCase().includes(query) ||
-        (u.perfil && u.perfil.nome.toLowerCase().includes(query)),
+        (u.perfil && u.perfil.nome.toLowerCase().includes(query)) ||
+        (u.planta && u.planta.nome.toLowerCase().includes(query)) ||
+        (u.setor && u.setor.nome.toLowerCase().includes(query)),
     )
   })
 
@@ -751,9 +718,12 @@ export function useAdminRbac() {
     users,
     profiles,
     sectors,
+    plantas,
     selectedPerfilId,
     manageableProfiles,
     isAdminAutomacao,
+    currentUserId,
+    canViewHistorico,
     selectableProfiles,
     expandedWizardStep,
     showProfileManager,
@@ -762,6 +732,7 @@ export function useAdminRbac() {
     showPerfilModal,
     editingPerfilId,
     savingPerfil,
+    deletingPerfilId,
     formPerfil,
     loadingUsers,
     usersLoadError,
@@ -769,13 +740,7 @@ export function useAdminRbac() {
     metadataLoadError,
     permissionLoadError,
     savingConfiguration,
-    showAudit,
-    auditLoading,
-    auditError,
-    auditItems,
-    auditTotal,
     updatingUserProfile,
-    updatingUserSlaPermission,
     showEditModal,
     selectedUser,
     formUsuario,
@@ -788,12 +753,12 @@ export function useAdminRbac() {
     activeWizardIndex,
     filteredUsers,
     fetchUsers,
+    recarregarTudo,
     abrirNovoPerfil,
     editarPerfil,
     salvarPerfil,
     alternarStatusPerfil,
-    alterarPerfilColaborador,
-    alternarPermissaoPausaSla,
+    excluirPerfil,
     abrirEditarUsuario,
     salvarUsuario,
     isAllowed,
@@ -803,8 +768,6 @@ export function useAdminRbac() {
     discardConfiguration,
     saveConfiguration,
     selectProfile,
-    toggleAudit,
-    fetchAudit,
     getActionLabel,
   }
 }
