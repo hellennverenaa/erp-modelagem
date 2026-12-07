@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
+import { useConfirmModal } from './useConfirmModal'
 
 export interface RbacUser {
   id: string
@@ -140,6 +141,7 @@ export const wizardSteps: Array<{ id: WizardStep; title: string; description: st
 ]
 
 export function useAdminRbac() {
+  const { confirm } = useConfirmModal()
   const activeTab = ref<'usuarios' | 'permissoes'>('usuarios')
   const users = ref<RbacUser[]>([])
   const profiles = ref<RbacPerfil[]>([])
@@ -643,16 +645,42 @@ export function useAdminRbac() {
     }
   }
 
-  function selectProfile(event: Event) {
+  async function selectProfile(event: Event) {
     const target = event.target as HTMLSelectElement
-    if (
-      pendingPermissions.value.length &&
-      !window.confirm('Descartar as alterações não salvas deste perfil?')
-    ) {
+    const nextPerfilId = target.value
+    if (nextPerfilId === selectedPerfilId.value) return
+
+    if (pendingPermissions.value.length > 0) {
       target.value = selectedPerfilId.value
-      return
+      const confirmed = await confirm({
+        title: 'Descartar alterações não salvas?',
+        message: 'Descartar as alterações não salvas deste perfil?',
+        confirmLabel: 'Descartar e trocar',
+        cancelLabel: 'Cancelar',
+      })
+      if (!confirmed) return
     }
-    selectedPerfilId.value = target.value
+    selectedPerfilId.value = nextPerfilId
+  }
+
+  async function switchTab(nextTab: 'usuarios' | 'permissoes') {
+    if (nextTab === activeTab.value) return
+
+    if (activeTab.value === 'permissoes' && pendingPermissions.value.length > 0) {
+      if (savingConfiguration.value) {
+        showToast('Aguarde o salvamento da configuração antes de sair.', 'error')
+        return
+      }
+      const confirmed = await confirm({
+        title: 'Alterações não salvas',
+        message: 'Existem alterações de permissões não salvas. Deseja sair da aba e descartá-las?',
+        confirmLabel: 'Sair e descartar',
+        cancelLabel: 'Continuar editando',
+      })
+      if (!confirmed) return
+      discardConfiguration()
+    }
+    activeTab.value = nextTab
   }
 
   function getActionLabel(action: string): string {
@@ -690,13 +718,18 @@ export function useAdminRbac() {
     event.returnValue = ''
   }
 
-  onBeforeRouteLeave(() => {
+  onBeforeRouteLeave(async () => {
     if (savingConfiguration.value) {
       showToast('Aguarde o salvamento da configuração antes de sair.', 'error')
       return false
     }
     if (!pendingPermissions.value.length) return true
-    return window.confirm('Existem alterações de permissões não salvas. Deseja sair e descartá-las?')
+    return confirm({
+      title: 'Alterações não salvas',
+      message: 'Existem alterações de permissões não salvas. Deseja sair e descartá-las?',
+      confirmLabel: 'Sair e descartar',
+      cancelLabel: 'Permanecer',
+    })
   })
 
   onMounted(() => {
@@ -768,6 +801,7 @@ export function useAdminRbac() {
     discardConfiguration,
     saveConfiguration,
     selectProfile,
+    switchTab,
     getActionLabel,
   }
 }

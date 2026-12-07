@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick } from 'vue'
+import { createApp, defineComponent, nextTick } from 'vue'
 import AdminRBAC from '../AdminRBAC.vue'
+import ConfirmModal from '../common/ConfirmModal.vue'
+import { useConfirmModal } from '../../composables/useConfirmModal'
 
 const { apiGetMock, apiPostMock, apiPutMock, apiPatchMock, apiDeleteMock } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
@@ -9,6 +11,8 @@ const { apiGetMock, apiPostMock, apiPutMock, apiPatchMock, apiDeleteMock } = vi.
   apiPatchMock: vi.fn(),
   apiDeleteMock: vi.fn(),
 }))
+
+let beforeRouteLeaveGuard: (() => Promise<boolean> | boolean) | null = null
 
 vi.mock('../../api/axios', () => ({
   default: {
@@ -30,7 +34,9 @@ vi.mock('../../api/auth.store', () => ({
 }))
 
 vi.mock('vue-router', () => ({
-  onBeforeRouteLeave: vi.fn(),
+  onBeforeRouteLeave: vi.fn((cb: () => Promise<boolean> | boolean) => {
+    beforeRouteLeaveGuard = cb
+  }),
 }))
 
 const RouterLinkStub = {
@@ -40,7 +46,27 @@ const RouterLinkStub = {
 }
 
 function mountAdminRbac(el: HTMLElement) {
-  const application = createApp(AdminRBAC)
+  const { state, accept, cancel } = useConfirmModal()
+  const Host = defineComponent({
+    components: { AdminRBAC, ConfirmModal },
+    setup() {
+      return { state, accept, cancel }
+    },
+    template: `
+      <AdminRBAC />
+      <ConfirmModal
+        :show="state.show"
+        :title="state.title"
+        :message="state.message"
+        :confirm-label="state.confirmLabel"
+        :cancel-label="state.cancelLabel"
+        :loading="state.loading"
+        @confirm="accept"
+        @cancel="cancel"
+      />
+    `,
+  })
+  const application = createApp(Host)
   application.component('RouterLink', RouterLinkStub)
   application.mount(el)
   return application
@@ -60,6 +86,7 @@ describe('AdminRBAC', () => {
   let perfisData: any[]
 
   beforeEach(() => {
+    beforeRouteLeaveGuard = null
     apiGetMock.mockReset()
     apiPostMock.mockReset()
     apiPutMock.mockReset()
@@ -156,6 +183,7 @@ describe('AdminRBAC', () => {
   })
 
   afterEach(() => {
+    useConfirmModal().reset()
     vi.restoreAllMocks()
     app?.unmount()
     container?.remove()
@@ -303,5 +331,109 @@ describe('AdminRBAC', () => {
     await flushPromises()
 
     expect(apiDeleteMock).toHaveBeenCalledWith('/admin/perfis/p-custom')
+  })
+
+  it('usa ConfirmModal próprio (sem window.confirm) ao trocar de perfil, trocar de aba e sair da rota com alterações pendentes', async () => {
+    const originalConfirm = window.confirm
+    const windowConfirmMock = vi.fn()
+    window.confirm = windowConfirmMock
+    try {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = mountAdminRbac(container)
+    await flushPromises()
+
+    const tabMatriz = Array.from(container.querySelectorAll('button[role="tab"]')).find((b) =>
+      b.textContent?.includes('Matriz de Acessos'),
+    ) as HTMLButtonElement
+    tabMatriz.click()
+    await flushPromises()
+
+    // Cria pendência na matriz
+    const toggleView = container.querySelector(
+      'button[aria-label="Permitir visualizar Gestão de Ordens"]',
+    ) as HTMLButtonElement
+    toggleView.click()
+    await flushPromises()
+
+    // 1. Troca de perfil com pendência: cancelar mantém p-vis
+    const perfilSelect = container.querySelector('#perfil-select') as HTMLSelectElement
+    expect(perfilSelect.value).toBe('p-vis')
+    perfilSelect.value = 'p-mod'
+    perfilSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    expect(windowConfirmMock).not.toHaveBeenCalled()
+    expect(perfilSelect.value).toBe('p-vis')
+    let dialog = document.body.querySelector('[role="alertdialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain('Descartar as alterações não salvas deste perfil?')
+
+    const cancelTrocaBtn = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Cancelar',
+    ) as HTMLButtonElement
+    cancelTrocaBtn.click()
+    await flushPromises()
+    expect(perfilSelect.value).toBe('p-vis')
+
+    // 2. Troca de aba com pendência: cancelar mantém na aba Matriz; confirmar descarta e vai para Colaboradores
+    const tabUsuarios = Array.from(container.querySelectorAll('button[role="tab"]')).find((b) =>
+      b.textContent?.includes('Colaboradores'),
+    ) as HTMLButtonElement
+    tabUsuarios.click()
+    await flushPromises()
+
+    dialog = document.body.querySelector('[role="alertdialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain('Existem alterações de permissões não salvas.')
+
+    const continuarEditandoBtn = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Continuar editando',
+    ) as HTMLButtonElement
+    continuarEditandoBtn.click()
+    await flushPromises()
+    expect(tabMatriz.getAttribute('aria-selected')).toBe('true')
+
+    // 3. Guard de rota (onBeforeRouteLeave) aguarda resposta assíncrona do ConfirmModal
+    expect(beforeRouteLeaveGuard).toBeTypeOf('function')
+    const leaveDeniedPromise = Promise.resolve(beforeRouteLeaveGuard!())
+    await flushPromises()
+
+    dialog = document.body.querySelector('[role="alertdialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain(
+      'Existem alterações de permissões não salvas. Deseja sair e descartá-las?',
+    )
+    const permanecerBtn = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Permanecer',
+    ) as HTMLButtonElement
+    permanecerBtn.click()
+    await flushPromises()
+    await expect(leaveDeniedPromise).resolves.toBe(false)
+
+    const leaveAllowedPromise = Promise.resolve(beforeRouteLeaveGuard!())
+    await flushPromises()
+    dialog = document.body.querySelector('[role="alertdialog"]') as HTMLElement
+    const sairDescartarBtn = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Sair e descartar',
+    ) as HTMLButtonElement
+    sairDescartarBtn.click()
+    await flushPromises()
+    await expect(leaveAllowedPromise).resolves.toBe(true)
+
+    // 4. Confirmar troca de aba descarta alterações e muda para Colaboradores
+    tabUsuarios.click()
+    await flushPromises()
+    dialog = document.body.querySelector('[role="alertdialog"]') as HTMLElement
+    const confirmarAbaBtn = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Sair e descartar',
+    ) as HTMLButtonElement
+    confirmarAbaBtn.click()
+    await flushPromises()
+    expect(tabUsuarios.getAttribute('aria-selected')).toBe('true')
+    expect(windowConfirmMock).not.toHaveBeenCalled()
+    } finally {
+      window.confirm = originalConfirm
+    }
   })
 })

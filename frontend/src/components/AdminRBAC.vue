@@ -60,6 +60,7 @@ const {
   discardConfiguration,
   saveConfiguration,
   selectProfile,
+  switchTab,
   getActionLabel,
 } = useAdminRbac()
 </script>
@@ -110,7 +111,7 @@ const {
         type="button"
         role="tab"
         :aria-selected="activeTab === 'usuarios'"
-        @click="activeTab = 'usuarios'"
+        @click="switchTab('usuarios')"
       >
         <Users :size="16" aria-hidden="true" />
         <span>Colaboradores</span>
@@ -121,7 +122,7 @@ const {
         type="button"
         role="tab"
         :aria-selected="activeTab === 'permissoes'"
-        @click="activeTab = 'permissoes'"
+        @click="switchTab('permissoes')"
       >
         <Sliders :size="16" aria-hidden="true" />
         <span>Matriz de Acessos</span>

@@ -33,7 +33,7 @@ import ConfigNovaRegraModal from '../components/configuracoes/ConfigNovaRegraMod
 import BrandManagerModal from '../components/BrandManagerModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
-import ConfirmModal from '../components/ui/ConfirmModal.vue'
+import ConfirmModal from '../components/common/ConfirmModal.vue'
 
 const {
   activeTab,

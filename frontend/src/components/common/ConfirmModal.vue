@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { onBeforeUnmount, useId, watch } from 'vue'
 import { Loader2, X } from '@lucide/vue'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     show: boolean
     title: string
@@ -24,32 +25,60 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-function onBackdropClick(loading: boolean) {
-  if (!loading) {
+const titleId = useId()
+const descId = useId()
+
+function onBackdropClick() {
+  if (!props.loading) {
     emit('cancel')
   }
 }
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.show && !props.loading) {
+    event.preventDefault()
+    emit('cancel')
+  }
+}
+
+watch(
+  () => props.show,
+  (isOpen) => {
+    if (typeof window === 'undefined') return
+    if (isOpen) {
+      window.addEventListener('keydown', onKeydown)
+    } else {
+      window.removeEventListener('keydown', onKeydown)
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onKeydown)
+  }
+})
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="fade">
+    <Transition name="confirm-modal-fade">
       <div
         v-if="show"
         class="fixed inset-0 z-[10050] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
         role="presentation"
-        @click.self="onBackdropClick(loading)"
-        @keydown.esc="!loading && emit('cancel')"
+        @click.self="onBackdropClick"
       >
         <section
           class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
           role="alertdialog"
           aria-modal="true"
-          aria-labelledby="confirm-modal-title"
-          aria-describedby="confirm-modal-desc"
+          :aria-labelledby="titleId"
+          :aria-describedby="descId"
         >
           <div class="flex items-start justify-between gap-3">
-            <h3 id="confirm-modal-title" class="text-base font-semibold text-slate-900">
+            <h3 :id="titleId" class="text-base font-semibold text-slate-900">
               {{ title }}
             </h3>
             <button
@@ -63,7 +92,7 @@ function onBackdropClick(loading: boolean) {
             </button>
           </div>
 
-          <p id="confirm-modal-desc" class="mt-2 text-sm leading-relaxed text-slate-600">
+          <p :id="descId" class="mt-2 text-sm leading-relaxed text-slate-600">
             {{ message }}
           </p>
 
@@ -91,3 +120,22 @@ function onBackdropClick(loading: boolean) {
     </Transition>
   </Teleport>
 </template>
+
+<style scoped>
+.confirm-modal-fade-enter-active,
+.confirm-modal-fade-leave-active {
+  transition: opacity 0.16s ease;
+}
+
+.confirm-modal-fade-enter-from,
+.confirm-modal-fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-modal-fade-enter-active,
+  .confirm-modal-fade-leave-active {
+    transition: none;
+  }
+}
+</style>

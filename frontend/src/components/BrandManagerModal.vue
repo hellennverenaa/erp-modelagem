@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { Loader2, Plus, RefreshCw, X } from '@lucide/vue'
 import api from '../api/axios'
 import { configStore } from '../api/config.store'
-import ConfirmModal from './ui/ConfirmModal.vue'
+import ConfirmModal from './common/ConfirmModal.vue'
 
 interface Marca {
   id: string
