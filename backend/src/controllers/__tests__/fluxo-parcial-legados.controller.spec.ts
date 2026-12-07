@@ -4,6 +4,7 @@ import { AppDataSource } from '../../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Peca } from '../../entities/Peca';
 import { Setor } from '../../entities/Setor';
+import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
 import { Inspecao, ResultadoInspecao, TipoInspecao } from '../../entities/Inspecao';
 import { CorteController } from '../corte.controller';
@@ -24,6 +25,7 @@ vi.mock('../../config/database', () => ({
 vi.mock('../../services/rbac.service', () => ({
   usuarioPodeInterromperSla: vi.fn().mockResolvedValue(true),
   perfilPossuiPermissao: vi.fn().mockResolvedValue(true),
+  perfilPossuiAlgumaPermissao: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock('../../services/websocket.service', () => ({
@@ -187,7 +189,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'RASTREAMENTO_CONTEXTO_INVALIDO' }));
   });
 
-  it('InspecoesController.getPendentes inclui rastreamentos abertos em fluxo parcial na query', async () => {
+  it('InspecoesController.getPendentes filtra estritamente etapas com saída registrada e status CONCLUIDO', async () => {
     const qbMock = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
@@ -199,21 +201,23 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
       if (entity === Inspecao) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
 
     const controller = new InspecoesController();
     const req = {
-      user: { userId: 'usr-1', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
-    } as Request;
+      user: { userId: 'usr-1', perfilId: 'perf-1', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+      query: {},
+    } as unknown as Request;
     const res = criarResponseMock();
 
     await controller.getPendentes(req, res);
 
-    expect(qbMock.where).toHaveBeenCalledWith(
-      expect.stringContaining('ordemTeste.permitirAvancoParcial = TRUE'),
-      { statusEmProcesso: RastreamentoStatus.EM_PROCESSO },
-    );
+    expect(qbMock.where).toHaveBeenCalledWith('r.dataSaida IS NOT NULL');
+    expect(qbMock.andWhere).toHaveBeenCalledWith('r.status = :statusConcluido', {
+      statusConcluido: RastreamentoStatus.CONCLUIDO,
+    });
     expect(res.json).toHaveBeenCalledWith([]);
   });
 
@@ -223,6 +227,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === Setor) return { find: vi.fn().mockResolvedValue([{ id: setorId }]) } as any;
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
 

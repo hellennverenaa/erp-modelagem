@@ -12,14 +12,14 @@ import {
 } from '@lucide/vue'
 import InspecaoDivergenciaPanel from './InspecaoDivergenciaPanel.vue'
 import type {
-  OpAgrupadaUI,
+  PendenciaEtapaUI,
   Setor,
   FotoEvidencia,
   ResultadoDecisao
 } from '../../composables/useInspecaoQualidade'
 
 defineProps<{
-  opAgrupadaAtiva: OpAgrupadaUI
+  pendenciaAtiva: PendenciaEtapaUI
   resultadoDecisao: ResultadoDecisao | null
   isReprovado: boolean
   setoresList: Setor[]
@@ -53,16 +53,16 @@ const emit = defineEmits<{
         </div>
         <div>
           <span class="text-[10px] font-bold uppercase tracking-wider text-brand-primary">Ordem de Teste Ativa</span>
-          <h2 class="text-lg font-bold text-slate-900 tracking-tight font-mono">{{ opAgrupadaAtiva.codigoBarras }}</h2>
+          <h2 class="text-lg font-bold text-slate-900 tracking-tight font-mono">{{ pendenciaAtiva.codigoBarras }}</h2>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
         <span class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
-          {{ opAgrupadaAtiva.quantidadePares }} Pares
+          {{ pendenciaAtiva.quantidadePares }} Pares
         </span>
         <span class="px-3 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-          {{ opAgrupadaAtiva.items.length }} etapa(s)
+          {{ pendenciaAtiva.setorNome }}
         </span>
         <button
           type="button"
@@ -75,22 +75,22 @@ const emit = defineEmits<{
       </div>
     </div>
 
-    <!-- CONTEXTO DESTACADO DAS MÁQUINAS/SUBSETORES EM AVALIAÇÃO -->
+    <!-- CONTEXTO DESTACADO DA ETAPA EM AVALIAÇÃO -->
     <div class="p-4 rounded-xl bg-blue-50/80 border border-blue-200 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-lg bg-brand-primary text-white flex items-center justify-center flex-shrink-0">
           <MapPin :size="20" />
         </div>
         <div>
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Etapa(s) em Avaliação de Qualidade</span>
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Etapa em Avaliação de Qualidade</span>
           <span class="text-sm font-bold text-slate-900 tracking-wide flex items-center gap-1.5">
             <span>Avaliando:</span>
-            <span class="text-brand-primary uppercase font-extrabold">{{ opAgrupadaAtiva.maquinasSetoresNomes.join(', ') }}</span>
+            <span class="text-brand-primary uppercase font-extrabold">{{ pendenciaAtiva.setorNome }}</span>
           </span>
         </div>
       </div>
       <span class="self-start sm:self-auto px-2.5 py-1 rounded-md bg-white border border-blue-200 text-brand-primary font-mono text-[11px] font-bold">
-        {{ opAgrupadaAtiva.items.length }} Etapa(s) — Pancada Única
+        {{ pendenciaAtiva.modeloNome }}
       </span>
     </div>
 
@@ -248,7 +248,7 @@ const emit = defineEmits<{
         >
           <Loader2 v-if="loadingSubmissao" :size="18" class="animate-spin" />
           <ShieldCheck v-else :size="18" />
-          <span>{{ loadingSubmissao ? 'Registrando...' : 'Salvar Avaliação em Lote' }}</span>
+          <span>{{ loadingSubmissao ? 'Registrando...' : 'Salvar Avaliação da Etapa' }}</span>
         </button>
       </div>
     </div>

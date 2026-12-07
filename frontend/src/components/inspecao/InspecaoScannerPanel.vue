@@ -1,21 +1,33 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Search, Camera, X, MapPin } from '@lucide/vue'
-import type { OpAgrupadaUI } from '../../composables/useInspecaoQualidade'
+import { Search, Camera, X, MapPin, Filter } from '@lucide/vue'
+import type { PendenciaEtapaUI, Setor } from '../../composables/useInspecaoQualidade'
 
 defineProps<{
   codigoLeitura: string
-  opAgrupadaAtiva: OpAgrupadaUI | null
-  opsPendentesAgrupadas: OpAgrupadaUI[]
+  pendenciaAtiva: PendenciaEtapaUI | null
+  pendenciasEtapas: PendenciaEtapaUI[]
+  setoresList: Setor[]
+  setorFiltroId: string
+  podeFiltrarPorSetor: boolean
+  setorUsuarioNome: string | null
 }>()
 
 const emit = defineEmits<{
   (e: 'update:codigoLeitura', value: string): void
+  (e: 'update:setorFiltroId', value: string): void
   (e: 'buscar'): void
   (e: 'resetar'): void
   (e: 'iniciar-camera'): void
-  (e: 'selecionar-op', grupo: OpAgrupadaUI): void
+  (e: 'selecionar-pendencia', pendencia: PendenciaEtapaUI): void
 }>()
+
+function formatarHoraSaida(dataSaida: string | null): string {
+  if (!dataSaida) return '--:--'
+  const date = new Date(dataSaida)
+  if (Number.isNaN(date.getTime())) return '--:--'
+  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+}
 
 const inputRef = ref<HTMLInputElement | null>(null)
 
@@ -77,51 +89,69 @@ defineExpose({ focusInput })
       </button>
     </div>
 
-    <!-- FILA DE LOTES PENDENTES AGRUPADOS POR OP -->
-    <div v-if="!opAgrupadaAtiva && opsPendentesAgrupadas.length > 0" class="pt-2">
-      <div class="flex items-center justify-between mb-2.5">
+    <!-- FILA DE PENDÊNCIAS POR ETAPA / SETOR -->
+    <div v-if="!pendenciaAtiva" class="pt-2 space-y-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <p class="text-[11px] font-semibold text-slate-500">
-          Fila de Inspeção de Qualidade ({{ opsPendentesAgrupadas.length }} OP(s) aguardando liberação):
+          Fila de Inspeção de Qualidade ({{ pendenciasEtapas.length }} etapa(s) aguardando avaliação):
         </p>
-        <span class="text-[10px] font-bold text-brand-primary bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 uppercase tracking-wider">
-          Gate Agrupado por OP
-        </span>
+
+        <div class="flex items-center gap-2">
+          <div v-if="podeFiltrarPorSetor" class="flex items-center gap-1.5">
+            <Filter :size="13" class="text-slate-400" />
+            <select
+              aria-label="Filtrar fila por setor"
+              :value="setorFiltroId"
+              class="h-8 bg-slate-50 border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-primary/20"
+              @change="emit('update:setorFiltroId', ($event.target as HTMLSelectElement).value)"
+            >
+              <option value="">Todos os setores</option>
+              <option v-for="s in setoresList" :key="s.id" :value="s.id">{{ s.nome }}</option>
+            </select>
+          </div>
+          <span
+            v-else-if="setorUsuarioNome"
+            class="text-[10px] font-bold text-brand-primary bg-blue-50 px-2.5 py-1 rounded-md border border-blue-100 uppercase tracking-wider"
+          >
+            Setor: {{ setorUsuarioNome }}
+          </span>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+      <div v-if="pendenciasEtapas.length > 0" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
         <button
-          v-for="grupo in opsPendentesAgrupadas"
-          :key="grupo.codigoBarras"
+          v-for="pendencia in pendenciasEtapas"
+          :key="pendencia.chave"
           type="button"
           class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 hover:border-blue-300 text-left transition flex items-center justify-between group cursor-pointer"
-          @click="emit('selecionar-op', grupo)"
+          @click="emit('selecionar-pendencia', pendencia)"
         >
-          <div>
+          <div class="min-w-0 pr-2">
             <span class="text-xs font-bold text-slate-800 group-hover:text-blue-900 block font-mono">
-              {{ grupo.codigoBarras }}
+              {{ pendencia.codigoBarras }}
             </span>
-            <span class="text-[11px] text-slate-500 font-medium block">
-              {{ grupo.modeloNome }}
+            <span class="text-[11px] text-slate-500 font-medium block truncate">
+              {{ pendencia.modeloNome }}
             </span>
             <span class="text-[10px] text-brand-primary font-semibold flex items-center gap-1 mt-1">
               <MapPin :size="11" class="text-blue-500 flex-shrink-0" />
-              <span>{{ grupo.maquinasSetoresNomes.join(', ') }}</span>
+              <span class="truncate">{{ pendencia.setorNome }}</span>
             </span>
           </div>
-          <div class="text-right">
+          <div class="text-right flex-shrink-0">
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-100 border border-blue-200 text-blue-800 block mb-1">
-              {{ grupo.items.length }} etapa(s)
+              Saída {{ formatarHoraSaida(pendencia.dataSaida) }}
             </span>
             <span class="text-[10px] text-slate-500 font-medium">
-              {{ grupo.quantidadePares }} pares
+              {{ pendencia.quantidadePares }} pares
             </span>
           </div>
         </button>
       </div>
-    </div>
 
-    <div v-else-if="!opAgrupadaAtiva && opsPendentesAgrupadas.length === 0" class="pt-2 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-      <p class="text-xs font-medium text-slate-500">Nenhuma Ordem de Teste pendente de inspeção na fila no momento.</p>
+      <div v-else class="pt-2 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+        <p class="text-xs font-medium text-slate-500">Nenhuma etapa pendente de inspeção na fila no momento.</p>
+      </div>
     </div>
   </section>
 </template>

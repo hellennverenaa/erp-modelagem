@@ -17,8 +17,11 @@ const scannerPanelRef = ref<InstanceType<typeof InspecaoScannerPanel> | null>(nu
 
 const {
   codigoLeitura,
-  opAgrupadaAtiva,
+  pendenciaAtiva,
   setoresList,
+  setorFiltroId,
+  setorUsuarioNome,
+  podeFiltrarPorSetor,
   loadingSubmissao,
   resultadoDecisao,
   setorOrigemFalhaId,
@@ -35,12 +38,13 @@ const {
   toastType,
   isReprovado,
   podeSubmeter,
-  opsPendentesAgrupadas,
+  pendenciasEtapas,
   modalQuiosqueSubtitulo,
   forcarFocoInput,
   iniciarCamera,
   pararCamera,
-  selecionarOpAgrupada,
+  atualizarFiltroSetor,
+  selecionarPendencia,
   buscarEAtivarLote,
   resetarOrdemAtiva,
   resetarFormularioDecisao,
@@ -97,18 +101,23 @@ const {
       <InspecaoScannerPanel
         ref="scannerPanelRef"
         v-model:codigo-leitura="codigoLeitura"
-        :op-agrupada-ativa="opAgrupadaAtiva"
-        :ops-pendentes-agrupadas="opsPendentesAgrupadas"
+        :pendencia-ativa="pendenciaAtiva"
+        :pendencias-etapas="pendenciasEtapas"
+        :setores-list="setoresList"
+        :setor-filtro-id="setorFiltroId"
+        :pode-filtrar-por-setor="podeFiltrarPorSetor"
+        :setor-usuario-nome="setorUsuarioNome"
+        @update:setor-filtro-id="atualizarFiltroSetor"
         @buscar="buscarEAtivarLote"
         @resetar="resetarOrdemAtiva"
         @iniciar-camera="iniciarCamera"
-        @selecionar-op="selecionarOpAgrupada"
+        @selecionar-pendencia="selecionarPendencia"
       />
 
-      <!-- ══ DETALHES DA OP SELECIONADA & AVALIAÇÃO DE QUALIDADE ════════════ -->
+      <!-- ══ DETALHES DA ETAPA SELECIONADA & AVALIAÇÃO DE QUALIDADE ═════════ -->
       <InspecaoAvaliacaoPanel
-        v-if="opAgrupadaAtiva"
-        :op-agrupada-ativa="opAgrupadaAtiva"
+        v-if="pendenciaAtiva"
+        :pendencia-ativa="pendenciaAtiva"
         v-model:resultado-decisao="resultadoDecisao"
         :is-reprovado="isReprovado"
         :setores-list="setoresList"

@@ -1,0 +1,289 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Request, Response } from 'express';
+import { AppDataSource } from '../../config/database';
+import { InspecoesController } from '../inspecoes.controller';
+import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
+import { Inspecao, ResultadoInspecao, TipoInspecao } from '../../entities/Inspecao';
+import { PerfilPermissao } from '../../entities/PerfilPermissao';
+import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { TransicaoFluxo } from '../../entities/TransicaoFluxo';
+import { Setor } from '../../entities/Setor';
+import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
+import { AuditLog } from '../../entities/AuditLog';
+import * as rbacService from '../../services/rbac.service';
+import * as routeIntegrity from '../../services/route-integrity.service';
+
+vi.mock('../../config/database', () => ({
+  AppDataSource: {
+    getRepository: vi.fn(),
+    transaction: vi.fn(),
+    manager: {
+      getRepository: vi.fn(),
+    },
+  },
+}));
+
+vi.mock('../../services/rbac.service', () => ({
+  perfilPossuiAlgumaPermissao: vi.fn(),
+  perfilPossuiPermissao: vi.fn(),
+  usuarioPodeInterromperSla: vi.fn(),
+}));
+
+vi.mock('../../services/websocket.service', () => ({
+  webSocketService: {
+    emit: vi.fn(),
+  },
+}));
+
+function criarResponseMock() {
+  return {
+    status: vi.fn().mockReturnThis(),
+    json: vi.fn().mockReturnThis(),
+  } as unknown as Response;
+}
+
+describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () => {
+  let controller: InspecoesController;
+  let qbMock: any;
+
+  const setorCorteId = '11111111-1111-4111-8111-111111111111';
+  const setorCosturaId = '22222222-2222-4222-8222-222222222222';
+  const setorAlmoxId = '33333333-3333-4333-8333-333333333333';
+  const ordemId = '44444444-4444-4444-8444-444444444444';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    controller = new InspecoesController();
+    qbMock = {
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([]),
+    };
+  });
+
+  it('(d) filtra automaticamente a fila pelo setor de lotação/RBAC da inspetora e bloqueia acesso a outro setor (403)', async () => {
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(false);
+
+    const mockPerfilPermRepo = {
+      find: vi.fn().mockResolvedValue([{ setorId: setorCosturaId }]),
+    };
+    const mockInspecaoRepo = { find: vi.fn().mockResolvedValue([]) };
+    const mockConfigOpcaoRepo = {
+      find: vi.fn().mockResolvedValue([
+        { id: 'opt-costura', valor: 'COSTURA' },
+        { id: 'opt-almox', valor: 'ALMOXARIFADO_MODELAGEM' },
+      ]),
+    };
+    const mockTransicaoRepo = { find: vi.fn().mockResolvedValue([]) };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === PerfilPermissao) return mockPerfilPermRepo as any;
+      if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
+      if (entity === Inspecao) return mockInspecaoRepo as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+    vi.mocked(AppDataSource.manager.getRepository).mockImplementation((entity: any) => {
+      if (entity === ConfigOpcao) return mockConfigOpcaoRepo as any;
+      if (entity === TransicaoFluxo) return mockTransicaoRepo as any;
+      throw new Error(`Manager repositório não mockado: ${entity?.name}`);
+    });
+
+    const rastCostura = {
+      id: 'rast-costura',
+      ordemTesteId: ordemId,
+      setorId: setorCosturaId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.CONCLUIDO,
+      dataSaida: new Date('2026-12-07T10:00:00Z'),
+      setor: { id: setorCosturaId, nome: 'Costura', ativo: true, tipoOpcaoId: 'opt-costura' },
+      ordemTeste: { id: ordemId, codigoBarras: 'OP-001', plantaId: 'planta-1' },
+    };
+    const rastAlmox = {
+      id: 'rast-almox',
+      ordemTesteId: ordemId,
+      setorId: setorAlmoxId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.CONCLUIDO,
+      dataSaida: new Date('2026-12-07T08:00:00Z'),
+      setor: { id: setorAlmoxId, nome: 'Almoxarifado', ativo: true, tipoOpcaoId: 'opt-almox' },
+      ordemTeste: { id: ordemId, codigoBarras: 'OP-001', plantaId: 'planta-1' },
+    };
+    qbMock.getMany.mockResolvedValue([rastCostura, rastAlmox]);
+
+    const req = {
+      user: {
+        userId: 'insp-1',
+        perfilId: 'perf-insp',
+        perfilNome: 'INSPETORA_COSTURA',
+        plantaId: 'planta-1',
+        setorId: setorCosturaId,
+      },
+      query: {},
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getPendentes(req, res);
+
+    expect(qbMock.andWhere).toHaveBeenCalledWith('r.setorId IN (:...setoresPermitidos)', {
+      setoresPermitidos: [setorCosturaId],
+    });
+    expect(res.json).toHaveBeenCalledWith([rastCostura]);
+
+    // Tentativa de consultar outro setor via query string -> 403 SETOR_FORA_DO_ESCOPO
+    const reqOutroSetor = {
+      user: req.user,
+      query: { setorId: setorCorteId },
+    } as unknown as Request;
+    const resOutroSetor = criarResponseMock();
+
+    await controller.getPendentes(reqOutroSetor, resOutroSetor);
+
+    expect(resOutroSetor.status).toHaveBeenCalledWith(403);
+    expect(resOutroSetor.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'SETOR_FORA_DO_ESCOPO' }),
+    );
+  });
+
+  it('perfil administrativo vê todos os setores que exigem qualidade e pode filtrar opcionalmente por setorId', async () => {
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+
+    const mockPerfilPermRepo = { find: vi.fn().mockResolvedValue([]) };
+    const mockInspecaoRepo = { find: vi.fn().mockResolvedValue([]) };
+    const mockConfigOpcaoRepo = {
+      find: vi.fn().mockResolvedValue([
+        { id: 'opt-corte', valor: 'CORTE_PONTE' },
+        { id: 'opt-costura', valor: 'COSTURA' },
+      ]),
+    };
+    const mockTransicaoRepo = { find: vi.fn().mockResolvedValue([]) };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === PerfilPermissao) return mockPerfilPermRepo as any;
+      if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
+      if (entity === Inspecao) return mockInspecaoRepo as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+    vi.mocked(AppDataSource.manager.getRepository).mockImplementation((entity: any) => {
+      if (entity === ConfigOpcao) return mockConfigOpcaoRepo as any;
+      if (entity === TransicaoFluxo) return mockTransicaoRepo as any;
+      throw new Error(`Manager repositório não mockado: ${entity?.name}`);
+    });
+
+    const rastCorte = {
+      id: 'rast-corte',
+      ordemTesteId: ordemId,
+      setorId: setorCorteId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.CONCLUIDO,
+      dataSaida: new Date('2026-12-07T09:00:00Z'),
+      setor: { id: setorCorteId, nome: 'Corte Ponte', ativo: true, tipoOpcaoId: 'opt-corte' },
+      ordemTeste: { id: ordemId, codigoBarras: 'OP-001', plantaId: 'planta-1' },
+    };
+    qbMock.getMany.mockResolvedValue([rastCorte]);
+
+    const req = {
+      user: {
+        userId: 'admin-1',
+        perfilId: 'perf-admin',
+        perfilNome: 'COORDENADOR',
+        plantaId: 'planta-1',
+      },
+      query: { setorId: setorCorteId },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getPendentes(req, res);
+
+    expect(qbMock.andWhere).toHaveBeenCalledWith('r.setorId IN (:...setoresPermitidos)', {
+      setoresPermitidos: [setorCorteId],
+    });
+    expect(res.json).toHaveBeenCalledWith([rastCorte]);
+  });
+
+  it('createInspecao aprovada vincula inspecaoSaidaId no rastreamento concluído e registra audit_logs', async () => {
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === Setor) return { find: vi.fn().mockResolvedValue([{ id: setorCorteId, nome: 'Corte Ponte' }]) } as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const rastreamentoConcluido = {
+      id: 'rast-corte-1',
+      ordemTesteId: ordemId,
+      setorId: setorCorteId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.CONCLUIDO,
+      inspecaoSaidaId: null as string | null,
+    };
+    const auditLogSave = vi.fn(async (data: any) => data);
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === OrdemTeste) {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: ordemId,
+              codigoBarras: 'OP-001',
+              plantaId: 'planta-1',
+              status: OrdemTesteStatus.EM_CORTE,
+              permitirAvancoParcial: false,
+            }),
+          };
+        }
+        if (entity === AuditLog) {
+          return {
+            create: vi.fn((d: any) => d),
+            save: auditLogSave,
+          };
+        }
+        throw new Error(`Tx Repositório não mockado: ${entity?.name}`);
+      }),
+      save: vi.fn(async (entity: any, data: any) => {
+        if (entity === Inspecao) return { ...data, id: 'insp-aprovada-1' };
+        return data;
+      }),
+      findOne: vi.fn(async () => rastreamentoConcluido),
+    };
+
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+    vi.spyOn(routeIntegrity, 'resolveEffectiveOrderRoute').mockResolvedValue({
+      versao: 1,
+      etapas: [],
+      fromSnapshot: true,
+    });
+    vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);
+
+    const req = {
+      user: { userId: 'insp-1', perfilId: 'perf-admin', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+      ip: '127.0.0.1',
+      body: {
+        ordemTesteId: ordemId,
+        setorId: setorCorteId,
+        tipoInspecao: TipoInspecao.SAIDA_SETOR,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        resultado: ResultadoInspecao.APROVADO,
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.createInspecao(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(rastreamentoConcluido.inspecaoSaidaId).toBe('insp-aprovada-1');
+    expect(auditLogSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INSPECAO_REGISTRADA',
+        entidadeTipo: 'inspecoes',
+        entidadeId: 'insp-aprovada-1',
+        dadosNovos: expect.objectContaining({
+          setorId: setorCorteId,
+          setorNome: 'Corte Ponte',
+          liberaProximaEtapa: true,
+        }),
+      }),
+    );
+  });
+});

@@ -19,8 +19,11 @@ import {
   resolveEffectiveOrderRoute,
   setorPertenceARotaOuCorte,
 } from '../services/route-integrity.service';
-import { TrackingDomainError } from '../services/tracking-state-machine.service';
+import { TrackingDomainError, trackingStateMachine } from '../services/tracking-state-machine.service';
 import { Setor } from '../entities/Setor';
+import { PerfilPermissao } from '../entities/PerfilPermissao';
+import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
 import { registrarAuditoria } from '../services/auditoria.service';
@@ -29,9 +32,91 @@ import {
   createInspecaoBodySchema,
   CreateRetrabalhoBody,
   createRetrabalhoBodySchema,
+  GetPendentesQuery,
+  getPendentesQuerySchema,
   InspecaoIdParam,
   inspecaoIdParamSchema,
 } from '../schemas/inspecoes.schema';
+
+export interface EscopoSetoresInspecao {
+  isVisaoGlobal: boolean;
+  setoresPermitidos: string[] | null;
+}
+
+const PERMISSOES_VISAO_GLOBAL_INSPECAO = [
+  'ADMINISTRAR_BIPAGEM',
+  'ADMINISTRAR_CONFIGURACOES',
+  'TELA_GESTAO_RBAC',
+];
+
+/**
+ * Resolve os setores que o usuário autenticado pode visualizar/inspecionar na fila de qualidade.
+ * Perfis administrativos/globais recebem visão completa (com filtro opcional por setorId).
+ * Inspetoras vinculadas a um setor ou a permissões setoriais ficam restritas aos seus setores.
+ */
+export async function resolverEscopoSetoresInspecao(
+  user: NonNullable<Request['user']>,
+  querySetorId?: string,
+): Promise<EscopoSetoresInspecao> {
+  const ehAdminAutomacao =
+    user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
+    ehUsuarioAdminAutomacao(user.usuario);
+
+  const isAdminGlobal = ehAdminAutomacao ||
+    (user.perfilId
+      ? await perfilPossuiAlgumaPermissao(user.perfilId, PERMISSOES_VISAO_GLOBAL_INSPECAO)
+      : false);
+
+  let hasGlobalInspecionar = false;
+  let setoresRbacIds: string[] = [];
+
+  if (user.perfilId) {
+    const permissoesInspecao = await AppDataSource.getRepository(PerfilPermissao).find({
+      where: { perfilId: user.perfilId, acao: 'INSPECIONAR_SETOR', permitido: true },
+      select: { setorId: true },
+    });
+    hasGlobalInspecionar = permissoesInspecao.some((p) => p.setorId === null);
+    setoresRbacIds = permissoesInspecao
+      .map((p) => p.setorId)
+      .filter((id): id is string => Boolean(id));
+  }
+
+  const isVisaoGlobal =
+    isAdminGlobal ||
+    (hasGlobalInspecionar && !user.setorId && setoresRbacIds.length === 0);
+
+  if (isVisaoGlobal) {
+    return {
+      isVisaoGlobal: true,
+      setoresPermitidos: querySetorId ? [querySetorId] : null,
+    };
+  }
+
+  const setoresPermitidosSet = new Set<string>(setoresRbacIds);
+  if (user.setorId) {
+    setoresPermitidosSet.add(user.setorId);
+  }
+  const setoresPermitidos = Array.from(setoresPermitidosSet);
+
+  if (querySetorId) {
+    if (!setoresPermitidos.includes(querySetorId)) {
+      throw new TrackingDomainError(
+        'Você não tem permissão para consultar ou inspecionar este setor.',
+        'SETOR_FORA_DO_ESCOPO',
+        403,
+      );
+    }
+    return {
+      isVisaoGlobal: false,
+      setoresPermitidos: [querySetorId],
+    };
+  }
+
+  return {
+    isVisaoGlobal: false,
+    setoresPermitidos,
+  };
+}
 
 export class InspecoesController {
   /** Autoriza o vínculo antes de receber/gravar o multipart. */
@@ -112,75 +197,134 @@ export class InspecoesController {
 
   /**
    * GET /api/inspecoes/pendentes
-   * Lista os rastreamentos ativos (status EM_PROCESSO) de setores pertencentes à Categoria B (Gate Obrigatório)
+   * Lista pendências de qualidade por etapa/setor (apenas etapas com saída registrada que exigem inspeção),
+   * filtrando automaticamente pelo setor de lotação/permissões RBAC do usuário autenticado.
    */
   public getPendentes = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const scopedPlantaId = resolvePlantaScope(
-        req,
-        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
-      );
+      if (!req.user) {
+        return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
 
-      const SETORES_EXCLUIDOS = [
-        'ALMOXARIFADO_MODELAGEM',
-        'NAVALHA',
-        'TELAS',
-        'CORTE DUBLAGEM',
-        'CORTE_DUBLAGEM',
-      ];
+      const validatedQuery = res.locals?.validated?.query as GetPendentesQuery | undefined;
+      const queryParsed = validatedQuery
+        ? { success: true as const, data: validatedQuery }
+        : getPendentesQuerySchema.safeParse(req.query ?? {});
+      if (!queryParsed.success) {
+        return res.status(400).json({
+          error: 'Parâmetros de filtro inválidos.',
+          code: 'VALIDATION_ERROR',
+          details: queryParsed.error.flatten().fieldErrors,
+        });
+      }
+
+      const scopedPlantaId = resolvePlantaScope(req, queryParsed.data.plantaId);
+      const escopoSetores = await resolverEscopoSetoresInspecao(req.user, queryParsed.data.setorId);
+
+      if (escopoSetores.setoresPermitidos !== null && escopoSetores.setoresPermitidos.length === 0) {
+        return res.json([]);
+      }
 
       const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
       const inspecaoRepo = AppDataSource.getRepository(Inspecao);
 
-      // Busca os rastreamentos concluídos ou abertos em ordens de fluxo parcial
       const qb = rastreamentoRepo.createQueryBuilder('r')
         .leftJoinAndSelect('r.ordemTeste', 'ordemTeste')
         .leftJoinAndSelect('ordemTeste.modelo', 'modelo')
         .leftJoinAndSelect('r.setor', 'setor')
         .leftJoinAndSelect('r.peca', 'peca')
-        .where(
-          '(r.dataSaida IS NOT NULL OR (ordemTeste.permitirAvancoParcial = TRUE AND r.dataEntrada IS NOT NULL AND r.status = :statusEmProcesso))',
-          { statusEmProcesso: RastreamentoStatus.EM_PROCESSO },
-        );
+        .where('r.dataSaida IS NOT NULL')
+        .andWhere('r.status = :statusConcluido', { statusConcluido: RastreamentoStatus.CONCLUIDO })
+        .andWhere('setor.ativo = TRUE');
 
       if (scopedPlantaId) {
         qb.andWhere('ordemTeste.plantaId = :plantaId', { plantaId: scopedPlantaId });
       }
 
-      qb.orderBy('r.dataSaida', 'DESC')
-        .addOrderBy('r.dataEntrada', 'DESC');
+      if (escopoSetores.setoresPermitidos !== null) {
+        qb.andWhere('r.setorId IN (:...setoresPermitidos)', {
+          setoresPermitidos: escopoSetores.setoresPermitidos,
+        });
+      }
+
+      qb.orderBy('r.dataSaida', 'DESC');
 
       const rastreamentos = await qb.getMany();
+      if (rastreamentos.length === 0) {
+        return res.json([]);
+      }
 
-      // Busca inspeções efetuadas para excluir rastreamentos já inspecionados
-      const inspecoes = await inspecaoRepo.find({
-        where: scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined,
-        select: { ordemTesteId: true, setorId: true, tipoLote: true }
-      });
+      const setoresUnicosMap = new Map<string, { id: string; tipoOpcaoId?: string | null }>();
+      for (const r of rastreamentos) {
+        if (r.setor?.id && !setoresUnicosMap.has(r.setor.id)) {
+          setoresUnicosMap.set(r.setor.id, { id: r.setor.id, tipoOpcaoId: r.setor.tipoOpcaoId });
+        }
+      }
 
-      const inspecoesSet = new Set(
-        inspecoes.map(i => `${i.ordemTesteId}_${i.setorId}_${i.tipoLote}`)
+      const setoresExigemQualidade = await trackingStateMachine.resolverSetoresQueExigemQualidade(
+        AppDataSource.manager,
+        Array.from(setoresUnicosMap.values()),
       );
 
-      // Filtro estrito:
-      // 1. Exclui setores de Handoff Automático
-      // 2. Exclui rastreamentos que já possuem inspeção cadastrada
+      const ordemIds = [...new Set(rastreamentos.map((r) => r.ordemTesteId))];
+      const inspecoes = ordemIds.length > 0
+        ? await inspecaoRepo.find({
+            where: { ordemTesteId: In(ordemIds) },
+            order: { dataInspecao: 'DESC', createdAt: 'DESC' },
+            select: {
+              id: true,
+              ordemTesteId: true,
+              setorId: true,
+              tipoLote: true,
+              resultado: true,
+              dataInspecao: true,
+              createdAt: true,
+            },
+          })
+        : [];
+
+      const ultimaInspecaoPorEtapa = new Map<string, { resultado: ResultadoInspecao; dataInspecao: Date }>();
+      for (const insp of inspecoes) {
+        const chave = `${insp.ordemTesteId}_${insp.setorId}_${insp.tipoLote}`;
+        if (!ultimaInspecaoPorEtapa.has(chave)) {
+          ultimaInspecaoPorEtapa.set(chave, {
+            resultado: insp.resultado,
+            dataInspecao: insp.dataInspecao ?? insp.createdAt,
+          });
+        }
+      }
+
+      const chavesAdicionadas = new Set<string>();
       const pendentes = rastreamentos.filter((r) => {
-        if (!r.setor?.ativo) return false;
-        const setorNome = (r.setor?.nome || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        const isExcluido = SETORES_EXCLUIDOS.some((se) => {
-          const seNorm = se.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          return setorNome.includes(seNorm);
-        });
-        if (isExcluido) return false;
+        if (!r.setor?.ativo || !setoresExigemQualidade.has(r.setorId)) {
+          return false;
+        }
 
         const chave = `${r.ordemTesteId}_${r.setorId}_${r.tipoLote}`;
-        return !inspecoesSet.has(chave);
+        if (chavesAdicionadas.has(chave)) {
+          return false;
+        }
+
+        const ultimaInspecao = ultimaInspecaoPorEtapa.get(chave);
+        if (ultimaInspecao) {
+          if (
+            ultimaInspecao.resultado === ResultadoInspecao.APROVADO ||
+            ultimaInspecao.resultado === ResultadoInspecao.APROVADO_CONCESSAO
+          ) {
+            return false;
+          }
+          if (r.dataSaida && new Date(ultimaInspecao.dataInspecao).getTime() >= new Date(r.dataSaida).getTime()) {
+            return false;
+          }
+        }
+
+        chavesAdicionadas.add(chave);
+        return true;
       });
 
       return res.json(pendentes);
     } catch (error: any) {
-      if (error instanceof PlantaScopeError) {
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[InspecoesController] Erro ao buscar inspeções pendentes:');
@@ -234,11 +378,12 @@ export class InspecoesController {
       const setorIds = [setorId, ...(setorDestinoId ? [setorDestinoId] : [])];
       const setoresAtivos = await AppDataSource.getRepository(Setor).find({
         where: { id: In(setorIds), ativo: true },
-        select: { id: true },
+        select: { id: true, nome: true },
       });
       if (setoresAtivos.length !== new Set(setorIds).size) {
         return res.status(409).json({ error: 'O setor não está ativo para inspeção ou retrabalho.', code: 'SETOR_INATIVO' });
       }
+      const setorInspecionadoNome = setoresAtivos.find((s) => s.id === setorId)?.nome ?? null;
 
       // Executa lógica transacional com lock pessimista na OrdemTeste
       const inspecaoSalva = await AppDataSource.transaction(async (transactionalEntityManager) => {
@@ -250,6 +395,9 @@ export class InspecoesController {
           throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
         }
         assertPlantaAccess(req, ordem.plantaId);
+        if (req.user?.setorId) {
+          await resolverEscopoSetoresInspecao(req.user, setorId);
+        }
         if (ordem.status === 'AGUARDANDO_MODELAGEM') {
           throw new TrackingDomainError(
             'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
@@ -319,6 +467,25 @@ export class InspecoesController {
         inspecao.dataInspecao = new Date();
 
         const savedInspecao = await transactionalEntityManager.save(Inspecao, inspecao);
+        const liberaProximaEtapa =
+          resultado === ResultadoInspecao.APROVADO ||
+          resultado === ResultadoInspecao.APROVADO_CONCESSAO;
+
+        if (liberaProximaEtapa) {
+          const rastreamentoConcluido = await transactionalEntityManager.findOne(Rastreamento, {
+            where: {
+              ordemTesteId,
+              setorId,
+              tipoLote,
+              status: RastreamentoStatus.CONCLUIDO,
+            },
+            order: { dataSaida: 'DESC', id: 'DESC' },
+          });
+          if (rastreamentoConcluido && !rastreamentoConcluido.inspecaoSaidaId) {
+            rastreamentoConcluido.inspecaoSaidaId = savedInspecao.id;
+            await transactionalEntityManager.save(Rastreamento, rastreamentoConcluido);
+          }
+        }
 
         await registrarAuditoria(transactionalEntityManager, {
           usuarioId: req.user!.userId,
@@ -331,11 +498,13 @@ export class InspecoesController {
           dadosNovos: {
             ordemTesteId,
             setorId,
+            setorNome: setorInspecionadoNome,
             tipoInspecao,
             tipoLote,
             resultado,
+            liberaProximaEtapa,
             observacoes: observacoes || null,
-            descricao: `Inspeção de qualidade (${resultado}) registrada na ordem ${ordem.codigoBarras}.`,
+            descricao: `Inspeção de qualidade (${resultado}) registrada na ordem ${ordem.codigoBarras} — setor ${setorInspecionadoNome || setorId}.`,
           },
         });
 
@@ -455,6 +624,16 @@ export class InspecoesController {
       });
 
       webSocketService.emit('dashboard:update', {});
+      webSocketService.emit('rastreamento:atualizado', {
+        action: 'inspecao',
+        data: {
+          ordemTesteId,
+          setorId,
+          tipoLote,
+          resultado,
+          inspecaoId: inspecaoSalva.id,
+        },
+      });
       return res.status(201).json({
         message: 'Inspeção de qualidade registrada com sucesso.',
         inspecao: inspecaoSalva

@@ -173,6 +173,7 @@ export class RastreamentosController {
         atualizadoPopulado,
         sla,
         isSetorHandoffAutomatico,
+        aguardandoQualidade,
         handoffResult,
       } = await rastreamentoOperacaoService.executarBipagemSaida({
         ordemTesteId,
@@ -183,6 +184,15 @@ export class RastreamentosController {
         operadorId,
         user: req.user,
       });
+
+      if (aguardandoQualidade) {
+        return res.status(200).json({
+          message: 'Bipagem de saída registrada com sucesso. Aguardando aprovação da Inspeção de Qualidade.',
+          rastreamento: atualizadoPopulado,
+          sla,
+          aguardandoQualidade: true,
+        });
+      }
 
       if (isSetorHandoffAutomatico && handoffResult?.aguardandoParalelos) {
         return res.status(200).json({

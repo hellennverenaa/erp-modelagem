@@ -6,6 +6,7 @@ import { validateRequest } from '../middlewares/validateRequest';
 import {
   createInspecaoBodySchema,
   createRetrabalhoBodySchema,
+  getPendentesQuerySchema,
   inspecaoIdParamSchema,
 } from '../schemas/inspecoes.schema';
 
@@ -79,7 +80,11 @@ router.post(
  *       200:
  *         description: Lista de rastreamentos pendentes de inspeção
  */
-router.get('/pendentes', inspecoesController.getPendentes);
+router.get(
+  '/pendentes',
+  validateRequest({ query: getPendentesQuerySchema }),
+  inspecoesController.getPendentes,
+);
 
 /**
  * @swagger

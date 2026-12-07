@@ -49,6 +49,14 @@ export const createRetrabalhoBodySchema = z
   })
   .strict();
 
+export const getPendentesQuerySchema = z
+  .object({
+    plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }).optional(),
+    setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }).optional(),
+  })
+  .strict();
+
 export type InspecaoIdParam = z.infer<typeof inspecaoIdParamSchema>;
 export type CreateInspecaoBody = z.infer<typeof createInspecaoBodySchema>;
 export type CreateRetrabalhoBody = z.infer<typeof createRetrabalhoBodySchema>;
+export type GetPendentesQuery = z.infer<typeof getPendentesQuerySchema>;

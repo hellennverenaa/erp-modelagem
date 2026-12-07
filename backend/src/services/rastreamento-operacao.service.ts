@@ -282,7 +282,10 @@ export class RastreamentoOperacaoService {
           tipoLote: input.tipoLote,
           pecaId: input.pecaId ?? null,
           status: atualizadoPopulado.status,
-          descricao: `Saída registrada do setor ${atualizadoPopulado.setor?.nome ?? input.setorId}.`,
+          aguardandoQualidade: validacao.aguardandoQualidade,
+          descricao: validacao.aguardandoQualidade
+            ? `Saída registrada do setor ${atualizadoPopulado.setor?.nome ?? input.setorId}. Aguardando aprovação da Inspeção de Qualidade.`
+            : `Saída registrada do setor ${atualizadoPopulado.setor?.nome ?? input.setorId}.`,
         },
       });
 
@@ -302,6 +305,7 @@ export class RastreamentoOperacaoService {
         atualizadoPopulado,
         sla,
         isSetorHandoffAutomatico: validacao.isSetorHandoffAutomatico,
+        aguardandoQualidade: validacao.aguardandoQualidade,
         handoffResult,
       };
     });
