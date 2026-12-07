@@ -111,6 +111,30 @@ export const patchPlantaBodySchema = z
     { message: 'Informe ao menos um campo da planta para atualizar.' },
   );
 
+export const criarTransicaoBodySchema = z
+  .object({
+    statusOrigem: z.string().trim().min(2, 'Informe a etapa atual.').max(50),
+    statusDestino: z.string().trim().min(2, 'Informe a próxima etapa.').max(50),
+    acaoNecessaria: z.string().trim().min(2, 'Informe a ação necessária.').max(100),
+    permissaoNecessaria: z.preprocess(
+      emptyStringToUndefined,
+      z.string().trim().min(1).max(100).nullable().optional(),
+    ),
+    exigeChecklist: z.boolean().optional().default(false),
+    bloqueiaSeDivergencia: z.boolean().optional().default(false),
+    setorTipo: z.preprocess(
+      emptyStringToUndefined,
+      z.string().trim().min(1).max(50).nullable().optional(),
+    ),
+    descricao: z.preprocess(
+      emptyStringToUndefined,
+      z.string().trim().max(500).nullable().optional(),
+    ),
+    ordem: z.number().int().min(0).max(10000).optional(),
+    ativo: z.boolean().optional().default(true),
+  })
+  .strict();
+
 export const atualizarTransicaoBodySchema = z
   .object({
     ativo: z.boolean().optional(),
@@ -353,6 +377,7 @@ export type PatchSetorBody = z.infer<typeof patchSetorBodySchema>;
 export type ConfigOpcoesQuery = z.infer<typeof configOpcoesQuerySchema>;
 export type ListarPlantasQuery = z.infer<typeof listarPlantasQuerySchema>;
 export type PatchPlantaBody = z.infer<typeof patchPlantaBodySchema>;
+export type CriarTransicaoBody = z.infer<typeof criarTransicaoBodySchema>;
 export type AtualizarTransicaoBody = z.infer<typeof atualizarTransicaoBodySchema>;
 export type CreateMarcaBody = z.infer<typeof createMarcaBodySchema>;
 export type UpdateMarcaBody = z.infer<typeof updateMarcaBodySchema>;

@@ -15,6 +15,7 @@ import {
   createModeloBodySchema,
   createModeloRascunhoBodySchema,
   createPerfilBodySchema,
+  criarTransicaoBodySchema,
   listarPlantasQuerySchema,
   listarSetoresQuerySchema,
   patchPlantaBodySchema,
@@ -342,6 +343,63 @@ router.patch(
 router.get('/transicoes-fluxo', exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES', 'TELA_TORRE_CONTROLE',
 ]), transicoesFluxoController.listarTodasTransicoes);
+
+/**
+ * @swagger
+ * /api/admin/transicoes-fluxo:
+ *   post:
+ *     summary: Cria uma nova regra de transição de fluxo da esteira
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminCriarTransicaoInput'
+ *     responses:
+ *       201: { description: Regra da esteira criada com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       409: { description: Regra duplicada }
+ */
+router.post(
+  '/transicoes-fluxo',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ body: criarTransicaoBodySchema }),
+  transicoesFluxoController.criarTransicao,
+);
+
+/**
+ * @swagger
+ * /api/admin/transicoes-fluxo/{id}:
+ *   delete:
+ *     summary: Exclui uma regra de transição de fluxo da esteira
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Regra da esteira excluída com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Transição de fluxo não encontrada }
+ */
+router.delete(
+  '/transicoes-fluxo/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ params: adminIdParamSchema }),
+  transicoesFluxoController.excluirTransicao,
+);
 
 /**
  * @swagger

@@ -1,8 +1,20 @@
+import { In, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Marca } from '../entities/Marca';
 import { Modelo } from '../entities/Modelo';
 import { ChecklistTemplate } from '../entities/ChecklistTemplate';
+import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { Peca } from '../entities/Peca';
+import { DossieModelo } from '../entities/DossieModelo';
+import { Rastreamento } from '../entities/Rastreamento';
+import { Checklist } from '../entities/Checklist';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+
+const STATUS_ORDEM_ENCERRADA = [
+  OrdemTesteStatus.APROVADO,
+  OrdemTesteStatus.REPROVADO,
+  OrdemTesteStatus.LIBERADO_PRODUCAO,
+];
 
 export class MarcaServiceError extends Error {
   constructor(
@@ -124,7 +136,8 @@ export class MarcaService {
   }
 
   /**
-   * Exclui uma marca caso não possua modelos ou templates vinculados, gravando auditoria.
+   * Exclui uma marca caso não possua modelos ou templates ativos vinculados.
+   * Modelos/templates inativos sem ordens de teste ou histórico são limpos em transação antes da exclusão.
    */
   public static async excluirMarca(
     id: string,
@@ -137,21 +150,117 @@ export class MarcaService {
         throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
       }
 
-      const [modelosCount, templatesCount] = await Promise.all([
-        manager.getRepository(Modelo).count({ where: { marcaId: id } }),
-        manager.getRepository(ChecklistTemplate).count({ where: { marcaId: id } }),
+      const modeloRepo = manager.getRepository(Modelo);
+      const templateRepo = manager.getRepository(ChecklistTemplate);
+
+      const [modelosAtivos, templatesAtivos] = await Promise.all([
+        modeloRepo.count({ where: { marcaId: id, ativo: true } }),
+        templateRepo.count({ where: { marcaId: id, ativo: true } }),
       ]);
 
-      const vinculos: string[] = [];
-      if (modelosCount > 0) vinculos.push(`${modelosCount} modelo(s)`);
-      if (templatesCount > 0) vinculos.push(`${templatesCount} template(s) de checklist`);
-
-      if (vinculos.length > 0) {
+      if (modelosAtivos > 0) {
         throw new MarcaServiceError(
-          `Não é possível excluir a marca "${marca.nome}" porque ela está vinculada a ${vinculos.join(', ')}. Inative a marca em vez de excluir.`,
+          modelosAtivos === 1
+            ? 'Existe 1 modelo ativo usando esta marca. Inative-a ou altere o modelo antes de excluir.'
+            : `Existem ${modelosAtivos} modelos ativos usando esta marca. Inative-a ou altere os modelos antes de excluir.`,
           409,
           'MARCA_IN_USE',
         );
+      }
+
+      if (templatesAtivos > 0) {
+        throw new MarcaServiceError(
+          templatesAtivos === 1
+            ? 'Existe 1 template de checklist ativo usando esta marca. Inative-a ou altere o template antes de excluir.'
+            : `Existem ${templatesAtivos} templates de checklist ativos usando esta marca. Inative-a ou altere os templates antes de excluir.`,
+          409,
+          'MARCA_IN_USE',
+        );
+      }
+
+      const modelosInativos = await modeloRepo.find({
+        where: { marcaId: id, ativo: false },
+        select: { id: true },
+      });
+      const modeloIdsInativos = modelosInativos.map((m) => m.id);
+
+      let modelosInativosRemovidos = 0;
+      if (modeloIdsInativos.length > 0) {
+        const ordemRepo = manager.getRepository(OrdemTeste);
+        const [ordensAtivasCount, ordensHistoricasCount, dossiesCount] = await Promise.all([
+          ordemRepo.count({
+            where: {
+              modeloId: In(modeloIdsInativos),
+              status: Not(In(STATUS_ORDEM_ENCERRADA)),
+            },
+          }),
+          ordemRepo.count({ where: { modeloId: In(modeloIdsInativos) } }),
+          manager.getRepository(DossieModelo).count({ where: { modeloId: In(modeloIdsInativos) } }),
+        ]);
+
+        if (ordensAtivasCount > 0) {
+          throw new MarcaServiceError(
+            ordensAtivasCount === 1
+              ? 'Existe 1 ordem de teste ativa vinculada a modelos desta marca. Conclua a ordem ou inative a marca.'
+              : `Existem ${ordensAtivasCount} ordens de teste ativas vinculadas a modelos desta marca. Conclua as ordens ou inative a marca.`,
+            409,
+            'MARCA_IN_USE',
+          );
+        }
+
+        if (ordensHistoricasCount > 0 || dossiesCount > 0) {
+          throw new MarcaServiceError(
+            'Existem modelos com histórico de ordens ou dossiês vinculados a esta marca. Inative-a em vez de excluir.',
+            409,
+            'MARCA_IN_USE',
+          );
+        }
+
+        const pecaRepo = manager.getRepository(Peca);
+        const pecasInativas = await pecaRepo.find({
+          where: { modeloId: In(modeloIdsInativos) },
+          select: { id: true },
+        });
+        const pecaIds = pecasInativas.map((p) => p.id);
+
+        if (pecaIds.length > 0) {
+          const rastreamentosCount = await manager
+            .getRepository(Rastreamento)
+            .count({ where: { pecaId: In(pecaIds) } });
+          if (rastreamentosCount > 0) {
+            throw new MarcaServiceError(
+              'Existem peças com rastreamentos registrados vinculadas a modelos desta marca. Inative-a em vez de excluir.',
+              409,
+              'MARCA_IN_USE',
+            );
+          }
+          await pecaRepo.delete({ id: In(pecaIds) });
+        }
+
+        await modeloRepo.delete({ id: In(modeloIdsInativos) });
+        modelosInativosRemovidos = modeloIdsInativos.length;
+      }
+
+      const templatesInativos = await templateRepo.find({
+        where: { marcaId: id, ativo: false },
+        select: { id: true },
+      });
+      const templateIdsInativos = templatesInativos.map((t) => t.id);
+
+      let templatesInativosRemovidos = 0;
+      if (templateIdsInativos.length > 0) {
+        const checklistsCount = await manager
+          .getRepository(Checklist)
+          .count({ where: { templateId: In(templateIdsInativos) } });
+        if (checklistsCount > 0) {
+          throw new MarcaServiceError(
+            'Existem checklists registrados vinculados a templates desta marca. Inative-a em vez de excluir.',
+            409,
+            'MARCA_IN_USE',
+          );
+        }
+        await templateRepo.delete({ id: In(templateIdsInativos) });
+        templatesInativosRemovidos = templateIdsInativos.length;
       }
 
       try {
@@ -159,7 +268,7 @@ export class MarcaService {
       } catch (err: any) {
         if (err?.code === '23503') {
           throw new MarcaServiceError(
-            `Não é possível excluir a marca "${marca.nome}" porque ela está vinculada a registros existentes. Inative a marca em vez de excluir.`,
+            `A marca "${marca.nome}" ainda possui registros vinculados no banco. Inative-a em vez de excluir.`,
             409,
             'MARCA_IN_USE',
           );
@@ -177,6 +286,8 @@ export class MarcaService {
         dadosAnteriores: { nome: marca.nome, ativo: marca.ativo },
         dadosNovos: {
           excluida: true,
+          modelosInativosRemovidos,
+          templatesInativosRemovidos,
           descricao: `Marca "${marca.nome}" excluída.`,
         },
       });

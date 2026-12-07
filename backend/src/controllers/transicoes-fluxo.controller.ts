@@ -10,13 +10,16 @@ import {
   PreCondicaoDivergenciaError,
   PermissaoInsuficienteTransicaoError,
 } from '../services/order-state-machine.service';
-import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
+import { assertPlantaAccess, PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
+import { registrarAuditoria } from '../services/auditoria.service';
 import { logger } from '../config/logger';
 import {
   AdminIdParam,
   adminIdParamSchema,
   AtualizarTransicaoBody,
   atualizarTransicaoBodySchema,
+  CriarTransicaoBody,
+  criarTransicaoBodySchema,
 } from '../schemas/admin.schema';
 import {
   LoteIdParam,
@@ -187,6 +190,202 @@ export class TransicoesFluxoController {
     } catch (error) {
       logger.error({ err: error, requestId: req.requestId }, '[TransicoesFluxoController.listarTodasTransicoes] Erro:');
       return res.status(500).json({ error: 'Erro ao listar transições de fluxo.' });
+    }
+  };
+
+  /**
+   * POST /api/admin/transicoes-fluxo
+   * Cria uma nova regra de transição da esteira gravando auditoria.
+   */
+  public criarTransicao = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const payload =
+        (res.locals?.validated?.body as CriarTransicaoBody | undefined) ??
+        criarTransicaoBodySchema.parse(req.body ?? {});
+
+      const normalizarCodigo = (valor: string) =>
+        valor.trim().toUpperCase().replace(/\s+/g, '_');
+
+      const statusOrigem = normalizarCodigo(payload.statusOrigem);
+      const statusDestino = normalizarCodigo(payload.statusDestino);
+      const acaoNecessaria = normalizarCodigo(payload.acaoNecessaria);
+      const permissaoNecessaria = payload.permissaoNecessaria
+        ? normalizarCodigo(payload.permissaoNecessaria)
+        : null;
+      const setorTipo = payload.setorTipo ? normalizarCodigo(payload.setorTipo) : null;
+      const descricao = payload.descricao?.trim() || null;
+
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const ipAddress = req.ip || req.socket?.remoteAddress || null;
+
+      const resultado = await AppDataSource.transaction(async (manager) => {
+        const transicaoRepo = manager.getRepository(TransicaoFluxo);
+
+        const existente = await transicaoRepo.findOne({
+          where: { statusOrigem, statusDestino, acaoNecessaria },
+          select: { id: true },
+        });
+        if (existente) {
+          return { duplicada: true as const };
+        }
+
+        let ordemFinal = payload.ordem;
+        if (ordemFinal === undefined) {
+          const rawMax = await transicaoRepo
+            .createQueryBuilder('t')
+            .select('COALESCE(MAX(t.ordem), 0)', 'maxOrdem')
+            .getRawOne<{ maxOrdem?: string | number }>();
+          ordemFinal = Number(rawMax?.maxOrdem ?? 0) + 1;
+        }
+
+        const nova = transicaoRepo.create({
+          statusOrigem,
+          statusDestino,
+          acaoNecessaria,
+          permissaoNecessaria,
+          exigeChecklist: payload.exigeChecklist ?? false,
+          bloqueiaSeDivergencia: payload.bloqueiaSeDivergencia ?? false,
+          setorTipo,
+          descricao,
+          ativo: payload.ativo ?? true,
+          ordem: ordemFinal,
+        });
+
+        const salva = await transicaoRepo.save(nova);
+
+        await registrarAuditoria(manager, {
+          usuarioId: req.user?.userId ?? null,
+          plantaId,
+          ipAddress,
+          acao: 'TRANSICAO_FLUXO_CRIADA',
+          entidadeTipo: 'transicoes_fluxo',
+          entidadeId: salva.id,
+          dadosAnteriores: null,
+          dadosNovos: {
+            statusOrigem: salva.statusOrigem,
+            statusDestino: salva.statusDestino,
+            acaoNecessaria: salva.acaoNecessaria,
+            permissaoNecessaria: salva.permissaoNecessaria,
+            exigeChecklist: salva.exigeChecklist,
+            bloqueiaSeDivergencia: salva.bloqueiaSeDivergencia,
+            setorTipo: salva.setorTipo,
+            ativo: salva.ativo,
+            ordem: salva.ordem,
+            descricao: salva.descricao,
+          },
+        });
+
+        return { duplicada: false as const, transicao: salva };
+      });
+
+      if (resultado.duplicada) {
+        return res.status(409).json({
+          error: 'Já existe uma regra da esteira com a mesma etapa atual, próxima etapa e ação.',
+          code: 'TRANSICAO_DUPLICADA',
+        });
+      }
+
+      return res.status(201).json({
+        mensagem: 'Regra da esteira criada com sucesso.',
+        transicao: resultado.transicao,
+      });
+    } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[TransicoesFluxoController.criarTransicao] Erro:');
+      return res.status(500).json({ error: 'Erro ao criar transição de fluxo.' });
+    }
+  };
+
+  /**
+   * DELETE /api/admin/transicoes-fluxo/:id
+   * Exclui uma regra de transição da esteira gravando auditoria.
+   */
+  public excluirTransicao = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const ipAddress = req.ip || req.socket?.remoteAddress || null;
+
+      const excluida = await AppDataSource.transaction(async (manager) => {
+        const transicaoRepo = manager.getRepository(TransicaoFluxo);
+        const transicao = await transicaoRepo.findOne({ where: { id } });
+
+        if (!transicao) {
+          return null;
+        }
+
+        await transicaoRepo.delete({ id: transicao.id });
+
+        await registrarAuditoria(manager, {
+          usuarioId: req.user?.userId ?? null,
+          plantaId,
+          ipAddress,
+          acao: 'TRANSICAO_FLUXO_EXCLUIDA',
+          entidadeTipo: 'transicoes_fluxo',
+          entidadeId: transicao.id,
+          dadosAnteriores: {
+            statusOrigem: transicao.statusOrigem,
+            statusDestino: transicao.statusDestino,
+            acaoNecessaria: transicao.acaoNecessaria,
+            permissaoNecessaria: transicao.permissaoNecessaria,
+            exigeChecklist: transicao.exigeChecklist,
+            bloqueiaSeDivergencia: transicao.bloqueiaSeDivergencia,
+            ativo: transicao.ativo,
+            ordem: transicao.ordem,
+          },
+          dadosNovos: { excluida: true },
+        });
+
+        return {
+          id: transicao.id,
+          statusOrigem: transicao.statusOrigem,
+          statusDestino: transicao.statusDestino,
+          acaoNecessaria: transicao.acaoNecessaria,
+        };
+      });
+
+      if (!excluida) {
+        return res.status(404).json({
+          error: 'Transição de fluxo não encontrada.',
+          code: 'TRANSICAO_NOT_FOUND',
+        });
+      }
+
+      return res.json({
+        mensagem: 'Regra da esteira excluída com sucesso.',
+        transicao: excluida,
+      });
+    } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Identificador da regra inválido.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'params',
+            mensagem: issue.message,
+          })),
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[TransicoesFluxoController.excluirTransicao] Erro:');
+      return res.status(500).json({ error: 'Erro ao excluir transição de fluxo.' });
     }
   };
 

@@ -15,6 +15,8 @@ import { Setor } from '../../entities/Setor';
 import { Peca } from '../../entities/Peca';
 import { ChecklistTemplate } from '../../entities/ChecklistTemplate';
 import { CatalogoItemChecklist } from '../../entities/CatalogoItemChecklist';
+import { OrdemTeste } from '../../entities/OrdemTeste';
+import { Checklist } from '../../entities/Checklist';
 import { AuditLog } from '../../entities/AuditLog';
 
 vi.mock('../../config/database', () => ({
@@ -453,7 +455,7 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
         .toThrow(new ConfigOpcaoError("Opção com ID 'op-inexistente' não encontrada.", 404, 'CONFIG_OPCAO_NOT_FOUND'));
     });
 
-    it('deve bloquear exclusão (409 CONFIG_OPCAO_IN_USE) quando houver vínculos em setores ou peças', async () => {
+    it('deve bloquear exclusão (409 CONFIG_OPCAO_IN_USE) quando houver setores ativos vinculados', async () => {
       mockOpcaoRepo.findOne.mockResolvedValue({
         id: 'op-1',
         valor: 'LECTRA',
@@ -461,8 +463,8 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
         categoriaId: 'cat-1',
         categoria: { slug: 'subsetor_corte' },
       });
-      const mockSetorRepo = { count: vi.fn().mockResolvedValue(1) };
-      const mockPecaRepo = { count: vi.fn().mockResolvedValue(3) };
+      const mockSetorRepo = { count: vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(0) };
+      const mockPecaRepo = { find: vi.fn().mockResolvedValue([]) };
       const mockTemplateRepo = { count: vi.fn().mockResolvedValue(0) };
       const mockCatalogoRepo = { count: vi.fn().mockResolvedValue(0) };
 
@@ -482,10 +484,80 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
       await expect(service.excluirOpcao('op-1'))
         .rejects
         .toThrow(new ConfigOpcaoError(
-          'Não é possível excluir a opção "Corte Lectra" porque ela está vinculada a 1 setor(es), 3 peça(s). Inative a opção em vez de excluir.',
+          'Existem 2 setores ativos usando esta opção. Inative-a ou altere os setores antes de excluir.',
           409,
           'CONFIG_OPCAO_IN_USE',
         ));
+    });
+
+    it('deve desvincular peças de modelos inativos sem ordens ativas e limpar templates/itens inativos antes de excluir', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue({
+        id: 'op-2',
+        valor: 'TESTE_TMP',
+        label: 'Opção Temporária',
+        ordem: 9,
+        ativo: true,
+        categoriaId: 'cat-1',
+        categoria: { slug: 'subsetor_corte' },
+      });
+      mockOpcaoRepo.delete = vi.fn().mockResolvedValue({ affected: 1 });
+      const mockSetorRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockPecaRepo = {
+        find: vi.fn().mockResolvedValue([
+          { id: 'peca-inativa-1', modeloId: 'mod-inativo-1', modelo: { id: 'mod-inativo-1', ativo: false } },
+        ]),
+        update: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const mockOrdemRepo = { find: vi.fn().mockResolvedValue([]) };
+      const mockTemplateRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([{ id: 'tpl-inativo-1' }]),
+        delete: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const mockChecklistRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockCatalogoRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([{ id: 'cat-item-inativo-1' }]),
+        delete: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === Setor) return mockSetorRepo;
+            if (entity === Peca) return mockPecaRepo;
+            if (entity === OrdemTeste) return mockOrdemRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === Checklist) return mockChecklistRepo;
+            if (entity === CatalogoItemChecklist) return mockCatalogoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
+
+      const res = await service.excluirOpcao('op-2', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
+
+      expect(res).toEqual({ id: 'op-2', valor: 'TESTE_TMP', label: 'Opção Temporária' });
+      expect(mockPecaRepo.update).toHaveBeenCalled();
+      expect(mockTemplateRepo.delete).toHaveBeenCalled();
+      expect(mockCatalogoRepo.delete).toHaveBeenCalled();
+      expect(mockOpcaoRepo.delete).toHaveBeenCalledWith({ id: 'op-2' });
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_EXCLUIDA',
+          dadosNovos: expect.objectContaining({
+            pecasDesvinculadas: 1,
+            templatesInativosRemovidos: 1,
+            itensCatalogoInativosRemovidos: 1,
+          }),
+        }),
+      );
     });
 
     it('deve excluir opção sem vínculos e gravar AuditLog CONFIG_OPCAO_EXCLUIDA', async () => {
@@ -500,9 +572,15 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
       });
       mockOpcaoRepo.delete = vi.fn().mockResolvedValue({ affected: 1 });
       const mockSetorRepo = { count: vi.fn().mockResolvedValue(0) };
-      const mockPecaRepo = { count: vi.fn().mockResolvedValue(0) };
-      const mockTemplateRepo = { count: vi.fn().mockResolvedValue(0) };
-      const mockCatalogoRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockPecaRepo = { find: vi.fn().mockResolvedValue([]) };
+      const mockTemplateRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([]),
+      };
+      const mockCatalogoRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([]),
+      };
       const txAuditRepo = {
         create: vi.fn((data: any) => data),
         save: vi.fn((data: any) => Promise.resolve(data)),

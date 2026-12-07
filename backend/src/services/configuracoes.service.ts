@@ -1,3 +1,4 @@
+import { In, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { ConfiguracaoSistema, TipoConfiguracao, EscopoConfiguracao } from '../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../entities/ConfiguracaoHistorico';
@@ -7,7 +8,15 @@ import { Setor } from '../entities/Setor';
 import { Peca } from '../entities/Peca';
 import { ChecklistTemplate } from '../entities/ChecklistTemplate';
 import { CatalogoItemChecklist } from '../entities/CatalogoItemChecklist';
+import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { Checklist } from '../entities/Checklist';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+
+const STATUS_ORDEM_ENCERRADA = [
+  OrdemTesteStatus.APROVADO,
+  OrdemTesteStatus.REPROVADO,
+  OrdemTesteStatus.LIBERADO_PRODUCAO,
+];
 
 export class ConfigOpcaoError extends Error {
   constructor(
@@ -407,7 +416,8 @@ export class ConfiguracoesService {
   }
 
   /**
-   * Exclui uma opção de catálogo auxiliar caso não possua registros vinculados, gravando auditoria.
+   * Exclui uma opção de catálogo auxiliar caso não possua registros ativos vinculados.
+   * Peças de modelos inativos (sem ordens de teste ativas) são desvinculadas e templates/itens inativos sem uso são removidos.
    */
   public async excluirOpcao(
     id: string,
@@ -424,25 +434,148 @@ export class ConfiguracoesService {
         throw new ConfigOpcaoError(`Opção com ID '${id}' não encontrada.`, 404, 'CONFIG_OPCAO_NOT_FOUND');
       }
 
-      const [setoresCount, pecasCount, templatesCount, itensCatalogoCount] = await Promise.all([
-        manager.getRepository(Setor).count({ where: { tipoOpcaoId: id } }),
-        manager.getRepository(Peca).count({ where: { setorCorteOpcaoId: id } }),
-        manager.getRepository(ChecklistTemplate).count({ where: { setorTipoOpcaoId: id } }),
-        manager.getRepository(CatalogoItemChecklist).count({ where: { setorTipoOpcaoId: id } }),
-      ]);
+      const setorRepo = manager.getRepository(Setor);
+      const pecaRepo = manager.getRepository(Peca);
+      const templateRepo = manager.getRepository(ChecklistTemplate);
+      const catalogoRepo = manager.getRepository(CatalogoItemChecklist);
 
-      const vinculos: string[] = [];
-      if (setoresCount > 0) vinculos.push(`${setoresCount} setor(es)`);
-      if (pecasCount > 0) vinculos.push(`${pecasCount} peça(s)`);
-      if (templatesCount > 0) vinculos.push(`${templatesCount} template(s) de checklist`);
-      if (itensCatalogoCount > 0) vinculos.push(`${itensCatalogoCount} item(ns) de catálogo de checklist`);
+      const [setoresAtivos, setoresInativos, templatesAtivos, itensCatalogoAtivos, pecasVinculadas] =
+        await Promise.all([
+          setorRepo.count({ where: { tipoOpcaoId: id, ativo: true } }),
+          setorRepo.count({ where: { tipoOpcaoId: id, ativo: false } }),
+          templateRepo.count({ where: { setorTipoOpcaoId: id, ativo: true } }),
+          catalogoRepo.count({ where: { setorTipoOpcaoId: id, ativo: true } }),
+          pecaRepo.find({
+            where: { setorCorteOpcaoId: id },
+            relations: { modelo: true },
+            select: {
+              id: true,
+              modeloId: true,
+              modelo: { id: true, ativo: true },
+            },
+          }),
+        ]);
 
-      if (vinculos.length > 0) {
+      if (setoresAtivos > 0) {
         throw new ConfigOpcaoError(
-          `Não é possível excluir a opção "${opcao.label}" porque ela está vinculada a ${vinculos.join(', ')}. Inative a opção em vez de excluir.`,
+          setoresAtivos === 1
+            ? 'Existe 1 setor ativo usando esta opção. Inative-a ou altere o setor antes de excluir.'
+            : `Existem ${setoresAtivos} setores ativos usando esta opção. Inative-a ou altere os setores antes de excluir.`,
           409,
           'CONFIG_OPCAO_IN_USE',
         );
+      }
+
+      if (templatesAtivos > 0) {
+        throw new ConfigOpcaoError(
+          templatesAtivos === 1
+            ? 'Existe 1 template de checklist ativo usando esta opção. Inative-a ou altere o template antes de excluir.'
+            : `Existem ${templatesAtivos} templates de checklist ativos usando esta opção. Inative-a ou altere os templates antes de excluir.`,
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        );
+      }
+
+      if (itensCatalogoAtivos > 0) {
+        throw new ConfigOpcaoError(
+          itensCatalogoAtivos === 1
+            ? 'Existe 1 item de checklist ativo usando esta opção. Inative-a ou altere o item antes de excluir.'
+            : `Existem ${itensCatalogoAtivos} itens de checklist ativos usando esta opção. Inative-a ou altere os itens antes de excluir.`,
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        );
+      }
+
+      const pecasAtivas: string[] = [];
+      const pecasCandidatasInativas: Array<{ id: string; modeloId: string }> = [];
+
+      for (const peca of pecasVinculadas) {
+        if (peca.modelo?.ativo === false) {
+          pecasCandidatasInativas.push({ id: peca.id, modeloId: peca.modeloId });
+        } else {
+          pecasAtivas.push(peca.id);
+        }
+      }
+
+      let pecasBloqueadas = pecasAtivas.length;
+      const pecasParaDesvincularIds: string[] = [];
+
+      if (pecasCandidatasInativas.length > 0) {
+        const modeloIdsInativos = Array.from(new Set(pecasCandidatasInativas.map((p) => p.modeloId)));
+        const ordensAtivas = await manager.getRepository(OrdemTeste).find({
+          where: {
+            modeloId: In(modeloIdsInativos),
+            status: Not(In(STATUS_ORDEM_ENCERRADA)),
+          },
+          select: { modeloId: true },
+        });
+        const modelosComOrdemAtiva = new Set(ordensAtivas.map((o) => o.modeloId));
+
+        for (const peca of pecasCandidatasInativas) {
+          if (modelosComOrdemAtiva.has(peca.modeloId)) {
+            pecasBloqueadas += 1;
+          } else {
+            pecasParaDesvincularIds.push(peca.id);
+          }
+        }
+      }
+
+      if (pecasBloqueadas > 0) {
+        throw new ConfigOpcaoError(
+          pecasBloqueadas === 1
+            ? 'Existe 1 peça de modelo ativo ou em teste usando esta opção. Inative-a ou altere a peça antes de excluir.'
+            : `Existem ${pecasBloqueadas} peças de modelos ativos ou em teste usando esta opção. Inative-a ou altere as peças antes de excluir.`,
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        );
+      }
+
+      if (setoresInativos > 0) {
+        throw new ConfigOpcaoError(
+          setoresInativos === 1
+            ? 'Existe 1 setor inativo referenciando esta opção no banco. Inative a opção em vez de excluir.'
+            : `Existem ${setoresInativos} setores inativos referenciando esta opção no banco. Inative a opção em vez de excluir.`,
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        );
+      }
+
+      if (pecasParaDesvincularIds.length > 0) {
+        await pecaRepo.update({ id: In(pecasParaDesvincularIds) }, { setorCorteOpcaoId: null });
+      }
+
+      const templatesInativos = await templateRepo.find({
+        where: { setorTipoOpcaoId: id, ativo: false },
+        select: { id: true },
+      });
+      const templateIdsInativos = templatesInativos.map((t) => t.id);
+
+      let templatesInativosRemovidos = 0;
+      if (templateIdsInativos.length > 0) {
+        const checklistsCount = await manager
+          .getRepository(Checklist)
+          .count({ where: { templateId: In(templateIdsInativos) } });
+        if (checklistsCount > 0) {
+          throw new ConfigOpcaoError(
+            'Existem checklists registrados vinculados a templates desta opção. Inative-a em vez de excluir.',
+            409,
+            'CONFIG_OPCAO_IN_USE',
+          );
+        }
+        await templateRepo.delete({ id: In(templateIdsInativos) });
+        templatesInativosRemovidos = templateIdsInativos.length;
+      }
+
+      const itensCatalogoInativos = await catalogoRepo.find({
+        where: { setorTipoOpcaoId: id, ativo: false },
+        select: { id: true },
+      });
+      const itemIdsInativos = itensCatalogoInativos.map((i) => i.id);
+
+      let itensCatalogoInativosRemovidos = 0;
+      if (itemIdsInativos.length > 0) {
+        await catalogoRepo.delete({ id: In(itemIdsInativos) });
+        itensCatalogoInativosRemovidos = itemIdsInativos.length;
       }
 
       try {
@@ -450,7 +583,7 @@ export class ConfiguracoesService {
       } catch (err: any) {
         if (err?.code === '23503') {
           throw new ConfigOpcaoError(
-            `Não é possível excluir a opção "${opcao.label}" porque ela está vinculada a registros existentes. Inative a opção em vez de excluir.`,
+            `A opção "${opcao.label}" ainda possui registros vinculados no banco. Inative-a em vez de excluir.`,
             409,
             'CONFIG_OPCAO_IN_USE',
           );
@@ -475,6 +608,9 @@ export class ConfiguracoesService {
         },
         dadosNovos: {
           excluida: true,
+          pecasDesvinculadas: pecasParaDesvincularIds.length,
+          templatesInativosRemovidos,
+          itensCatalogoInativosRemovidos,
           descricao: `Opção "${opcao.label}" (${opcao.valor}) excluída do catálogo auxiliar.`,
         },
       });

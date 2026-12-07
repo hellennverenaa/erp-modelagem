@@ -377,6 +377,23 @@ API REST para rastreamento de testes de produção calçadista.
             estado: { type: 'string', maxLength: 2, nullable: true },
           },
         },
+        AdminCriarTransicaoInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['statusOrigem', 'statusDestino', 'acaoNecessaria'],
+          properties: {
+            statusOrigem: { type: 'string', minLength: 2, maxLength: 50 },
+            statusDestino: { type: 'string', minLength: 2, maxLength: 50 },
+            acaoNecessaria: { type: 'string', minLength: 2, maxLength: 100 },
+            permissaoNecessaria: { type: 'string', maxLength: 100, nullable: true },
+            exigeChecklist: { type: 'boolean', default: false },
+            bloqueiaSeDivergencia: { type: 'boolean', default: false },
+            setorTipo: { type: 'string', maxLength: 50, nullable: true },
+            descricao: { type: 'string', maxLength: 500, nullable: true },
+            ordem: { type: 'integer', minimum: 0, maximum: 10000 },
+            ativo: { type: 'boolean', default: true },
+          },
+        },
         AdminAtualizarTransicaoInput: {
           type: 'object',
           additionalProperties: false,
