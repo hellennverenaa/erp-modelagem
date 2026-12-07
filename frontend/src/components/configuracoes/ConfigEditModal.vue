@@ -111,10 +111,16 @@ const emit = defineEmits<{
           </div>
 
           <div class="modal-footer">
-            <button type="button" class="btn-cancel" @click="emit('close')">Cancelar</button>
             <button
               type="button"
-              class="btn-primary"
+              class="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              @click="emit('close')"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
               :disabled="saving"
               @click="emit('save')"
             >
@@ -274,39 +280,5 @@ const emit = defineEmits<{
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-}
-.btn-cancel {
-  padding: 0.5rem 1rem;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.5rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: #475569;
-  cursor: pointer;
-}
-.btn-cancel:hover {
-  background: #f1f5f9;
-}
-.btn-primary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  background: #2563eb;
-  color: #ffffff;
-  border: none;
-  border-radius: 0.5rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.btn-primary:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 </style>

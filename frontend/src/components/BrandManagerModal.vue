@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { Loader2, Plus, RefreshCw, X } from '@lucide/vue'
 import api from '../api/axios'
 import { configStore } from '../api/config.store'
+import ConfirmModal from './ui/ConfirmModal.vue'
 
 interface Marca {
   id: string
@@ -25,6 +26,7 @@ const updatingId = ref<string | null>(null)
 const editingId = ref<string | null>(null)
 const editingNome = ref('')
 const errorMessage = ref('')
+const marcaParaExcluir = ref<Marca | null>(null)
 
 async function carregarMarcas() {
   loading.value = true
@@ -108,14 +110,19 @@ async function salvarNome(marca: Marca) {
   }
 }
 
-async function excluirMarca(marca: Marca) {
+function solicitarExclusaoMarca(marca: Marca) {
   if (updatingId.value) return
-  if (
-    typeof window !== 'undefined' &&
-    !window.confirm(`Deseja excluir a marca "${marca.nome}"? Esta ação não pode ser desfeita.`)
-  ) {
-    return
-  }
+  marcaParaExcluir.value = marca
+}
+
+function cancelarExclusaoMarca() {
+  if (updatingId.value) return
+  marcaParaExcluir.value = null
+}
+
+async function confirmarExclusaoMarca() {
+  const marca = marcaParaExcluir.value
+  if (!marca || updatingId.value) return
 
   updatingId.value = marca.id
   errorMessage.value = ''
@@ -125,9 +132,14 @@ async function excluirMarca(marca: Marca) {
     marcas.value = marcas.value.filter((item) => item.id !== marca.id)
     emit('deleted', marca.id)
   } catch (error: any) {
-    errorMessage.value = error?.response?.data?.error || 'Não foi possível excluir a marca.'
+    errorMessage.value =
+      error?.response?.data?.error ||
+      error?.response?.data?.message ||
+      error?.message ||
+      'Não foi possível excluir a marca.'
   } finally {
     updatingId.value = null
+    marcaParaExcluir.value = null
   }
 }
 
@@ -228,7 +240,7 @@ onMounted(carregarMarcas)
                   type="button"
                   class="brand-toggle brand-delete"
                   :disabled="updatingId !== null"
-                  @click="excluirMarca(marca)"
+                  @click="solicitarExclusaoMarca(marca)"
                 >
                   Excluir
                 </button>
@@ -242,6 +254,17 @@ onMounted(carregarMarcas)
         </footer>
       </section>
     </div>
+
+    <ConfirmModal
+      :show="marcaParaExcluir !== null"
+      title="Excluir marca"
+      :message="marcaParaExcluir ? `Deseja excluir a marca &quot;${marcaParaExcluir.nome}&quot;? Esta ação não pode ser desfeita.` : ''"
+      confirm-label="Excluir"
+      variant="danger"
+      :loading="updatingId !== null && updatingId === marcaParaExcluir?.id"
+      @cancel="cancelarExclusaoMarca"
+      @confirm="confirmarExclusaoMarca"
+    />
   </Teleport>
 </template>
 
@@ -312,7 +335,7 @@ onMounted(carregarMarcas)
 .brand-status.is-inactive { background: #f1f5f9; color: #64748b; }
 .brand-toggle { min-width: 4.2rem; padding: 0.35rem 0.5rem; border: 1px solid #e2e8f0; border-radius: 0.4rem; background: #fff; color: #475569; font: inherit; font-size: 0.72rem; font-weight: 600; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
 .brand-toggle:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; color: #1e293b; }
-.brand-delete:hover:not(:disabled) { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+.brand-delete:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
 .brand-toggle:disabled { opacity: 0.55; cursor: wait; }
 .brand-footer { justify-content: flex-end; border-top: 1px solid #f1f5f9; border-bottom: 0; }
 .brand-secondary { padding-inline: 1rem; }
