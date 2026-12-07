@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, Loader2, Upload, X } from '@lucide/vue'
+import { Check, ChevronDown, ChevronUp, Loader2, Search, Upload, X } from '@lucide/vue'
 
 export interface OcorrenciaFormModel {
   ordemTesteId: string
@@ -10,27 +10,81 @@ export interface OcorrenciaFormModel {
   tipoOcorrencia: string
   gravidade: string
   interrompeSla: boolean
+  pecasAfetadasIds: string[]
 }
 
-const props = defineProps<{
-  show: boolean
-  loadingOcorrencia: boolean
-  form: OcorrenciaFormModel
-  ordemCodigoBarras?: string | null
-  setorNome?: string | null
-  podeInterromperSla: boolean
-  fotoPreview: string | null
-}>()
+export interface PecaOcorrenciaOption {
+  id: string
+  nome: string
+  numero?: string | null
+  setorCorteLabel?: string | null
+}
+
+const props = withDefaults(
+  defineProps<{
+    show: boolean
+    loadingOcorrencia: boolean
+    form: OcorrenciaFormModel
+    ordemCodigoBarras?: string | null
+    setorNome?: string | null
+    podeInterromperSla: boolean
+    fotoPreview: string | null
+    pecasDisponiveis?: PecaOcorrenciaOption[]
+    loadingPecas?: boolean
+    filtradoPorSetorCorte?: boolean
+  }>(),
+  {
+    ordemCodigoBarras: null,
+    setorNome: null,
+    pecasDisponiveis: () => [],
+    loadingPecas: false,
+    filtradoPorSetorCorte: false,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'submit'): void
+  (e: 'update:form', value: OcorrenciaFormModel): void
   (e: 'photo-selected', event: Event): void
   (e: 'remove-photo'): void
 }>()
 
 const fotoInputRef = ref<HTMLInputElement | null>(null)
+const pecasExpandidas = ref(true)
+const buscaPeca = ref('')
+
 const isOutroTipoOcorrencia = computed(() => props.form.tipoOcorrencia === 'OUTRO')
+
+const pecasSelecionadasSet = computed(() => new Set(props.form.pecasAfetadasIds || []))
+
+const pecasFiltradas = computed(() => {
+  const termo = buscaPeca.value.trim().toLowerCase()
+  if (!termo) return props.pecasDisponiveis
+  return props.pecasDisponiveis.filter((peca) => {
+    const nome = peca.nome.toLowerCase()
+    const numero = (peca.numero ?? '').toLowerCase()
+    return nome.includes(termo) || numero.includes(termo)
+  })
+})
+
+function updateField<K extends keyof OcorrenciaFormModel>(key: K, value: OcorrenciaFormModel[K]) {
+  emit('update:form', {
+    ...props.form,
+    [key]: value,
+  })
+}
+
+function togglePeca(pecaId: string) {
+  const atuais = props.form.pecasAfetadasIds || []
+  const existe = atuais.includes(pecaId)
+  const proximas = existe ? atuais.filter((id) => id !== pecaId) : [...atuais, pecaId]
+  updateField('pecasAfetadasIds', proximas)
+}
+
+function limparPecasSelecionadas() {
+  updateField('pecasAfetadasIds', [])
+}
 
 function handleRemovePhoto() {
   if (fotoInputRef.value) fotoInputRef.value.value = ''
@@ -40,80 +94,87 @@ function handleRemovePhoto() {
 
 <template>
   <Transition name="block-pop">
-    <div v-if="show" class="ocorrencia-modal-overlay" role="dialog" aria-modal="true" @click.self="!loadingOcorrencia && emit('close')">
-      <div class="ocorrencia-modal-content">
-        <div class="ocorrencia-modal-header">
-          <span class="ocorrencia-modal-title">Apontar Gargalo / Ocorrencia</span>
-          <span class="ocorrencia-modal-desc">Relate problemas que afetam a fluidez do setor</span>
+    <div
+      v-if="show"
+      class="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-ocorrencia-title"
+      @click.self="!loadingOcorrencia && emit('close')"
+    >
+      <div class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+        <!-- Cabeçalho limpo com OP e Setor em uma única linha discreta -->
+        <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
+          <div class="min-w-0">
+            <h2 id="modal-ocorrencia-title" class="text-base font-bold tracking-tight text-slate-900">
+              Registrar Ocorrência
+            </h2>
+            <p class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+              <span>
+                OP:
+                <strong class="font-semibold text-slate-700">{{ ordemCodigoBarras || '—' }}</strong>
+              </span>
+              <span aria-hidden="true" class="text-slate-300">•</span>
+              <span>
+                Setor:
+                <strong class="font-semibold text-slate-700">{{ setorNome || '—' }}</strong>
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+            :disabled="loadingOcorrencia"
+            aria-label="Fechar modal"
+            @click="emit('close')"
+          >
+            <X :size="18" aria-hidden="true" />
+          </button>
         </div>
 
-        <form @submit.prevent="emit('submit')" class="ocorrencia-modal-form">
-          <div class="form-grid-2" style="margin-bottom: 1rem;">
-            <div class="field-group">
-              <label class="field-label">Ordem de Produção (OP)</label>
+        <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="emit('submit')">
+          <div class="space-y-3 overflow-y-auto px-5 py-4">
+            <!-- Título -->
+            <div>
+              <label
+                :for="isOutroTipoOcorrencia ? 'modal-titulo-outro' : 'modal-titulo'"
+                class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+              >
+                {{ isOutroTipoOcorrencia ? 'Qual ocorrência?' : 'Título' }}
+              </label>
               <input
+                :id="isOutroTipoOcorrencia ? 'modal-titulo-outro' : 'modal-titulo'"
+                :value="form.titulo"
                 type="text"
-                class="text-input"
-                :value="ordemCodigoBarras || '— Nenhuma OP ativa —'"
-                readonly
-                style="background-color: #f1f5f9; color: #64748b; cursor: not-allowed;"
+                maxlength="200"
+                class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                :placeholder="
+                  isOutroTipoOcorrencia
+                    ? 'Descreva resumidamente a ocorrência'
+                    : 'Ex: Faca quebrada na máquina'
+                "
+                required
+                @input="updateField('titulo', ($event.target as HTMLInputElement).value)"
               />
             </div>
-            <div class="field-group">
-              <label class="field-label">Setor Atual</label>
-              <input
-                type="text"
-                class="text-input"
-                :value="setorNome || '— Setor não selecionado —'"
-                readonly
-                style="background-color: #f1f5f9; color: #64748b; cursor: not-allowed;"
-              />
-            </div>
-          </div>
 
-          <div v-if="!isOutroTipoOcorrencia" class="field-group">
-            <label for="modal-titulo" class="field-label">Titulo</label>
-            <input
-              id="modal-titulo"
-              v-model="form.titulo"
-              type="text"
-              class="text-input"
-              maxlength="200"
-              placeholder="Ex: Faca quebrada na Atom A1"
-              required
-            />
-          </div>
-          <div v-else class="field-group">
-            <label for="modal-titulo-outro" class="field-label">Qual ocorrência?</label>
-            <input
-              id="modal-titulo-outro"
-              v-model="form.titulo"
-              type="text"
-              class="text-input"
-              maxlength="200"
-              placeholder="Descreva resumidamente a ocorrência"
-              required
-            />
-          </div>
-
-          <div class="field-group">
-            <label for="modal-descricao" class="field-label">Descricao Detalhada</label>
-            <textarea
-              id="modal-descricao"
-              v-model="form.descricao"
-              class="textarea-input"
-              placeholder="Descreva detalhadamente o gargalo..."
-              rows="3"
-              required
-            ></textarea>
-          </div>
-
-          <div class="form-grid-2">
-            <div class="field-group">
-              <label for="modal-tipo" class="field-label">Tipo de Ocorrencia</label>
-              <div class="select-wrapper">
-                <select id="modal-tipo" v-model="form.tipoOcorrencia" class="select-input" required>
-                  <option value="GARGALO_MAQUINA">Gargalo de Maquina</option>
+            <!-- Tipo + Gravidade -->
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  for="modal-tipo"
+                  class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                >
+                  Tipo de Ocorrência
+                </label>
+                <select
+                  id="modal-tipo"
+                  :value="form.tipoOcorrencia"
+                  class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                  required
+                  @change="updateField('tipoOcorrencia', ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="GARGALO_MAQUINA">Gargalo de Máquina</option>
                   <option value="FALTA_MATERIAL">Falta de Material</option>
                   <option value="PROBLEMA_QUALIDADE">Problema de Qualidade</option>
                   <option value="BLOQUEIO_PROCESSO">Bloqueio de Processo</option>
@@ -123,76 +184,247 @@ function handleRemovePhoto() {
                   <option value="OUTRO">Outro</option>
                 </select>
               </div>
+
+              <div>
+                <label
+                  for="modal-gravidade"
+                  class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+                >
+                  Gravidade
+                </label>
+                <select
+                  id="modal-gravidade"
+                  :value="form.gravidade"
+                  class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                  required
+                  @change="updateField('gravidade', ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="BAIXA">Baixa</option>
+                  <option value="MEDIA">Média</option>
+                  <option value="ALTA">Alta</option>
+                  <option value="CRITICA">Crítica</option>
+                </select>
+              </div>
             </div>
 
-            <div class="field-group">
-              <label for="modal-gravidade" class="field-label">Gravidade</label>
-              <div class="select-wrapper">
-                <select id="modal-gravidade" v-model="form.gravidade" class="select-input" required>
-                  <option value="BAIXA">Baixa</option>
-                  <option value="MEDIA">Media</option>
-                  <option value="ALTA">Alta</option>
-                  <option value="CRITICA">Critica</option>
-                </select>
+            <!-- Seleção de Peças Afetadas (recolhível e compacta) -->
+            <div class="rounded-xl border border-slate-200 bg-slate-50/70">
+              <div class="flex items-center justify-between gap-2 px-3 py-2">
+                <button
+                  type="button"
+                  class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  :aria-expanded="pecasExpandidas"
+                  @click="pecasExpandidas = !pecasExpandidas"
+                >
+                  <span class="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    {{ filtradoPorSetorCorte ? 'Peças do setor afetadas' : 'Peças do modelo (opcional)' }}
+                  </span>
+                  <span
+                    v-if="pecasSelecionadasSet.size > 0"
+                    class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700"
+                  >
+                    {{ pecasSelecionadasSet.size }}
+                  </span>
+                </button>
+
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-if="pecasSelecionadasSet.size > 0"
+                    type="button"
+                    class="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-700"
+                    @click="limparPecasSelecionadas"
+                  >
+                    Limpar
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-200/70"
+                    aria-label="Alternar lista de peças"
+                    @click="pecasExpandidas = !pecasExpandidas"
+                  >
+                    <ChevronUp v-if="pecasExpandidas" :size="15" aria-hidden="true" />
+                    <ChevronDown v-else :size="15" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="pecasExpandidas" class="border-t border-slate-200/80 px-3 py-2.5">
+                <div v-if="loadingPecas" class="flex items-center gap-2 py-1 text-xs text-slate-500">
+                  <Loader2 :size="14" class="animate-spin text-blue-600" aria-hidden="true" />
+                  <span>Carregando peças...</span>
+                </div>
+
+                <template v-else-if="pecasDisponiveis.length > 0">
+                  <div v-if="pecasDisponiveis.length > 6" class="relative mb-2">
+                    <Search
+                      :size="14"
+                      class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      v-model="buscaPeca"
+                      type="search"
+                      placeholder="Buscar peça por nome ou número..."
+                      class="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  </div>
+
+                  <div
+                    v-if="pecasFiltradas.length > 0"
+                    class="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-0.5"
+                  >
+                    <button
+                      v-for="peca in pecasFiltradas"
+                      :key="peca.id"
+                      type="button"
+                      class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+                      :class="
+                        pecasSelecionadasSet.has(peca.id)
+                          ? 'border-blue-500 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                      "
+                      :aria-pressed="pecasSelecionadasSet.has(peca.id)"
+                      @click="togglePeca(peca.id)"
+                    >
+                      <Check
+                        v-if="pecasSelecionadasSet.has(peca.id)"
+                        :size="12"
+                        class="shrink-0 text-blue-600"
+                        aria-hidden="true"
+                      />
+                      <span v-if="peca.numero" class="font-mono text-[11px] opacity-75">
+                        {{ peca.numero }}
+                      </span>
+                      <span>{{ peca.nome }}</span>
+                    </button>
+                  </div>
+
+                  <p v-else class="py-1 text-xs text-slate-500">
+                    Nenhuma peça encontrada para "{{ buscaPeca }}".
+                  </p>
+                </template>
+
+                <p v-else class="py-1 text-xs text-slate-500">
+                  {{
+                    filtradoPorSetorCorte
+                      ? 'Nenhuma peça vinculada a este setor de corte nesta ordem.'
+                      : 'Nenhuma peça cadastrada para este modelo.'
+                  }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Descrição -->
+            <div>
+              <label
+                for="modal-descricao"
+                class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600"
+              >
+                Descrição
+              </label>
+              <textarea
+                id="modal-descricao"
+                :value="form.descricao"
+                rows="2"
+                class="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                placeholder="Descreva o problema ocorrido..."
+                required
+                @input="updateField('descricao', ($event.target as HTMLTextAreaElement).value)"
+              ></textarea>
+            </div>
+
+            <!-- SLA + Evidência (compactos) -->
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                v-if="podeInterromperSla"
+                class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2"
+              >
+                <div class="min-w-0">
+                  <span class="block text-xs font-semibold text-slate-700">
+                    Pausar relógio (SLA)
+                  </span>
+                  <span class="block text-[11px] text-slate-500">
+                    Interrompe o tempo no setor
+                  </span>
+                </div>
+                <label class="relative inline-flex shrink-0 cursor-pointer items-center" for="modal-sla-toggle">
+                  <input
+                    id="modal-sla-toggle"
+                    type="checkbox"
+                    class="peer sr-only"
+                    :checked="form.interrompeSla"
+                    @change="updateField('interrompeSla', ($event.target as HTMLInputElement).checked)"
+                  />
+                  <div
+                    class="h-5 w-9 rounded-full bg-slate-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-blue-600 peer-checked:after:translate-x-4 peer-focus:ring-2 peer-focus:ring-blue-500/30"
+                  ></div>
+                </label>
+              </div>
+
+              <div :class="podeInterromperSla ? '' : 'sm:col-span-2'">
+                <div
+                  v-if="!fotoPreview"
+                  role="button"
+                  tabindex="0"
+                  class="flex h-full min-h-[46px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-700"
+                  @click="fotoInputRef?.click()"
+                  @keydown.enter.prevent="fotoInputRef?.click()"
+                >
+                  <Upload :size="15" aria-hidden="true" />
+                  <span>Anexar foto (evidência)</span>
+                  <input
+                    ref="fotoInputRef"
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    class="hidden"
+                    @change="emit('photo-selected', $event)"
+                  />
+                </div>
+
+                <div
+                  v-else
+                  class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5"
+                >
+                  <div class="flex min-w-0 items-center gap-2">
+                    <img
+                      :src="fotoPreview"
+                      class="h-9 w-9 shrink-0 rounded object-cover border border-slate-200"
+                      alt="Pré-visualização da evidência"
+                    />
+                    <span class="truncate text-xs font-medium text-slate-700">Foto anexada</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                    aria-label="Remover foto"
+                    @click="handleRemovePhoto"
+                  >
+                    <X :size="14" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
-          <div v-if="podeInterromperSla" class="toggle-row">
-            <div class="toggle-info">
-              <span class="toggle-title">Interromper SLA (Pausar Relogio)</span>
-              <span class="toggle-desc">Pausa sistemicamente o SLA de permanencia neste setor</span>
-            </div>
-            <label class="switch" for="modal-sla-toggle">
-              <input
-                id="modal-sla-toggle"
-                type="checkbox"
-                v-model="form.interrompeSla"
-              />
-              <span class="slider round"></span>
-            </label>
-          </div>
-
-          <div class="field-group">
-            <span class="field-label">Evidências</span>
-            <div v-if="!fotoPreview" class="photo-upload-box" @click="fotoInputRef?.click()">
-              <Upload :size="24" class="upload-box-icon" aria-hidden="true" />
-              <span class="upload-box-text">Tirar foto do Tablet ou selecionar imagem</span>
-              <input
-                type="file"
-                ref="fotoInputRef"
-                accept="image/*"
-                capture="environment"
-                class="hidden-file-input"
-                style="display: none;"
-                @change="emit('photo-selected', $event)"
-              />
-            </div>
-            <div v-else class="photo-preview-box">
-              <img :src="fotoPreview" class="photo-preview-image" alt="Visualizacao do anexo" />
-              <button type="button" class="btn-remove-photo" @click="handleRemovePhoto" aria-label="Remover foto">
-                <X :size="16" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div class="modal-action-row">
+          <!-- Rodapé padronizado -->
+          <div class="flex items-center justify-end gap-2.5 border-t border-slate-100 bg-slate-50/60 px-5 py-3">
             <button
               type="button"
-              class="btn-modal-cancel"
-              @click="emit('close')"
+              class="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="loadingOcorrencia"
+              @click="emit('close')"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              class="btn-modal-submit"
+              class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="loadingOcorrencia"
             >
-              <Loader2 v-if="loadingOcorrencia" :size="18" class="spinner" aria-hidden="true" />
-              <Check v-else :size="18" aria-hidden="true" />
-              <span>{{ loadingOcorrencia ? 'Enviando...' : 'Confirmar Ocorrencia' }}</span>
+              <Loader2 v-if="loadingOcorrencia" :size="16" class="animate-spin" aria-hidden="true" />
+              <Check v-else :size="16" aria-hidden="true" />
+              <span>{{ loadingOcorrencia ? 'Enviando...' : 'Registrar Ocorrência' }}</span>
             </button>
           </div>
         </form>
@@ -202,344 +434,18 @@ function handleRemovePhoto() {
 </template>
 
 <style scoped>
-.ocorrencia-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
-  z-index: 10000;
-  overflow-y: auto;
+.block-pop-enter-active {
+  transition: all 0.2s cubic-bezier(0.32, 0.72, 0, 1);
 }
-
-.ocorrencia-modal-content {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 1rem;
-  width: 100%;
-  max-width: 32rem;
-  padding: 1.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-  max-height: 90vh;
-  overflow-y: auto;
+.block-pop-leave-active {
+  transition: all 0.15s ease;
 }
-
-.ocorrencia-modal-header {
-  display: flex;
-  flex-direction: column;
-}
-
-.ocorrencia-modal-title {
-  font-size: 1.125rem;
-  font-weight: 800;
-  color: #0f172a;
-  letter-spacing: -0.02em;
-}
-
-.ocorrencia-modal-desc {
-  font-size: 0.75rem;
-  color: #64748b;
-  margin-top: 0.125rem;
-}
-
-.ocorrencia-modal-form {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-}
-
-.field-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-}
-
-.field-label {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #475569;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.select-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.select-input {
-  width: 100%;
-  padding: 0.625rem 0.875rem;
-  font-size: 0.875rem;
-  font-family: inherit;
-  font-weight: 600;
-  color: #0f172a;
-  background: #ffffff;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.5rem;
-  outline: none;
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
-  -webkit-appearance: none;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2394a3b8' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19.5 8.25l-7.5 7.5-7.5-7.5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.875rem center;
-  background-size: 1rem;
-}
-
-.select-input:focus {
-  border-color: #1e40af;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.08);
-}
-
-.text-input,
-.textarea-input {
-  width: 100%;
-  padding: 0.625rem 0.875rem;
-  font-size: 0.875rem;
-  font-family: inherit;
-  font-weight: 600;
-  color: #0f172a;
-  background: #ffffff;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.5rem;
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.textarea-input {
-  resize: vertical;
-}
-
-.text-input:focus,
-.textarea-input:focus {
-  border-color: #1e40af;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.08);
-}
-
-.form-grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-}
-
-.toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1rem;
-  background: #f8fafc;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.5rem;
-}
-
-.toggle-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-}
-
-.toggle-title {
-  font-size: 0.8125rem;
-  font-weight: 700;
-  color: #334155;
-}
-
-.toggle-desc {
-  font-size: 0.6875rem;
-  color: #64748b;
-}
-
-.switch {
-  position: relative;
-  display: inline-block;
-  width: 2.75rem;
-  height: 1.5rem;
-  flex-shrink: 0;
-}
-
-.switch input {
+.block-pop-enter-from {
   opacity: 0;
-  width: 0;
-  height: 0;
+  transform: translateY(-6px) scale(0.97);
 }
-
-.slider {
-  position: absolute;
-  cursor: pointer;
-  inset: 0;
-  background-color: #cbd5e1;
-  transition: 0.2s;
+.block-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
 }
-
-.slider:before {
-  position: absolute;
-  content: "";
-  height: 1.125rem;
-  width: 1.125rem;
-  left: 0.1875rem;
-  bottom: 0.1875rem;
-  background-color: white;
-  transition: 0.2s;
-}
-
-input:checked + .slider {
-  background-color: #b91c1c;
-}
-
-input:focus + .slider {
-  box-shadow: 0 0 1px #b91c1c;
-}
-
-input:checked + .slider:before {
-  transform: translateX(1.25rem);
-}
-
-.slider.round {
-  border-radius: 34px;
-}
-
-.slider.round:before {
-  border-radius: 50%;
-}
-
-.photo-upload-box {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 1.5rem;
-  border: 2px dashed #cbd5e1;
-  border-radius: 0.5rem;
-  background: #f8fafc;
-  cursor: pointer;
-  text-align: center;
-  transition: background-color 0.15s, border-color 0.15s;
-}
-
-.photo-upload-box:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-}
-
-.upload-box-icon {
-  color: #64748b;
-}
-
-.upload-box-text {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #475569;
-}
-
-.photo-preview-box {
-  position: relative;
-  width: 100%;
-  border-radius: 0.5rem;
-  overflow: hidden;
-  border: 1.5px solid #e2e8f0;
-}
-
-.photo-preview-image {
-  width: 100%;
-  max-height: 12rem;
-  object-fit: cover;
-  display: block;
-}
-
-.btn-remove-photo {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
-  width: 1.75rem;
-  height: 1.75rem;
-  background: rgba(15, 23, 42, 0.75);
-  border: none;
-  border-radius: 50%;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 0.15s;
-}
-
-.btn-remove-photo:hover {
-  background: rgba(239, 68, 68, 0.9);
-}
-
-.modal-action-row {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  margin-top: 0.5rem;
-}
-
-.btn-modal-cancel {
-  padding: 0.625rem 1.25rem;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  color: #475569;
-  background: #ffffff;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  transition: background-color 0.15s;
-}
-
-.btn-modal-cancel:hover:not(:disabled) {
-  background: #f8fafc;
-}
-
-.btn-modal-submit {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 1.25rem;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  color: #ffffff;
-  background: #b91c1c;
-  border: none;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  transition: opacity 0.15s, transform 0.1s;
-}
-
-.btn-modal-submit:hover:not(:disabled) {
-  opacity: 0.9;
-  box-shadow: 0 4px 12px rgba(185, 28, 28, 0.2);
-}
-
-.btn-modal-submit:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.btn-modal-submit:disabled,
-.btn-modal-cancel:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.spinner {
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.block-pop-enter-active { transition: all 0.25s cubic-bezier(0.32, 0.72, 0, 1); }
-.block-pop-leave-active { transition: all 0.18s ease; }
-.block-pop-enter-from  { opacity: 0; transform: translateY(-8px) scale(0.96); }
-.block-pop-leave-to    { opacity: 0; transform: translateY(-6px) scale(0.97); }
 </style>

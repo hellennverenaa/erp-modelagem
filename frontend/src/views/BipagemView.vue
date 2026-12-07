@@ -5,7 +5,10 @@ import { authStore } from '../api/auth.store'
 import { useKioskQueue } from '../composables/useKioskQueue'
 import { useBipagemCamera } from '../composables/useBipagemCamera'
 import BipagemCameraModal from '../components/bipagem/BipagemCameraModal.vue'
-import BipagemOcorrenciaModal from '../components/bipagem/BipagemOcorrenciaModal.vue'
+import BipagemOcorrenciaModal, {
+  type OcorrenciaFormModel,
+  type PecaOcorrenciaOption,
+} from '../components/bipagem/BipagemOcorrenciaModal.vue'
 import BipagemRfidModal from '../components/bipagem/BipagemRfidModal.vue'
 import BipagemBloqueioModal, { type BloqueioInfo } from '../components/bipagem/BipagemBloqueioModal.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
@@ -142,15 +145,20 @@ let toastTimeout: any = null
 
 const showOcorrenciaModal = ref(false)
 const loadingOcorrencia = ref(false)
+const pecasOcorrencia = ref<PecaOcorrenciaOption[]>([])
+const loadingPecasOcorrencia = ref(false)
+const filtradoPorSetorCorte = ref(false)
+let pecasContextoAbortController: AbortController | null = null
 
-const ocorrenciaForm = reactive({
+const ocorrenciaForm = reactive<OcorrenciaFormModel>({
   ordemTesteId: '',
   setorId: '',
   titulo: '',
   descricao: '',
   tipoOcorrencia: 'GARGALO_MAQUINA',
   gravidade: 'MEDIA',
-  interrompeSla: false
+  interrompeSla: false,
+  pecasAfetadasIds: [],
 })
 
 const fotoFile = ref<File | null>(null)
@@ -240,6 +248,38 @@ function tocarSomSucesso() {
   }
 }
 
+async function carregarPecasContextoOcorrencia(ordemTesteId: string, setorId: string) {
+  pecasContextoAbortController?.abort()
+  const controller = new AbortController()
+  pecasContextoAbortController = controller
+
+  loadingPecasOcorrencia.value = true
+  pecasOcorrencia.value = []
+  filtradoPorSetorCorte.value = false
+
+  try {
+    const { data } = await api.get<{
+      filtradoPorSetorCorte?: boolean
+      pecas?: PecaOcorrenciaOption[]
+    }>('/ocorrencias/pecas-contexto', {
+      params: { ordemTesteId, setorId },
+      signal: controller.signal,
+    })
+
+    if (controller.signal.aborted) return
+    filtradoPorSetorCorte.value = Boolean(data?.filtradoPorSetorCorte)
+    pecasOcorrencia.value = Array.isArray(data?.pecas) ? data.pecas : []
+  } catch (err: any) {
+    if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return
+    console.error('[BipagemView] Erro ao carregar peças do contexto da ocorrência:', err)
+    pecasOcorrencia.value = []
+  } finally {
+    if (!controller.signal.aborted) {
+      loadingPecasOcorrencia.value = false
+    }
+  }
+}
+
 function abrirModalOcorrencia() {
   if (!ordemAtiva.value || !selecionouSetorId.value) {
     triggerToast('Leia a ordem e identifique o setor pela rota ou pelo ticket antes de registrar uma ocorrência.', 'error')
@@ -247,21 +287,27 @@ function abrirModalOcorrencia() {
   }
 
   ocorrenciaForm.ordemTesteId = ordemAtiva.value.id
-  if (selecionouSetorId.value) {
-    ocorrenciaForm.setorId = selecionouSetorId.value
-  }
-
+  ocorrenciaForm.setorId = selecionouSetorId.value
   ocorrenciaForm.titulo = ''
   ocorrenciaForm.descricao = ''
   ocorrenciaForm.tipoOcorrencia = 'GARGALO_MAQUINA'
   ocorrenciaForm.gravidade = 'MEDIA'
   ocorrenciaForm.interrompeSla = false
+  ocorrenciaForm.pecasAfetadasIds = []
   fotoFile.value = null
   fotoPreview.value = null
   showOcorrenciaModal.value = true
+
+  void carregarPecasContextoOcorrencia(ordemAtiva.value.id, selecionouSetorId.value)
+}
+
+function atualizarOcorrenciaForm(novoForm: OcorrenciaFormModel) {
+  Object.assign(ocorrenciaForm, novoForm)
 }
 
 function fecharModalOcorrencia() {
+  pecasContextoAbortController?.abort()
+  pecasContextoAbortController = null
   showOcorrenciaModal.value = false
 }
 
@@ -324,33 +370,39 @@ async function processarLeituraRfid() {
     const acao = acaoPendente.value
 
     if (acao === 'ocorrencia') {
-      const resOcorrencia = await api.post('/ocorrencias', {
-        ordemTesteId: ocorrenciaForm.ordemTesteId,
-        setorId: selecionouSetorId.value,
-        titulo: ocorrenciaForm.titulo.trim(),
-        descricao: ocorrenciaForm.descricao.trim(),
-        tipoOcorrencia: ocorrenciaForm.tipoOcorrencia,
-        gravidade: ocorrenciaForm.gravidade,
-        interrompeSla: ocorrenciaForm.interrompeSla,
-        codigoCrachao: cracha
-      })
-
-      const ocorrenciaId = resOcorrencia.data.id
-
-      if (fotoFile.value && ocorrenciaId) {
-        const formData = new FormData()
-        formData.append('file', fotoFile.value)
-        await api.post(`/ocorrencias/${ocorrenciaId}/anexos`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' }
+      loadingOcorrencia.value = true
+      try {
+        const resOcorrencia = await api.post('/ocorrencias', {
+          ordemTesteId: ocorrenciaForm.ordemTesteId,
+          setorId: selecionouSetorId.value,
+          titulo: ocorrenciaForm.titulo.trim(),
+          descricao: ocorrenciaForm.descricao.trim(),
+          tipoOcorrencia: ocorrenciaForm.tipoOcorrencia,
+          gravidade: ocorrenciaForm.gravidade,
+          interrompeSla: ocorrenciaForm.interrompeSla,
+          pecasAfetadasIds: [...ocorrenciaForm.pecasAfetadasIds],
+          codigoCrachao: cracha
         })
-      }
 
-      triggerToast('Ocorrência registrada com sucesso.', 'success')
-      showOcorrenciaModal.value = false
-      codigoTicketAtivo.value = null
-      fecharRfidModal()
-      
-      await recarregarLotesAtivos()
+        const ocorrenciaId = resOcorrencia.data.id
+
+        if (fotoFile.value && ocorrenciaId) {
+          const formData = new FormData()
+          formData.append('file', fotoFile.value)
+          await api.post(`/ocorrencias/${ocorrenciaId}/anexos`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+          })
+        }
+
+        triggerToast('Ocorrência registrada com sucesso.', 'success')
+        showOcorrenciaModal.value = false
+        codigoTicketAtivo.value = null
+        fecharRfidModal()
+        
+        await recarregarLotesAtivos()
+      } finally {
+        loadingOcorrencia.value = false
+      }
 
     } else if (acao === 'transferencia_parcial' || acao === 'transferencia_final') {
       const declaracao = acao === 'transferencia_parcial' ? 'PARCIAL' : 'FINAL'
@@ -1041,6 +1093,10 @@ onMounted(async () => {
       :setor-nome="setores.find(s => s.id === selecionouSetorId)?.nome"
       :pode-interromper-sla="podeInterromperSla"
       :foto-preview="fotoPreview"
+      :pecas-disponiveis="pecasOcorrencia"
+      :loading-pecas="loadingPecasOcorrencia"
+      :filtrado-por-setor-corte="filtradoPorSetorCorte"
+      @update:form="atualizarOcorrenciaForm"
       @close="fecharModalOcorrencia"
       @submit="submeterOcorrencia"
       @photo-selected="aoSelecionarFoto"
