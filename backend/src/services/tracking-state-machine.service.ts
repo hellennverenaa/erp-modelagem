@@ -259,6 +259,35 @@ export class TrackingStateMachine {
 
     const rastreamentoRepo = manager.getRepository(Rastreamento);
 
+    // Consulta o último registro do setor antes das travas para detectar reativação por retrabalho
+    const registroExistente = await rastreamentoRepo.findOne({
+      where: {
+        ordemTesteId: dto.ordemTesteId,
+        setorId: dto.setorId,
+        tipoLote: dto.tipoLote,
+        ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
+      },
+      order: { id: 'DESC' },
+    });
+
+    if (registroExistente?.status === RastreamentoStatus.EM_RETRABALHO) {
+      if (registroExistente.dataEntrada !== null) {
+        throw new TrackingDomainError(
+          'Esta OP já possui uma entrada ativa neste setor e aguarda fechamento/saída.',
+          'ENTRY_ALREADY_ACTIVE',
+          409
+        );
+      }
+
+      return {
+        ordem,
+        setor,
+        registroPendente: registroExistente,
+        etapasRotaAtiva,
+        ordemSetorAtual,
+      };
+    }
+
     const setoresMesmaOrdem = etapasRotaAtiva.filter((e) => e.ordem === ordemSetorAtual);
     const isEtapaParalela = setoresMesmaOrdem.length > 1;
 
@@ -294,31 +323,33 @@ export class TrackingStateMachine {
     }
 
     // 7. Trava Estrita de Sequência (Etapas Paralelas no Fluxo Total) e Qualidade Bloqueante
-    const etapasAnterioresObrigatorias = etapasRotaAtiva
-      .filter((etapa) => etapa.ordem < ordemSetorAtual && etapa.obrigatorio !== false)
+    const etapasAnteriores = etapasRotaAtiva
+      .filter((etapa) => etapa.ordem < ordemSetorAtual)
       .sort((a, b) => a.ordem - b.ordem);
 
-    if (etapasAnterioresObrigatorias.length > 0) {
-      const setorIdsAnteriores = [...new Set(etapasAnterioresObrigatorias.map((e) => e.setorId))];
+    if (etapasAnteriores.length > 0) {
+      const setorIdsAnteriores = [...new Set(etapasAnteriores.map((e) => e.setorId))];
 
-      if (!ordem.permitirAvancoParcial) {
-        const rastreamentosConcluidos = await rastreamentoRepo.find({
-          where: {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: In(setorIdsAnteriores),
-            status: RastreamentoStatus.CONCLUIDO,
-            tipoLote: dto.tipoLote,
-            ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
-          },
-          select: { id: true, setorId: true, status: true, dataSaida: true },
-        });
+      const rastreamentosConcluidos = await rastreamentoRepo.find({
+        where: {
+          ordemTesteId: dto.ordemTesteId,
+          setorId: In(setorIdsAnteriores),
+          status: RastreamentoStatus.CONCLUIDO,
+          tipoLote: dto.tipoLote,
+          ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
+        },
+        select: { id: true, setorId: true, status: true, dataSaida: true },
+      });
 
-        const setoresConcluidos = new Set(
-          rastreamentosConcluidos
-            .filter((r) => r.status === RastreamentoStatus.CONCLUIDO && Boolean(r.dataSaida))
-            .map((r) => r.setorId),
-        );
+      const setoresConcluidos = new Set(
+        rastreamentosConcluidos
+          .filter((r) => r.status === RastreamentoStatus.CONCLUIDO && Boolean(r.dataSaida))
+          .map((r) => r.setorId),
+      );
 
+      const etapasAnterioresObrigatorias = etapasAnteriores.filter((e) => e.obrigatorio !== false);
+
+      if (!ordem.permitirAvancoParcial && etapasAnterioresObrigatorias.length > 0) {
         const etapaPendente = etapasAnterioresObrigatorias.find((e) => !setoresConcluidos.has(e.setorId));
         if (etapaPendente) {
           let nomeSetorPendente = etapaPendente.setor?.nome;
@@ -337,17 +368,20 @@ export class TrackingStateMachine {
         }
       }
 
-      const qualidadeBloqueanteAtiva = await this.isQualidadeChecklistBloqueanteAtiva(
-        manager,
-        ordem.plantaId,
-        dto.setorId,
+      const etapasParaValidarQualidade = etapasAnteriores.filter(
+        (e) => e.obrigatorio !== false || setoresConcluidos.has(e.setorId),
       );
+
+      const qualidadeBloqueanteAtiva =
+        etapasParaValidarQualidade.length > 0
+          ? await this.isQualidadeChecklistBloqueanteAtiva(manager, ordem.plantaId, dto.setorId)
+          : false;
 
       if (qualidadeBloqueanteAtiva) {
         const setoresCarregados = new Map<string, { id: string; nome?: string; tipoOpcaoId?: string | null }>();
         const setoresFaltantesIds: string[] = [];
 
-        for (const etapa of etapasAnterioresObrigatorias) {
+        for (const etapa of etapasParaValidarQualidade) {
           if (etapa.setor?.id && etapa.setor?.tipoOpcaoId) {
             setoresCarregados.set(etapa.setor.id, etapa.setor);
           } else if (!setoresCarregados.has(etapa.setorId)) {
@@ -370,7 +404,7 @@ export class TrackingStateMachine {
           Array.from(setoresCarregados.values()),
         );
 
-        const etapasComQualidade = etapasAnterioresObrigatorias.filter((e) =>
+        const etapasComQualidade = etapasParaValidarQualidade.filter((e) =>
           setoresQueExigemQualidade.has(e.setorId),
         );
 
@@ -417,16 +451,6 @@ export class TrackingStateMachine {
     }
 
     // 8. Trava de Duplicidade / Idempotência
-    const registroExistente = await rastreamentoRepo.findOne({
-      where: {
-        ordemTesteId: dto.ordemTesteId,
-        setorId: dto.setorId,
-        tipoLote: dto.tipoLote,
-        ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
-      },
-      order: { id: 'DESC' },
-    });
-
     if (registroExistente) {
       if (registroExistente.status === RastreamentoStatus.CONCLUIDO) {
         throw new TrackingDomainError(
@@ -544,20 +568,27 @@ export class TrackingStateMachine {
       );
     }
 
-    // 5. Trava de Idempotência de Saída
+    // 5 e 6. Valida o registro mais recente do setor (suporta EM_PROCESSO e EM_RETRABALHO)
     const rastreamentoRepo = manager.getRepository(Rastreamento);
-    const rastreamentoConcluido = await rastreamentoRepo.findOne({
+    const ultimoRastreamento = await rastreamentoRepo.findOne({
       where: {
         ordemTesteId: dto.ordemTesteId,
         setorId: dto.setorId,
         tipoLote: dto.tipoLote,
-        ...(dto.pecaId ? { pecaId: dto.pecaId } : {}),
-        status: RastreamentoStatus.CONCLUIDO,
+        ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
       },
       order: { id: 'DESC' },
     });
 
-    if (rastreamentoConcluido) {
+    if (!ultimoRastreamento) {
+      throw new TrackingDomainError(
+        'Não é possível registrar a saída. O lote ainda não possui registro de entrada neste setor.',
+        'SAIDA_SEM_ENTRADA',
+        400
+      );
+    }
+
+    if (ultimoRastreamento.status === RastreamentoStatus.CONCLUIDO) {
       throw new TrackingDomainError(
         'A saída desta OP já foi registrada neste setor. Ação duplicada negada.',
         'SAIDA_JA_REGISTRADA',
@@ -565,25 +596,19 @@ export class TrackingStateMachine {
       );
     }
 
-    // 6. Rastreamento ativo
-    const rastreamento = await rastreamentoRepo.findOne({
-      where: {
-        ordemTesteId: dto.ordemTesteId,
-        setorId: dto.setorId,
-        tipoLote: dto.tipoLote,
-        ...(dto.pecaId ? { pecaId: dto.pecaId } : {}),
-        status: RastreamentoStatus.EM_PROCESSO,
-      },
-      order: { id: 'DESC' },
-    });
-
-    if (!rastreamento || rastreamento.dataEntrada === null) {
+    if (
+      (ultimoRastreamento.status !== RastreamentoStatus.EM_PROCESSO &&
+        ultimoRastreamento.status !== RastreamentoStatus.EM_RETRABALHO) ||
+      ultimoRastreamento.dataEntrada === null
+    ) {
       throw new TrackingDomainError(
         'Não é possível registrar a saída. O lote ainda não possui registro de entrada neste setor.',
         'SAIDA_SEM_ENTRADA',
         400
       );
     }
+
+    const rastreamento = ultimoRastreamento;
 
     // 7. Gate de Qualidade Seletiva
     const setoresExigemQualidade = await this.resolverSetoresQueExigemQualidade(manager, [setor]);

@@ -6,6 +6,8 @@ import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Usuario } from '../entities/Usuario';
 import { TicketSetor } from '../entities/TicketSetor';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { Retrabalho } from '../entities/Retrabalho';
+import { Divergencia } from '../entities/Divergencia';
 import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
 import { webSocketService } from './websocket.service';
 import {
@@ -121,12 +123,33 @@ export class RastreamentoOperacaoService {
 
       if (validacao.registroPendente) {
         const registroExistente = validacao.registroPendente;
+        const ehRetrabalho = registroExistente.status === RastreamentoStatus.EM_RETRABALHO;
         registroExistente.dataEntrada = new Date();
         registroExistente.operadorEntradaId = input.operadorId;
         if (input.estacaoId) registroExistente.estacaoId = input.estacaoId;
-        registroExistente.status = RastreamentoStatus.EM_PROCESSO;
+        registroExistente.status = ehRetrabalho
+          ? RastreamentoStatus.EM_RETRABALHO
+          : RastreamentoStatus.EM_PROCESSO;
 
         const salvo = await rastreamentoRepo.save(registroExistente);
+
+        if (ehRetrabalho) {
+          const retrabalhoRepo = manager.getRepository(Retrabalho);
+          const retrabalhoPendente = await retrabalhoRepo.findOne({
+            where: {
+              ordemTesteId: input.ordemTesteId,
+              setorDestinoId: input.setorId,
+              status: 'PENDENTE',
+            },
+            order: { createdAt: 'DESC' },
+          });
+          if (retrabalhoPendente) {
+            retrabalhoPendente.status = 'EM_ANDAMENTO';
+            retrabalhoPendente.dataInicio = registroExistente.dataEntrada;
+            await retrabalhoRepo.save(retrabalhoPendente);
+          }
+        }
+
         salvoPopulado =
           (await rastreamentoRepo.findOne({
             where: { id: salvo.id },
@@ -240,6 +263,7 @@ export class RastreamentoOperacaoService {
       const sla = trackingStateMachine.calcularSla(rastreamento.dataEntrada!, agora, ocorrencias);
 
       const rastreamentoRepo = manager.getRepository(Rastreamento);
+      const eraRetrabalho = rastreamento.status === RastreamentoStatus.EM_RETRABALHO;
       rastreamento.dataSaida = agora;
       rastreamento.operadorSaidaId = input.operadorId;
       rastreamento.inspecaoSaidaId = validacao.inspecaoSaidaId;
@@ -248,6 +272,38 @@ export class RastreamentoOperacaoService {
       rastreamento.status = RastreamentoStatus.CONCLUIDO;
 
       const atualizado = await rastreamentoRepo.save(rastreamento);
+
+      if (eraRetrabalho) {
+        const retrabalhoRepo = manager.getRepository(Retrabalho);
+        const retrabalhosAbertos = await retrabalhoRepo.find({
+          where: {
+            ordemTesteId: input.ordemTesteId,
+            setorDestinoId: input.setorId,
+            status: In(['PENDENTE', 'EM_ANDAMENTO']),
+          },
+        });
+        if (retrabalhosAbertos.length > 0) {
+          const divergenciaIds: string[] = [];
+          for (const ret of retrabalhosAbertos) {
+            ret.status = 'CONCLUIDO';
+            ret.dataFim = agora;
+            if (!ret.dataInicio) ret.dataInicio = rastreamento.dataEntrada ?? agora;
+            if (ret.divergenciaId) divergenciaIds.push(ret.divergenciaId);
+          }
+          await retrabalhoRepo.save(retrabalhosAbertos);
+
+          if (divergenciaIds.length > 0) {
+            await manager.getRepository(Divergencia).update(
+              { id: In(divergenciaIds), resolvido: false },
+              {
+                resolvido: true,
+                dataResolucao: agora,
+                resolvidoPorId: input.operadorId,
+              },
+            );
+          }
+        }
+      }
       const atualizadoPopulado =
         (await rastreamentoRepo.findOne({
           where: { id: atualizado.id },
@@ -522,19 +578,31 @@ export class RastreamentoOperacaoService {
       .leftJoinAndSelect('r.setor', 'setor')
       .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId: ordem.id })
       .andWhere('r.plantaId = :plantaId', { plantaId: ordem.plantaId })
-      .orderBy('r.dataEntrada', 'ASC')
+      .orderBy('r.id', 'ASC')
       .getMany();
 
-    const setoresAbertos = rastreamentos
-      .filter((r) => r.status === RastreamentoStatus.EM_PROCESSO && r.dataEntrada !== null)
+    const ultimoPorSetorLote = new Map<string, Rastreamento>();
+    for (const r of rastreamentos) {
+      ultimoPorSetorLote.set(`${r.setorId}_${r.tipoLote}`, r);
+    }
+
+    const ultimosRastreamentos = Array.from(ultimoPorSetorLote.values());
+
+    const setoresAbertos = ultimosRastreamentos
+      .filter(
+        (r) =>
+          (r.status === RastreamentoStatus.EM_PROCESSO && r.dataEntrada !== null) ||
+          r.status === RastreamentoStatus.EM_RETRABALHO,
+      )
       .map((r) => ({
         setorId: r.setorId,
         setorNome: r.setor?.nome,
         tipoLote: r.tipoLote,
         dataEntrada: r.dataEntrada,
+        emRetrabalho: r.status === RastreamentoStatus.EM_RETRABALHO,
       }));
 
-    const setoresConcluidos = rastreamentos
+    const setoresConcluidos = ultimosRastreamentos
       .filter((r) => r.status === RastreamentoStatus.CONCLUIDO)
       .map((r) => ({
         setorId: r.setorId,

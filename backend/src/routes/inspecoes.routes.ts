@@ -5,6 +5,7 @@ import { exigirPermissao, verificarPermissaoSetor } from '../middlewares/rbac.mi
 import { validateRequest } from '../middlewares/validateRequest';
 import {
   createInspecaoBodySchema,
+  createInspecoesBatchBodySchema,
   createRetrabalhoBodySchema,
   getPendentesQuerySchema,
   inspecaoIdParamSchema,
@@ -80,6 +81,13 @@ router.post(
  *       200:
  *         description: Lista de rastreamentos pendentes de inspeção
  */
+router.post(
+  '/batch',
+  exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'),
+  validateRequest({ body: createInspecoesBatchBodySchema }),
+  inspecoesController.createInspecoesBatch,
+);
+
 router.get(
   '/pendentes',
   validateRequest({ query: getPendentesQuerySchema }),

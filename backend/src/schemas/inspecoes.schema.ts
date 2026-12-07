@@ -56,7 +56,22 @@ export const getPendentesQuerySchema = z
   })
   .strict();
 
+export const createInspecoesBatchBodySchema = z
+  .object({
+    ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
+    setorIds: z
+      .array(z.string().uuid({ message: 'setorId deve ser um UUID válido.' }))
+      .min(1, { message: 'Informe ao menos um setor.' })
+      .max(30, { message: 'Máximo de 30 setores por lote.' }),
+    tipoInspecao: z.nativeEnum(TipoInspecao),
+    tipoLote: z.nativeEnum(TipoLote),
+    resultado: z.enum([ResultadoInspecao.APROVADO, ResultadoInspecao.APROVADO_CONCESSAO]),
+    observacoes: z.string().optional().nullable(),
+  })
+  .strict();
+
 export type InspecaoIdParam = z.infer<typeof inspecaoIdParamSchema>;
 export type CreateInspecaoBody = z.infer<typeof createInspecaoBodySchema>;
+export type CreateInspecoesBatchBody = z.infer<typeof createInspecoesBatchBodySchema>;
 export type CreateRetrabalhoBody = z.infer<typeof createRetrabalhoBodySchema>;
 export type GetPendentesQuery = z.infer<typeof getPendentesQuerySchema>;

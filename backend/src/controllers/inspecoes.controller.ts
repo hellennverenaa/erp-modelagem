@@ -30,6 +30,8 @@ import { registrarAuditoria } from '../services/auditoria.service';
 import {
   CreateInspecaoBody,
   createInspecaoBodySchema,
+  CreateInspecoesBatchBody,
+  createInspecoesBatchBodySchema,
   CreateRetrabalhoBody,
   createRetrabalhoBodySchema,
   GetPendentesQuery,
@@ -233,8 +235,13 @@ export class InspecoesController {
         .leftJoinAndSelect('ordemTeste.modelo', 'modelo')
         .leftJoinAndSelect('r.setor', 'setor')
         .leftJoinAndSelect('r.peca', 'peca')
-        .where('r.dataSaida IS NOT NULL')
-        .andWhere('r.status = :statusConcluido', { statusConcluido: RastreamentoStatus.CONCLUIDO })
+        .where(
+          '((r.dataSaida IS NOT NULL AND r.status = :statusConcluido) OR (ordemTeste.permitirAvancoParcial = TRUE AND r.dataEntrada IS NOT NULL AND r.status = :statusEmProcesso))',
+          {
+            statusConcluido: RastreamentoStatus.CONCLUIDO,
+            statusEmProcesso: RastreamentoStatus.EM_PROCESSO,
+          },
+        )
         .andWhere('setor.ativo = TRUE');
 
       if (scopedPlantaId) {
@@ -247,7 +254,9 @@ export class InspecoesController {
         });
       }
 
-      qb.orderBy('r.dataSaida', 'DESC');
+      qb.orderBy('setor.ordemFluxo', 'ASC')
+        .addOrderBy('r.dataSaida', 'ASC')
+        .addOrderBy('r.dataEntrada', 'ASC');
 
       const rastreamentos = await qb.getMany();
       if (rastreamentos.length === 0) {
@@ -313,7 +322,8 @@ export class InspecoesController {
           ) {
             return false;
           }
-          if (r.dataSaida && new Date(ultimaInspecao.dataInspecao).getTime() >= new Date(r.dataSaida).getTime()) {
+          const referenciaData = r.dataSaida ?? r.dataEntrada;
+          if (referenciaData && new Date(ultimaInspecao.dataInspecao).getTime() >= new Date(referenciaData).getTime()) {
             return false;
           }
         }
@@ -606,16 +616,16 @@ export class InspecoesController {
             await transactionalEntityManager.save(Rastreamento, activeRast);
           }
 
-          // 5. Cria o novo Rastreamento no setorDestino com status = EM_RETRABALHO
+          // 5. Cria o novo Rastreamento no setorDestino com status = EM_RETRABALHO (aguardando entrada física do operador)
           const newRast = new Rastreamento();
           newRast.ordemTesteId = ordemTesteId;
           newRast.plantaId = ordem.plantaId;
           newRast.setorId = setorDestinoId;
-          newRast.pecaId = pecaId;
+          newRast.pecaId = bodyPecaId || null;
           newRast.status = RastreamentoStatus.EM_RETRABALHO;
           newRast.tipoLote = tipoLote;
-          newRast.dataEntrada = new Date();
-          newRast.operadorEntradaId = req.user!.userId;
+          newRast.dataEntrada = null;
+          newRast.operadorEntradaId = null;
 
           await transactionalEntityManager.save(Rastreamento, newRast);
         }
@@ -625,10 +635,10 @@ export class InspecoesController {
 
       webSocketService.emit('dashboard:update', {});
       webSocketService.emit('rastreamento:atualizado', {
-        action: 'inspecao',
+        action: resultado === ResultadoInspecao.REPROVADO ? 'retrabalho' : 'inspecao',
         data: {
           ordemTesteId,
-          setorId,
+          setorId: resultado === ResultadoInspecao.REPROVADO ? (setorDestinoId || setorId) : setorId,
           tipoLote,
           resultado,
           inspecaoId: inspecaoSalva.id,
@@ -650,6 +660,186 @@ export class InspecoesController {
       return res.status(400).json({
         error: error.message || 'Erro ao registrar inspeção.',
         code: 'INSPECAO_SAVE_FAILED'
+      });
+    }
+  };
+
+  /**
+   * POST /api/inspecoes/batch
+   * Aprova múltiplas etapas pendentes de uma mesma OP em uma única transação.
+   */
+  public createInspecoesBatch = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
+
+      const validatedBody = res.locals?.validated?.body as CreateInspecoesBatchBody | undefined;
+      const parseResult = validatedBody
+        ? { success: true as const, data: validatedBody }
+        : createInspecoesBatchBodySchema.safeParse(req.body ?? {});
+
+      if (!parseResult.success) {
+        return res.status(400).json({
+          error: 'Dados de preenchimento inválidos.',
+          code: 'VALIDATION_ERROR',
+          details: parseResult.error.flatten().fieldErrors,
+        });
+      }
+
+      const { ordemTesteId, tipoInspecao, tipoLote, resultado, observacoes } = parseResult.data;
+      const setorIdsUnicos = [...new Set(parseResult.data.setorIds)];
+
+      for (const sId of setorIdsUnicos) {
+        await resolverEscopoSetoresInspecao(req.user, sId);
+      }
+
+      const setoresAtivos = await AppDataSource.getRepository(Setor).find({
+        where: { id: In(setorIdsUnicos), ativo: true },
+        select: { id: true, nome: true },
+      });
+      if (setoresAtivos.length !== setorIdsUnicos.length) {
+        return res.status(409).json({
+          error: 'Um ou mais setores informados estão inativos ou não existem.',
+          code: 'SETOR_INATIVO',
+        });
+      }
+      const nomePorSetor = new Map(setoresAtivos.map((s) => [s.id, s.nome]));
+
+      const inspecoesSalvas = await AppDataSource.transaction(async (transactionalEntityManager) => {
+        const ordem = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
+          where: { id: ordemTesteId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!ordem) {
+          throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+        }
+        assertPlantaAccess(req, ordem.plantaId);
+        if (ordem.status === 'AGUARDANDO_MODELAGEM') {
+          throw new TrackingDomainError(
+            'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
+            'MODELAGEM_REQUIRED',
+            409,
+          );
+        }
+
+        let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
+        try {
+          const rotaEfetiva = await resolveEffectiveOrderRoute(transactionalEntityManager, ordem);
+          etapasRota = rotaEfetiva.etapas;
+        } catch (error) {
+          if (error instanceof RouteIntegrityError) {
+            throw new TrackingDomainError(`A ordem não está liberada para inspeção: ${error.message}`, 'ROTA_INVALIDA', 409);
+          }
+          throw error;
+        }
+
+        for (const sId of setorIdsUnicos) {
+          if (!await setorPertenceARotaOuCorte(transactionalEntityManager, ordem, sId, etapasRota)) {
+            throw new TrackingDomainError(
+              `O setor ${nomePorSetor.get(sId) || sId} não pertence à rota efetiva desta ordem.`,
+              'ROTA_INVALIDA',
+              403,
+            );
+          }
+        }
+
+        if (ordem.permitirAvancoParcial) {
+          const rastreamentosIniciados = await transactionalEntityManager.getRepository(Rastreamento)
+            .createQueryBuilder('r')
+            .where('r.ordemTesteId = :ordemTesteId', { ordemTesteId })
+            .andWhere('r.setorId IN (:...setorIds)', { setorIds: setorIdsUnicos })
+            .andWhere('r.tipoLote = :tipoLote', { tipoLote })
+            .andWhere('r.dataEntrada IS NOT NULL')
+            .select(['r.setorId'])
+            .getMany();
+
+          const iniciadosSet = new Set(rastreamentosIniciados.map((r) => r.setorId));
+          const naoIniciado = setorIdsUnicos.find((id) => !iniciadosSet.has(id));
+          if (naoIniciado) {
+            throw new TrackingDomainError(
+              `Em ordens de fluxo parcial, o setor ${nomePorSetor.get(naoIniciado) || naoIniciado} precisa ter entrada registrada antes da inspeção.`,
+              'SETOR_NAO_INICIADO',
+              409,
+            );
+          }
+        }
+
+        const criadas: Inspecao[] = [];
+        for (const sId of setorIdsUnicos) {
+          const insp = new Inspecao();
+          insp.ordemTesteId = ordemTesteId;
+          insp.setorId = sId;
+          insp.tipoInspecao = tipoInspecao;
+          insp.tipoLote = tipoLote;
+          insp.resultado = resultado;
+          insp.observacoes = observacoes || null;
+          insp.inspetorId = req.user!.userId;
+          insp.dataInspecao = new Date();
+
+          const saved = await transactionalEntityManager.save(Inspecao, insp);
+          criadas.push(saved);
+
+          const rastConcluido = await transactionalEntityManager.findOne(Rastreamento, {
+            where: {
+              ordemTesteId,
+              setorId: sId,
+              tipoLote,
+              status: RastreamentoStatus.CONCLUIDO,
+            },
+            order: { dataSaida: 'DESC', id: 'DESC' },
+          });
+          if (rastConcluido && !rastConcluido.inspecaoSaidaId) {
+            rastConcluido.inspecaoSaidaId = saved.id;
+            await transactionalEntityManager.save(Rastreamento, rastConcluido);
+          }
+
+          await registrarAuditoria(transactionalEntityManager, {
+            usuarioId: req.user!.userId,
+            plantaId: ordem.plantaId,
+            ipAddress: req.ip || req.socket.remoteAddress || null,
+            acao: 'INSPECAO_REGISTRADA',
+            entidadeTipo: 'inspecoes',
+            entidadeId: saved.id,
+            dadosAnteriores: null,
+            dadosNovos: {
+              ordemTesteId,
+              setorId: sId,
+              setorNome: nomePorSetor.get(sId) ?? null,
+              tipoInspecao,
+              tipoLote,
+              resultado,
+              liberaProximaEtapa: true,
+              observacoes: observacoes || null,
+              descricao: `Inspeção em lote (${resultado}) registrada na ordem ${ordem.codigoBarras} — setor ${nomePorSetor.get(sId) || sId}.`,
+            },
+          });
+        }
+
+        return criadas;
+      });
+
+      webSocketService.emit('dashboard:update', {});
+      webSocketService.emit('rastreamento:atualizado', {
+        action: 'inspecao',
+        data: { ordemTesteId, setorIds: setorIdsUnicos, tipoLote, resultado },
+      });
+
+      return res.status(201).json({
+        message: `${inspecoesSalvas.length} etapa(s) avaliada(s) com sucesso.`,
+        inspecoes: inspecoesSalvas,
+      });
+    } catch (error: any) {
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[InspecoesController] Erro ao registrar inspeção em lote:');
+      return res.status(400).json({
+        error: error.message || 'Erro ao registrar inspeções em lote.',
+        code: 'INSPECAO_BATCH_FAILED',
       });
     }
   };

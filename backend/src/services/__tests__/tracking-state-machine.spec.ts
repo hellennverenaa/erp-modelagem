@@ -452,6 +452,71 @@ describe('TrackingStateMachine - Validações e Regras de Negócio da Bipagem', 
       expect(res.setor.id).toBe('s-costura');
     });
 
+    it('deve bloquear entrada na etapa seguinte quando etapa opcional (obrigatorio: false) já foi executada sem aprovação da Qualidade', async () => {
+      mockSetorRepo.findOne.mockResolvedValueOnce({
+        id: 's-apoio',
+        nome: 'Apoio',
+        ativo: true,
+        tipoOpcaoId: 'opt-apoio',
+      });
+      mockOrdemRepo.findOne.mockResolvedValue({
+        id: 'ord-1',
+        status: OrdemTesteStatus.EM_CORTE,
+        modeloId: 'mod-1',
+        plantaId: 'planta-1',
+        rotaVersao: 1,
+        possuiCaixaTeste: false,
+        permitirAvancoParcial: false,
+        modelo: { pecas: [] },
+      });
+
+      vi.spyOn(routeIntegrity, 'validatePersistedModelRoute').mockResolvedValue(undefined);
+      vi.spyOn(routeIntegrity, 'getPersistedModelRoute').mockResolvedValue({
+        versao: 1,
+        etapas: [
+          { setorId: 's-corte-ponte', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, setor: { id: 's-corte-ponte', nome: 'Corte Ponte', tipoOpcaoId: 'opt-corte' } } as any,
+          { setorId: 's-serigrafia', ordem: 2, obrigatorio: false, tipoExecucao: TipoExecucao.SEQUENCIAL, setor: { id: 's-serigrafia', nome: 'Serigrafia', tipoOpcaoId: 'opt-serigrafia' } } as any,
+          { setorId: 's-apoio', ordem: 3, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, setor: { id: 's-apoio', nome: 'Apoio', tipoOpcaoId: 'opt-apoio' } } as any,
+        ],
+      });
+
+      const qbRetrocessoMock: any = {
+        innerJoin: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        getOne: vi.fn().mockResolvedValue(null),
+      };
+      mockRastreamentoRepo.createQueryBuilder.mockReturnValue(qbRetrocessoMock);
+
+      // Corte Ponte e Serigrafia (opcional) já concluíram saída
+      mockRastreamentoRepo.find.mockResolvedValue([
+        { setorId: 's-corte-ponte', status: RastreamentoStatus.CONCLUIDO, dataSaida: new Date() },
+        { setorId: 's-serigrafia', status: RastreamentoStatus.CONCLUIDO, dataSaida: new Date() },
+      ]);
+      mockConfigSistemaRepo.find.mockResolvedValue([
+        { chave: 'QUALIDADE_CHECKLIST_BLOQUEANTE', escopo: 'global', valorJson: true, ativo: true },
+      ]);
+      mockConfigOpcaoRepo.find.mockResolvedValue([
+        { id: 'opt-corte', valor: 'CORTE_PONTE' },
+        { id: 'opt-serigrafia', valor: 'SERIGRAFIA' },
+      ]);
+      // Corte Ponte aprovado, mas Serigrafia sem aprovação da Qualidade
+      mockInspecaoRepo.find.mockResolvedValue([
+        { id: 'insp-corte', setorId: 's-corte-ponte', resultado: ResultadoInspecao.APROVADO, dataInspecao: new Date() },
+      ]);
+
+      await expect(
+        stateMachine.validarEntrada(
+          { ordemTesteId: 'ord-1', setorId: 's-apoio', tipoLote: TipoLote.LOTE_PRINCIPAL },
+          mockManager
+        )
+      ).rejects.toMatchObject({
+        code: 'AGUARDANDO_INSPECAO_QUALIDADE',
+        statusCode: 400,
+        message: 'Aguardando aprovação da Inspeção de Qualidade na etapa Serigrafia.',
+      });
+    });
+
     it('deve retornar registro pendente se entrada for pré-criada (dataEntrada === null)', async () => {
       mockSetorRepo.findOne.mockResolvedValue({ id: 's-corte', ativo: true, tipoOpcaoId: 'opt-corte' });
       mockOrdemRepo.findOne.mockResolvedValue({
@@ -490,6 +555,44 @@ describe('TrackingStateMachine - Validações e Regras de Negócio da Bipagem', 
 
       expect(res.registroPendente).toBe(registroPendente);
     });
+
+    it('deve liberar entrada em setor reativado com EM_RETRABALHO e dataEntrada === null sem bloquear por retrocesso ou duplicidade', async () => {
+      mockSetorRepo.findOne.mockResolvedValue({ id: 's-corte', nome: 'Corte Ponte', ativo: true, tipoOpcaoId: 'opt-corte' });
+      mockOrdemRepo.findOne.mockResolvedValue({
+        id: 'ord-1',
+        status: OrdemTesteStatus.EM_CORTE,
+        modeloId: 'mod-1',
+        plantaId: 'planta-1',
+        rotaVersao: 1,
+        possuiCaixaTeste: false,
+        permitirAvancoParcial: false,
+        modelo: { pecas: [] },
+      });
+
+      vi.spyOn(routeIntegrity, 'validatePersistedModelRoute').mockResolvedValue(undefined);
+      vi.spyOn(routeIntegrity, 'getPersistedModelRoute').mockResolvedValue({
+        versao: 1,
+        etapas: [
+          { setorId: 's-corte', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false } as any,
+          { setorId: 's-costura', ordem: 2, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false } as any,
+        ],
+      });
+
+      const registroRetrabalho = {
+        id: 'r-retrabalho-1',
+        dataEntrada: null,
+        status: RastreamentoStatus.EM_RETRABALHO,
+      };
+      mockRastreamentoRepo.findOne.mockResolvedValue(registroRetrabalho);
+
+      const res = await stateMachine.validarEntrada(
+        { ordemTesteId: 'ord-1', setorId: 's-corte', tipoLote: TipoLote.LOTE_PRINCIPAL },
+        mockManager
+      );
+
+      expect(res.registroPendente).toBe(registroRetrabalho);
+      expect(mockRastreamentoRepo.createQueryBuilder).not.toHaveBeenCalled();
+    });
   });
 
   describe('validarSaida', () => {
@@ -524,6 +627,49 @@ describe('TrackingStateMachine - Validações e Regras de Negócio da Bipagem', 
         code: 'SAIDA_SEM_ENTRADA',
         statusCode: 400,
       });
+    });
+
+    it('deve permitir saída quando o último rastreamento do setor estiver EM_RETRABALHO com dataEntrada preenchida', async () => {
+      mockSetorRepo.findOne.mockResolvedValue({ id: 's-corte', nome: 'Corte Ponte', ativo: true, tipoOpcaoId: 'opt-corte' });
+      mockOrdemRepo.findOne.mockResolvedValue({
+        id: 'ord-1',
+        status: OrdemTesteStatus.EM_CORTE,
+        modeloId: 'mod-1',
+        plantaId: 'planta-1',
+        rotaVersao: 1,
+        possuiCaixaTeste: false,
+        modelo: { pecas: [] },
+      });
+
+      vi.spyOn(routeIntegrity, 'validatePersistedModelRoute').mockResolvedValue(undefined);
+      vi.spyOn(routeIntegrity, 'getPersistedModelRoute').mockResolvedValue({
+        versao: 1,
+        etapas: [{ setorId: 's-corte', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false } as any],
+      });
+
+      const rastreamentoRetrabalho = {
+        id: 'r-retrabalho-ativo',
+        ordemTesteId: 'ord-1',
+        setorId: 's-corte',
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        status: RastreamentoStatus.EM_RETRABALHO,
+        dataEntrada: new Date('2026-12-07T10:00:00Z'),
+        dataSaida: null,
+      };
+      mockRastreamentoRepo.findOne.mockResolvedValue(rastreamentoRetrabalho);
+      mockConfigOpcaoRepo.find.mockResolvedValue([{ id: 'opt-corte', valor: 'CORTE_PONTE' }]);
+      mockConfigSistemaRepo.find.mockResolvedValue([
+        { chave: 'QUALIDADE_CHECKLIST_BLOQUEANTE', escopo: 'global', valorJson: true, ativo: true },
+      ]);
+      mockInspecaoRepo.findOne.mockResolvedValue(null);
+
+      const res = await stateMachine.validarSaida(
+        { ordemTesteId: 'ord-1', setorId: 's-corte', tipoLote: TipoLote.LOTE_PRINCIPAL },
+        mockManager
+      );
+
+      expect(res.rastreamento).toBe(rastreamentoRetrabalho);
+      expect(res.aguardandoQualidade).toBe(true);
     });
   });
 

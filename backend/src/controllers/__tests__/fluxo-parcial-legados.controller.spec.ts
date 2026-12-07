@@ -189,7 +189,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'RASTREAMENTO_CONTEXTO_INVALIDO' }));
   });
 
-  it('InspecoesController.getPendentes filtra estritamente etapas com saída registrada e status CONCLUIDO', async () => {
+  it('InspecoesController.getPendentes inclui etapas concluídas e etapas abertas em fluxo parcial ordenadas por setor.ordemFluxo', async () => {
     const qbMock = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
@@ -214,10 +214,14 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     await controller.getPendentes(req, res);
 
-    expect(qbMock.where).toHaveBeenCalledWith('r.dataSaida IS NOT NULL');
-    expect(qbMock.andWhere).toHaveBeenCalledWith('r.status = :statusConcluido', {
-      statusConcluido: RastreamentoStatus.CONCLUIDO,
-    });
+    expect(qbMock.where).toHaveBeenCalledWith(
+      expect.stringContaining('ordemTeste.permitirAvancoParcial = TRUE'),
+      {
+        statusConcluido: RastreamentoStatus.CONCLUIDO,
+        statusEmProcesso: RastreamentoStatus.EM_PROCESSO,
+      },
+    );
+    expect(qbMock.orderBy).toHaveBeenCalledWith('setor.ordemFluxo', 'ASC');
     expect(res.json).toHaveBeenCalledWith([]);
   });
 

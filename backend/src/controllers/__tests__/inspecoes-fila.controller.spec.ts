@@ -8,6 +8,9 @@ import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
 import { TransicaoFluxo } from '../../entities/TransicaoFluxo';
 import { Setor } from '../../entities/Setor';
+import { Peca } from '../../entities/Peca';
+import { Divergencia } from '../../entities/Divergencia';
+import { Retrabalho } from '../../entities/Retrabalho';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { AuditLog } from '../../entities/AuditLog';
 import * as rbacService from '../../services/rbac.service';
@@ -59,6 +62,7 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
+      addOrderBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),
     };
   });
@@ -285,5 +289,191 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
         }),
       }),
     );
+  });
+
+  it('createInspecoesBatch aprova múltiplas etapas da mesma OP em uma transação e vincula inspecaoSaidaId', async () => {
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === Setor) {
+        return {
+          find: vi.fn().mockResolvedValue([
+            { id: setorCorteId, nome: 'Corte Ponte' },
+            { id: setorCosturaId, nome: 'Costura' },
+          ]),
+        } as any;
+      }
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const rastCorte = {
+      id: 'rast-corte',
+      ordemTesteId: ordemId,
+      setorId: setorCorteId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.CONCLUIDO,
+      inspecaoSaidaId: null as string | null,
+    };
+    const rastCostura = {
+      id: 'rast-costura',
+      ordemTesteId: ordemId,
+      setorId: setorCosturaId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.CONCLUIDO,
+      inspecaoSaidaId: null as string | null,
+    };
+
+    const auditLogSave = vi.fn(async (d: any) => d);
+    let seq = 0;
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === OrdemTeste) {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: ordemId,
+              codigoBarras: 'OP-001',
+              plantaId: 'planta-1',
+              status: OrdemTesteStatus.EM_CORTE,
+              permitirAvancoParcial: false,
+            }),
+          };
+        }
+        if (entity === AuditLog) {
+          return { create: vi.fn((d: any) => d), save: auditLogSave };
+        }
+        throw new Error(`Tx Repositório não mockado: ${entity?.name}`);
+      }),
+      save: vi.fn(async (entity: any, data: any) => {
+        if (entity === Inspecao) {
+          seq += 1;
+          return { ...data, id: `insp-batch-${seq}` };
+        }
+        return data;
+      }),
+      findOne: vi.fn(async (_entity: any, opts: any) => {
+        if (opts?.where?.setorId === setorCorteId) return rastCorte;
+        if (opts?.where?.setorId === setorCosturaId) return rastCostura;
+        return null;
+      }),
+    };
+
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+    vi.spyOn(routeIntegrity, 'resolveEffectiveOrderRoute').mockResolvedValue({
+      versao: 1,
+      etapas: [],
+      fromSnapshot: true,
+    });
+    vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);
+
+    const req = {
+      user: { userId: 'insp-1', perfilId: 'perf-admin', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+      ip: '127.0.0.1',
+      body: {
+        ordemTesteId: ordemId,
+        setorIds: [setorCorteId, setorCosturaId],
+        tipoInspecao: TipoInspecao.SAIDA_SETOR,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        resultado: ResultadoInspecao.APROVADO,
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.createInspecoesBatch(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(rastCorte.inspecaoSaidaId).toBe('insp-batch-1');
+    expect(rastCostura.inspecaoSaidaId).toBe('insp-batch-2');
+    expect(auditLogSave).toHaveBeenCalledTimes(2);
+  });
+
+  it('createInspecao REPROVADO reativa o setor destino criando Rastreamento EM_RETRABALHO com dataEntrada null e pecaId null', async () => {
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === Setor) {
+        return {
+          find: vi.fn().mockResolvedValue([
+            { id: setorCosturaId, nome: 'Costura' },
+            { id: setorCorteId, nome: 'Corte Ponte' },
+          ]),
+        } as any;
+      }
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    let rastreamentoRetrabalhoSalvo: any = null;
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === OrdemTeste) {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: ordemId,
+              codigoBarras: 'OP-001',
+              plantaId: 'planta-1',
+              modeloId: 'mod-1',
+              status: OrdemTesteStatus.COSTURA,
+              permitirAvancoParcial: false,
+            }),
+          };
+        }
+        if (entity === AuditLog) {
+          return { create: vi.fn((d: any) => d), save: vi.fn(async (d: any) => d) };
+        }
+        throw new Error(`Tx Repositório não mockado: ${entity?.name}`);
+      }),
+      findOne: vi.fn(async (entity: any) => {
+        if (entity === OrdemTeste) return { id: ordemId, modeloId: 'mod-1' };
+        if (entity === Peca) return { id: 'peca-1' };
+        return null;
+      }),
+      save: vi.fn(async (entity: any, data: any) => {
+        if (entity === Inspecao) return { ...data, id: 'insp-reprovada-1' };
+        if (entity === Divergencia) return { ...data, id: 'div-1' };
+        if (entity === Retrabalho) return { ...data, id: 'ret-1' };
+        if (entity === Rastreamento) {
+          rastreamentoRetrabalhoSalvo = data;
+          return { ...data, id: 'rast-ret-1' };
+        }
+        return data;
+      }),
+    };
+
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+    vi.spyOn(routeIntegrity, 'resolveEffectiveOrderRoute').mockResolvedValue({
+      versao: 1,
+      etapas: [],
+      fromSnapshot: true,
+    });
+    vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);
+
+    const req = {
+      user: { userId: 'insp-1', perfilId: 'perf-admin', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+      ip: '127.0.0.1',
+      body: {
+        ordemTesteId: ordemId,
+        setorId: setorCosturaId,
+        setorDestinoId: setorCorteId,
+        tipoInspecao: TipoInspecao.SAIDA_SETOR,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        resultado: ResultadoInspecao.REPROVADO,
+        observacoes: 'Corte fora da medida',
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.createInspecao(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(rastreamentoRetrabalhoSalvo).toMatchObject({
+      ordemTesteId: ordemId,
+      setorId: setorCorteId,
+      tipoLote: TipoLote.LOTE_PRINCIPAL,
+      status: RastreamentoStatus.EM_RETRABALHO,
+      dataEntrada: null,
+      operadorEntradaId: null,
+      pecaId: null,
+    });
   });
 });
