@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Search, Camera, X, MapPin, Filter } from '@lucide/vue'
-import type { PendenciaEtapaUI, Setor } from '../../composables/useInspecaoQualidade'
+import type { OpFilaInspecaoUI, Setor } from '../../composables/useInspecaoQualidade'
 
 defineProps<{
   codigoLeitura: string
-  pendenciaAtiva: PendenciaEtapaUI | null
-  pendenciasEtapas: PendenciaEtapaUI[]
+  opAtiva: OpFilaInspecaoUI | null
+  opsNaFila: OpFilaInspecaoUI[]
   setoresList: Setor[]
   setorFiltroId: string
   podeFiltrarPorSetor: boolean
@@ -19,20 +19,19 @@ const emit = defineEmits<{
   (e: 'buscar'): void
   (e: 'resetar'): void
   (e: 'iniciar-camera'): void
-  (e: 'selecionar-pendencia', pendencia: PendenciaEtapaUI): void
+  (e: 'selecionar-op', op: OpFilaInspecaoUI): void
 }>()
-
-function formatarHoraSaida(dataSaida: string | null): string {
-  if (!dataSaida) return '--:--'
-  const date = new Date(dataSaida)
-  if (Number.isNaN(date.getTime())) return '--:--'
-  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-}
 
 const inputRef = ref<HTMLInputElement | null>(null)
 
 function focusInput() {
   inputRef.value?.focus()
+}
+
+function resumirEtapas(op: OpFilaInspecaoUI): string {
+  const nomes = op.etapas.map((e) => e.setorNome)
+  if (nomes.length <= 3) return nomes.join(' → ')
+  return `${nomes.slice(0, 2).join(' → ')} +${nomes.length - 2}`
 }
 
 defineExpose({ focusInput })
@@ -89,11 +88,11 @@ defineExpose({ focusInput })
       </button>
     </div>
 
-    <!-- FILA DE PENDÊNCIAS POR ETAPA / SETOR -->
-    <div v-if="!pendenciaAtiva" class="pt-2 space-y-3">
+    <!-- FILA DE ORDENS PENDENTES (1 CARD POR OP) -->
+    <div v-if="!opAtiva" class="pt-2 space-y-3">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <p class="text-[11px] font-semibold text-slate-500">
-          Fila de Inspeção de Qualidade ({{ pendenciasEtapas.length }} etapa(s) aguardando avaliação):
+          Fila de Inspeção ({{ opsNaFila.length }} OP(s) aguardando avaliação):
         </p>
 
         <div class="flex items-center gap-2">
@@ -118,39 +117,45 @@ defineExpose({ focusInput })
         </div>
       </div>
 
-      <div v-if="pendenciasEtapas.length > 0" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+      <div v-if="opsNaFila.length > 0" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
         <button
-          v-for="pendencia in pendenciasEtapas"
-          :key="pendencia.chave"
+          v-for="op in opsNaFila"
+          :key="op.chave"
           type="button"
-          class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 hover:border-blue-300 text-left transition flex items-center justify-between group cursor-pointer"
-          @click="emit('selecionar-pendencia', pendencia)"
+          class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50/60 hover:border-blue-300 text-left transition flex items-center justify-between gap-3 group cursor-pointer"
+          @click="emit('selecionar-op', op)"
         >
-          <div class="min-w-0 pr-2">
-            <span class="text-xs font-bold text-slate-800 group-hover:text-blue-900 block font-mono">
-              {{ pendencia.codigoBarras }}
-            </span>
-            <span class="text-[11px] text-slate-500 font-medium block truncate">
-              {{ pendencia.modeloNome }}
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-bold text-slate-800 group-hover:text-blue-900 font-mono truncate">
+                {{ op.codigoBarras }}
+              </span>
+              <span
+                v-if="op.permitirAvancoParcial"
+                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 uppercase"
+              >
+                Parcial
+              </span>
+            </div>
+            <span class="text-[11px] text-slate-500 font-medium block truncate mt-0.5">
+              {{ op.modeloNome }}
             </span>
             <span class="text-[10px] text-brand-primary font-semibold flex items-center gap-1 mt-1">
               <MapPin :size="11" class="text-blue-500 flex-shrink-0" />
-              <span class="truncate">{{ pendencia.setorNome }}</span>
+              <span class="truncate">{{ resumirEtapas(op) }}</span>
             </span>
           </div>
+
           <div class="text-right flex-shrink-0">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-100 border border-blue-200 text-blue-800 block mb-1">
-              Saída {{ formatarHoraSaida(pendencia.dataSaida) }}
-            </span>
-            <span class="text-[10px] text-slate-500 font-medium">
-              {{ pendencia.quantidadePares }} pares
+            <span class="text-[10px] font-bold px-2 py-1 rounded-md bg-blue-100 border border-blue-200 text-blue-800 block">
+              {{ op.etapas.length }} {{ op.etapas.length === 1 ? 'etapa' : 'etapas' }}
             </span>
           </div>
         </button>
       </div>
 
       <div v-else class="pt-2 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-        <p class="text-xs font-medium text-slate-500">Nenhuma etapa pendente de inspeção na fila no momento.</p>
+        <p class="text-xs font-medium text-slate-500">Nenhuma Ordem de Teste pendente de inspeção na fila no momento.</p>
       </div>
     </div>
   </section>

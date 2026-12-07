@@ -17,14 +17,16 @@ const scannerPanelRef = ref<InstanceType<typeof InspecaoScannerPanel> | null>(nu
 
 const {
   codigoLeitura,
-  pendenciaAtiva,
+  opAtiva,
+  etapaSelecionadaId,
+  etapaSelecionada,
+  aplicarEmTodasEtapas,
   setoresList,
   setorFiltroId,
   setorUsuarioNome,
   podeFiltrarPorSetor,
   loadingSubmissao,
   resultadoDecisao,
-  setorOrigemFalhaId,
   observacaoDivergencia,
   fotosEvidencias,
   fotosPendentes,
@@ -38,13 +40,14 @@ const {
   toastType,
   isReprovado,
   podeSubmeter,
-  pendenciasEtapas,
+  opsNaFila,
   modalQuiosqueSubtitulo,
   forcarFocoInput,
   iniciarCamera,
   pararCamera,
   atualizarFiltroSetor,
-  selecionarPendencia,
+  selecionarOp,
+  selecionarEtapa,
   buscarEAtivarLote,
   resetarOrdemAtiva,
   resetarFormularioDecisao,
@@ -101,8 +104,8 @@ const {
       <InspecaoScannerPanel
         ref="scannerPanelRef"
         v-model:codigo-leitura="codigoLeitura"
-        :pendencia-ativa="pendenciaAtiva"
-        :pendencias-etapas="pendenciasEtapas"
+        :op-ativa="opAtiva"
+        :ops-na-fila="opsNaFila"
         :setores-list="setoresList"
         :setor-filtro-id="setorFiltroId"
         :pode-filtrar-por-setor="podeFiltrarPorSetor"
@@ -111,21 +114,23 @@ const {
         @buscar="buscarEAtivarLote"
         @resetar="resetarOrdemAtiva"
         @iniciar-camera="iniciarCamera"
-        @selecionar-pendencia="selecionarPendencia"
+        @selecionar-op="selecionarOp"
       />
 
-      <!-- ══ DETALHES DA ETAPA SELECIONADA & AVALIAÇÃO DE QUALIDADE ═════════ -->
+      <!-- ══ DETALHES DA OP SELECIONADA & AVALIAÇÃO DE QUALIDADE ════════════ -->
       <InspecaoAvaliacaoPanel
-        v-if="pendenciaAtiva"
-        :pendencia-ativa="pendenciaAtiva"
+        v-if="opAtiva && etapaSelecionada"
+        :op-ativa="opAtiva"
+        :etapa-selecionada="etapaSelecionada"
+        :etapa-selecionada-id="etapaSelecionadaId"
+        v-model:aplicar-em-todas-etapas="aplicarEmTodasEtapas"
         v-model:resultado-decisao="resultadoDecisao"
         :is-reprovado="isReprovado"
-        :setores-list="setoresList"
-        v-model:setor-origem-falha-id="setorOrigemFalhaId"
         v-model:observacao-divergencia="observacaoDivergencia"
         :fotos-evidencias="fotosEvidencias"
         :pode-submeter="podeSubmeter"
         :loading-submissao="loadingSubmissao"
+        @selecionar-etapa="selecionarEtapa"
         @resetar-ordem="resetarOrdemAtiva"
         @resetar-formulario="resetarFormularioDecisao"
         @adicionar-fotos="processarArquivosFotos"

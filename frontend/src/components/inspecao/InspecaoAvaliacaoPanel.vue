@@ -12,18 +12,19 @@ import {
 } from '@lucide/vue'
 import InspecaoDivergenciaPanel from './InspecaoDivergenciaPanel.vue'
 import type {
-  PendenciaEtapaUI,
-  Setor,
+  OpFilaInspecaoUI,
+  EtapaPendenteUI,
   FotoEvidencia,
   ResultadoDecisao
 } from '../../composables/useInspecaoQualidade'
 
 defineProps<{
-  pendenciaAtiva: PendenciaEtapaUI
+  opAtiva: OpFilaInspecaoUI
+  etapaSelecionada: EtapaPendenteUI
+  etapaSelecionadaId: string
+  aplicarEmTodasEtapas: boolean
   resultadoDecisao: ResultadoDecisao | null
   isReprovado: boolean
-  setoresList: Setor[]
-  setorOrigemFalhaId: string
   observacaoDivergencia: string
   fotosEvidencias: FotoEvidencia[]
   podeSubmeter: boolean
@@ -33,8 +34,9 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'resetar-ordem'): void
   (e: 'resetar-formulario'): void
+  (e: 'selecionar-etapa', setorId: string): void
+  (e: 'update:aplicarEmTodasEtapas', value: boolean): void
   (e: 'update:resultadoDecisao', value: ResultadoDecisao): void
-  (e: 'update:setorOrigemFalhaId', value: string): void
   (e: 'update:observacaoDivergencia', value: string): void
   (e: 'adicionar-fotos', files: File[]): void
   (e: 'remover-foto', index: number): void
@@ -52,22 +54,28 @@ const emit = defineEmits<{
           <Box :size="20" />
         </div>
         <div>
-          <span class="text-[10px] font-bold uppercase tracking-wider text-brand-primary">Ordem de Teste Ativa</span>
-          <h2 class="text-lg font-bold text-slate-900 tracking-tight font-mono">{{ pendenciaAtiva.codigoBarras }}</h2>
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-brand-primary">Ordem de Teste Ativa</span>
+            <span
+              v-if="opAtiva.permitirAvancoParcial"
+              class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 uppercase"
+            >
+              Fluxo Parcial
+            </span>
+          </div>
+          <h2 class="text-lg font-bold text-slate-900 tracking-tight font-mono">{{ opAtiva.codigoBarras }}</h2>
+          <p class="text-xs text-slate-500 font-medium">{{ opAtiva.modeloNome }}</p>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
-        <span class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
-          {{ pendenciaAtiva.quantidadePares }} Pares
-        </span>
         <span class="px-3 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-          {{ pendenciaAtiva.setorNome }}
+          {{ opAtiva.etapas.length }} {{ opAtiva.etapas.length === 1 ? 'etapa pendente' : 'etapas pendentes' }}
         </span>
         <button
           type="button"
           class="p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 border border-transparent hover:border-rose-200 transition ml-2"
-          title="Trocar de OP"
+          title="Voltar para a fila"
           @click="emit('resetar-ordem')"
         >
           <X :size="18" />
@@ -75,23 +83,46 @@ const emit = defineEmits<{
       </div>
     </div>
 
-    <!-- CONTEXTO DESTACADO DA ETAPA EM AVALIAÇÃO -->
-    <div class="p-4 rounded-xl bg-blue-50/80 border border-blue-200 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-lg bg-brand-primary text-white flex items-center justify-center flex-shrink-0">
-          <MapPin :size="20" />
-        </div>
-        <div>
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Etapa em Avaliação de Qualidade</span>
-          <span class="text-sm font-bold text-slate-900 tracking-wide flex items-center gap-1.5">
-            <span>Avaliando:</span>
-            <span class="text-brand-primary uppercase font-extrabold">{{ pendenciaAtiva.setorNome }}</span>
-          </span>
-        </div>
+    <!-- SELETOR ORDENADO DAS ETAPAS DA OP -->
+    <div class="space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+          <MapPin :size="13" class="text-brand-primary" />
+          <span>Etapas na ordem da esteira</span>
+        </span>
+        <span class="text-[11px] font-semibold text-brand-primary">
+          Avaliando: {{ etapaSelecionada.setorNome }}
+        </span>
       </div>
-      <span class="self-start sm:self-auto px-2.5 py-1 rounded-md bg-white border border-blue-200 text-brand-primary font-mono text-[11px] font-bold">
-        {{ pendenciaAtiva.modeloNome }}
-      </span>
+
+      <div class="flex flex-wrap gap-2">
+        <button
+          v-for="(etapa, idx) in opAtiva.etapas"
+          :key="etapa.setorId"
+          type="button"
+          class="px-3 py-2 rounded-xl border text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
+          :class="
+            etapa.setorId === etapaSelecionada.setorId
+              ? 'bg-brand-primary text-white border-brand-primary shadow-sm'
+              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50 hover:border-blue-300'
+          "
+          @click="emit('selecionar-etapa', etapa.setorId)"
+        >
+          <span class="opacity-75 font-mono">{{ idx + 1 }}.</span>
+          <span>{{ etapa.setorNome }}</span>
+          <span
+            v-if="etapa.isParcialEmAndamento"
+            class="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase"
+            :class="
+              etapa.setorId === etapaSelecionada.setorId
+                ? 'bg-white/20 text-white'
+                : 'bg-amber-100 text-amber-800'
+            "
+          >
+            Parcial
+          </span>
+        </button>
+      </div>
     </div>
 
     <!-- FORMULÁRIO DE DECISÃO DE QUALIDADE -->
@@ -194,15 +225,13 @@ const emit = defineEmits<{
         </div>
       </div>
 
-      <!-- SUB-FORMULÁRIO DE RETRABALHO CIRÚRGICO (REPROVADO) -->
+      <!-- SUB-FORMULÁRIO DE RETRABALHO (REPROVADO) -->
       <Transition name="fade-expand">
         <InspecaoDivergenciaPanel
           v-if="isReprovado"
-          :setores-list="setoresList"
-          :setor-origem-falha-id="setorOrigemFalhaId"
+          :setor-nome="etapaSelecionada.setorNome"
           :observacao-divergencia="observacaoDivergencia"
           :fotos-evidencias="fotosEvidencias"
-          @update:setor-origem-falha-id="emit('update:setorOrigemFalhaId', $event)"
           @update:observacao-divergencia="emit('update:observacaoDivergencia', $event)"
           @adicionar-fotos="emit('adicionar-fotos', $event)"
           @remover-foto="emit('remover-foto', $event)"
@@ -224,6 +253,20 @@ const emit = defineEmits<{
           @input="emit('update:observacaoDivergencia', ($event.target as HTMLTextAreaElement).value)"
         ></textarea>
       </div>
+
+      <!-- OPÇÃO DISCRETA PARA APROVAR TODAS AS ETAPAS PENDENTES DA OP -->
+      <label
+        v-if="opAtiva.etapas.length > 1 && resultadoDecisao && !isReprovado"
+        class="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-blue-50/50 transition"
+      >
+        <input
+          type="checkbox"
+          :checked="aplicarEmTodasEtapas"
+          class="w-4 h-4 rounded border-slate-300 text-brand-primary focus:ring-brand-primary"
+          @change="emit('update:aplicarEmTodasEtapas', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>Aplicar esta decisão também às outras {{ opAtiva.etapas.length - 1 }} etapa(s) pendente(s) desta OP</span>
+      </label>
 
       <!-- SUBMISSÃO E AUTENTICAÇÃO -->
       <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -248,7 +291,15 @@ const emit = defineEmits<{
         >
           <Loader2 v-if="loadingSubmissao" :size="18" class="animate-spin" />
           <ShieldCheck v-else :size="18" />
-          <span>{{ loadingSubmissao ? 'Registrando...' : 'Salvar Avaliação da Etapa' }}</span>
+          <span>
+            {{
+              loadingSubmissao
+                ? 'Registrando...'
+                : (aplicarEmTodasEtapas && !isReprovado && opAtiva.etapas.length > 1
+                  ? `Aprovar ${opAtiva.etapas.length} Etapas`
+                  : 'Salvar Avaliação')
+            }}
+          </span>
         </button>
       </div>
     </div>
