@@ -141,6 +141,24 @@ export const configuracoesSistemaService = {
     return data || []
   },
 
+  async criarTransicao(payload: {
+    statusOrigem: string
+    statusDestino: string
+    acaoNecessaria: string
+    permissaoNecessaria?: string | null
+    exigeChecklist?: boolean
+    bloqueiaSeDivergencia?: boolean
+    descricao?: string | null
+    ordem?: number
+    ativo?: boolean
+  }): Promise<{ mensagem: string; transicao: TransicaoFluxoItem }> {
+    const { data } = await api.post<{ mensagem: string; transicao: TransicaoFluxoItem }>(
+      '/admin/transicoes-fluxo',
+      payload
+    )
+    return data
+  },
+
   async atualizarTransicao(
     id: string,
     payload: Partial<Pick<TransicaoFluxoItem, 'ativo' | 'exigeChecklist' | 'bloqueiaSeDivergencia' | 'descricao' | 'ordem'>>
@@ -149,6 +167,14 @@ export const configuracoesSistemaService = {
       `/admin/transicoes-fluxo/${encodeURIComponent(id)}`,
       payload
     )
+    return data
+  },
+
+  async excluirTransicao(id: string): Promise<{ mensagem: string; transicao: Pick<TransicaoFluxoItem, 'id' | 'statusOrigem' | 'statusDestino' | 'acaoNecessaria'> }> {
+    const { data } = await api.delete<{
+      mensagem: string
+      transicao: Pick<TransicaoFluxoItem, 'id' | 'statusOrigem' | 'statusDestino' | 'acaoNecessaria'>
+    }>(`/admin/transicoes-fluxo/${encodeURIComponent(id)}`)
     return data
   },
 

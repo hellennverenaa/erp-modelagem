@@ -4,10 +4,11 @@ import ConfiguracoesSistemaView from '../ConfiguracoesSistemaView.vue'
 import BrandManagerModal from '../../components/BrandManagerModal.vue'
 import { configuracoesSistemaService } from '../../api/configuracoes-sistema.service'
 
-const { apiGetMock, apiPatchMock, apiDeleteMock } = vi.hoisted(() => ({
+const { apiGetMock, apiPatchMock, apiDeleteMock, apiPostMock } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
   apiPatchMock: vi.fn(),
   apiDeleteMock: vi.fn(),
+  apiPostMock: vi.fn(),
 }))
 
 vi.mock('../../api/axios', () => ({
@@ -15,7 +16,7 @@ vi.mock('../../api/axios', () => ({
     get: apiGetMock,
     patch: apiPatchMock,
     delete: apiDeleteMock,
-    post: vi.fn(),
+    post: apiPostMock,
     put: vi.fn(),
   },
 }))
@@ -44,6 +45,7 @@ describe('ConfiguracoesSistemaView', () => {
     apiGetMock.mockReset()
     apiPatchMock.mockReset()
     apiDeleteMock.mockReset()
+    apiPostMock.mockReset()
 
     apiGetMock.mockImplementation((url: string) => {
       if (url === '/configuracoes') {
@@ -74,6 +76,38 @@ describe('ConfiguracoesSistemaView', () => {
               escopo: 'global',
               escopoId: null,
               descricao: 'Bloqueia avanço se qualidade reprovar',
+              editavel: true,
+              ativo: true,
+              versao: 1,
+              atualizadoPorId: null,
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+            {
+              id: 'cfg3',
+              chave: 'SLA_PADRAO_SETOR_MINUTOS',
+              categoria: 'sla',
+              tipo: 'number',
+              valorJson: 1440,
+              escopo: 'global',
+              escopoId: null,
+              descricao: 'Prazo padrão em minutos',
+              editavel: true,
+              ativo: true,
+              versao: 1,
+              atualizadoPorId: null,
+              createdAt: '2026-01-01T00:00:00Z',
+              updatedAt: '2026-01-01T00:00:00Z',
+            },
+            {
+              id: 'cfg4',
+              chave: 'SLA_TOLERANCIA_ATRASO_MINUTOS',
+              categoria: 'sla',
+              tipo: 'number',
+              valorJson: 30,
+              escopo: 'global',
+              escopoId: null,
+              descricao: 'Tolerância de atraso',
               editavel: true,
               ativo: true,
               versao: 1,
@@ -227,6 +261,26 @@ describe('ConfiguracoesSistemaView', () => {
 
     apiPatchMock.mockResolvedValue({ data: {} })
     apiDeleteMock.mockResolvedValue({ data: {} })
+    apiPostMock.mockResolvedValue({
+      data: {
+        mensagem: 'Regra da esteira criada com sucesso.',
+        transicao: {
+          id: 'tr-new',
+          statusOrigem: 'COSTURA',
+          statusDestino: 'EXPEDICAO',
+          acaoNecessaria: 'CONCLUIR_COSTURA',
+          permissaoNecessaria: 'BIPAR_COSTURA',
+          exigeChecklist: false,
+          bloqueiaSeDivergencia: true,
+          setorTipo: null,
+          descricao: null,
+          ativo: true,
+          ordem: 7,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      },
+    })
   })
 
   afterEach(() => {
@@ -267,15 +321,36 @@ describe('ConfiguracoesSistemaView', () => {
     tabParametros.click()
     await flushPromises()
 
-    expect(container.textContent).toContain('Produção e Etiquetas')
-    expect(container.textContent).toContain('Prazos e Qualidade')
+    expect(container.textContent).toContain('Etiquetas')
+    expect(container.textContent).toContain('Qualidade')
+    expect(container.textContent).toContain('Prazos (SLA)')
     expect(container.textContent).toContain('Quantidade padrão de etiquetas por lote')
     expect(container.textContent).toContain('1 etiqueta')
     expect(container.textContent).toContain('Bloquear avanço se qualidade reprovar')
-    expect(container.textContent).toContain('Sim — Bloqueia avanço')
-    expect(container.textContent).toContain('Alterar')
+    expect(container.textContent).toContain('Sim')
+    expect(container.textContent).toContain('24h')
+    expect(container.textContent).toContain('30 min')
+    expect(container.textContent).not.toContain('Sim — Bloqueia avanço')
+    expect(container.textContent).not.toContain('Alterar')
     expect(container.textContent).not.toContain('ETIQUETAS_COPIAS_PADRAO')
     expect(container.textContent).not.toContain('Todas as plantas')
+
+    // Clica na linha de parâmetro para abrir o ConfigEditModal
+    const primeiraParamRow = container.querySelector('.param-row') as HTMLDivElement
+    primeiraParamRow.click()
+    await flushPromises()
+
+    const editModal = document.body.querySelector('[role="dialog"]')
+    expect(editModal).toBeTruthy()
+    expect(editModal!.textContent).toContain('Quantidade padrão de etiquetas por lote')
+    const salvarEditBtn = Array.from(editModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Salvar Alteração')) as HTMLButtonElement
+    expect(salvarEditBtn.className).toContain('bg-blue-600')
+    const cancelarEditBtn = Array.from(editModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Cancelar') as HTMLButtonElement
+    expect(cancelarEditBtn.className).toContain('border-slate-200')
+    cancelarEditBtn.click()
+    await flushPromises()
 
     const tabFluxo = Array.from(container.querySelectorAll('button[role="tab"]'))
       .find((b) => b.textContent?.includes('Regras da Esteira')) as HTMLButtonElement
@@ -285,20 +360,94 @@ describe('ConfiguracoesSistemaView', () => {
     expect(container.textContent).not.toContain('Sequência padrão da esteira')
     expect(container.textContent).not.toContain('EDITAR_MODELOS')
     expect(container.textContent).not.toContain('BIPAR_CORTE')
+    expect(container.textContent).not.toContain('regras cadastradas')
+    expect(container.textContent).not.toContain('Encaminha lote cortado para inspeção.')
     expect(container.textContent).toContain('Modelagem')
     expect(container.textContent).toContain('Corte')
     expect(container.textContent).toContain('Qualidade')
     expect(container.textContent).toContain('Qualquer operador')
 
-    const btnBloqueia = Array.from(container.querySelectorAll('button'))
-      .find((b) => b.textContent?.trim() === 'Bloqueia: Não') as HTMLButtonElement
-    btnBloqueia.click()
+    const esteiraHeaders = Array.from(container.querySelectorAll('table.data-table thead th')).map((th) =>
+      th.textContent?.trim(),
+    )
+    expect(esteiraHeaders).toEqual(['Ordem', 'De → Para', 'Ação', 'Responsável', 'Status'])
+
+    // Clica na primeira regra para abrir o modal de gerenciamento da regra
+    const primeiraRegraRow = container.querySelector('table.data-table tbody tr') as HTMLTableRowElement
+    primeiraRegraRow.click()
     await flushPromises()
-    expect(apiPatchMock).toHaveBeenCalledWith('/admin/transicoes-fluxo/tr1', { bloqueiaSeDivergencia: true })
-    expect(container.textContent).toContain('Bloqueia: Sim')
+
+    const regraModal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Regra da Esteira"]')
+    expect(regraModal).toBeTruthy()
+    const checkboxes = Array.from(regraModal!.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[]
+    // Alterna "Bloqueia Divergência" (segundo checkbox)
+    checkboxes[1].checked = true
+    checkboxes[1].dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    const salvarRegraBtn = Array.from(regraModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Salvar alterações')) as HTMLButtonElement
+    salvarRegraBtn.click()
+    await flushPromises()
+
+    expect(apiPatchMock).toHaveBeenCalledWith(
+      '/admin/transicoes-fluxo/tr1',
+      expect.objectContaining({ bloqueiaSeDivergencia: true }),
+    )
+
+    // Abre "+ Nova Regra" e cria nova transição via POST
+    const novaRegraBtn = Array.from(container.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Nova Regra')) as HTMLButtonElement
+    expect(novaRegraBtn).toBeTruthy()
+    novaRegraBtn.click()
+    await flushPromises()
+
+    const novaModal = document.body.querySelector('[role="dialog"][aria-label="Nova Regra da Esteira"]')
+    expect(novaModal).toBeTruthy()
+    const origemInput = novaModal!.querySelector('#nova-regra-origem') as HTMLInputElement
+    const destinoInput = novaModal!.querySelector('#nova-regra-destino') as HTMLInputElement
+    const acaoInput = novaModal!.querySelector('#nova-regra-acao') as HTMLInputElement
+    origemInput.value = 'COSTURA'
+    origemInput.dispatchEvent(new Event('input'))
+    destinoInput.value = 'EXPEDICAO'
+    destinoInput.dispatchEvent(new Event('input'))
+    acaoInput.value = 'CONCLUIR_COSTURA'
+    acaoInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    const formNovaRegra = novaModal!.querySelector('form') as HTMLFormElement
+    formNovaRegra.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    expect(apiPostMock).toHaveBeenCalledWith(
+      '/admin/transicoes-fluxo',
+      expect.objectContaining({
+        statusOrigem: 'COSTURA',
+        statusDestino: 'EXPEDICAO',
+        acaoNecessaria: 'CONCLUIR_COSTURA',
+      }),
+    )
+
+    // Reabre a primeira regra e exclui via DELETE
+    const regraParaExcluirRow = container.querySelector('table.data-table tbody tr') as HTMLTableRowElement
+    regraParaExcluirRow.click()
+    await flushPromises()
+
+    const modalExcluir = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Regra da Esteira"]')
+    const btnExcluirRegra = Array.from(modalExcluir!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Excluir regra') as HTMLButtonElement
+    btnExcluirRegra.click()
+    await flushPromises()
+
+    const btnConfirmarExclusaoRegra = Array.from(modalExcluir!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Confirmar exclusão') as HTMLButtonElement
+    btnConfirmarExclusaoRegra.click()
+    await flushPromises()
+
+    expect(apiDeleteMock).toHaveBeenCalledWith('/admin/transicoes-fluxo/tr2')
   })
 
-  it('lista todas as plantas e exibe setores em 5 colunas sem coluna Tipo, permitindo editar tempo padrão', async () => {
+  it('lista plantas e setores com linhas clicáveis abrindo modal de ações sem botões repetidos', async () => {
     const confirmMock = vi.fn()
     window.confirm = confirmMock
 
@@ -320,39 +469,64 @@ describe('ConfiguracoesSistemaView', () => {
 
     expect(tables[1].textContent).toContain('Obrigatório')
     expect(tables[1].textContent).toContain('Condicional')
+    expect(tables[1].textContent).toContain('8h')
 
-    const inputTempoModelagem = container.querySelector('input[aria-label="Tempo padrão de Modelagem"]') as HTMLInputElement
-    expect(inputTempoModelagem.value).toBe('8')
-    inputTempoModelagem.value = '6'
-    inputTempoModelagem.dispatchEvent(new Event('input'))
+    // Clica na linha de Modelagem para editar Tempo Padrão no modal
+    const modelagemRow = tables[1].querySelector('tbody tr') as HTMLTableRowElement
+    modelagemRow.click()
     await flushPromises()
 
-    const btnSalvarTempo = Array.from(tables[1].querySelectorAll('button'))
-      .find((b) => b.textContent?.trim() === 'Salvar') as HTMLButtonElement
-    expect(btnSalvarTempo).toBeTruthy()
-    btnSalvarTempo.click()
+    const setorModal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Setor"]')
+    expect(setorModal).toBeTruthy()
+    const inputSlaModal = setorModal!.querySelector('#modal-setor-sla') as HTMLInputElement
+    expect(inputSlaModal.value).toBe('8')
+    inputSlaModal.value = '6'
+    inputSlaModal.dispatchEvent(new Event('input'))
     await flushPromises()
-    expect(apiPatchMock).toHaveBeenCalledWith('/admin/setores/s1', { slaPadraoMin: 360 })
+
+    const salvarSetorBtn = Array.from(setorModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Salvar alterações')) as HTMLButtonElement
+    salvarSetorBtn.click()
+    await flushPromises()
+    expect(apiPatchMock).toHaveBeenCalledWith(
+      '/admin/setores/s1',
+      expect.objectContaining({ slaPadraoMin: 360 }),
+    )
 
     apiPatchMock.mockClear()
 
-    const btnInativar = Array.from(tables[0].querySelectorAll('button'))
-      .find((b) => b.textContent?.trim() === 'Inativar') as HTMLButtonElement
-    expect(btnInativar).toBeTruthy()
+    // Clica na linha da planta Santo Estêvão para abrir modal e inativar com confirmação inline
+    const plantaRow = tables[0].querySelector('tbody tr') as HTMLTableRowElement
+    plantaRow.click()
+    await flushPromises()
 
-    confirmMock.mockReturnValueOnce(false)
+    const plantaModal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Planta Fabril"]')
+    expect(plantaModal).toBeTruthy()
+    const btnInativar = Array.from(plantaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Inativar') as HTMLButtonElement
     btnInativar.click()
+    await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
+
+    const btnCancelarInativacao = Array.from(plantaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Cancelar') as HTMLButtonElement
+    btnCancelarInativacao.click()
     await flushPromises()
     expect(apiPatchMock).not.toHaveBeenCalled()
 
-    confirmMock.mockReturnValueOnce(true)
-    btnInativar.click()
+    const btnInativar2 = Array.from(plantaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Inativar') as HTMLButtonElement
+    btnInativar2.click()
+    await flushPromises()
+    const btnConfirmarInativacao = Array.from(plantaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Confirmar inativação') as HTMLButtonElement
+    btnConfirmarInativacao.click()
     await flushPromises()
     expect(apiPatchMock).toHaveBeenCalledWith('/admin/plantas/p1', { ativo: false })
   })
 
-  it('separa Marcas em sub-aba própria e atualiza lista ao trocar de categoria em Catálogos e Marcas', async () => {
-    const confirmMock = vi.fn().mockReturnValue(true)
+  it('separa Marcas em sub-aba própria, abre modal ao clicar na linha e exibe erro 409 da API ao excluir', async () => {
+    const confirmMock = vi.fn()
     window.confirm = confirmMock
 
     container = document.createElement('div')
@@ -366,11 +540,9 @@ describe('ConfiguracoesSistemaView', () => {
     tabCatalogos.click()
     await flushPromises()
 
-    // Na categoria Subsetor de Corte, exibe Balancim e NÃO exibe a tabela de Marcas
     expect(container.textContent).toContain('Balancim')
     expect(container.textContent).not.toContain('Marca Alpha')
 
-    // Ao clicar na categoria Tipo de Setor, atualiza imediatamente para Final Race
     const subTabTipoSetor = Array.from(container.querySelectorAll('.category-tabs-bar button[role="tab"]'))
       .find((b) => b.textContent?.includes('Tipo de Setor')) as HTMLButtonElement
     subTabTipoSetor.click()
@@ -379,44 +551,82 @@ describe('ConfiguracoesSistemaView', () => {
     expect(container.textContent).not.toContain('Balancim')
     expect(container.textContent).not.toContain('Marca Alpha')
 
-    // Volta para Subsetor de Corte para testar inativação e exclusão de opção
     const subTabCorte = Array.from(container.querySelectorAll('.category-tabs-bar button[role="tab"]'))
       .find((b) => b.textContent?.includes('Subsetor de Corte')) as HTMLButtonElement
     subTabCorte.click()
     await flushPromises()
 
-    const inativarOpcaoBtn = Array.from(container.querySelectorAll('button'))
+    // Clica na linha de Balancim para abrir modal de ação
+    const opcaoRow = container.querySelector('table.data-table tbody tr') as HTMLTableRowElement
+    opcaoRow.click()
+    await flushPromises()
+
+    const opcaoModal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Opção do Catálogo"]')
+    expect(opcaoModal).toBeTruthy()
+    const inativarOpcaoBtn = Array.from(opcaoModal!.querySelectorAll('button'))
       .find((b) => b.textContent?.trim() === 'Inativar') as HTMLButtonElement
     inativarOpcaoBtn.click()
     await flushPromises()
+    const confirmarInativarOpcao = Array.from(opcaoModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Confirmar inativação') as HTMLButtonElement
+    confirmarInativarOpcao.click()
+    await flushPromises()
     expect(apiPatchMock).toHaveBeenCalledWith('/configuracoes/opcoes/op1', { ativo: false })
 
-    const excluirOpcaoBtn = Array.from(container.querySelectorAll('button'))
+    // Reabre para excluir opção
+    const opcaoRow2 = container.querySelector('table.data-table tbody tr') as HTMLTableRowElement
+    opcaoRow2.click()
+    await flushPromises()
+    const opcaoModal2 = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Opção do Catálogo"]')
+    const excluirOpcaoBtn = Array.from(opcaoModal2!.querySelectorAll('button'))
       .find((b) => b.textContent?.trim() === 'Excluir') as HTMLButtonElement
     excluirOpcaoBtn.click()
+    await flushPromises()
+    const confirmExclusaoOpcao = Array.from(opcaoModal2!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Confirmar exclusão') as HTMLButtonElement
+    confirmExclusaoOpcao.click()
     await flushPromises()
     expect(apiDeleteMock).toHaveBeenCalledWith('/configuracoes/opcoes/op1')
     expect(container.querySelector('table')?.textContent).not.toContain('Balancim')
 
-    // Clica na sub-aba Marcas e verifica tabela exclusiva de Marcas + ações
+    // Clica na sub-aba Marcas e testa clique na linha + erro 409 + exclusão
     const subTabMarcas = Array.from(container.querySelectorAll('.category-tabs-bar button[role="tab"]'))
       .find((b) => b.textContent?.includes('Marcas')) as HTMLButtonElement
     subTabMarcas.click()
     await flushPromises()
     expect(container.textContent).toContain('Marca Alpha')
 
-    const inativarMarcaBtn = Array.from(container.querySelectorAll('button'))
-      .find((b) => b.textContent?.trim() === 'Inativar') as HTMLButtonElement
-    inativarMarcaBtn.click()
+    const marcaRow = container.querySelector('table.data-table tbody tr') as HTMLTableRowElement
+    marcaRow.click()
     await flushPromises()
-    expect(apiPatchMock).toHaveBeenCalledWith('/admin/marcas/m1', { ativo: false })
+    const marcaModal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Marca"]')
+    expect(marcaModal).toBeTruthy()
 
-    const excluirMarcaBtn = Array.from(container.querySelectorAll('button'))
+    apiDeleteMock.mockRejectedValueOnce({
+      response: { status: 409, data: { error: 'Existem 2 modelos ativos usando esta marca.' } },
+    })
+
+    const excluirMarcaBtn = Array.from(marcaModal!.querySelectorAll('button'))
       .find((b) => b.textContent?.trim() === 'Excluir') as HTMLButtonElement
     excluirMarcaBtn.click()
     await flushPromises()
+    const confirmExclusaoMarcaFail = Array.from(marcaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Confirmar exclusão') as HTMLButtonElement
+    confirmExclusaoMarcaFail.click()
+    await flushPromises()
+    expect(marcaModal!.textContent).toContain('Existem 2 modelos ativos usando esta marca.')
+
+    const excluirMarcaBtn2 = Array.from(marcaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Excluir') as HTMLButtonElement
+    excluirMarcaBtn2.click()
+    await flushPromises()
+    const confirmExclusaoMarcaOk = Array.from(marcaModal!.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Confirmar exclusão') as HTMLButtonElement
+    confirmExclusaoMarcaOk.click()
+    await flushPromises()
     expect(apiDeleteMock).toHaveBeenCalledWith('/admin/marcas/m1')
     expect(container.querySelector('table')?.textContent).not.toContain('Marca Alpha')
+    expect(confirmMock).not.toHaveBeenCalled()
   })
 
   it('não dispara fallback para /admin/marcas quando /admin/marcas/gerenciamento retorna 401', async () => {
@@ -447,8 +657,9 @@ describe('BrandManagerModal', () => {
     container = null
   })
 
-  it('exclui marca via endpoint DELETE /admin/marcas/:id após confirmação', async () => {
-    window.confirm = vi.fn().mockReturnValue(true)
+  it('exclui marca via endpoint DELETE /admin/marcas/:id após confirmação no ConfirmModal e exibe erro 409 real', async () => {
+    const confirmMock = vi.fn()
+    window.confirm = confirmMock
 
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -456,11 +667,31 @@ describe('BrandManagerModal', () => {
     app.mount(container)
     await flushPromises()
 
+    apiDeleteMock.mockRejectedValueOnce({
+      response: { status: 409, data: { error: 'Existe 1 modelo ativo usando esta marca.' } },
+    })
+
     const btnExcluir = Array.from(document.body.querySelectorAll('button'))
       .find((b) => b.textContent?.trim() === 'Excluir') as HTMLButtonElement
     expect(btnExcluir).toBeTruthy()
 
     btnExcluir.click()
+    await flushPromises()
+    expect(confirmMock).not.toHaveBeenCalled()
+
+    const modalConfirm1 = Array.from(document.body.querySelectorAll('[role="alertdialog"] button'))
+      .find((b) => b.textContent?.trim() === 'Excluir') as HTMLButtonElement
+    expect(modalConfirm1.className).not.toContain('bg-red-600')
+    expect(modalConfirm1.className).toContain('bg-blue-600')
+    modalConfirm1.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Existe 1 modelo ativo usando esta marca.')
+
+    btnExcluir.click()
+    await flushPromises()
+    const modalConfirm2 = Array.from(document.body.querySelectorAll('[role="alertdialog"] button'))
+      .find((b) => b.textContent?.trim() === 'Excluir') as HTMLButtonElement
+    modalConfirm2.click()
     await flushPromises()
 
     expect(apiDeleteMock).toHaveBeenCalledWith('/admin/marcas/m1')

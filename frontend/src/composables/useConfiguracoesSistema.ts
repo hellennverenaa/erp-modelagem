@@ -34,6 +34,15 @@ export interface ConfigToast {
   message: string
 }
 
+export interface ConfirmDialogState {
+  show: boolean
+  title: string
+  message: string
+  confirmLabel: string
+  variant: 'primary' | 'danger'
+  loading: boolean
+}
+
 export function formatarDataAuditoria(dataStr?: string): string {
   if (!dataStr) return '-'
   try {
@@ -64,6 +73,13 @@ export function formatarSlaMinutos(min?: number | null): string {
   if (h > 0 && m > 0) return `${h}h ${String(m).padStart(2, '0')}m`
   if (h > 0) return `${h}h`
   return `${m}m`
+}
+
+export function formatarMinutosLimpo(valor: unknown): string {
+  const num = Number(valor)
+  if (!Number.isFinite(num)) return formatarValorVisual(valor)
+  if (num >= 60 && num % 60 === 0) return `${num / 60}h`
+  return `${num} min`
 }
 
 export function initSlaDraft(min?: number | null): SlaDraft {
@@ -105,30 +121,22 @@ const CONFIG_APRESENTACAO_MAP: Record<
   SLA_PADRAO_SETOR_MINUTOS: {
     titulo: 'Tempo padrão das etapas',
     descricao: 'Prazo padrão de referência utilizado quando o setor não possui tempo próprio definido.',
-    formatarValor: (valor) => {
-      const num = Number(valor)
-      if (isNaN(num)) return formatarValorVisual(valor)
-      return `${num} min (${formatarSlaMinutos(num)})`
-    },
+    formatarValor: formatarMinutosLimpo,
   },
   SLA_TOLERANCIA_ATRASO_MINUTOS: {
     titulo: 'Tolerância de atraso',
     descricao: 'Margem extra em minutos antes de sinalizar que o lote entrou em atraso crítico.',
-    formatarValor: (valor) => {
-      const num = Number(valor)
-      if (isNaN(num)) return formatarValorVisual(valor)
-      return `${num} min`
-    },
+    formatarValor: formatarMinutosLimpo,
   },
   OCORRENCIA_GRAVE_PAUSA_SLA: {
     titulo: 'Pausar tempo em ocorrência grave',
     descricao: 'Pausa automaticamente a contagem do prazo da etapa enquanto houver ocorrência grave aberta.',
-    formatarValor: (valor) => (valor ? 'Sim — Pausa o tempo' : 'Não — Continua contando'),
+    formatarValor: (valor) => (valor ? 'Sim' : 'Não'),
   },
   QUALIDADE_CHECKLIST_BLOQUEANTE: {
     titulo: 'Bloquear avanço se qualidade reprovar',
     descricao: 'Impede que o lote avance para o próximo setor quando o checklist de qualidade reprovar.',
-    formatarValor: (valor) => (valor ? 'Sim — Bloqueia avanço' : 'Não — Permite avanço'),
+    formatarValor: (valor) => (valor ? 'Sim' : 'Não'),
   },
 }
 
@@ -158,9 +166,11 @@ export function apresentarConfiguracao(
     valorFormatado:
       config.tipo === 'boolean'
         ? config.valorJson
-          ? 'Ativado'
-          : 'Desativado'
-        : formatarValorVisual(config.valorJson),
+          ? 'Sim'
+          : 'Não'
+        : config.tipo === 'number' && config.chave.toUpperCase().includes('MINUTOS')
+          ? formatarMinutosLimpo(config.valorJson)
+          : formatarValorVisual(config.valorJson),
   }
 }
 
@@ -275,6 +285,46 @@ export function useConfiguracoesSistema() {
   const novaOpcaoOrdem = ref<number | null>(null)
   const novaOpcaoError = ref('')
 
+  const confirmDialog = ref<ConfirmDialogState>({
+    show: false,
+    title: '',
+    message: '',
+    confirmLabel: 'Confirmar',
+    variant: 'primary',
+    loading: false,
+  })
+  let pendingConfirmAction: (() => Promise<void>) | null = null
+
+  function abrirConfirmacao(
+    opts: Omit<ConfirmDialogState, 'show' | 'loading'>,
+    onConfirm: () => Promise<void>,
+  ) {
+    pendingConfirmAction = onConfirm
+    confirmDialog.value = {
+      ...opts,
+      show: true,
+      loading: false,
+    }
+  }
+
+  function cancelarConfirmacao() {
+    if (confirmDialog.value.loading) return
+    confirmDialog.value.show = false
+    pendingConfirmAction = null
+  }
+
+  async function confirmarAcao() {
+    if (!pendingConfirmAction || confirmDialog.value.loading) return
+    confirmDialog.value.loading = true
+    try {
+      await pendingConfirmAction()
+    } finally {
+      confirmDialog.value.loading = false
+      confirmDialog.value.show = false
+      pendingConfirmAction = null
+    }
+  }
+
   const podeEditar = computed(() => {
     return (
       authStore.isAdminAutomacao.value ||
@@ -330,6 +380,13 @@ export function useConfiguracoesSistema() {
         ),
       }))
       plantas.value = plantasRes
+      if (isAdminAutomacao.value && !plantaFiltroSetores.value && plantasRes.length > 0) {
+        const plantaUsuario = authStore.user.value?.plantaId
+        const encontrada = plantaUsuario && plantasRes.some((p) => p.id === plantaUsuario)
+        plantaFiltroSetores.value = encontrada
+          ? plantaUsuario
+          : (plantasRes.find((p) => p.ativo)?.id ?? plantasRes[0].id)
+      }
       setores.value = setoresRes
       marcas.value = marcasRes
       const drafts: Record<string, SlaDraft> = {}
@@ -366,6 +423,21 @@ export function useConfiguracoesSistema() {
     return configuracoes.value.filter((c) => ['sla', 'qualidade'].includes(c.categoria))
   })
 
+  const parametrosAgrupados = computed(() => {
+    const grupos = new Map<string, ConfiguracaoSistemaItem[]>()
+    for (const config of configuracoes.value) {
+      const cat = (config.categoria || 'geral').toLowerCase()
+      const lista = grupos.get(cat) ?? []
+      lista.push(config)
+      grupos.set(cat, lista)
+    }
+    return Array.from(grupos.entries()).map(([categoria, items]) => ({
+      categoria,
+      titulo: obterLabelCategoria(categoria),
+      items,
+    }))
+  })
+
   const transicoesFiltradas = computed(() => {
     const q = searchFluxo.value.trim().toLowerCase()
     if (!q) return transicoes.value
@@ -380,6 +452,23 @@ export function useConfiguracoesSistema() {
         formatarPermissaoFluxo(t.permissaoNecessaria).toLowerCase().includes(q) ||
         (t.descricao && t.descricao.toLowerCase().includes(q))
     )
+  })
+
+  const etapasDisponiveis = computed(() => {
+    const set = new Set<string>()
+    for (const t of transicoes.value) {
+      if (t.statusOrigem) set.add(t.statusOrigem)
+      if (t.statusDestino) set.add(t.statusDestino)
+    }
+    return Array.from(set).sort()
+  })
+
+  const permissoesDisponiveis = computed(() => {
+    const set = new Set<string>()
+    for (const t of transicoes.value) {
+      if (t.permissaoNecessaria) set.add(t.permissaoNecessaria)
+    }
+    return Array.from(set).sort()
   })
 
   const isMarcasTab = computed(() => selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG)
@@ -482,20 +571,27 @@ export function useConfiguracoesSistema() {
     if (!podeEditar.value || mutatingPlantaId.value === planta.id) return
     const novoStatus = !planta.ativo
     const acao = novoStatus ? 'ativar' : 'inativar'
-    if (typeof window !== 'undefined' && !window.confirm(`Deseja ${acao} a planta "${planta.nome}"?`)) {
-      return
-    }
-    mutatingPlantaId.value = planta.id
-    try {
-      await configuracoesSistemaService.atualizarPlanta(planta.id, { ativo: novoStatus })
-      planta.ativo = novoStatus
-      configStore.invalidatePlantas()
-      addToast('success', `Planta "${planta.nome}" ${novoStatus ? 'ativada' : 'inativada'} com sucesso.`)
-    } catch (err: any) {
-      addToast('error', err?.response?.data?.error || 'Falha ao atualizar status da planta.')
-    } finally {
-      mutatingPlantaId.value = null
-    }
+    abrirConfirmacao(
+      {
+        title: novoStatus ? 'Ativar planta' : 'Inativar planta',
+        message: `Deseja ${acao} a planta "${planta.nome}"?`,
+        confirmLabel: novoStatus ? 'Ativar' : 'Inativar',
+        variant: 'primary',
+      },
+      async () => {
+        mutatingPlantaId.value = planta.id
+        try {
+          await configuracoesSistemaService.atualizarPlanta(planta.id, { ativo: novoStatus })
+          planta.ativo = novoStatus
+          configStore.invalidatePlantas()
+          addToast('success', `Planta "${planta.nome}" ${novoStatus ? 'ativada' : 'inativada'} com sucesso.`)
+        } catch (err: any) {
+          addToast('error', err?.response?.data?.error || err?.response?.data?.message || 'Falha ao atualizar status da planta.')
+        } finally {
+          mutatingPlantaId.value = null
+        }
+      },
+    )
   }
 
   async function toggleStatusSetor(setor: SetorItem) {
@@ -615,28 +711,38 @@ export function useConfiguracoesSistema() {
 
   async function excluirOpcao(opcao: ConfigOpcaoItem) {
     if (!podeEditar.value || mutatingOpcaoId.value === opcao.id) return
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm(`Deseja excluir a opção "${opcao.label}"? Esta ação não pode ser desfeita.`)
-    ) {
-      return
-    }
-    mutatingOpcaoId.value = opcao.id
-    try {
-      await configuracoesSistemaService.excluirOpcao(opcao.id)
-      const slugAtivo = selectedCategoriaSlug.value
-      categorias.value = categorias.value.map((cat) =>
-        cat.slug === slugAtivo
-          ? { ...cat, opcoes: (cat.opcoes ?? []).filter((item) => item.id !== opcao.id) }
-          : cat
-      )
-      configStore.invalidateMaquinasCorte()
-      addToast('success', `Opção "${opcao.label}" excluída com sucesso.`)
-    } catch (err: any) {
-      addToast('error', err?.response?.data?.error || 'Não foi possível excluir a opção auxiliar.')
-    } finally {
-      mutatingOpcaoId.value = null
-    }
+    abrirConfirmacao(
+      {
+        title: 'Excluir opção',
+        message: `Deseja excluir a opção "${opcao.label}"? Esta ação não pode ser desfeita.`,
+        confirmLabel: 'Excluir',
+        variant: 'danger',
+      },
+      async () => {
+        mutatingOpcaoId.value = opcao.id
+        try {
+          await configuracoesSistemaService.excluirOpcao(opcao.id)
+          const slugAtivo = selectedCategoriaSlug.value
+          categorias.value = categorias.value.map((cat) =>
+            cat.slug === slugAtivo
+              ? { ...cat, opcoes: (cat.opcoes ?? []).filter((item) => item.id !== opcao.id) }
+              : cat
+          )
+          configStore.invalidateMaquinasCorte()
+          addToast('success', `Opção "${opcao.label}" excluída com sucesso.`)
+        } catch (err: any) {
+          addToast(
+            'error',
+            err?.response?.data?.error ||
+              err?.response?.data?.message ||
+              err?.message ||
+              'Não foi possível excluir a opção auxiliar.',
+          )
+        } finally {
+          mutatingOpcaoId.value = null
+        }
+      },
+    )
   }
 
   function abrirModalNovaOpcao() {
@@ -709,29 +815,289 @@ export function useConfiguracoesSistema() {
 
   async function excluirMarca(marca: MarcaItem) {
     if (!podeEditar.value || mutatingMarcaId.value === marca.id) return
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm(`Deseja excluir a marca "${marca.nome}"? Esta ação não pode ser desfeita.`)
-    ) {
-      return
-    }
-    mutatingMarcaId.value = marca.id
-    try {
-      await configuracoesSistemaService.excluirMarca(marca.id)
-      marcas.value = marcas.value.filter((item) => item.id !== marca.id)
-      configStore.invalidateMarcas()
-      addToast('success', `Marca "${marca.nome}" excluída com sucesso.`)
-    } catch (err: any) {
-      addToast('error', err?.response?.data?.error || 'Não foi possível excluir a marca.')
-    } finally {
-      mutatingMarcaId.value = null
-    }
+    abrirConfirmacao(
+      {
+        title: 'Excluir marca',
+        message: `Deseja excluir a marca "${marca.nome}"? Esta ação não pode ser desfeita.`,
+        confirmLabel: 'Excluir',
+        variant: 'danger',
+      },
+      async () => {
+        mutatingMarcaId.value = marca.id
+        try {
+          await configuracoesSistemaService.excluirMarca(marca.id)
+          marcas.value = marcas.value.filter((item) => item.id !== marca.id)
+          configStore.invalidateMarcas()
+          addToast('success', `Marca "${marca.nome}" excluída com sucesso.`)
+        } catch (err: any) {
+          addToast(
+            'error',
+            err?.response?.data?.error ||
+              err?.response?.data?.message ||
+              err?.message ||
+              'Não foi possível excluir a marca.',
+          )
+        } finally {
+          mutatingMarcaId.value = null
+        }
+      },
+    )
   }
 
   async function recarregarMarcas() {
     configStore.invalidateMarcas()
     marcas.value = await configuracoesSistemaService.listarMarcas().catch(() => [])
     addToast('success', 'Lista de marcas atualizada.')
+  }
+
+  async function salvarPlanta(
+    planta: PlantaItem,
+    payload: Partial<Pick<PlantaItem, 'nome' | 'endereco' | 'cidade' | 'estado' | 'ativo'>>,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar plantas.' }
+    mutatingPlantaId.value = planta.id
+    try {
+      const res = await configuracoesSistemaService.atualizarPlanta(planta.id, payload)
+      if (res?.planta) {
+        Object.assign(planta, res.planta)
+      } else {
+        Object.assign(planta, payload)
+      }
+      configStore.invalidatePlantas()
+      addToast('success', `Planta "${planta.nome}" atualizada com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Falha ao atualizar planta.'
+      return { ok: false, error }
+    } finally {
+      mutatingPlantaId.value = null
+    }
+  }
+
+  async function salvarSetor(
+    setor: SetorItem,
+    payload: Partial<Pick<SetorItem, 'nome' | 'ordemFluxo' | 'isCondicional' | 'ativo' | 'slaPadraoMin'>>,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar setores.' }
+    mutatingSetorId.value = setor.id
+    try {
+      const res = await configuracoesSistemaService.atualizarSetor(setor.id, payload)
+      if (res?.setor) {
+        Object.assign(setor, res.setor)
+      } else {
+        Object.assign(setor, payload)
+      }
+      slaDrafts.value = {
+        ...slaDrafts.value,
+        [setor.id]: initSlaDraft(setor.slaPadraoMin),
+      }
+      configStore.invalidateSetores()
+      addToast('success', `Setor "${setor.nome}" atualizado com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Falha ao atualizar setor.'
+      return { ok: false, error }
+    } finally {
+      mutatingSetorId.value = null
+    }
+  }
+
+  async function salvarOpcao(
+    opcao: ConfigOpcaoItem,
+    payload: { label?: string; ativo?: boolean; ordem?: number },
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar opções.' }
+    mutatingOpcaoId.value = opcao.id
+    try {
+      const res = await configuracoesSistemaService.atualizarOpcao(opcao.id, payload)
+      if (res?.opcao) {
+        Object.assign(opcao, res.opcao)
+      } else {
+        Object.assign(opcao, payload)
+      }
+      categorias.value = categorias.value.map((cat) =>
+        cat.id === opcao.categoriaId
+          ? {
+              ...cat,
+              opcoes: [...(cat.opcoes ?? [])].sort(
+                (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR'),
+              ),
+            }
+          : cat,
+      )
+      configStore.invalidateMaquinasCorte()
+      addToast('success', `Opção "${opcao.label}" atualizada com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Falha ao atualizar opção auxiliar.'
+      return { ok: false, error }
+    } finally {
+      mutatingOpcaoId.value = null
+    }
+  }
+
+  async function excluirOpcaoDireto(opcao: ConfigOpcaoItem): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para excluir opções.' }
+    mutatingOpcaoId.value = opcao.id
+    try {
+      await configuracoesSistemaService.excluirOpcao(opcao.id)
+      const slugAtivo = selectedCategoriaSlug.value
+      categorias.value = categorias.value.map((cat) =>
+        cat.slug === slugAtivo
+          ? { ...cat, opcoes: (cat.opcoes ?? []).filter((item) => item.id !== opcao.id) }
+          : cat,
+      )
+      configStore.invalidateMaquinasCorte()
+      addToast('success', `Opção "${opcao.label}" excluída com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        err?.message ||
+        'Não foi possível excluir a opção auxiliar.'
+      return { ok: false, error }
+    } finally {
+      mutatingOpcaoId.value = null
+    }
+  }
+
+  async function salvarMarca(
+    marca: MarcaItem,
+    payload: { nome?: string; ativo?: boolean },
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar marcas.' }
+    mutatingMarcaId.value = marca.id
+    try {
+      const res = await configuracoesSistemaService.atualizarMarca(marca.id, payload)
+      if (res && typeof res === 'object' && 'id' in res) {
+        Object.assign(marca, res)
+      } else {
+        Object.assign(marca, payload)
+      }
+      configStore.invalidateMarcas()
+      addToast('success', `Marca "${marca.nome}" atualizada com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Não foi possível atualizar a marca.'
+      return { ok: false, error }
+    } finally {
+      mutatingMarcaId.value = null
+    }
+  }
+
+  async function excluirMarcaDireto(marca: MarcaItem): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para excluir marcas.' }
+    mutatingMarcaId.value = marca.id
+    try {
+      await configuracoesSistemaService.excluirMarca(marca.id)
+      marcas.value = marcas.value.filter((item) => item.id !== marca.id)
+      configStore.invalidateMarcas()
+      addToast('success', `Marca "${marca.nome}" excluída com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        err?.message ||
+        'Não foi possível excluir a marca.'
+      return { ok: false, error }
+    } finally {
+      mutatingMarcaId.value = null
+    }
+  }
+
+  async function salvarTransicao(
+    transicao: TransicaoFluxoItem,
+    payload: Partial<Pick<TransicaoFluxoItem, 'ativo' | 'exigeChecklist' | 'bloqueiaSeDivergencia' | 'descricao' | 'ordem'>>,
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar regras da esteira.' }
+    mutatingTransicaoId.value = transicao.id
+    try {
+      const res = await configuracoesSistemaService.atualizarTransicao(transicao.id, payload)
+      if (res?.transicao) {
+        Object.assign(transicao, res.transicao)
+      } else {
+        Object.assign(transicao, payload)
+      }
+      transicoes.value = [...transicoes.value].sort(
+        (a, b) => a.ordem - b.ordem || a.statusOrigem.localeCompare(b.statusOrigem, 'pt-BR'),
+      )
+      addToast('success', `Regra "${formatarIdentificadorFluxo(transicao.acaoNecessaria)}" atualizada.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Falha ao atualizar regra da esteira.'
+      return { ok: false, error }
+    } finally {
+      mutatingTransicaoId.value = null
+    }
+  }
+
+  async function criarTransicao(payload: {
+    statusOrigem: string
+    statusDestino: string
+    acaoNecessaria: string
+    permissaoNecessaria?: string | null
+    exigeChecklist?: boolean
+    bloqueiaSeDivergencia?: boolean
+    descricao?: string | null
+    ordem?: number
+    ativo?: boolean
+  }): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para criar regras da esteira.' }
+    saving.value = true
+    try {
+      const res = await configuracoesSistemaService.criarTransicao(payload)
+      if (res?.transicao) {
+        transicoes.value = [...transicoes.value, res.transicao].sort(
+          (a, b) => a.ordem - b.ordem || a.statusOrigem.localeCompare(b.statusOrigem, 'pt-BR'),
+        )
+      }
+      addToast('success', 'Nova regra da esteira cadastrada com sucesso.')
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Falha ao cadastrar regra da esteira.'
+      return { ok: false, error }
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function excluirTransicao(transicao: TransicaoFluxoItem): Promise<{ ok: boolean; error?: string }> {
+    if (!podeEditar.value) return { ok: false, error: 'Sem permissão para excluir regras da esteira.' }
+    mutatingTransicaoId.value = transicao.id
+    try {
+      await configuracoesSistemaService.excluirTransicao(transicao.id)
+      transicoes.value = transicoes.value.filter((item) => item.id !== transicao.id)
+      addToast('success', `Regra "${formatarIdentificadorFluxo(transicao.acaoNecessaria)}" excluída com sucesso.`)
+      return { ok: true }
+    } catch (err: any) {
+      const error =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        'Não foi possível excluir a regra da esteira.'
+      return { ok: false, error }
+    } finally {
+      mutatingTransicaoId.value = null
+    }
   }
 
   return {
@@ -772,7 +1138,10 @@ export function useConfiguracoesSistema() {
     podeEditar,
     configsGerais,
     configsSlasQualidade,
+    parametrosAgrupados,
     transicoesFiltradas,
+    etapasDisponiveis,
+    permissoesDisponiveis,
     categoriaAtiva,
     opcoesCategoriaAtiva,
     carregarTodosDados,
@@ -803,5 +1172,17 @@ export function useConfiguracoesSistema() {
     toggleStatusMarca,
     excluirMarca,
     recarregarMarcas,
+    salvarPlanta,
+    salvarSetor,
+    salvarOpcao,
+    excluirOpcaoDireto,
+    salvarMarca,
+    excluirMarcaDireto,
+    salvarTransicao,
+    criarTransicao,
+    excluirTransicao,
+    confirmDialog,
+    cancelarConfirmacao,
+    confirmarAcao,
   }
 }
