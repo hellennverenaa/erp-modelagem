@@ -1,7 +1,6 @@
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { io, Socket } from 'socket.io-client'
-import { gsap } from 'gsap'
 import api, {
   expireAuthSession,
   getApiOrigin,
@@ -78,8 +77,38 @@ export interface OrdemOP {
   historico: RastreamentoItem[]
   nodesCx: NodeTrackItem[]
   nodesLp: NodeTrackItem[]
-  svgPathCx: string
-  svgPathLp: string
+}
+
+export const MAX_VISIBLE_TRACK_STEPS = 4
+export const TV_ROTATION_INTERVAL_MS = 15000
+
+export function isNodeCompleted(node: NodeTrackItem): boolean {
+  return node.status === 'CONCLUIDO' || Boolean(node.dataSaida)
+}
+
+export function partitionTrackNodes(
+  nodes: NodeTrackItem[],
+  maxVisible = MAX_VISIBLE_TRACK_STEPS
+): { hiddenCompletedNodes: NodeTrackItem[]; visibleNodes: NodeTrackItem[] } {
+  if (nodes.length <= maxVisible) {
+    return { hiddenCompletedNodes: [], visibleNodes: nodes }
+  }
+
+  const excess = nodes.length - maxVisible
+  const hiddenCompletedNodes: NodeTrackItem[] = []
+
+  for (let i = 0; i < excess; i++) {
+    const node = nodes[i]
+    if (!isNodeCompleted(node)) {
+      break
+    }
+    hiddenCompletedNodes.push(node)
+  }
+
+  return {
+    hiddenCompletedNodes,
+    visibleNodes: nodes.slice(hiddenCompletedNodes.length),
+  }
 }
 
 export interface AuditNodeSelection {
@@ -166,27 +195,24 @@ export function useRastreamentoTv() {
   const now = ref(new Date())
 
   const selectedAuditNode = ref<AuditNodeSelection | null>(null)
+  const expandedTracks = ref<Record<string, boolean>>({})
+  const tvCurrentIndex = ref(0)
+  const tvAutoRotatePaused = ref(false)
 
   let socket: Socket | null = null
   let timerInterval: ReturnType<typeof setInterval> | null = null
+  let tvRotationInterval: ReturnType<typeof setInterval> | null = null
   let socketRefreshTimer: ReturnType<typeof setTimeout> | null = null
   let wsDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let fetchAbortController: AbortController | null = null
   let socketRefreshInProgress = false
 
-  const nodeRefs = ref<Record<string, HTMLElement>>({})
-  const svgLineRefs = ref<Record<string, SVGPathElement>>({})
-
-  function setNodeRef(el: any, key: string) {
-    if (el) {
-      nodeRefs.value[key] = el as HTMLElement
-    }
+  function isTrackExpanded(trackKey: string): boolean {
+    return Boolean(expandedTracks.value[trackKey])
   }
 
-  function setSvgLineRef(el: any, key: string) {
-    if (el) {
-      svgLineRefs.value[key] = el as SVGPathElement
-    }
+  function toggleTrackExpanded(trackKey: string): void {
+    expandedTracks.value[trackKey] = !expandedTracks.value[trackKey]
   }
 
   function openAuditDrawer(node: NodeTrackItem, opCodigo: string, modeloNome: string) {
@@ -207,6 +233,26 @@ export function useRastreamentoTv() {
       }
     })
   })
+
+  const activeTvOrdem = computed(
+    () => sortedOrdens.value[tvCurrentIndex.value] ?? sortedOrdens.value[0] ?? null
+  )
+
+  function nextTvOrdem() {
+    const total = sortedOrdens.value.length
+    if (total <= 1) return
+    tvCurrentIndex.value = (tvCurrentIndex.value + 1) % total
+  }
+
+  function prevTvOrdem() {
+    const total = sortedOrdens.value.length
+    if (total <= 1) return
+    tvCurrentIndex.value = (tvCurrentIndex.value - 1 + total) % total
+  }
+
+  function toggleTvAutoRotate() {
+    tvAutoRotatePaused.value = !tvAutoRotatePaused.value
+  }
 
   function getElapsedTimeInfo(node: NodeTrackItem) {
     if (!node.dataEntrada) return { text: 'Aguardando entrada', isOverdue: false, totalMins: 0 }
@@ -235,91 +281,6 @@ export function useRastreamentoTv() {
       wsDebounceTimer = null
       void fetchOrdensEPosicoes()
     }, 350)
-  }
-
-  function calculateTrackPath(nodes: NodeTrackItem[]): string {
-    if (nodes.length < 2) return ''
-    const segments: Array<{ x1: number; y1: number; x2: number; y2: number }> = []
-
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const nodeA = nodes[i]
-      const nodeB = nodes[i + 1]
-      const elA = nodeRefs.value[nodeA.key]
-      const elB = nodeRefs.value[nodeB.key]
-
-      if (elA && elB && elA.offsetParent) {
-        const containerRect = (elA.offsetParent as HTMLElement).getBoundingClientRect()
-        const rectA = elA.getBoundingClientRect()
-        const rectB = elB.getBoundingClientRect()
-
-        const x1 = rectA.right - containerRect.left
-        const y1 = rectA.top - containerRect.top + rectA.height / 2
-        const x2 = rectB.left - containerRect.left
-        const y2 = rectB.top - containerRect.top + rectB.height / 2
-
-        segments.push({ x1, y1, x2, y2 })
-      }
-    }
-
-    if (segments.length === 0) return ''
-
-    let path = `M ${segments[0].x1} ${segments[0].y1}`
-    for (const seg of segments) {
-      const dx = Math.abs(seg.x2 - seg.x1)
-      const cx1 = seg.x1 + Math.max(dx * 0.4, 20)
-      const cy1 = seg.y1
-      const cx2 = seg.x2 - Math.max(dx * 0.4, 20)
-      const cy2 = seg.y2
-
-      path += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${seg.x2} ${seg.y2}`
-    }
-    return path
-  }
-
-  function animateSvgPathsAndCards() {
-    Object.values(svgLineRefs.value).forEach((lineEl) => {
-      if (!lineEl) return
-      try {
-        const length = lineEl.getTotalLength()
-        if (length <= 0) return
-        gsap.killTweensOf(lineEl)
-        gsap.set(lineEl, { strokeDasharray: length, strokeDashoffset: length })
-        gsap.to(lineEl, {
-          strokeDashoffset: 0,
-          duration: 1.4,
-          ease: 'cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-        })
-      } catch {
-        // Fallback silencioso
-      }
-    })
-
-    gsap.fromTo(
-      '.dynamic-node-card',
-      { scale: 0.85, opacity: 0 },
-      {
-        scale: 1,
-        opacity: 1,
-        duration: 0.6,
-        stagger: 0.06,
-        ease: 'cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-      }
-    )
-  }
-
-  const updateConnectorLines = () => {
-    nextTick(() => {
-      requestAnimationFrame(() => {
-        for (const o of ordens.value) {
-          o.svgPathCx = calculateTrackPath(o.nodesCx)
-          o.svgPathLp = calculateTrackPath(o.nodesLp)
-        }
-
-        nextTick(() => {
-          animateSvgPathsAndCards()
-        })
-      })
-    })
   }
 
   async function fetchOrdensEPosicoes() {
@@ -375,8 +336,6 @@ export function useRastreamentoTv() {
             historico: hist,
             nodesCx: [],
             nodesLp: [],
-            svgPathCx: '',
-            svgPathLp: '',
           }
         }
 
@@ -450,8 +409,6 @@ export function useRastreamentoTv() {
           historico: hist,
           nodesCx,
           nodesLp,
-          svgPathCx: '',
-          svgPathLp: '',
         }
       })
 
@@ -465,7 +422,6 @@ export function useRastreamentoTv() {
       console.error('[RastreamentoOrdemView] Erro ao carregar ordens:', err)
     } finally {
       loading.value = false
-      updateConnectorLines()
     }
   }
 
@@ -550,9 +506,14 @@ export function useRastreamentoTv() {
     })
   }
 
-  function handleResize() {
-    updateConnectorLines()
-  }
+  watch(
+    () => sortedOrdens.value.length,
+    (len) => {
+      if (len === 0 || tvCurrentIndex.value >= len) {
+        tvCurrentIndex.value = 0
+      }
+    }
+  )
 
   watch(selectedOrdemId, (newId) => {
     if (newId && newId !== route.params.ordemTesteId) {
@@ -566,7 +527,16 @@ export function useRastreamentoTv() {
     timerInterval = setInterval(() => {
       now.value = new Date()
     }, 1000)
-    window.addEventListener('resize', handleResize)
+    tvRotationInterval = setInterval(() => {
+      if (
+        isTvMode.value &&
+        !tvAutoRotatePaused.value &&
+        !selectedAuditNode.value &&
+        sortedOrdens.value.length > 1
+      ) {
+        nextTvOrdem()
+      }
+    }, TV_ROTATION_INTERVAL_MS)
   })
 
   onUnmounted(() => {
@@ -587,8 +557,10 @@ export function useRastreamentoTv() {
     if (timerInterval) {
       clearInterval(timerInterval)
     }
-    window.removeEventListener('resize', handleResize)
-    gsap.killTweensOf('*')
+    if (tvRotationInterval) {
+      clearInterval(tvRotationInterval)
+      tvRotationInterval = null
+    }
   })
 
   return {
@@ -600,8 +572,14 @@ export function useRastreamentoTv() {
     now,
     selectedAuditNode,
     sortedOrdens,
-    setNodeRef,
-    setSvgLineRef,
+    tvCurrentIndex,
+    tvAutoRotatePaused,
+    activeTvOrdem,
+    nextTvOrdem,
+    prevTvOrdem,
+    toggleTvAutoRotate,
+    isTrackExpanded,
+    toggleTrackExpanded,
     openAuditDrawer,
     closeAuditDrawer,
     fetchOrdensEPosicoes,
@@ -610,6 +588,5 @@ export function useRastreamentoTv() {
     formatPrazoSetor,
     formatEstacao,
     getElapsedTimeInfo,
-    updateConnectorLines,
   }
 }
