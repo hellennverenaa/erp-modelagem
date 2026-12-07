@@ -106,6 +106,7 @@ WITH eventos AS (
         WHEN 'MARCA_REATIVADA_AUTOMATICAMENTE' THEN 'Marca reativada automaticamente'
         WHEN 'RBAC_PERFIL_CRIADO' THEN 'Perfil RBAC criado'
         WHEN 'RBAC_PERFIL_ATUALIZADO' THEN 'Perfil RBAC atualizado'
+        WHEN 'RBAC_PERFIL_EXCLUIDO' THEN 'Perfil RBAC excluído'
         WHEN 'RBAC_PERMISSAO_ALTERADA' THEN 'Permissão RBAC alterada'
         WHEN 'RBAC_USUARIO_ATUALIZADO' THEN 'Perfil/setor de usuário atualizado'
         WHEN 'RBAC_USUARIO_PAUSA_SLA_ALTERADA' THEN 'Permissão de pausa de SLA alterada'
@@ -942,6 +943,7 @@ function rotularAcao(acao: string): string {
     MARCA_INATIVADA: 'Marca inativada',
     RBAC_PERFIL_CRIADO: 'Perfil RBAC criado',
     RBAC_PERFIL_ATUALIZADO: 'Perfil RBAC atualizado',
+    RBAC_PERFIL_EXCLUIDO: 'Perfil RBAC excluído',
     RBAC_PERMISSAO_ALTERADA: 'Permissão RBAC alterada',
     RBAC_USUARIO_ATUALIZADO: 'Perfil/setor de usuário atualizado',
     RBAC_USUARIO_PAUSA_SLA_ALTERADA: 'Permissão de pausa de SLA alterada',

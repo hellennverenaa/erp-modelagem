@@ -161,6 +161,7 @@ export class AdminController {
 
       const salvo = await AdminRbacService.criarPerfil(body, {
         usuarioId: req.user?.userId,
+        plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
@@ -184,6 +185,7 @@ export class AdminController {
 
       const salvo = await AdminRbacService.atualizarPerfil(id, body, {
         usuarioId: req.user?.userId,
+        plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
@@ -193,6 +195,27 @@ export class AdminController {
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil:');
       return res.status(500).json({ error: 'Erro ao atualizar perfil.' });
+    }
+  }
+
+  public async deletePerfil(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+
+      const perfil = await AdminRbacService.excluirPerfil(id, {
+        usuarioId: req.user?.userId,
+        plantaId: req.user?.plantaId ?? null,
+        ipAddress: req.ip || null,
+        isAutomationActor: isAutomationActor(req),
+      });
+      return res.json({ mensagem: 'Perfil excluído com sucesso.', perfil });
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
+      if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao excluir perfil:');
+      return res.status(500).json({ error: 'Erro ao excluir perfil.' });
     }
   }
 
@@ -715,6 +738,7 @@ export class AdminController {
     try {
       const savedItems = await AdminRbacService.atualizarPermissoes([...normalizedItems.values()], {
         usuarioId: req.user?.userId,
+        plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: automationActor,
       });
@@ -731,16 +755,22 @@ export class AdminController {
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
-      const { perfilId, setorId } =
+      const { perfilId, setorId, plantaId, ativo } =
         (res.locals?.validated?.body as UpdateUsuarioPerfilBody | undefined) ??
         updateUsuarioPerfilBodySchema.parse(req.body ?? {});
 
-      const atualizado = await AdminRbacService.atualizarPerfilUsuario(id, perfilId, setorId, {
-        usuarioId: req.user?.userId,
-        plantaId: resolvePlantaScope(req),
-        ipAddress: req.ip || null,
-        isAutomationActor: isAutomationActor(req),
-      });
+      const atualizado = await AdminRbacService.atualizarPerfilUsuario(
+        id,
+        perfilId,
+        setorId,
+        {
+          usuarioId: req.user?.userId,
+          plantaId: resolvePlantaScope(req),
+          ipAddress: req.ip || null,
+          isAutomationActor: isAutomationActor(req),
+        },
+        { plantaId, ativo },
+      );
 
       return res.json({
         message: 'Perfil do usuário atualizado com sucesso.',
@@ -750,6 +780,8 @@ export class AdminController {
           usuario: atualizado.usuario,
           perfilId: atualizado.perfilId,
           setorId: atualizado.setorId,
+          plantaId: atualizado.plantaId,
+          ativo: atualizado.ativo,
         },
       });
     } catch (error: any) {

@@ -158,6 +158,34 @@ router.patch(
 
 /**
  * @swagger
+ * /api/admin/perfis/{id}:
+ *   delete:
+ *     summary: Exclui um perfil customizado sem colaboradores vinculados
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Perfil excluído }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403: { description: Acesso restrito a administradores }
+ *       404: { description: Perfil não encontrado }
+ *       409: { description: Perfil protegido ou possui usuários vinculados }
+ */
+router.delete(
+  '/perfis/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.deletePerfil,
+);
+
+/**
+ * @swagger
  * /api/admin/setores:
  *   get:
  *     summary: Lista todos os setores do sistema

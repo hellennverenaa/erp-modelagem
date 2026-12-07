@@ -4,6 +4,7 @@ import { Perfil } from '../entities/Perfil';
 import { Usuario } from '../entities/Usuario';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { Setor } from '../entities/Setor';
+import { Planta } from '../entities/Planta';
 import { AuditLog } from '../entities/AuditLog';
 import { PERFIL_ADMIN_AUTOMACAO, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiPermissao } from './rbac.service';
@@ -236,6 +237,81 @@ export class AdminRbacService {
   }
 
   /**
+   * Exclui permanentemente um perfil customizado sem colaboradores vinculados e grava auditoria.
+   */
+  public static async excluirPerfil(
+    id: string,
+    contexto: ContextoAuditoria
+  ): Promise<{ id: string; nome: string }> {
+    const perfilRepo = AppDataSource.getRepository(Perfil);
+    const perfil = await perfilRepo.findOne({ where: { id } });
+    if (!perfil) {
+      throw new AdminRbacError('Perfil não encontrado.', 404, 'PERFIL_NOT_FOUND');
+    }
+
+    if (!contexto.isAutomationActor && perfil.nome === PERFIL_ADMIN_AUTOMACAO) {
+      throw new AdminRbacError(
+        'O perfil ADMIN_AUTOMACAO só pode ser administrado pela equipe de automação.',
+        403,
+        'RBAC_AUTOMACAO_PROFILE_PROTECTED'
+      );
+    }
+
+    if (['ADMIN', 'VISUALIZADOR', PERFIL_ADMIN_AUTOMACAO].includes(perfil.nome)) {
+      throw new AdminRbacError(
+        `O perfil ${perfil.nome} é protegido e não pode ser excluído.`,
+        409,
+        'PERFIL_SYSTEM_PROTECTED'
+      );
+    }
+
+    if (!contexto.isAutomationActor && await perfilPossuiPermissao(perfil.id, 'TELA_GESTAO_RBAC')) {
+      throw new AdminRbacError(
+        'Somente a equipe de automação pode gerenciar perfis com acesso à Matriz de Acessos.',
+        403,
+        'RBAC_MATRIX_ACCESS_AUTOMATION_ONLY'
+      );
+    }
+
+    const usuariosAssociados = await AppDataSource.getRepository(Usuario).count({ where: { perfilId: perfil.id } });
+    if (usuariosAssociados > 0) {
+      throw new AdminRbacError(
+        'Reatribua os colaboradores vinculados antes de excluir este perfil.',
+        409,
+        'PERFIL_HAS_USERS'
+      );
+    }
+
+    const dadosAnteriores = {
+      nome: perfil.nome,
+      descricao: perfil.descricao,
+      ativo: perfil.ativo,
+    };
+    const nomePerfil = perfil.nome;
+
+    await AppDataSource.transaction(async (manager) => {
+      await manager.getRepository(PerfilPermissao).delete({ perfilId: perfil.id });
+      await manager.getRepository(Perfil).remove(perfil);
+      await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
+        usuarioId: contexto.usuarioId || null,
+        plantaId: contexto.plantaId ?? null,
+        acao: 'RBAC_PERFIL_EXCLUIDO',
+        entidadeTipo: 'perfis',
+        entidadeId: id,
+        dadosAnteriores,
+        dadosNovos: {
+          excluido: true,
+          descricao: `Perfil RBAC "${nomePerfil}" excluído.`,
+        },
+        ipAddress: contexto.ipAddress || null,
+      }));
+    });
+
+    await cacheService.delByPattern('rbac:*');
+    return { id, nome: nomePerfil };
+  }
+
+  /**
    * Atualiza permissões de forma atômica calculando dependências (edição requer visualização) e gravando auditoria.
    */
   public static async atualizarPermissoes(
@@ -365,20 +441,21 @@ export class AdminRbacService {
   }
 
   /**
-   * Altera o perfil e setor de um usuário com validação de privilégios.
+   * Altera o perfil, setor, planta e status de um usuário com validação de privilégios.
    */
   public static async atualizarPerfilUsuario(
     usuarioId: string,
     novoPerfilId: string,
     setorId: string | null | undefined,
-    contexto: ContextoAuditoria
+    contexto: ContextoAuditoria,
+    opcoes?: { plantaId?: string; ativo?: boolean }
   ): Promise<Usuario> {
     const userRepo = AppDataSource.getRepository(Usuario);
     const perfilRepo = AppDataSource.getRepository(Perfil);
 
     const user = await userRepo.findOne({
       where: { id: usuarioId },
-      relations: { perfil: true, setor: true },
+      relations: { perfil: true, setor: true, planta: true },
     });
 
     if (!user) {
@@ -434,9 +511,35 @@ export class AdminRbacService {
       );
     }
 
-    const anteriores = { perfilId: user.perfilId, setorId: user.setorId };
+    const anteriores = {
+      perfilId: user.perfilId,
+      setorId: user.setorId,
+      plantaId: user.plantaId,
+      ativo: user.ativo,
+    };
     user.perfil = novoPerfil;
     user.perfilId = novoPerfil.id;
+
+    if (opcoes?.plantaId !== undefined && opcoes.plantaId !== user.plantaId) {
+      if (!contexto.isAutomationActor) {
+        throw new PlantaScopeError(
+          'Somente a equipe de automação pode transferir colaboradores entre unidades.',
+          403,
+          FORBIDDEN_PLANT_SCOPE_CODE,
+        );
+      }
+      const plantaRepo = AppDataSource.getRepository(Planta);
+      const novaPlanta = await plantaRepo.findOne({ where: { id: opcoes.plantaId, ativo: true } });
+      if (!novaPlanta) {
+        throw new AdminRbacError('Planta não encontrada ou inativa.', 404, 'PLANTA_NOT_FOUND');
+      }
+      user.planta = novaPlanta;
+      user.plantaId = novaPlanta.id;
+      if (setorId === undefined && user.setor && user.setor.plantaId !== novaPlanta.id) {
+        user.setor = null;
+        user.setorId = null;
+      }
+    }
 
     if (setorId !== undefined) {
       if (setorId === null || setorId === '') {
@@ -448,11 +551,18 @@ export class AdminRbacService {
         if (!setor) {
           throw new AdminRbacError('Setor não encontrado ou inativo.', 404, 'SETOR_NOT_FOUND');
         }
-        if (!contexto.isAutomationActor && setor.plantaId !== user.plantaId) {
-          throw new PlantaScopeError(
-            'O setor informado pertence a outra unidade.',
-            403,
-            FORBIDDEN_PLANT_SCOPE_CODE,
+        if (setor.plantaId !== user.plantaId) {
+          if (!contexto.isAutomationActor) {
+            throw new PlantaScopeError(
+              'O setor informado pertence a outra unidade.',
+              403,
+              FORBIDDEN_PLANT_SCOPE_CODE,
+            );
+          }
+          throw new AdminRbacError(
+            'O setor selecionado não pertence à planta do colaborador.',
+            400,
+            'SETOR_PLANTA_MISMATCH'
           );
         }
         user.setor = setor;
@@ -460,9 +570,32 @@ export class AdminRbacService {
       }
     }
 
+    if (opcoes?.ativo !== undefined && opcoes.ativo !== user.ativo) {
+      if (opcoes.ativo === false && usuarioId === contexto.usuarioId) {
+        throw new AdminRbacError(
+          'Não é possível inativar o próprio usuário.',
+          409,
+          'RBAC_SELF_DEACTIVATE_FORBIDDEN'
+        );
+      }
+      if (opcoes.ativo === false && usuarioAdminAutomacao) {
+        throw new AdminRbacError(
+          'Contas ADMIN_AUTOMACAO não podem ser inativadas.',
+          409,
+          'RBAC_AUTOMACAO_PROTECTED'
+        );
+      }
+      user.ativo = opcoes.ativo;
+    }
+
     const resultado = await AppDataSource.transaction(async (manager) => {
       const atualizado = await manager.getRepository(Usuario).save(user);
-      const novos = { perfilId: atualizado.perfilId, setorId: atualizado.setorId };
+      const novos = {
+        perfilId: atualizado.perfilId,
+        setorId: atualizado.setorId,
+        plantaId: atualizado.plantaId,
+        ativo: atualizado.ativo,
+      };
       if (JSON.stringify(anteriores) !== JSON.stringify(novos)) {
         await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
           usuarioId: contexto.usuarioId || null,

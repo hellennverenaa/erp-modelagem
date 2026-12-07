@@ -3,7 +3,12 @@ import { AdminRbacService, AdminRbacError } from '../admin-rbac.service';
 import { AppDataSource } from '../../config/database';
 import { Perfil } from '../../entities/Perfil';
 import { Usuario } from '../../entities/Usuario';
+import { PerfilPermissao } from '../../entities/PerfilPermissao';
+import { Setor } from '../../entities/Setor';
+import { Planta } from '../../entities/Planta';
+import { AuditLog } from '../../entities/AuditLog';
 import { PERFIL_ADMIN_AUTOMACAO } from '../../config/rbac.constants';
+import { cacheService } from '../cache.service';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -14,6 +19,12 @@ vi.mock('../../config/database', () => ({
 
 vi.mock('../rbac.service', () => ({
   perfilPossuiPermissao: vi.fn(),
+}));
+
+vi.mock('../cache.service', () => ({
+  cacheService: {
+    delByPattern: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 vi.mock('../rbac-catalog.service', () => ({
@@ -29,6 +40,10 @@ vi.mock('../rbac-catalog.service', () => ({
 describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
   let mockPerfilRepo: any;
   let mockUsuarioRepo: any;
+  let mockPermissaoRepo: any;
+  let mockSetorRepo: any;
+  let mockPlantaRepo: any;
+  let mockAuditRepo: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -39,6 +54,7 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       findOne: vi.fn(),
       create: vi.fn((data: any) => ({ ...data, id: 'perfil-mock-id' })),
       save: vi.fn((data: any) => Promise.resolve(data)),
+      remove: vi.fn((data: any) => Promise.resolve(data)),
     };
 
     mockUsuarioRepo = {
@@ -47,11 +63,39 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       save: vi.fn((data: any) => Promise.resolve(data)),
     };
 
-    (AppDataSource.getRepository as any).mockImplementation((entity: any) => {
+    mockPermissaoRepo = {
+      findOne: vi.fn(),
+      create: vi.fn((data: any) => ({ ...data, id: 'perm-mock-id' })),
+      save: vi.fn((data: any) => Promise.resolve(data)),
+      delete: vi.fn().mockResolvedValue({ affected: 1 }),
+    };
+
+    mockSetorRepo = {
+      findBy: vi.fn(),
+      findOne: vi.fn(),
+    };
+
+    mockPlantaRepo = {
+      findOne: vi.fn(),
+    };
+
+    mockAuditRepo = {
+      create: vi.fn((data: any) => data),
+      save: vi.fn((data: any) => Promise.resolve(data)),
+    };
+
+    const getRepo = (entity: any) => {
       if (entity === Perfil) return mockPerfilRepo;
       if (entity === Usuario) return mockUsuarioRepo;
+      if (entity === PerfilPermissao) return mockPermissaoRepo;
+      if (entity === Setor) return mockSetorRepo;
+      if (entity === Planta) return mockPlantaRepo;
+      if (entity === AuditLog) return mockAuditRepo;
       throw new Error(`Repositório não mockado: ${entity.name}`);
-    });
+    };
+
+    (AppDataSource.getRepository as any).mockImplementation(getRepo);
+    (AppDataSource.transaction as any).mockImplementation(async (cb: any) => cb({ getRepository: getRepo }));
   });
 
   describe('listarPerfis', () => {
@@ -94,6 +138,161 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       await expect(
         AdminRbacService.criarPerfil({ nome: 'Modelista' }, { isAutomationActor: false })
       ).rejects.toThrow(new AdminRbacError('Já existe um perfil com esse nome.', 409, 'PERFIL_DUPLICATE_NAME'));
+    });
+
+    it('deve criar perfil customizado no banco e gravar RBAC_PERFIL_CRIADO em audit_logs', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce(null);
+
+      const criado = await AdminRbacService.criarPerfil(
+        { nome: 'Auditor Qualidade', descricao: 'Auditoria de qualidade' },
+        { usuarioId: 'usr-admin', plantaId: 'planta-1', ipAddress: '127.0.0.1', isAutomationActor: true },
+      );
+
+      expect(criado.nome).toBe('AUDITOR QUALIDADE');
+      expect(mockPerfilRepo.save).toHaveBeenCalledTimes(1);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'RBAC_PERFIL_CRIADO',
+          entidadeTipo: 'perfis',
+          entidadeId: 'perfil-mock-id',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
+    });
+  });
+
+  describe('excluirPerfil', () => {
+    it('deve excluir perfil customizado sem usuários vinculados, limpar permissões e gravar RBAC_PERFIL_EXCLUIDO', async () => {
+      const perfilCustom = { id: 'p-custom', nome: 'AUDITOR_CUSTOM', descricao: 'Custom', ativo: true };
+      mockPerfilRepo.findOne.mockResolvedValueOnce(perfilCustom);
+      mockUsuarioRepo.count.mockResolvedValueOnce(0);
+
+      const res = await AdminRbacService.excluirPerfil('p-custom', {
+        usuarioId: 'usr-admin',
+        plantaId: 'planta-1',
+        ipAddress: '127.0.0.1',
+        isAutomationActor: true,
+      });
+
+      expect(res).toEqual({ id: 'p-custom', nome: 'AUDITOR_CUSTOM' });
+      expect(mockPermissaoRepo.delete).toHaveBeenCalledWith({ perfilId: 'p-custom' });
+      expect(mockPerfilRepo.remove).toHaveBeenCalledWith(perfilCustom);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'RBAC_PERFIL_EXCLUIDO',
+          entidadeTipo: 'perfis',
+          entidadeId: 'p-custom',
+        }),
+      );
+      expect(cacheService.delByPattern).toHaveBeenCalledWith('rbac:*');
+    });
+
+    it('deve impedir exclusão se houver colaboradores vinculados (409 PERFIL_HAS_USERS)', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-custom', nome: 'AUDITOR_CUSTOM', ativo: true });
+      mockUsuarioRepo.count.mockResolvedValueOnce(2);
+
+      await expect(
+        AdminRbacService.excluirPerfil('p-custom', { isAutomationActor: true }),
+      ).rejects.toThrow(
+        new AdminRbacError('Reatribua os colaboradores vinculados antes de excluir este perfil.', 409, 'PERFIL_HAS_USERS'),
+      );
+    });
+
+    it('deve impedir exclusão de perfis protegidos do sistema', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-vis', nome: 'VISUALIZADOR', ativo: true });
+
+      await expect(
+        AdminRbacService.excluirPerfil('p-vis', { isAutomationActor: true }),
+      ).rejects.toThrow(
+        new AdminRbacError('O perfil VISUALIZADOR é protegido e não pode ser excluído.', 409, 'PERFIL_SYSTEM_PROTECTED'),
+      );
+    });
+  });
+
+  describe('atualizarPermissoes', () => {
+    it('deve persistir permissões de perfil customizado, gravar audit_logs e invalidar cache', async () => {
+      mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-custom', nome: 'AUDITOR_CUSTOM', ativo: true }]);
+      mockPermissaoRepo.findOne.mockResolvedValueOnce(null);
+
+      const saved = await AdminRbacService.atualizarPermissoes(
+        [{ perfilId: 'p-custom', setorId: null, acao: 'CRIAR_ORDEM', permitido: true }],
+        { usuarioId: 'usr-admin', plantaId: 'planta-1', ipAddress: '127.0.0.1', isAutomationActor: true },
+      );
+
+      expect(saved).toHaveLength(1);
+      expect(mockPermissaoRepo.save).toHaveBeenCalledTimes(1);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'RBAC_PERMISSAO_ALTERADA',
+          entidadeTipo: 'perfil_permissoes',
+        }),
+      );
+      expect(cacheService.delByPattern).toHaveBeenCalledWith('rbac:*');
+    });
+  });
+
+  describe('atualizarPerfilUsuario', () => {
+    it('deve atribuir perfil customizado, setor, planta e status ao colaborador e gravar audit_logs', async () => {
+      const userObj: any = {
+        id: 'usr-1',
+        usuario: 'maria.silva',
+        nomeCompleto: 'Maria Silva',
+        perfilId: 'p-vis',
+        perfil: { id: 'p-vis', nome: 'VISUALIZADOR' },
+        setorId: null,
+        setor: null,
+        plantaId: 'planta-1',
+        planta: { id: 'planta-1', nome: 'Santo Estêvão' },
+        ativo: true,
+      };
+      mockUsuarioRepo.findOne.mockResolvedValueOnce(userObj);
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-custom', nome: 'AUDITOR_CUSTOM', ativo: true });
+      mockPlantaRepo.findOne.mockResolvedValueOnce({ id: 'planta-2', nome: 'Itabuna', ativo: true });
+      mockSetorRepo.findOne.mockResolvedValueOnce({ id: 'setor-2', nome: 'Corte', plantaId: 'planta-2', ativo: true });
+
+      const atualizado = await AdminRbacService.atualizarPerfilUsuario(
+        'usr-1',
+        'p-custom',
+        'setor-2',
+        { usuarioId: 'usr-admin', plantaId: 'planta-1', ipAddress: '127.0.0.1', isAutomationActor: true },
+        { plantaId: 'planta-2', ativo: false },
+      );
+
+      expect(atualizado.perfilId).toBe('p-custom');
+      expect(atualizado.plantaId).toBe('planta-2');
+      expect(atualizado.setorId).toBe('setor-2');
+      expect(atualizado.ativo).toBe(false);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'RBAC_USUARIO_ATUALIZADO',
+          entidadeTipo: 'usuarios',
+          entidadeId: 'usr-1',
+        }),
+      );
+      expect(cacheService.delByPattern).toHaveBeenCalledWith('rbac:*');
+    });
+
+    it('deve impedir que não-automação transfira colaborador para outra planta (403)', async () => {
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-1',
+        usuario: 'maria.silva',
+        perfilId: 'p-vis',
+        perfil: { id: 'p-vis', nome: 'VISUALIZADOR' },
+        plantaId: 'planta-1',
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-custom', nome: 'AUDITOR_CUSTOM', ativo: true });
+
+      await expect(
+        AdminRbacService.atualizarPerfilUsuario(
+          'usr-1',
+          'p-custom',
+          null,
+          { usuarioId: 'usr-gestor', plantaId: 'planta-1', isAutomationActor: false },
+          { plantaId: 'planta-2' },
+        ),
+      ).rejects.toThrow('Somente a equipe de automação pode transferir colaboradores entre unidades.');
     });
   });
 

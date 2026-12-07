@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextFunction, Request, Response } from 'express';
-import { exigirAlgumaPermissao, exigirPermissao } from '../rbac.middleware';
+import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao, exigirPermissao } from '../rbac.middleware';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../../services/rbac.service';
 
 vi.mock('../../config/database', () => ({
@@ -175,5 +175,83 @@ describe('rbac.middleware - REABRIR_SETOR_FLUXO e retrocompatibilidade', () => {
     expect(next).toHaveBeenCalledTimes(1);
     expect(perfilPossuiAlgumaPermissao).toHaveBeenCalledWith('perfil-lider', ['REABRIR_SETOR_FLUXO']);
     expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-lider', 'ADMINISTRAR_BIPAGEM');
+  });
+});
+
+describe('rbac.middleware - Perfis customizados lidos dinamicamente do banco (zero hardcode)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('libera acesso em exigirPermissao para perfil customizado que possui a permissão no banco', async () => {
+    vi.mocked(perfilPossuiPermissao).mockImplementation(async (perfilId, acao) => {
+      return perfilId === 'perfil-auditor-custom' && acao === 'TELA_GESTAO_ORDENS';
+    });
+
+    const middleware = exigirPermissao('TELA_GESTAO_ORDENS');
+    const req = {
+      requestId: 'req-custom-1',
+      user: {
+        userId: 'usr-custom',
+        usuario: 'ana.auditora',
+        perfilId: 'perfil-auditor-custom',
+        perfilNome: 'AUDITOR_MODELAGEM_CUSTOM',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+    expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-auditor-custom', 'TELA_GESTAO_ORDENS');
+  });
+
+  it('nega acesso com 403 quando perfil customizado não possui a permissão no banco', async () => {
+    vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+
+    const middleware = exigirPermissao('EDITAR_TELA_GESTAO_ORDENS');
+    const req = {
+      requestId: 'req-custom-2',
+      user: {
+        userId: 'usr-custom',
+        usuario: 'ana.auditora',
+        perfilId: 'perfil-auditor-custom',
+        perfilNome: 'AUDITOR_MODELAGEM_CUSTOM',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.payload).toMatchObject({ code: 'RBAC_PERMISSION_DENIED' });
+  });
+
+  it('libera exigirAlgumaPermissaoOuAdminAutomacao para perfil customizado com TELA_GESTAO_RBAC salva no banco', async () => {
+    vi.mocked(perfilPossuiAlgumaPermissao).mockImplementation(async (perfilId, acoes) => {
+      return perfilId === 'perfil-gestor-custom' && acoes.includes('TELA_GESTAO_RBAC');
+    });
+
+    const middleware = exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']);
+    const req = {
+      requestId: 'req-custom-3',
+      user: {
+        userId: 'usr-gestor-custom',
+        usuario: 'carlos.gestor',
+        perfilId: 'perfil-gestor-custom',
+        perfilNome: 'GESTOR_ACESSOS_CUSTOM',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
   });
 });

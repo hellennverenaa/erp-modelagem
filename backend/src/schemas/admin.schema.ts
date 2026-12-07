@@ -283,6 +283,8 @@ export const updateUsuarioPerfilBodySchema = z
       (val) => (val === '' ? null : val),
       z.string().uuid({ message: 'Identificador de setor inválido.' }).nullable().optional(),
     ),
+    plantaId: z.string().uuid({ message: 'Identificador de planta inválido.' }).optional(),
+    ativo: z.boolean().optional(),
   })
   .strict();
 
