@@ -310,7 +310,8 @@ WITH eventos AS (
       'tipo', ocorrencia.tipo_ocorrencia,
       'gravidade', ocorrencia.gravidade,
       'descricao', ocorrencia.descricao,
-      'interrompeSla', ocorrencia.interrompe_sla
+      'interrompeSla', ocorrencia.interrompe_sla,
+      'pecasAfetadas', COALESCE(ocorrencia.pecas_afetadas, '[]'::jsonb)
     )),
     NULL::text
   FROM ocorrencias_producao ocorrencia

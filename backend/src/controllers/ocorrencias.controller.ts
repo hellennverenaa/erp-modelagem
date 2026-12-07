@@ -1,9 +1,12 @@
 import { Request, Response } from 'express';
+import { In } from 'typeorm';
 import { ZodError } from 'zod';
 import { AppDataSource } from '../config/database';
-import { OcorrenciaProducao, StatusOcorrencia } from '../entities/OcorrenciaProducao';
+import { OcorrenciaProducao, PecaAfetadaOcorrencia, StatusOcorrencia } from '../entities/OcorrenciaProducao';
 import { Anexo } from '../entities/Anexo';
+import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { Peca } from '../entities/Peca';
 import { Rastreamento } from '../entities/Rastreamento';
 import { Setor } from '../entities/Setor';
 import { Usuario } from '../entities/Usuario';
@@ -13,6 +16,11 @@ import {
   resolveEffectiveOrderRoute,
   setorPertenceARotaOuCorte,
 } from '../services/route-integrity.service';
+import {
+  getSetorCorteOpcaoEfetiva,
+  getSetorCorteOpcaoIdsDaOrdem,
+  mapearSubsetoresParaTiposDeSetor,
+} from '../services/ordem-pecas.service';
 import { unlink } from 'node:fs/promises';
 import { usuarioPodeInterromperSla } from '../services/rbac.service';
 import {
@@ -27,11 +35,138 @@ import {
   criarOcorrenciaBodySchema,
   OcorrenciaIdParam,
   ocorrenciaIdParamSchema,
+  PecasContextoQuery,
+  pecasContextoQuerySchema,
   ResolverOcorrenciaBody,
   resolverOcorrenciaBodySchema,
 } from '../schemas/ocorrencias.schema';
 
+async function resolveSubsetorLabelsEfetivos(
+  ordem: Pick<OrdemTeste, 'pecasRemanejadas'>,
+  pecas: Peca[],
+): Promise<Map<string, string>> {
+  const labelPorId = new Map<string, string>();
+  const faltantes = new Set<string>();
+
+  for (const peca of pecas) {
+    if (peca.setorCorteOpcaoId && peca.setorCorteOpcao?.label) {
+      labelPorId.set(peca.setorCorteOpcaoId, peca.setorCorteOpcao.label);
+    }
+    const efetivoId = getSetorCorteOpcaoEfetiva(ordem, peca);
+    if (efetivoId && !labelPorId.has(efetivoId)) {
+      faltantes.add(efetivoId);
+    }
+  }
+
+  if (faltantes.size > 0) {
+    const opcoes = await AppDataSource.getRepository(ConfigOpcao).find({
+      where: { id: In([...faltantes]) },
+      select: { id: true, label: true },
+    });
+    for (const opcao of opcoes) {
+      labelPorId.set(opcao.id, opcao.label);
+    }
+  }
+
+  return labelPorId;
+}
+
 export class OcorrenciasController {
+  public getPecasContexto = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      if (!req.user?.userId) {
+        return res.status(401).json({ error: 'Usuario nao autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
+
+      const validatedQuery = res.locals?.validated?.query as PecasContextoQuery | undefined;
+      const parseResult = validatedQuery
+        ? { success: true as const, data: validatedQuery }
+        : pecasContextoQuerySchema.safeParse(req.query ?? {});
+      if (!parseResult.success) {
+        return res.status(400).json({
+          error: 'Parametros invalidos para consulta de pecas.',
+          code: 'VALIDATION_ERROR',
+          detalhes: parseResult.error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'query',
+            mensagem: issue.message,
+          })),
+        });
+      }
+
+      const { ordemTesteId, setorId } = parseResult.data;
+
+      const ot = await AppDataSource.getRepository(OrdemTeste).findOne({
+        where: { id: ordemTesteId },
+        select: { id: true, modeloId: true, plantaId: true, pecasRemanejadas: true, status: true },
+      });
+      if (!ot) {
+        return res.status(404).json({ error: 'Ordem de teste nao localizada.', code: 'ORDEM_NOT_FOUND' });
+      }
+      assertPlantaAccess(req, ot.plantaId, 'O usuário não tem acesso à planta desta ordem de teste.');
+
+      const setor = await AppDataSource.getRepository(Setor).findOne({
+        where: { id: setorId },
+        select: { id: true, plantaId: true, nome: true, tipoOpcaoId: true, ativo: true },
+      });
+      if (!setor) {
+        return res.status(404).json({ error: 'Setor nao localizado.', code: 'SETOR_NOT_FOUND' });
+      }
+      assertPlantaAccess(req, setor.plantaId, 'O setor informado pertence a outra unidade.');
+      if (setor.plantaId !== ot.plantaId) {
+        throw new PlantaScopeError('O setor informado não pertence à mesma unidade da ordem de teste.');
+      }
+
+      const [pecas, tipoSetor] = await Promise.all([
+        AppDataSource.getRepository(Peca).find({
+          where: { modeloId: ot.modeloId },
+          relations: { catalogoPeca: true, setorCorteOpcao: true },
+          order: { nome: 'ASC' },
+        }),
+        setor.tipoOpcaoId
+          ? AppDataSource.getRepository(ConfigOpcao).findOne({
+              where: { id: setor.tipoOpcaoId },
+              select: { id: true, valor: true },
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const isSetorCorte = Boolean(tipoSetor?.valor && tipoSetor.valor.trim().toUpperCase().startsWith('CORTE_'));
+      let pecasFiltradas = pecas;
+
+      if (isSetorCorte && pecas.length > 0) {
+        const subsetorIds = getSetorCorteOpcaoIdsDaOrdem(ot, pecas);
+        const idsPorSubsetor = await mapearSubsetoresParaTiposDeSetor(AppDataSource.manager, subsetorIds);
+        pecasFiltradas = pecas.filter((peca) => {
+          const subsetorEfetivo = getSetorCorteOpcaoEfetiva(ot, peca);
+          return Boolean(subsetorEfetivo && idsPorSubsetor.get(subsetorEfetivo) === setor.tipoOpcaoId);
+        });
+      }
+
+      const labelsEfetivos = await resolveSubsetorLabelsEfetivos(ot, pecasFiltradas);
+
+      return res.json({
+        ordemTesteId: ot.id,
+        setorId: setor.id,
+        setorNome: setor.nome,
+        filtradoPorSetorCorte: isSetorCorte,
+        pecas: pecasFiltradas.map((peca) => {
+          const subsetorEfetivo = getSetorCorteOpcaoEfetiva(ot, peca);
+          return {
+            id: peca.id,
+            nome: peca.nome,
+            numero: peca.catalogoPeca?.numero ?? null,
+            setorCorteLabel: (subsetorEfetivo ? labelsEfetivos.get(subsetorEfetivo) : null) ?? peca.setorCorteOpcao?.label ?? null,
+          };
+        }),
+      });
+    } catch (error: unknown) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId, query: req.query }, '[OcorrenciasController] Erro ao buscar pecas de contexto:');
+      return res.status(500).json({ error: 'Erro ao buscar peças do contexto da ocorrência' });
+    }
+  };
   public createOcorrencia = async (req: Request, res: Response): Promise<Response> => {
     try {
       let operadorId = req.user?.userId;
@@ -151,6 +286,32 @@ export class OcorrenciasController {
         });
       }
 
+      const pecasIds = [...new Set(data.pecasAfetadasIds ?? [])];
+      let pecasAfetadas: PecaAfetadaOcorrencia[] = [];
+      if (pecasIds.length > 0) {
+        const pecasEncontradas = await AppDataSource.getRepository(Peca).find({
+          where: { id: In(pecasIds), modeloId: ot.modeloId },
+          relations: { catalogoPeca: true, setorCorteOpcao: true },
+          order: { nome: 'ASC' },
+        });
+        if (pecasEncontradas.length !== pecasIds.length) {
+          return res.status(400).json({
+            error: 'Uma ou mais peças informadas não pertencem ao modelo desta ordem.',
+            code: 'PECA_CONTEXTO_INVALIDA',
+          });
+        }
+        const labelsEfetivos = await resolveSubsetorLabelsEfetivos(ot, pecasEncontradas);
+        pecasAfetadas = pecasEncontradas.map((peca) => {
+          const subsetorEfetivo = getSetorCorteOpcaoEfetiva(ot, peca);
+          return {
+            id: peca.id,
+            nome: peca.nome,
+            numero: peca.catalogoPeca?.numero ?? null,
+            setorCorte: (subsetorEfetivo ? labelsEfetivos.get(subsetorEfetivo) : null) ?? peca.setorCorteOpcao?.label ?? null,
+          };
+        });
+      }
+
       const ocorrencia = new OcorrenciaProducao();
       ocorrencia.ordemTesteId = data.ordemTesteId;
       ocorrencia.rastreamentoId = data.rastreamentoId || null;
@@ -162,6 +323,7 @@ export class OcorrenciasController {
       ocorrencia.tipoOcorrencia = data.tipoOcorrencia;
       ocorrencia.gravidade = data.gravidade;
       ocorrencia.interrompeSla = data.interrompeSla;
+      ocorrencia.pecasAfetadas = pecasAfetadas;
       ocorrencia.status = StatusOcorrencia.ABERTA;
       ocorrencia.dataOcorrencia = new Date();
 
@@ -182,6 +344,7 @@ export class OcorrenciasController {
             tipoOcorrencia: salva.tipoOcorrencia,
             gravidade: salva.gravidade,
             interrompeSla: salva.interrompeSla,
+            pecasAfetadas: salva.pecasAfetadas,
             descricao: `Ocorrência "${salva.titulo}" registrada na ordem ${ot.codigoBarras}.`,
           },
         });

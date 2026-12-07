@@ -39,6 +39,13 @@ export enum StatusOcorrencia {
   CANCELADA  = 'CANCELADA',
 }
 
+export interface PecaAfetadaOcorrencia {
+  id: string;
+  nome: string;
+  numero?: string | null;
+  setorCorte?: string | null;
+}
+
 @Entity({ name: 'ocorrencias_producao' })
 export class OcorrenciaProducao {
   @PrimaryColumn('uuid')
@@ -121,6 +128,9 @@ export class OcorrenciaProducao {
 
   @Column({ name: 'resolucao_descricao', type: 'text', nullable: true })
   resolucaoDescricao: string | null;
+
+  @Column({ name: 'pecas_afetadas', type: 'jsonb', default: () => "'[]'::jsonb" })
+  pecasAfetadas: PecaAfetadaOcorrencia[];
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

@@ -7,6 +7,13 @@ export const ocorrenciaIdParamSchema = z
   })
   .strict();
 
+export const pecasContextoQuerySchema = z
+  .object({
+    ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID valido.' }),
+    setorId: z.string().uuid({ message: 'setorId deve ser um UUID valido.' }),
+  })
+  .strict();
+
 export const criarOcorrenciaBodySchema = z
   .object({
     ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID valido.' }),
@@ -18,6 +25,11 @@ export const criarOcorrenciaBodySchema = z
     gravidade: z.nativeEnum(GravidadeOcorrencia, { message: 'Gravidade invalida.' }),
     interrompeSla: z.boolean().optional().default(false),
     codigoCrachao: z.string().trim().optional().nullable(),
+    pecasAfetadasIds: z
+      .array(z.string().uuid({ message: 'Cada peça afetada deve ser um UUID válido.' }))
+      .max(200)
+      .optional()
+      .default([]),
   })
   .strict();
 
@@ -28,5 +40,6 @@ export const resolverOcorrenciaBodySchema = z
   .strict();
 
 export type OcorrenciaIdParam = z.infer<typeof ocorrenciaIdParamSchema>;
+export type PecasContextoQuery = z.infer<typeof pecasContextoQuerySchema>;
 export type CriarOcorrenciaBody = z.infer<typeof criarOcorrenciaBodySchema>;
 export type ResolverOcorrenciaBody = z.infer<typeof resolverOcorrenciaBodySchema>;

@@ -6,11 +6,19 @@ import { validateRequest } from '../middlewares/validateRequest';
 import {
   criarOcorrenciaBodySchema,
   ocorrenciaIdParamSchema,
+  pecasContextoQuerySchema,
   resolverOcorrenciaBodySchema,
 } from '../schemas/ocorrencias.schema';
 
 const router = Router();
 const ocorrenciasController = new OcorrenciasController();
+
+router.get(
+  '/pecas-contexto',
+  exigirPermissao('TELA_BIPAGEM'),
+  validateRequest({ query: pecasContextoQuerySchema }),
+  ocorrenciasController.getPecasContexto,
+);
 
 /**
  * @swagger

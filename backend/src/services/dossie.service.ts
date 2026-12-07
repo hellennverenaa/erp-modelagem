@@ -149,17 +149,22 @@ export function generateDossieHtml(
   `;
 
   // Ocorrências e Gargalos
-  const ocRows = ocorrencias.map(o => `
+  const ocRows = ocorrencias.map(o => {
+    const pecasHtml = Array.isArray(o.pecasAfetadas) && o.pecasAfetadas.length > 0
+      ? `<div style="margin-top: 4px; font-size: 10px; color: #334155;"><strong>Peças afetadas:</strong> ${o.pecasAfetadas.map((p) => escaparHtml(p.numero ? `${p.numero} - ${p.nome}` : p.nome)).join(', ')}</div>`
+      : '';
+    return `
     <tr>
-      <td>${o.setor?.nome || 'N/A'}</td>
-      <td><strong>${o.titulo}</strong><br/>${o.descricao}</td>
-      <td>${tiposOcorrenciaLegiveis[o.tipoOcorrencia] ?? o.tipoOcorrencia}</td>
-      <td>${o.gravidade}</td>
-      <td>${o.status}</td>
+      <td>${escaparHtml(o.setor?.nome || 'N/A')}</td>
+      <td><strong>${escaparHtml(o.titulo)}</strong><br/>${escaparHtml(o.descricao)}${pecasHtml}</td>
+      <td>${escaparHtml(tiposOcorrenciaLegiveis[o.tipoOcorrencia] ?? o.tipoOcorrencia)}</td>
+      <td>${escaparHtml(o.gravidade)}</td>
+      <td>${escaparHtml(o.status)}</td>
       <td>${o.dataOcorrencia ? new Date(o.dataOcorrencia).toLocaleString('pt-BR') : '-'}</td>
       <td>${o.dataResolucao ? new Date(o.dataResolucao).toLocaleString('pt-BR') : '-'}</td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 
   const ocorrenciasHtml = `
     <div class="section">
