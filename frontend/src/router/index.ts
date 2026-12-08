@@ -96,7 +96,7 @@ const router = createRouter({
           path: 'gerencial',
           name: 'gerencial',
           component: () => import('../views/DashboardGerencialView.vue'),
-          meta: { requiresAuth: true, permission: 'TELA_TORRE_CONTROLE', fullBleed: true },
+          meta: { requiresAuth: true, permission: 'TELA_TORRE_CONTROLE' },
         },
         {
           path: 'historico',

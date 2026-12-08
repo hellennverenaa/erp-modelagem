@@ -165,6 +165,15 @@ describe('RouteBuilder.vue - Modais de confirmação', () => {
     )
     expect('slaCorteAutomaticoMin' in putBody).toBe(false)
     expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Ícones das etapas e badges usam superfície neutra limpa (sem multicolorido)
+    const stepIcons = Array.from(container.querySelectorAll('.tl-block-icon'))
+    expect(stepIcons.length).toBeGreaterThan(0)
+    for (const iconWrap of stepIcons) {
+      expect(iconWrap.className).toContain('bg-slate-50')
+      expect(iconWrap.className).toContain('border-slate-200')
+      expect(iconWrap.className).toContain('text-slate-600')
+    }
   })
 
   it('exige confirmação no modal antes de redefinir a rota ao clicar em Redefinir', async () => {

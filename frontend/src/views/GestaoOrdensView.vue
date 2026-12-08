@@ -751,7 +751,7 @@ onUnmounted(() => {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #1d4ed8;
+  background: #2563eb;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
@@ -759,10 +759,10 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.btn-primary:hover:not(:disabled) { background: #1e40af; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn-primary:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+.btn-primary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
 .btn-outline {
   display: inline-flex;
@@ -1211,14 +1211,14 @@ onUnmounted(() => {
   font-weight: 700;
   font-family: inherit;
   color: #ffffff;
-  background: #1d4ed8;
-  border: 1px solid #1d4ed8;
-  border-radius: 0.375rem;
+  background: #2563eb;
+  border: 1px solid #2563eb;
+  border-radius: 0.5rem;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
   white-space: nowrap;
 }
-.btn-action-verdict:hover { background: #1e40af; border-color: #1e40af; }
+.btn-action-verdict:hover { background: #1d4ed8; border-color: #1d4ed8; }
 .btn-action-verdict:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
 
 .btn-action-dossie {

@@ -11,8 +11,6 @@ import {
   Wrench,
 } from '@lucide/vue'
 import {
-  getBlockBg,
-  getBlockBorder,
   type MaquinaCorteAtivaItem,
   type RouteBlock,
 } from '../../composables/useRouteBuilder'
@@ -62,8 +60,7 @@ const emit = defineEmits<{
       >
         <template #item="{ element }">
           <div
-            class="palette-block"
-            :style="{ borderColor: getBlockBorder(element), background: getBlockBg(element) }"
+            class="palette-block bg-slate-50 border-slate-200"
           >
             <span class="drag-handle" title="Arraste para a rota">
               <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
@@ -71,8 +68,7 @@ const emit = defineEmits<{
             <component
               :is="element.icon"
               :size="18"
-              class="block-icon"
-              :style="{ color: element.color }"
+              class="block-icon text-slate-600"
               aria-hidden="true"
             />
             <div class="block-meta">
@@ -98,7 +94,7 @@ const emit = defineEmits<{
 
       <div class="toggle-card">
         <div class="toggle-info">
-          <Layers :size="16" style="color: #0284c7" aria-hidden="true" />
+          <Layers :size="16" class="text-slate-600" aria-hidden="true" />
           <div>
             <span class="toggle-label">Corte Dublagem</span>
             <span class="toggle-desc">Antes das máquinas de corte</span>
@@ -119,7 +115,7 @@ const emit = defineEmits<{
 
       <div class="toggle-card">
         <div class="toggle-info">
-          <Wrench :size="16" style="color: #0f172a" aria-hidden="true" />
+          <Wrench :size="16" class="text-slate-600" aria-hidden="true" />
           <div>
             <span class="toggle-label">Apoio</span>
             <span class="toggle-desc">Suporte ao corte (PREN/FUSE)</span>
@@ -140,7 +136,7 @@ const emit = defineEmits<{
 
       <div class="toggle-card">
         <div class="toggle-info">
-          <Flame :size="16" style="color: #dc2626" aria-hidden="true" />
+          <Flame :size="16" class="text-slate-600" aria-hidden="true" />
           <div>
             <span class="toggle-label">Serigrafia</span>
             <span class="toggle-desc">Após Corte Automático</span>
@@ -161,7 +157,7 @@ const emit = defineEmits<{
 
       <div class="toggle-card">
         <div class="toggle-info">
-          <Flame :size="16" style="color: #ea580c" aria-hidden="true" />
+          <Flame :size="16" class="text-slate-600" aria-hidden="true" />
           <div>
             <span class="toggle-label">Vulcanizado</span>
             <span class="toggle-desc">Paralelo com Montagem</span>

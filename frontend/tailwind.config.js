@@ -8,8 +8,8 @@ export default {
     extend: {
       colors: {
         brand: {
-          primary: '#1d4ed8',
-          'primary-hover': '#1e40af',
+          primary: '#2563eb',
+          'primary-hover': '#1d4ed8',
           'primary-light': '#eff6ff',
           'primary-dark': '#0b1320',
           accent: '#0284c7',
@@ -58,13 +58,13 @@ export default {
             bg: '#eff6ff',
             text: '#1e3a8a',
             border: '#bfdbfe',
-            dot: '#1d4ed8',
+            dot: '#2563eb',
           },
           purple: {
             bg: '#eff6ff',
             text: '#1e3a8a',
             border: '#bfdbfe',
-            dot: '#1d4ed8',
+            dot: '#2563eb',
           },
           neutral: {
             bg: '#f8fafc',
@@ -109,7 +109,7 @@ export default {
         card: '0 1px 3px rgba(11, 19, 32, 0.05), 0 1px 2px rgba(11, 19, 32, 0.03)',
         elevated: '0 4px 14px -2px rgba(11, 19, 32, 0.08), 0 2px 6px -1px rgba(11, 19, 32, 0.04)',
         modal: '0 20px 50px -12px rgba(11, 19, 32, 0.24)',
-        focus: '0 0 0 3px rgba(29, 78, 216, 0.18)',
+        focus: '0 0 0 3px rgba(37, 99, 235, 0.18)',
       },
     },
   },

@@ -335,17 +335,17 @@ const {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #1d4ed8;
+  background: #2563eb;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   transition: background 0.2s, transform 0.15s;
   white-space: nowrap;
 }
-.btn-primary:hover:not(:disabled) { background: #1e40af; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn-primary:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+.btn-primary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
 .btn-outline {
   display: inline-flex;

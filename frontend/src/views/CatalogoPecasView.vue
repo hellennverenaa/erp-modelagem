@@ -871,13 +871,13 @@ onUnmounted(() => {
 
 /* Buttons */
 .btn-primary {
-  background: #1d4ed8;
+  background: #2563eb;
   color: #ffffff;
   border: none;
   padding: 0.5rem 1rem;
   font-size: 0.8125rem;
   font-weight: 700;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -885,7 +885,7 @@ onUnmounted(() => {
   transition: background 0.15s;
 }
 .btn-primary:hover {
-  background: #1e40af;
+  background: #1d4ed8;
 }
 .btn-ghost, .btn-outline {
   background: #ffffff;

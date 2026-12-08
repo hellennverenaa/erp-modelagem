@@ -58,7 +58,7 @@ const emit = defineEmits<{
         <div class="bloqueio-modal-footer">
           <button
             type="button"
-            class="btn-action btn-action--parcial"
+            class="btn-action btn-action--parcial bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
             :disabled="loadingBip"
             @click="emit('converterParcial')"
           >
@@ -69,7 +69,7 @@ const emit = defineEmits<{
 
           <button
             type="button"
-            class="btn-cancelar"
+            class="btn-cancelar bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
             :disabled="loadingBip"
             @click="emit('close')"
           >
@@ -200,23 +200,23 @@ const emit = defineEmits<{
   justify-content: center;
   gap: 0.625rem;
   padding: 0.875rem 1.25rem;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   font-size: 0.9375rem;
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
-  border: none;
+  border: 1px solid #2563eb;
   transition: all 0.15s ease;
 }
 
 .btn-action--parcial {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1.5px solid #fcd34d;
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .btn-action--parcial:hover:not(:disabled) {
-  background: #fde68a;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-action:disabled {
@@ -230,10 +230,10 @@ const emit = defineEmits<{
   justify-content: center;
   gap: 0.5rem;
   padding: 0.625rem 1rem;
-  border-radius: 0.625rem;
-  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
-  color: #475569;
+  color: #334155;
   font-weight: 600;
   font-size: 0.875rem;
   cursor: pointer;
@@ -241,8 +241,9 @@ const emit = defineEmits<{
 }
 
 .btn-cancelar:hover:not(:disabled) {
-  background: #f1f5f9;
-  color: #1e293b;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 .spinner {

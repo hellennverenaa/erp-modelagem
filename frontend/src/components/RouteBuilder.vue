@@ -761,11 +761,11 @@ defineExpose({
 }
 
 .toggle-btn:focus-visible {
-  outline: 2px solid #1e40af;
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 .t-icon-on {
-  color: #1e40af;
+  color: #2563eb;
 }
 .t-icon-off {
   color: #94a3b8;
@@ -794,8 +794,8 @@ defineExpose({
 }
 
 .field-input:focus {
-  border-color: #1e40af;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.08);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .rb-timeline-area {
@@ -888,24 +888,24 @@ defineExpose({
 
 .tl-block--flutuante {
   border-style: dashed;
-  border-color: #ddd6fe;
-  background: #faf5ff;
+  border-color: #cbd5e1;
+  background: #ffffff;
   flex: 1;
 }
 
 .tl-block--flutuante:hover {
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.1);
-  border-color: #a78bfa;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  border-color: #94a3b8;
 }
 
 .tl-block--condicional {
-  border-color: #fed7aa;
-  background: #fff7ed;
+  border-color: #e2e8f0;
+  background: #ffffff;
 }
 
 .tl-block--end {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
+  border-color: #e2e8f0;
+  background: #ffffff;
 }
 
 .tl-block--parallel {
@@ -1112,46 +1112,26 @@ defineExpose({
   white-space: nowrap;
 }
 
-.badge--fixo {
-  background: #f1f5f9;
+.badge--fixo,
+.badge--end,
+.badge--flutuante,
+.badge--condicional,
+.badge--parallel {
+  background: #f8fafc;
   color: #475569;
   border: 1px solid #e2e8f0;
 }
 
-.badge--end {
-  background: #f0fdf4;
-  color: #166534;
-  border-color: #bbf7d0;
-}
-
-.badge--flutuante {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-}
-
-.badge--condicional {
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fed7aa;
-}
-
-.badge--parallel {
-  background: #fff7ed;
-  color: #ea580c;
-  border: 1px solid #fdba74;
-}
-
 .drag-ghost {
   opacity: 0.4;
-  border: 2px dashed #818cf8 !important;
-  background: #eef2ff !important;
+  border: 2px dashed #2563eb !important;
+  background: #eff6ff !important;
 }
 
 .drag-active {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.15) !important;
   transform: rotate(1.5deg) !important;
-  border-color: #818cf8 !important;
+  border-color: #2563eb !important;
   z-index: 100;
 }
 
@@ -1193,28 +1173,18 @@ defineExpose({
   white-space: nowrap;
 }
 
-.summary-chip--fixo {
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #e2e8f0;
-}
-
-.summary-chip--flutuante {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-}
-
+.summary-chip--fixo,
+.summary-chip--flutuante,
 .summary-chip--condicional {
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fed7aa;
+  background: #f8fafc;
+  color: #475569;
+  border: 1px solid #e2e8f0;
 }
 
 .chip-num {
   width: 1.125rem;
   height: 1.125rem;
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.08);
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -1225,7 +1195,7 @@ defineExpose({
 
 .chip-parallel-indicator {
   font-size: 0.625rem;
-  color: #ea580c;
+  color: #64748b;
   font-weight: 700;
   text-transform: uppercase;
   margin-left: 0.25rem;

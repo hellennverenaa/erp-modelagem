@@ -219,6 +219,23 @@ describe('DashboardGerencialMetrics', () => {
 
     const footerSelecionado = container.querySelector('footer[aria-label="Detalhes do modelo selecionado"]')
     expect(footerSelecionado?.textContent).toContain('OP-001')
+    expect(footerSelecionado?.className).toContain('bg-slate-50')
+    expect(footerSelecionado?.className).toContain('border-slate-200')
+    expect(footerSelecionado?.className).toContain('text-slate-700')
+    expect(footerSelecionado?.className).not.toContain('bg-[#0f172a]')
+
+    // Badges principais usam tags neutras/discretas sem pastel colorido
+    const metricBadges = Array.from(container.querySelectorAll('section span')).filter((el) =>
+      ['Em acompanhamento', 'Lote Piloto', 'Produção em Escala', 'Dentro da faixa', 'Outlier ativo', 'Na meta'].some((txt) =>
+        el.textContent?.includes(txt),
+      ),
+    )
+    expect(metricBadges.length).toBeGreaterThanOrEqual(5)
+    for (const badge of metricBadges) {
+      expect(badge.className).toContain('bg-slate-50')
+      expect(badge.className).toContain('border-slate-200')
+      expect(badge.className).not.toMatch(/bg-sky-50|bg-amber-50|bg-orange-50|bg-emerald-50/)
+    }
 
     // Clica na segunda coluna (OP-002) e verifica fixação no rodapé
     botoesColunas[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

@@ -80,8 +80,8 @@ defineEmits<{
 .pending-badge { padding: .35rem .65rem; border-radius: 999px; background: #fff7ed; color: #c2410c; font-size: .72rem; font-weight: 800; }
 .pending-badge.released { background: #ecfdf5; color: #047857; }
 .wiz-footer-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid #e2e8f0; }
-.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.55rem; border-radius: .65rem; padding: .6rem .9rem; font: inherit; font-size: .78rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
-.btn-primary { border: 1px solid #1e3a8a; background: #1e3a8a; color: #fff; }
+.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.55rem; border-radius: .5rem; padding: .6rem .9rem; font: inherit; font-size: .78rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
+.btn-primary { border: 1px solid #2563eb; background: #2563eb; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
 .btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }

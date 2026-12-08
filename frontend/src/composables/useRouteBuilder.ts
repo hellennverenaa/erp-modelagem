@@ -173,7 +173,7 @@ export const fixedStart: RouteBlock = {
   label: 'Conferência Inicial',
   tipo: 'fixo',
   icon: CheckCheck,
-  color: '#1e40af',
+  color: '#475569',
   description: 'Almoxarifado · Navalha',
 }
 
@@ -183,7 +183,7 @@ export const fixedMiddle: RouteBlock[] = [
     label: 'Corte Automático',
     tipo: 'fixo',
     icon: Scissors,
-    color: '#0f172a',
+    color: '#475569',
     description: 'Máquinas de corte',
   },
   {
@@ -191,7 +191,7 @@ export const fixedMiddle: RouteBlock[] = [
     label: 'Costura',
     tipo: 'fixo',
     icon: Shirt,
-    color: '#0f172a',
+    color: '#475569',
     description: 'Costura Principal',
   },
   {
@@ -199,7 +199,7 @@ export const fixedMiddle: RouteBlock[] = [
     label: 'Montagem',
     tipo: 'fixo',
     icon: Layers,
-    color: '#0f172a',
+    color: '#475569',
     description: 'Montagem Final do Produto',
   },
 ]
@@ -209,7 +209,7 @@ export const fixedEnd: RouteBlock = {
   label: 'Laboratório',
   tipo: 'fixo',
   icon: FlaskConical,
-  color: '#166534',
+  color: '#475569',
   description: 'Inspeção Final + Veredito',
 }
 
@@ -220,7 +220,7 @@ function createInitialFloatingBlocks(): RouteBlock[] {
       label: 'Costura Programada',
       tipo: 'flutuante',
       icon: PrinterCheck,
-      color: '#7c3aed',
+      color: '#475569',
       description: 'Pode ser paralela ao Apoio ou adjacente à Costura',
     },
     {
@@ -228,7 +228,7 @@ function createInitialFloatingBlocks(): RouteBlock[] {
       label: 'Bordado',
       tipo: 'flutuante',
       icon: Zap,
-      color: '#b45309',
+      color: '#475569',
       description: 'Posicione entre Apoio e Montagem',
     },
     {
@@ -236,7 +236,7 @@ function createInitialFloatingBlocks(): RouteBlock[] {
       label: 'Pré-Fabricado',
       tipo: 'flutuante',
       icon: Package,
-      color: '#0369a1',
+      color: '#475569',
       description: 'Antes, junto ou depois de Montagem',
     },
   ]
@@ -244,14 +244,11 @@ function createInitialFloatingBlocks(): RouteBlock[] {
 
 export function getBlockBg(block: RouteBlock): string {
   if (block.tipo === 'fixo') return '#ffffff'
-  if (block.tipo === 'flutuante') return '#faf5ff'
-  return '#fff7ed'
+  return '#f8fafc'
 }
 
-export function getBlockBorder(block: RouteBlock): string {
-  if (block.tipo === 'fixo') return '#e2e8f0'
-  if (block.tipo === 'flutuante') return '#ddd6fe'
-  return '#fed7aa'
+export function getBlockBorder(_block: RouteBlock): string {
+  return '#e2e8f0'
 }
 
 export function validarPosicionamento(

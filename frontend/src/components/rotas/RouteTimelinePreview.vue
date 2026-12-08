@@ -17,8 +17,6 @@ import RouteStepSlaControl from './RouteStepSlaControl.vue'
 import {
   fixedEnd,
   fixedStart,
-  getBlockBg,
-  getBlockBorder,
   type MaquinaCorteAtivaItem,
   type RouteBlock,
   type RouteZoneId,
@@ -83,7 +81,7 @@ const emit = defineEmits<{
       <div class="tl-item">
         <div class="tl-block tl-block--fixo w-full min-w-0" aria-label="Etapa fixa: Conferência Inicial">
           <div class="tl-block-left">
-            <div class="tl-block-icon" style="background: #eff6ff; color: #1e40af">
+            <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
               <component :is="fixedStart.icon" :size="18" aria-hidden="true" />
             </div>
             <div class="tl-block-text">
@@ -111,7 +109,7 @@ const emit = defineEmits<{
         <div v-if="toggleCorteDublagem" class="tl-item">
           <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Corte Dublagem – setor condicional">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #f0f9ff; color: #0284c7">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Layers :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -136,7 +134,7 @@ const emit = defineEmits<{
       <div class="tl-item">
         <div class="tl-block tl-block--fixo w-full min-w-0">
           <div class="tl-block-left">
-            <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
+            <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
               <Scissors :size="18" aria-hidden="true" />
             </div>
             <div class="tl-block-text">
@@ -194,7 +192,7 @@ const emit = defineEmits<{
         <div v-if="toggleSerigrafia" class="tl-item">
           <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Serigrafia – setor condicional">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #fff7ed; color: #dc2626">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Flame :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -237,15 +235,13 @@ const emit = defineEmits<{
             <div class="tl-intercalated-item">
               <div
                 class="tl-block tl-block--flutuante w-full min-w-0"
-                :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -294,7 +290,7 @@ const emit = defineEmits<{
           >
             <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Apoio – setor condicional">
               <div class="tl-block-left">
-                <div class="tl-block-icon" style="background: #fff7ed; color: #0f172a">
+                <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                   <Wrench :size="18" aria-hidden="true" />
                 </div>
                 <div class="tl-block-text">
@@ -331,15 +327,13 @@ const emit = defineEmits<{
               <template #item="{ element }">
                 <div
                   class="tl-block tl-block--flutuante tl-block--parallel w-full min-w-0"
-                  :style="{ borderColor: getBlockBorder(element) }"
                 >
                   <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                     <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                   </span>
                   <div class="tl-block-left">
                     <div
-                      class="tl-block-icon"
-                      :style="{ background: getBlockBg(element), color: element.color }"
+                      class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                     >
                       <component :is="element.icon" :size="18" aria-hidden="true" />
                     </div>
@@ -394,15 +388,13 @@ const emit = defineEmits<{
             <div class="tl-intercalated-item">
               <div
                 class="tl-block tl-block--flutuante w-full min-w-0"
-                :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -450,7 +442,7 @@ const emit = defineEmits<{
         >
           <div class="tl-block tl-block--fixo w-full min-w-0">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Shirt :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -488,20 +480,18 @@ const emit = defineEmits<{
             @add="emit('add-item', $event, 'zoneJuntoCostura')"
           >
             <template #item="{ element }">
-              <div
-                class="tl-block tl-block--flutuante tl-block--parallel"
-                :style="{ borderColor: getBlockBorder(element) }"
-              >
-                <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
-                  <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
-                </span>
-                <div class="tl-block-left">
-                  <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
-                  >
-                    <component :is="element.icon" :size="18" aria-hidden="true" />
-                  </div>
+            <div
+              class="tl-block tl-block--flutuante tl-block--parallel"
+            >
+              <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
+                <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
+              </span>
+              <div class="tl-block-left">
+                <div
+                  class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
+                >
+                  <component :is="element.icon" :size="18" aria-hidden="true" />
+                </div>
                   <div class="tl-block-text">
                     <span class="tl-block-name">{{ element.label }}</span>
                     <span class="tl-block-sub">{{ element.description }}</span>
@@ -553,15 +543,13 @@ const emit = defineEmits<{
             <div class="tl-intercalated-item">
               <div
                 class="tl-block tl-block--flutuante w-full min-w-0"
-                :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -612,7 +600,7 @@ const emit = defineEmits<{
         >
           <div class="tl-block tl-block--fixo w-full min-w-0">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Layers :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -650,20 +638,18 @@ const emit = defineEmits<{
             @add="emit('add-item', $event, 'zoneJuntoMontagem')"
           >
             <template #item="{ element }">
-              <div
-                class="tl-block tl-block--flutuante tl-block--parallel"
-                :style="{ borderColor: getBlockBorder(element) }"
-              >
-                <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
-                  <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
-                </span>
-                <div class="tl-block-left">
-                  <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
-                  >
-                    <component :is="element.icon" :size="18" aria-hidden="true" />
-                  </div>
+            <div
+              class="tl-block tl-block--flutuante tl-block--parallel"
+            >
+              <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
+                <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
+              </span>
+              <div class="tl-block-left">
+                <div
+                  class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
+                >
+                  <component :is="element.icon" :size="18" aria-hidden="true" />
+                </div>
                   <div class="tl-block-text">
                     <span class="tl-block-name">{{ element.label }}</span>
                     <span class="tl-block-sub">{{ element.description }}</span>
@@ -697,7 +683,7 @@ const emit = defineEmits<{
               aria-label="Vulcanizado – paralelo com Montagem"
             >
               <div class="tl-block-left">
-                <div class="tl-block-icon" style="background: #fff7ed; color: #ea580c">
+                <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                   <Flame :size="18" aria-hidden="true" />
                 </div>
                 <div class="tl-block-text">
@@ -741,15 +727,13 @@ const emit = defineEmits<{
             <div class="tl-intercalated-item">
               <div
                 class="tl-block tl-block--flutuante w-full min-w-0"
-                :style="{ borderColor: getBlockBorder(element) }"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -796,7 +780,7 @@ const emit = defineEmits<{
           aria-label="Etapa fixa final: Laboratório"
         >
           <div class="tl-block-left">
-            <div class="tl-block-icon" style="background: #f0fdf4; color: #166534">
+            <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
               <FlaskConical :size="18" aria-hidden="true" />
             </div>
             <div class="tl-block-text">

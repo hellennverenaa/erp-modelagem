@@ -9,8 +9,8 @@
   --surface-sidebar: #0b1320;
   --surface-sidebar-elevated: #132033;
 
-  --brand-primary: #1d4ed8;
-  --brand-primary-hover: #1e40af;
+  --brand-primary: #2563eb;
+  --brand-primary-hover: #1d4ed8;
   --brand-accent: #0284c7;
 
   --text-primary: #0b1320;
@@ -82,7 +82,7 @@
   }
 
   .btn-primary {
-    @apply inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-brand-primary px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-brand-primary-hover disabled:cursor-not-allowed disabled:opacity-55;
+    @apply inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-55;
   }
 
   .btn-secondary {

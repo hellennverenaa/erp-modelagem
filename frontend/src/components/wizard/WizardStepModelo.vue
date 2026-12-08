@@ -187,8 +187,8 @@ defineEmits<{
 }
 .form-select:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .wiz-footer-actions { display: flex; justify-content: flex-end; align-items: center; gap: .65rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid #e2e8f0; }
-.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.65rem; border-radius: .65rem; padding: .6rem 1rem; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; white-space: nowrap; }
-.btn-primary { border: 1px solid #1e3a8a; background: #1e3a8a; color: #fff; }
+.btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.65rem; border-radius: .5rem; padding: .6rem 1rem; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; white-space: nowrap; }
+.btn-primary { border: 1px solid #2563eb; background: #2563eb; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
 .btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }

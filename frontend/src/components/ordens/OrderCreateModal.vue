@@ -632,8 +632,8 @@ async function handleCreateOrdem() {
   gap: 0.4rem;
   padding: 0.5625rem 1.125rem;
   border-radius: 0.5rem;
-  border: 1px solid #1d4ed8;
-  background: #1d4ed8;
+  border: 1px solid #2563eb;
+  background: #2563eb;
   color: #ffffff;
   font-size: 0.8125rem;
   font-weight: 700;
@@ -642,8 +642,8 @@ async function handleCreateOrdem() {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #1e40af;
-  border-color: #1e40af;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-primary:disabled {

@@ -11,6 +11,7 @@ import BipagemOcorrenciaModal, {
 } from '../components/bipagem/BipagemOcorrenciaModal.vue'
 import BipagemRfidModal from '../components/bipagem/BipagemRfidModal.vue'
 import BipagemBloqueioModal, { type BloqueioInfo } from '../components/bipagem/BipagemBloqueioModal.vue'
+import PageHeader from '../components/ui/PageHeader.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 import {
   Barcode,
@@ -816,8 +817,23 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="bp-root font-sans bg-surface-canvas text-content-primary">
-    <!-- ══ TOAST NOTIFICATION ═══════════════════════════════════════════ -->
+  <div class="page-container">
+    <PageHeader
+      title="Bipagem Operacional"
+      subtitle="Chão de fábrica — Registro de rastreamento de produção"
+      :breadcrumbs="[{ label: 'Produção' }, { label: 'Bipagem Operacional' }]"
+    >
+      <template v-if="ordemAtiva" #badges>
+        <StatusBadge
+          :status="ordemPermiteAvancoParcial ? 'PARCIAL' : 'TOTAL'"
+          size="sm"
+          dot
+        />
+      </template>
+    </PageHeader>
+
+    <div class="bp-root font-sans text-content-primary">
+      <!-- ══ TOAST NOTIFICATION ═══════════════════════════════════════════ -->
     <Transition name="toast-slide">
       <div v-if="showToast" class="bp-toast" :class="`bp-toast--${toastType}`" role="alert">
         <AlertTriangle v-if="toastType === 'error'" :size="20" class="toast-icon" aria-hidden="true" />
@@ -882,15 +898,15 @@ onMounted(async () => {
     </div>
 
     <main class="bp-card">
-      <header class="bp-card-header">
+      <header v-if="ordemAtiva" class="bp-card-header">
         <div class="bp-header-info">
-          <Barcode :size="24" class="header-icon" aria-hidden="true" />
+          <Barcode :size="20" class="header-icon" aria-hidden="true" />
           <div>
-            <h2 class="bp-card-title">Bipagem Operacional</h2>
-            <p class="bp-card-desc">Chão de fábrica — Registro de rastreamento de produção</p>
+            <p class="bp-card-title">Ordem {{ ordemAtiva.codigoBarras }}</p>
+            <p class="bp-card-desc">Fluxo ativo selecionado para leitura</p>
           </div>
         </div>
-        <div v-if="ordemAtiva" class="bp-header-badge">
+        <div class="bp-header-badge">
           <StatusBadge
             :status="ordemPermiteAvancoParcial ? 'PARCIAL' : 'TOTAL'"
             size="sm"
@@ -1007,7 +1023,7 @@ onMounted(async () => {
           <div class="action-grid">
             <button
               type="button"
-              class="btn-action btn-action--parcial"
+              class="btn-action btn-action--parcial bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('transferencia_parcial')"
             >
@@ -1021,7 +1037,7 @@ onMounted(async () => {
 
             <button
               type="button"
-              class="btn-action btn-action--final"
+              class="btn-action btn-action--final bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('transferencia_final')"
             >
@@ -1047,7 +1063,7 @@ onMounted(async () => {
           <div class="action-grid">
             <button
               type="button"
-              class="btn-action btn-action--entrada"
+              class="btn-action btn-action--entrada bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('entrada')"
             >
@@ -1058,7 +1074,7 @@ onMounted(async () => {
 
             <button
               type="button"
-              class="btn-action btn-action--saida"
+              class="btn-action btn-action--saida bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('saida')"
             >
@@ -1127,6 +1143,7 @@ onMounted(async () => {
       @converter-parcial="converterParaParcial"
     />
 
+    </div>
   </div>
 </template>
 
@@ -1138,10 +1155,9 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   width: 100%;
-  min-height: calc(100vh - 8rem);
-  padding: 1rem;
+  padding: 0.5rem 0 1.5rem;
 }
 
 /* Admin God Panel style */
@@ -1162,7 +1178,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: #1e40af;
+  color: #1d4ed8;
 }
 .god-icon {
   flex-shrink: 0;
@@ -1189,16 +1205,16 @@ onMounted(async () => {
   font-size: 0.75rem;
   font-weight: 700;
   font-family: inherit;
-  color: #1e40af;
+  color: #1d4ed8;
   background: #ffffff;
-  border: 1px solid #dbeafe;
+  border: 1px solid #bfdbfe;
   border-radius: 0.375rem;
   outline: none;
   cursor: pointer;
   transition: border-color 0.15s;
 }
 .god-select:focus {
-  border-color: #3b82f6;
+  border-color: #2563eb;
 }
 
 @keyframes pulse {
@@ -1231,7 +1247,7 @@ onMounted(async () => {
 }
 
 .header-icon {
-  color: #1e40af;
+  color: #2563eb;
   flex-shrink: 0;
 }
 
@@ -1343,8 +1359,8 @@ onMounted(async () => {
 }
 
 .select-input:focus {
-  border-color: #1e40af;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.08);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .select-input--disabled {
@@ -1388,7 +1404,7 @@ onMounted(async () => {
 
 .tab-btn--active {
   background: #ffffff;
-  color: #1e40af;
+  color: #2563eb;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
@@ -1442,9 +1458,9 @@ onMounted(async () => {
 }
 
 .barcode-input:focus {
-  border-color: #1e40af;
+  border-color: #2563eb;
   background: #ffffff;
-  box-shadow: 0 0 0 4px rgba(30, 64, 175, 0.1);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
 }
 
 .btn-camera {
@@ -1501,14 +1517,12 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   gap: 0.625rem;
-  border: none;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   font-size: 0.9375rem;
   font-weight: 700;
   font-family: inherit;
-  color: #ffffff;
   cursor: pointer;
-  transition: opacity 0.15s, transform 0.1s cubic-bezier(0.32, 0.72, 0, 1), box-shadow 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, opacity 0.15s, transform 0.1s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform;
 }
 
@@ -1522,37 +1536,47 @@ onMounted(async () => {
 }
 
 .btn-action--entrada {
-  background: linear-gradient(135deg, #0f172a, #1e40af);
+  background: #2563eb;
+  border: 1px solid #2563eb;
+  color: #ffffff;
 }
 
 .btn-action--entrada:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(30, 64, 175, 0.25);
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-action--saida {
-  background: linear-gradient(135deg, #1e293b, #475569);
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #334155;
 }
 
 .btn-action--saida:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(71, 85, 105, 0.25);
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 .btn-action--parcial {
-  background: linear-gradient(135deg, #065f46, #059669);
+  background: #2563eb;
+  border: 1px solid #2563eb;
   color: #ffffff;
 }
 
 .btn-action--parcial:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(5, 150, 105, 0.3);
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-action--final {
-  background: linear-gradient(135deg, #1d4ed8, #1e40af);
-  color: #ffffff;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  color: #334155;
 }
 
 .btn-action--final:hover:not(:disabled) {
-  box-shadow: 0 6px 20px rgba(29, 78, 216, 0.3);
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 .btn-action-text {
@@ -1629,8 +1653,8 @@ onMounted(async () => {
 
 .fluxo-mode-banner--total {
   background-color: #eff6ff;
-  border: 1px solid #93c5fd;
-  color: #1e40af;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
 }
 
 .fluxo-icon {

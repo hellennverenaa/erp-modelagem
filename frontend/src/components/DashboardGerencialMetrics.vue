@@ -371,12 +371,12 @@ function classeGravidade(gravidade: string | null | undefined) {
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-600/15">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <Layers :size="14" aria-hidden="true" />
             </span>
             <span class="text-xs font-medium text-slate-600">WIP Total</span>
           </div>
-          <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             Em acompanhamento
           </span>
         </div>
@@ -412,12 +412,12 @@ function classeGravidade(gravidade: string | null | undefined) {
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-600/15">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <Timer :size="14" aria-hidden="true" />
             </span>
             <span class="text-xs font-medium text-slate-600">Lead Time · Caixa Teste</span>
           </div>
-          <span class="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 ring-1 ring-sky-600/15">
+          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             Lote Piloto
           </span>
         </div>
@@ -449,12 +449,12 @@ function classeGravidade(gravidade: string | null | undefined) {
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 ring-1 ring-slate-900/10">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <Gauge :size="14" aria-hidden="true" />
             </span>
             <span class="text-xs font-medium text-slate-600">Lead Time · Lote Principal</span>
           </div>
-          <span class="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/15">
+          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             Produção em Escala
           </span>
         </div>
@@ -465,10 +465,7 @@ function classeGravidade(gravidade: string | null | undefined) {
           </div>
           <span
             v-if="safeMediaLotePrincipal > 0"
-            class="rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1"
-            :class="temOutlierLeadTime
-              ? 'bg-amber-50 text-amber-700 ring-amber-600/20'
-              : 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'"
+            class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600"
           >
             {{ temOutlierLeadTime ? 'Outlier ativo' : 'Dentro da faixa' }}
           </span>
@@ -494,7 +491,7 @@ function classeGravidade(gravidade: string | null | undefined) {
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
         <div>
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-600/15">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <BarChart3 :size="16" aria-hidden="true" />
             </span>
             <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Variação do Lead Time</h2>
@@ -614,36 +611,36 @@ function classeGravidade(gravidade: string | null | undefined) {
         {{ pinnedLeadTime ? `Modelo fixado: ${pinnedLeadTime.modelo || 'não informado'}, Lead Time ${rotuloLeadTime(pinnedLeadTime.leadTimeHoras)}` : '' }}
       </p>
 
-      <!-- Rodapé compacto escuro de detalhes -->
+      <!-- Rodapé claro e limpo de detalhes -->
       <footer
         v-if="activeLeadTime"
-        class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-[#0f172a] px-4 py-2.5 text-xs text-slate-200 shadow-sm"
+        class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700"
         aria-label="Detalhes do modelo selecionado"
       >
         <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <span class="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">Selecionado</span>
-          <span class="font-semibold text-white">{{ activeLeadTime.modelo || 'Modelo não informado' }}</span>
+          <span class="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-700">Selecionado</span>
+          <span class="font-semibold text-slate-900">{{ activeLeadTime.modelo || 'Modelo não informado' }}</span>
           <span
             v-if="activeLeadTime.marca"
-            class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 ring-1 ring-slate-700"
+            class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600"
           >
             <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: corMarca(activeLeadTime.marca) }" aria-hidden="true"></span>
             {{ activeLeadTime.marca }}
           </span>
-          <span class="rounded-full bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-slate-700">
+          <span class="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">
             {{ rotuloTipoLote(activeLeadTime.tipoLote) }}
           </span>
           <span
             v-if="activeLeadTime.leadTimeHoras >= 1000"
-            class="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-400/30"
+            class="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"
           >
             Outlier · Escala √
           </span>
         </div>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
-          <span>OP: <strong class="font-mono font-semibold text-slate-100">{{ activeLeadTime.codigoBarras || 'Não informado' }}</strong></span>
-          <span>Ciclo: <strong class="num-exec font-semibold text-white">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</strong></span>
-          <span>Início: <strong class="font-mono font-medium text-slate-200">{{ safeFormatDate(activeLeadTime.dataInicio) }}</strong></span>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+          <span>OP: <strong class="font-mono font-semibold text-slate-900">{{ activeLeadTime.codigoBarras || 'Não informado' }}</strong></span>
+          <span>Ciclo: <strong class="num-exec font-semibold text-slate-900">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</strong></span>
+          <span>Início: <strong class="font-mono font-medium text-slate-900">{{ safeFormatDate(activeLeadTime.dataInicio) }}</strong></span>
         </div>
       </footer>
     </section>
@@ -655,12 +652,12 @@ function classeGravidade(gravidade: string | null | undefined) {
     >
       <header class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
         <div class="flex items-center gap-2">
-          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 ring-1 ring-amber-600/20">
+          <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
             <AlertTriangle :size="16" aria-hidden="true" />
           </span>
           <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Saúde Operacional</h2>
         </div>
-        <span class="num-exec rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-600/20">
+        <span class="num-exec rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
           {{ safeKpiB.length }} {{ safeKpiB.length === 1 ? 'ativa' : 'ativas' }}
         </span>
       </header>
@@ -749,7 +746,7 @@ function classeGravidade(gravidade: string | null | undefined) {
     >
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-600/15">
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
             <ShieldCheck :size="16" aria-hidden="true" />
           </div>
           <div>
@@ -758,14 +755,7 @@ function classeGravidade(gravidade: string | null | undefined) {
           </div>
         </div>
         <span
-          class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1"
-          :class="fpySemDados
-            ? 'bg-slate-50 text-slate-600 ring-slate-200'
-            : safeKpiC.fpyGlobal === 0 && safeKpiC.totalInspecoes > 0
-              ? 'bg-rose-50 text-rose-700 ring-rose-600/20'
-              : safeKpiC.fpyGlobal !== null && safeKpiC.fpyGlobal < FPY_META_PERCENTUAL
-                ? 'bg-amber-50 text-amber-800 ring-amber-600/20'
-                : 'bg-emerald-50 text-emerald-800 ring-emerald-600/20'"
+          class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600"
         >
           {{ fpySemDados
             ? 'Sem dados'
@@ -895,7 +885,7 @@ function classeGravidade(gravidade: string | null | undefined) {
     >
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-600 ring-1 ring-orange-600/15">
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
             <RotateCcw :size="16" aria-hidden="true" />
           </div>
           <div>
@@ -903,7 +893,7 @@ function classeGravidade(gravidade: string | null | undefined) {
             <p class="text-[11px] text-slate-500">Setores que originaram defeitos ou necessidade de refazer a peça</p>
           </div>
         </div>
-        <span class="num-exec shrink-0 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800 ring-1 ring-orange-600/20">
+        <span class="num-exec shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
           {{ safeKpiD.totalRetrabalhos }} {{ safeKpiD.totalRetrabalhos === 1 ? 'caso' : 'casos' }}
         </span>
       </header>

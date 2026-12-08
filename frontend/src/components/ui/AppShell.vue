@@ -52,7 +52,6 @@ const isFullBleed = computed(
   () =>
     props.fullBleed ||
     Boolean(route.meta?.fullBleed) ||
-    route.path === '/dashboard/gerencial' ||
     route.name === 'rastreamento-ordem',
 )
 const sidebarExpanded = computed(() => mobileViewport.value || desktopSidebarExpanded.value)

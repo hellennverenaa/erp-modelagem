@@ -216,13 +216,13 @@ defineExpose({ focusInput })
 }
 
 .bp-rfid-icon-ring--loading {
-  border-color: #1e40af;
+  border-color: #2563eb;
   animation: rfid-pulse 1.5s ease-in-out infinite;
 }
 
 @keyframes rfid-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(30, 64, 175, 0.2); }
-  50%       { box-shadow: 0 0 0 10px rgba(30, 64, 175, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.2); }
+  50%       { box-shadow: 0 0 0 10px rgba(37, 99, 235, 0); }
 }
 
 .bp-rfid-lock-icon {
@@ -230,7 +230,7 @@ defineExpose({ focusInput })
 }
 
 .bp-rfid-spinner {
-  color: #1e40af;
+  color: #2563eb;
   animation: spin 1s linear infinite;
 }
 
@@ -307,9 +307,9 @@ defineExpose({ focusInput })
 }
 
 .barcode-input:focus {
-  border-color: #1e40af;
+  border-color: #2563eb;
   background: #ffffff;
-  box-shadow: 0 0 0 4px rgba(30, 64, 175, 0.1);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
 }
 
 .btn-camera {
