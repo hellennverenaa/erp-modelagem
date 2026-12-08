@@ -1,4 +1,4 @@
-import { EntityManager, In, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
@@ -12,6 +12,7 @@ import { TicketSetor } from '../entities/TicketSetor';
 import { TransicaoFluxo } from '../entities/TransicaoFluxo';
 import { getPersistedModelRoute, validatePersistedModelRoute, RouteIntegrityError } from './route-integrity.service';
 import { getTipoSetorIdsCorteDaOrdem } from './ordem-pecas.service';
+import { registrarAuditoria } from './auditoria.service';
 
 export const SETORES_HANDOFF_AUTOMATICO_VALORES = [
   'ALMOXARIFADO_MODELAGEM',
@@ -824,6 +825,112 @@ export class TrackingStateMachine {
     return {
       aguardandoParalelos: false,
       proximosRastreamentos,
+    };
+  }
+
+  /**
+   * Avalia se a conclusão da etapa atual encerra a última etapa da rota do Lote Principal
+   * e transiciona automaticamente a OrdemTeste para AGUARDANDO_RESULTADO_FINAL.
+   */
+  public async avaliarTransicaoAguardandoResultadoFinal(params: {
+    ordem: OrdemTeste;
+    setorId: string;
+    tipoLote: TipoLote;
+    aguardandoQualidade: boolean;
+    operadorId: string;
+    etapasRotaAtiva: Array<{ setorId: string; ordem: number; nome?: string }>;
+    manager?: EntityManager;
+  }): Promise<{
+    transicionou: boolean;
+    statusAnterior?: OrdemTesteStatus;
+    statusNovo?: OrdemTesteStatus;
+  }> {
+    const {
+      ordem,
+      setorId,
+      tipoLote,
+      aguardandoQualidade,
+      operadorId,
+      etapasRotaAtiva,
+      manager = this.defaultManager,
+    } = params;
+
+    if (tipoLote !== TipoLote.LOTE_PRINCIPAL || aguardandoQualidade) {
+      return { transicionou: false };
+    }
+
+    const statusBloqueados = new Set<OrdemTesteStatus>([
+      OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
+      OrdemTesteStatus.APROVADO,
+      OrdemTesteStatus.APROVACAO_CONCESSAO,
+      OrdemTesteStatus.LIBERADO_PRODUCAO,
+      OrdemTesteStatus.REPROVADO,
+    ]);
+
+    if (statusBloqueados.has(ordem.status)) {
+      return { transicionou: false };
+    }
+
+    const etapas: Array<{ setorId: string; ordem: number; nome?: string }> =
+      ordem.rotaSnapshot?.etapas?.length ? ordem.rotaSnapshot.etapas : etapasRotaAtiva;
+
+    if (!etapas || etapas.length === 0) {
+      return { transicionou: false };
+    }
+
+    const maxOrdem = etapas.reduce((maior, etapa) => Math.max(maior, etapa.ordem), -Infinity);
+    const etapasUltimaOrdem = etapas.filter((etapa) => etapa.ordem === maxOrdem);
+    const etapaAtual = etapasUltimaOrdem.find((etapa) => etapa.setorId === setorId);
+
+    if (!etapaAtual) {
+      return { transicionou: false };
+    }
+
+    if (etapasUltimaOrdem.length > 1) {
+      const setorIdsFinais = etapasUltimaOrdem.map((e) => e.setorId);
+      const rastreamentosFinaisConcluidos = await manager.getRepository(Rastreamento).find({
+        where: {
+          ordemTesteId: ordem.id,
+          tipoLote: TipoLote.LOTE_PRINCIPAL,
+          setorId: In(setorIdsFinais),
+          status: RastreamentoStatus.CONCLUIDO,
+          dataSaida: Not(IsNull()),
+        },
+        select: { id: true, setorId: true },
+      });
+
+      const concluidosIds = new Set(rastreamentosFinaisConcluidos.map((r) => r.setorId));
+      concluidosIds.add(setorId);
+
+      const todosFinaisConcluidos = setorIdsFinais.every((id) => concluidosIds.has(id));
+      if (!todosFinaisConcluidos) {
+        return { transicionou: false };
+      }
+    }
+
+    const statusAnterior = ordem.status;
+    ordem.status = OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL;
+    await manager.getRepository(OrdemTeste).save(ordem);
+
+    await registrarAuditoria(manager, {
+      usuarioId: operadorId,
+      plantaId: ordem.plantaId,
+      acao: 'ORDEM_AGUARDANDO_RESULTADO_FINAL',
+      entidadeTipo: 'ordens_teste',
+      entidadeId: ordem.id,
+      dadosAnteriores: { status: statusAnterior },
+      dadosNovos: {
+        status: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
+        setorId,
+        setorNome: etapaAtual.nome ?? null,
+        descricao: `Ordem ${ordem.codigoBarras} concluiu a última etapa da rota e aguarda avaliação final da Modelagem.`,
+      },
+    });
+
+    return {
+      transicionou: true,
+      statusAnterior,
+      statusNovo: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
     };
   }
 }

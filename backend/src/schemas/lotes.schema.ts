@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { OrdemTesteStatus } from '../entities/OrdemTeste';
 import { TipoExecucao } from '../entities/RotaModelo';
+import { ResultadoAprovacao } from '../entities/AprovacaoFinal';
 
 export function emptyStringToUndefined(val: unknown): unknown {
   return typeof val === 'string' && val.trim() === '' ? undefined : val;
@@ -172,6 +173,35 @@ export const transicionarOrdemBodySchema = z
     justificativa: z.string().trim().optional(),
   })
   .strict();
+
+export const vereditoFinalBodySchema = z
+  .object({
+    resultado: z.nativeEnum(ResultadoAprovacao),
+    justificativa: z.string().trim().max(2000).optional().nullable(),
+    setorDestinoId: z.string().uuid('Setor de origem da falha inválido.').optional().nullable(),
+    pecaId: z.string().uuid('Peça inválida.').optional().nullable(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.resultado === ResultadoAprovacao.REPROVADO) {
+      if (!data.justificativa || data.justificativa.trim().length < 5) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['justificativa'],
+          message: 'A justificativa com pelo menos 5 caracteres é obrigatória para reprovação.',
+        });
+      }
+      if (!data.setorDestinoId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['setorDestinoId'],
+          message: 'Selecione o setor de origem da falha para o retrabalho cirúrgico.',
+        });
+      }
+    }
+  });
+
+export type VereditoFinalBody = z.infer<typeof vereditoFinalBodySchema>;
 
 export type LoteIdParam = z.infer<typeof loteIdParamSchema>;
 export type CodigoBarrasTicketParam = z.infer<typeof codigoBarrasTicketParamSchema>;

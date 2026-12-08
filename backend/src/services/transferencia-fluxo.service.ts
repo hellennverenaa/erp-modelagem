@@ -69,6 +69,13 @@ export interface ResultadoTransferencia {
   idempotente?: boolean;
   rastreamentoOrigem?: Rastreamento | null;
   rastreamentoDestino?: Rastreamento | null;
+  ordemTransicionadaFinal?: {
+    ordemId: string;
+    codigoBarras: string;
+    statusAnterior?: OrdemTesteStatus;
+    statusNovo?: OrdemTesteStatus;
+    usuarioId: string;
+  } | null;
 }
 
 export interface ResultadoReaberturaSetor {
@@ -338,6 +345,23 @@ export class TransferenciaFluxoService {
     }
     if (resultado.origemEncerrada && resultado.rastreamentoOrigem) {
       webSocketService.emit('peca:avanco', { action: 'saida', data: resultado.rastreamentoOrigem });
+    }
+    if (resultado.ordemTransicionadaFinal) {
+      webSocketService.emit('ordem:status', {
+        ordemId: resultado.ordemTransicionadaFinal.ordemId,
+        codigoBarras: resultado.ordemTransicionadaFinal.codigoBarras,
+        statusAnterior: resultado.ordemTransicionadaFinal.statusAnterior,
+        statusNovo: resultado.ordemTransicionadaFinal.statusNovo,
+        acao: 'CONCLUSAO_ULTIMA_ETAPA',
+        usuarioId: resultado.ordemTransicionadaFinal.usuarioId,
+        timestamp: new Date().toISOString(),
+      });
+      webSocketService.emit('ordem:atualizada', {
+        ordemId: resultado.ordemTransicionadaFinal.ordemId,
+        codigoBarras: resultado.ordemTransicionadaFinal.codigoBarras,
+        status: resultado.ordemTransicionadaFinal.statusNovo,
+      });
+      webSocketService.emit('dashboard:update', {});
     }
   }
 
@@ -793,6 +817,16 @@ export class TransferenciaFluxoService {
       },
     });
 
+    const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
+      ordem,
+      setorId: ticket.setorId,
+      tipoLote,
+      aguardandoQualidade: false,
+      operadorId: dto.operadorId,
+      etapasRotaAtiva: etapas,
+      manager,
+    });
+
     const { setoresAbertos, setoresConcluidos } = await this.obterEstadoSetores(
       manager,
       ordem.id,
@@ -808,6 +842,15 @@ export class TransferenciaFluxoService {
       idempotente: false,
       rastreamentoOrigem: rastreamentoConcluido,
       rastreamentoDestino: null,
+      ordemTransicionadaFinal: transicaoFinal.transicionou
+        ? {
+            ordemId: ordem.id,
+            codigoBarras: ordem.codigoBarras,
+            statusAnterior: transicaoFinal.statusAnterior,
+            statusNovo: transicaoFinal.statusNovo,
+            usuarioId: dto.operadorId,
+          }
+        : null,
     };
   }
 

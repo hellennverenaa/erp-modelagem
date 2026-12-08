@@ -10,8 +10,8 @@ import { AppDataSource } from '../config/database';
 import { Inspecao, ResultadoInspecao } from '../entities/Inspecao';
 import { Divergencia } from '../entities/Divergencia';
 import { Retrabalho } from '../entities/Retrabalho';
-import { Rastreamento, RastreamentoStatus } from '../entities/Rastreamento';
-import { OrdemTeste } from '../entities/OrdemTeste';
+import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
+import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { In, IsNull } from 'typeorm';
 import {
@@ -396,6 +396,13 @@ export class InspecoesController {
       const setorInspecionadoNome = setoresAtivos.find((s) => s.id === setorId)?.nome ?? null;
 
       // Executa lógica transacional com lock pessimista na OrdemTeste
+      let transicaoFinalOrdem: {
+        ordemId: string;
+        codigoBarras: string;
+        statusAnterior?: OrdemTesteStatus;
+        statusNovo?: OrdemTesteStatus;
+      } | null = null;
+
       const inspecaoSalva = await AppDataSource.transaction(async (transactionalEntityManager) => {
         const ordem = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
           where: { id: ordemTesteId },
@@ -494,6 +501,26 @@ export class InspecoesController {
           if (rastreamentoConcluido && !rastreamentoConcluido.inspecaoSaidaId) {
             rastreamentoConcluido.inspecaoSaidaId = savedInspecao.id;
             await transactionalEntityManager.save(Rastreamento, rastreamentoConcluido);
+          }
+
+          if (rastreamentoConcluido && tipoLote === TipoLote.LOTE_PRINCIPAL) {
+            const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
+              ordem,
+              setorId,
+              tipoLote,
+              aguardandoQualidade: false,
+              operadorId: req.user!.userId,
+              etapasRotaAtiva: etapasRota,
+              manager: transactionalEntityManager,
+            });
+            if (transicaoFinal.transicionou) {
+              transicaoFinalOrdem = {
+                ordemId: ordem.id,
+                codigoBarras: ordem.codigoBarras,
+                statusAnterior: transicaoFinal.statusAnterior,
+                statusNovo: transicaoFinal.statusNovo,
+              };
+            }
           }
         }
 
@@ -644,6 +671,28 @@ export class InspecoesController {
           inspecaoId: inspecaoSalva.id,
         },
       });
+      if (transicaoFinalOrdem) {
+        const transicao = transicaoFinalOrdem as {
+          ordemId: string;
+          codigoBarras: string;
+          statusAnterior?: OrdemTesteStatus;
+          statusNovo?: OrdemTesteStatus;
+        };
+        webSocketService.emit('ordem:status', {
+          ordemId: transicao.ordemId,
+          codigoBarras: transicao.codigoBarras,
+          statusAnterior: transicao.statusAnterior,
+          statusNovo: transicao.statusNovo,
+          acao: 'CONCLUSAO_ULTIMA_ETAPA',
+          usuarioId: req.user!.userId,
+          timestamp: new Date().toISOString(),
+        });
+        webSocketService.emit('ordem:atualizada', {
+          ordemId: transicao.ordemId,
+          codigoBarras: transicao.codigoBarras,
+          status: transicao.statusNovo,
+        });
+      }
       return res.status(201).json({
         message: 'Inspeção de qualidade registrada com sucesso.',
         inspecao: inspecaoSalva
@@ -705,6 +754,13 @@ export class InspecoesController {
         });
       }
       const nomePorSetor = new Map(setoresAtivos.map((s) => [s.id, s.nome]));
+
+      let transicaoFinalBatch: {
+        ordemId: string;
+        codigoBarras: string;
+        statusAnterior?: OrdemTesteStatus;
+        statusNovo?: OrdemTesteStatus;
+      } | null = null;
 
       const inspecoesSalvas = await AppDataSource.transaction(async (transactionalEntityManager) => {
         const ordem = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
@@ -794,6 +850,26 @@ export class InspecoesController {
             await transactionalEntityManager.save(Rastreamento, rastConcluido);
           }
 
+          if (rastConcluido && tipoLote === TipoLote.LOTE_PRINCIPAL && !transicaoFinalBatch) {
+            const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
+              ordem,
+              setorId: sId,
+              tipoLote,
+              aguardandoQualidade: false,
+              operadorId: req.user!.userId,
+              etapasRotaAtiva: etapasRota,
+              manager: transactionalEntityManager,
+            });
+            if (transicaoFinal.transicionou) {
+              transicaoFinalBatch = {
+                ordemId: ordem.id,
+                codigoBarras: ordem.codigoBarras,
+                statusAnterior: transicaoFinal.statusAnterior,
+                statusNovo: transicaoFinal.statusNovo,
+              };
+            }
+          }
+
           await registrarAuditoria(transactionalEntityManager, {
             usuarioId: req.user!.userId,
             plantaId: ordem.plantaId,
@@ -824,6 +900,28 @@ export class InspecoesController {
         action: 'inspecao',
         data: { ordemTesteId, setorIds: setorIdsUnicos, tipoLote, resultado },
       });
+      if (transicaoFinalBatch) {
+        const transicao = transicaoFinalBatch as {
+          ordemId: string;
+          codigoBarras: string;
+          statusAnterior?: OrdemTesteStatus;
+          statusNovo?: OrdemTesteStatus;
+        };
+        webSocketService.emit('ordem:status', {
+          ordemId: transicao.ordemId,
+          codigoBarras: transicao.codigoBarras,
+          statusAnterior: transicao.statusAnterior,
+          statusNovo: transicao.statusNovo,
+          acao: 'CONCLUSAO_ULTIMA_ETAPA',
+          usuarioId: req.user!.userId,
+          timestamp: new Date().toISOString(),
+        });
+        webSocketService.emit('ordem:atualizada', {
+          ordemId: transicao.ordemId,
+          codigoBarras: transicao.codigoBarras,
+          status: transicao.statusNovo,
+        });
+      }
 
       return res.status(201).json({
         message: `${inspecoesSalvas.length} etapa(s) avaliada(s) com sucesso.`,

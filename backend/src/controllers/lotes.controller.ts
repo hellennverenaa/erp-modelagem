@@ -14,6 +14,8 @@ import { ModelPiecesError } from '../services/model-pieces.service';
 import { TicketService, TicketServiceError } from '../services/ticket.service';
 import { loteQueryService, LoteQueryError } from '../services/lote-query.service';
 import { loteCommandService, LoteCommandError } from '../services/lote-command.service';
+import { aprovacaoFinalService } from '../services/aprovacao-final.service';
+import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { logger } from '../config/logger';
 import {
   CodigoBarrasTicketParam,
@@ -36,6 +38,8 @@ import {
   updateLoteBodySchema,
   UpdateManutencaoBody,
   updateManutencaoBodySchema,
+  VereditoFinalBody,
+  vereditoFinalBodySchema,
 } from '../schemas/lotes.schema';
 
 function responderErroValidacao(res: Response, error: ZodError, fallbackField: string): Response {
@@ -553,6 +557,69 @@ export class LotesController {
       }
       logger.error({ err: error, requestId: req.requestId }, '[LotesController.getAuditoria] Erro:');
       return res.status(500).json({ error: error.message || 'Erro ao buscar histórico de auditoria.', code: 'AUDITORIA_FETCH_FAILED' });
+    }
+  };
+
+  public registrarVereditoFinal = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
+
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
+
+      const validatedBody = res.locals?.validated?.body as VereditoFinalBody | undefined;
+      const body = validatedBody ?? vereditoFinalBodySchema.parse(req.body ?? {});
+
+      const resultado = await aprovacaoFinalService.registrarVereditoFinal({
+        ordemTesteId: id,
+        resultado: body.resultado,
+        justificativa: body.justificativa,
+        setorDestinoId: body.setorDestinoId,
+        pecaId: body.pecaId,
+        usuarioId: req.user.userId,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+        requestId: req.requestId,
+        user: req.user,
+      });
+
+      return res.status(200).json({
+        message: 'Veredito final registrado com sucesso.',
+        ...resultado,
+      });
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController.registrarVereditoFinal] Erro:');
+      return res.status(500).json({
+        error: error.message || 'Erro ao registrar veredito final.',
+        code: 'VEREDITO_FINAL_FAILED',
+      });
+    }
+  };
+
+  public getAprovacoesFinais = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as LoteIdParam | undefined) ??
+        loteIdParamSchema.parse(req.params ?? {});
+
+      const aprovacoes = await aprovacaoFinalService.listarAprovacoesFinais(id, req.user);
+      return res.json(aprovacoes);
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[LotesController.getAprovacoesFinais] Erro:');
+      return res.status(500).json({
+        error: error.message || 'Erro ao buscar aprovações finais.',
+        code: 'APROVACOES_FETCH_FAILED',
+      });
     }
   };
 }

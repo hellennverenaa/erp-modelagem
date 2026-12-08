@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { LotesController } from '../controllers/lotes.controller';
 import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import {
+  exigirAlgumaPermissao,
+  exigirPermissao,
+  exigirPermissaoVereditoFinal,
+} from '../middlewares/rbac.middleware';
 import { verificaToken } from '../middlewares/auth.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 import {
@@ -16,6 +20,7 @@ import {
   transicionarOrdemBodySchema,
   updateLoteBodySchema,
   updateManutencaoBodySchema,
+  vereditoFinalBodySchema,
 } from '../schemas/lotes.schema';
 import { finalizarNovoTesteSchema } from '../schemas/novo-teste.schema';
 
@@ -500,6 +505,20 @@ router.post(
   exigirPermissao('EDITAR_TELA_GESTAO_ORDENS'),
   validateRequest({ params: loteIdParamSchema, body: transicionarOrdemBodySchema }),
   transicoesFluxoController.transicionarOrdem,
+);
+
+router.get(
+  '/:id/aprovacoes-finais',
+  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']),
+  validateRequest({ params: loteIdParamSchema }),
+  lotesController.getAprovacoesFinais,
+);
+
+router.post(
+  '/:id/veredito-final',
+  exigirPermissaoVereditoFinal,
+  validateRequest({ params: loteIdParamSchema, body: vereditoFinalBodySchema }),
+  lotesController.registrarVereditoFinal,
 );
 
 export default router;

@@ -5,6 +5,8 @@ import { RotaModelo } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
 import { Rastreamento } from '../entities/Rastreamento';
 import { AuditLog } from '../entities/AuditLog';
+import { DossieModelo } from '../entities/DossieModelo';
+import { AprovacaoFinal } from '../entities/AprovacaoFinal';
 import {
   assertPlantaScopeMatch,
   FORBIDDEN_PLANT_SCOPE_CODE,
@@ -31,6 +33,7 @@ function resolveOrderSlas(lote: OrdemTeste): Record<string, number> | null {
 
 export const STATUS_FINAIS_ORDEM = [
   OrdemTesteStatus.APROVADO,
+  OrdemTesteStatus.APROVACAO_CONCESSAO,
   OrdemTesteStatus.REPROVADO,
   OrdemTesteStatus.LIBERADO_PRODUCAO,
 ];
@@ -124,7 +127,7 @@ export class LoteQueryService {
       const ordemIds = lotes.map((l) => l.id);
       const modeloIds = [...new Set(lotes.map((l) => l.modeloId).filter(Boolean))];
 
-      const [pecas, rotas, rastreamentos] = await Promise.all([
+      const [pecas, rotas, rastreamentos, dossies, aprovacoes] = await Promise.all([
         modeloIds.length > 0
           ? AppDataSource.getRepository(Peca).find({
               where: { modeloId: In(modeloIds) },
@@ -143,7 +146,24 @@ export class LoteQueryService {
           relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
           order: { dataEntrada: 'ASC' },
         }),
+        AppDataSource.getRepository(DossieModelo).find({
+          where: { ordemTesteId: In(ordemIds) },
+          select: { id: true, ordemTesteId: true, status: true, geradoEm: true, tamanhoBytes: true },
+        }),
+        AppDataSource.getRepository(AprovacaoFinal).find({
+          where: { ordemTesteId: In(ordemIds) },
+          relations: { aprovador: true },
+          order: { dataAprovacao: 'DESC', createdAt: 'DESC' },
+        }),
       ]);
+
+      const dossiePorOrdem = new Map(dossies.map((d) => [d.ordemTesteId, d]));
+      const aprovacaoPorOrdem = new Map<string, AprovacaoFinal>();
+      for (const ap of aprovacoes) {
+        if (!aprovacaoPorOrdem.has(ap.ordemTesteId)) {
+          aprovacaoPorOrdem.set(ap.ordemTesteId, ap);
+        }
+      }
 
       const pecasPorModelo = new Map<string, Peca[]>();
       for (const peca of pecas) {
@@ -168,6 +188,31 @@ export class LoteQueryService {
 
       for (const lote of lotes) {
         lote.rastreamentos = rastPorOrdem.get(lote.id) ?? [];
+        const dossieOrdem = dossiePorOrdem.get(lote.id);
+        const apOrdem = aprovacaoPorOrdem.get(lote.id);
+        (lote as any).dossie = dossieOrdem
+          ? {
+              id: dossieOrdem.id,
+              status: dossieOrdem.status,
+              geradoEm: dossieOrdem.geradoEm,
+              tamanhoBytes: dossieOrdem.tamanhoBytes,
+            }
+          : null;
+        (lote as any).aprovacaoFinal = apOrdem
+          ? {
+              id: apOrdem.id,
+              resultado: apOrdem.resultado,
+              justificativa: apOrdem.justificativa,
+              dataAprovacao: apOrdem.dataAprovacao,
+              aprovador: apOrdem.aprovador
+                ? {
+                    id: apOrdem.aprovador.id,
+                    nomeCompleto: apOrdem.aprovador.nomeCompleto,
+                    usuario: apOrdem.aprovador.usuario,
+                  }
+                : null,
+            }
+          : null;
         if (lote.modelo) {
           lote.modelo.pecas = pecasPorModelo.get(lote.modeloId) ?? [];
           const rotasDaPlanta = (rotasPorModelo.get(lote.modeloId) ?? []).filter(
@@ -376,16 +421,50 @@ export class LoteQueryService {
       lote.modelo.rotas = rotasDaPlanta.filter((rota) => (rota.versao || 1) === versao);
     }
 
-    const auditLogs = await AppDataSource.getRepository(AuditLog).find({
-      where: { entidadeId: params.id },
-      relations: { usuario: true },
-      order: { createdAt: 'DESC' },
-    });
+    const [auditLogs, dossieOrdem, aprovacaoOrdem] = await Promise.all([
+      AppDataSource.getRepository(AuditLog).find({
+        where: { entidadeId: params.id },
+        relations: { usuario: true },
+        order: { createdAt: 'DESC' },
+      }),
+      AppDataSource.getRepository(DossieModelo).findOne({
+        where: { ordemTesteId: params.id },
+        select: { id: true, ordemTesteId: true, status: true, geradoEm: true, tamanhoBytes: true },
+      }),
+      AppDataSource.getRepository(AprovacaoFinal).findOne({
+        where: { ordemTesteId: params.id },
+        relations: { aprovador: true },
+        order: { dataAprovacao: 'DESC', createdAt: 'DESC' },
+      }),
+    ]);
 
     return {
       ...lote,
       slasPorSetor: resolveOrderSlas(lote),
       auditLogs: auditLogs.map(formatarAuditLogLote),
+      dossie: dossieOrdem
+        ? {
+            id: dossieOrdem.id,
+            status: dossieOrdem.status,
+            geradoEm: dossieOrdem.geradoEm,
+            tamanhoBytes: dossieOrdem.tamanhoBytes,
+          }
+        : null,
+      aprovacaoFinal: aprovacaoOrdem
+        ? {
+            id: aprovacaoOrdem.id,
+            resultado: aprovacaoOrdem.resultado,
+            justificativa: aprovacaoOrdem.justificativa,
+            dataAprovacao: aprovacaoOrdem.dataAprovacao,
+            aprovador: aprovacaoOrdem.aprovador
+              ? {
+                  id: aprovacaoOrdem.aprovador.id,
+                  nomeCompleto: aprovacaoOrdem.aprovador.nomeCompleto,
+                  usuario: aprovacaoOrdem.aprovador.usuario,
+                }
+              : null,
+          }
+        : null,
     };
   }
 

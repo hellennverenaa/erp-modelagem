@@ -5,7 +5,7 @@ import { OcorrenciaProducao } from '../entities/OcorrenciaProducao';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Usuario } from '../entities/Usuario';
 import { TicketSetor } from '../entities/TicketSetor';
-import { OrdemTeste } from '../entities/OrdemTeste';
+import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Retrabalho } from '../entities/Retrabalho';
 import { Divergencia } from '../entities/Divergencia';
 import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
@@ -324,6 +324,16 @@ export class RastreamentoOperacaoService {
         );
       }
 
+      const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
+        ordem,
+        setorId: input.setorId,
+        tipoLote: input.tipoLote,
+        aguardandoQualidade: validacao.aguardandoQualidade,
+        operadorId: input.operadorId,
+        etapasRotaAtiva: validacao.etapasRotaAtiva,
+        manager,
+      });
+
       await registrarAuditoria(manager, {
         usuarioId: input.operadorId,
         plantaId: ordem.plantaId,
@@ -355,6 +365,24 @@ export class RastreamentoOperacaoService {
             webSocketService.emit('rastreamento:atualizado', { action: 'handoff', data: prox });
           }
         }
+
+        if (transicaoFinal.transicionou) {
+          webSocketService.emit('ordem:status', {
+            ordemId: ordem.id,
+            codigoBarras: ordem.codigoBarras,
+            statusAnterior: transicaoFinal.statusAnterior,
+            statusNovo: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
+            acao: 'CONCLUSAO_ULTIMA_ETAPA',
+            usuarioId: input.operadorId,
+            timestamp: new Date().toISOString(),
+          });
+          webSocketService.emit('ordem:atualizada', {
+            ordemId: ordem.id,
+            codigoBarras: ordem.codigoBarras,
+            status: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
+          });
+          webSocketService.emit('dashboard:update', {});
+        }
       });
 
       return {
@@ -363,6 +391,7 @@ export class RastreamentoOperacaoService {
         isSetorHandoffAutomatico: validacao.isSetorHandoffAutomatico,
         aguardandoQualidade: validacao.aguardandoQualidade,
         handoffResult,
+        transicaoFinal,
       };
     });
   }

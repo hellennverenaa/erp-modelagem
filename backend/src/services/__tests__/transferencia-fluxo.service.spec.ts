@@ -42,7 +42,7 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
     vi.clearAllMocks();
 
     mockTicketRepo = { findOne: vi.fn() };
-    mockOrdemRepo = { findOne: vi.fn() };
+    mockOrdemRepo = { findOne: vi.fn(), save: vi.fn((data: any) => Promise.resolve(data)) };
     mockSetorRepo = { findOne: vi.fn() };
     mockConfigOpcaoRepo = { findOne: vi.fn().mockResolvedValue({ id: 'opt-cat-a', valor: 'APOIO' }) };
     mockDivergenciaRepo = { findOne: vi.fn().mockResolvedValue(null) };

@@ -220,3 +220,40 @@ export function exigirAlgumaPermissaoOuAdminAutomacao(acoes: string[]) {
     }
   };
 }
+
+/** Autoriza o registro do veredito final (Gerente de Modelagem, permissão REGISTRAR_VEREDICTO_FINAL ou admin). */
+export function exigirPermissaoVereditoFinal(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Usuário não autenticado.', code: 'RBAC_UNAUTHENTICATED' });
+    return;
+  }
+
+  if (
+    ehAtorAdminAutomacaoAutorizado(req.user) ||
+    req.user.perfilNome?.trim().toUpperCase() === 'GERENTE_MODELAGEM'
+  ) {
+    next();
+    return;
+  }
+
+  void perfilPossuiAlgumaPermissao(req.user.perfilId, [
+    'REGISTRAR_VEREDICTO_FINAL',
+    'ADMINISTRAR_RBAC',
+    'ADMINISTRAR_CONFIGURACOES',
+  ])
+    .then((permitido) => {
+      if (!permitido) {
+        res.status(403).json({
+          error: "Acesso negado. Requer permissão 'REGISTRAR_VEREDICTO_FINAL' ou perfil Gerente de Modelagem.",
+          code: 'RBAC_PERMISSION_DENIED',
+          details: { perfilId: req.user?.perfilId, acao: 'REGISTRAR_VEREDICTO_FINAL' },
+        });
+        return;
+      }
+      next();
+    })
+    .catch((error) => {
+      logger.error({ err: error, requestId: req.requestId }, '[RBAC] Erro ao verificar permissão de veredito final:');
+      res.status(500).json({ error: 'Erro interno ao verificar permissões.', code: 'RBAC_INTERNAL_ERROR' });
+    });
+}

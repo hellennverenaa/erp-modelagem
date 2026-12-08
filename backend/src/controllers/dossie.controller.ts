@@ -4,7 +4,7 @@ import fs from 'fs';
 import { AppDataSource } from '../config/database';
 import { DossieModelo, DossieStatus } from '../entities/DossieModelo';
 import { OrdemTeste } from '../entities/OrdemTeste';
-import { triggerGeracaoDossie } from '../services/dossie.service';
+import { processarGeracaoDossie, triggerGeracaoDossie } from '../services/dossie.service';
 import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
@@ -12,6 +12,8 @@ import {
   dossieIdParamSchema,
   GerarDossieBody,
   gerarDossieBodySchema,
+  OrdemTesteIdParam,
+  ordemTesteIdParamSchema,
 } from '../schemas/dossie.schema';
 
 function formatZodIssues(error: ZodError, fallbackField: string) {
@@ -183,6 +185,85 @@ export class DossieController {
       }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[DossieController] Erro ao efetuar download do PDF:');
       return res.status(500).json({ error: 'Erro ao efetuar download do PDF' });
+    }
+  };
+
+  /**
+   * GET /api/dossies/ordem/:ordemTesteId/pdf
+   * Compila (se necessário) e retorna diretamente o PDF do dossiê da ordem.
+   */
+  public downloadDossiePorOrdem = async (req: Request, res: Response): Promise<Response | void> => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
+
+      const { ordemTesteId } =
+        (res.locals?.validated?.params as OrdemTesteIdParam | undefined) ??
+        ordemTesteIdParamSchema.parse(req.params ?? {});
+
+      const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({
+        where: { id: ordemTesteId },
+      });
+
+      if (!ordem) {
+        return res.status(404).json({ error: 'Ordem de Teste não encontrada.', code: 'ORDEM_TESTE_NOT_FOUND' });
+      }
+      assertPlantaAccess(req, ordem.plantaId);
+
+      const dossieRepo = AppDataSource.getRepository(DossieModelo);
+      let dossie = await dossieRepo.findOne({ where: { ordemTesteId } });
+
+      if (!dossie) {
+        dossie = await dossieRepo.save(
+          dossieRepo.create({
+            ordemTesteId,
+            modeloId: ordem.modeloId,
+            geradoPorId: req.user.userId,
+            status: DossieStatus.GERANDO,
+          }),
+        );
+      }
+
+      const dossieDesatualizado =
+        !dossie.geradoEm ||
+        (ordem.updatedAt && new Date(dossie.geradoEm).getTime() < new Date(ordem.updatedAt).getTime());
+
+      if (
+        dossie.status !== DossieStatus.CONCLUIDO ||
+        !dossie.caminhoPdf ||
+        !fs.existsSync(dossie.caminhoPdf) ||
+        dossieDesatualizado
+      ) {
+        dossie.status = DossieStatus.GERANDO;
+        dossie.geradoPorId = req.user.userId;
+        await dossieRepo.save(dossie);
+        await processarGeracaoDossie(dossie.id);
+        dossie = await dossieRepo.findOne({ where: { id: dossie.id } });
+      }
+
+      if (!dossie || dossie.status !== DossieStatus.CONCLUIDO || !dossie.caminhoPdf || !fs.existsSync(dossie.caminhoPdf)) {
+        const erroDetalhe = dossie?.metadadosCompilacao?.error || 'Não foi possível compilar o PDF do dossiê.';
+        return res.status(500).json({ error: erroDetalhe, code: 'DOSSIE_GENERATION_FAILED' });
+      }
+
+      const nomeSeguro = String(ordem.codigoBarras || ordem.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="dossie_${nomeSeguro}.pdf"`);
+      return res.sendFile(dossie.caminhoPdf);
+    } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: formatZodIssues(error, 'params'),
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[DossieController] Erro ao baixar PDF por ordem:');
+      return res.status(500).json({ error: 'Erro ao gerar/baixar o dossiê em PDF.' });
     }
   };
 }

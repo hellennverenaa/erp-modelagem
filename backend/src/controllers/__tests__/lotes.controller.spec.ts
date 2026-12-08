@@ -7,6 +7,8 @@ import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Peca } from '../../entities/Peca';
 import { RotaModelo } from '../../entities/RotaModelo';
 import { Rastreamento, TipoLote } from '../../entities/Rastreamento';
+import { DossieModelo } from '../../entities/DossieModelo';
+import { AprovacaoFinal } from '../../entities/AprovacaoFinal';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -76,6 +78,8 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       if (entity === Peca) return pecaRepoMock as any;
       if (entity === RotaModelo) return rotaRepoMock as any;
       if (entity === Rastreamento) return rastRepoMock as any;
+      if (entity === DossieModelo) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === AprovacaoFinal) return { find: vi.fn().mockResolvedValue([]) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
 
@@ -183,6 +187,7 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       expect.objectContaining({
         statusFinais: [
           OrdemTesteStatus.APROVADO,
+          OrdemTesteStatus.APROVACAO_CONCESSAO,
           OrdemTesteStatus.REPROVADO,
           OrdemTesteStatus.LIBERADO_PRODUCAO,
         ],
