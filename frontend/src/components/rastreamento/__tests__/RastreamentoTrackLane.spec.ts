@@ -56,7 +56,7 @@ describe('RastreamentoTrackLane', () => {
       template: `
         <RastreamentoTrackLane
           title="Trilha 2 — Lote Principal"
-          variant="emerald"
+          variant="primary"
           :nodes="nodes"
           :expanded="expanded"
           :get-elapsed-time-info="getElapsedTimeInfo"
@@ -108,7 +108,7 @@ describe('RastreamentoTrackLane', () => {
     expect(container.textContent).toContain('Setor 2')
   })
 
-  it('renderiza conectores horizontais entre os cards sem conectores SVG diagonais nem classes font-mono', () => {
+  it('renderiza conectores horizontais entre os cards com geometria industrial sem rounded-full, SVG diagonal, cores pastéis nem font-mono', () => {
     const { container } = mountLane(false, 6)
 
     const connectors = container.querySelectorAll('[data-testid="track-step-connector"]')
@@ -119,6 +119,12 @@ describe('RastreamentoTrackLane', () => {
       (svg) => !svg.classList.contains('lucide')
     )
     expect(pathSvgs).toHaveLength(0)
+    expect(container.innerHTML).not.toContain('rounded-full')
     expect(container.innerHTML).not.toContain('font-mono')
+    expect(container.innerHTML).not.toContain('bg-emerald-')
+    expect(container.innerHTML).not.toContain('bg-amber-')
+    expect(container.innerHTML).not.toContain('text-emerald-')
+    expect(container.innerHTML).not.toContain('text-amber-')
+    expect(container.innerHTML).not.toContain('animate-ping')
   })
 })
