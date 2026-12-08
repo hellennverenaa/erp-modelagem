@@ -38,7 +38,7 @@ defineExpose({ focusInput })
 </script>
 
 <template>
-  <section class="p-6 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
+  <section class="p-6 rounded-xl bg-white border border-slate-200 shadow-sm space-y-4">
     <div class="flex items-center justify-between">
       <label for="op-scanner-input" class="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
         <Search :size="16" class="text-brand-primary" />
@@ -71,7 +71,7 @@ defineExpose({ focusInput })
 
       <button
         type="button"
-        class="px-5 py-3 rounded-xl bg-brand-primary hover:bg-brand-primary-hover font-semibold text-white text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+        class="px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-700 font-semibold text-white text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
         @click="emit('buscar')"
       >
         <Search :size="16" />
@@ -80,7 +80,7 @@ defineExpose({ focusInput })
 
       <button
         type="button"
-        class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer border border-slate-200"
+        class="px-4 py-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer border border-slate-200 hover:border-slate-300"
         @click="emit('iniciar-camera')"
       >
         <Camera :size="16" class="text-brand-primary" />

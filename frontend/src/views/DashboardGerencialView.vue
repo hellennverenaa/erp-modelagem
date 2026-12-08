@@ -2,7 +2,7 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { io } from 'socket.io-client'
-import api, { getApiOrigin, getApiSocketPath } from '../api/axios'
+import api, { getApiOrigin, getApiSocketPath, getSelectedPlantaId } from '../api/axios'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
@@ -280,6 +280,7 @@ function limparFiltros() {
 function initWebSocket() {
   const socketUrl = getApiOrigin()
   const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
+  const plantaId = getSelectedPlantaId()
 
   socket = io(socketUrl, {
     path: getApiSocketPath(),
@@ -287,7 +288,7 @@ function initWebSocket() {
     reconnection: true,
     reconnectionDelay: 1500,
     withCredentials: true,
-    auth: { token }
+    auth: plantaId ? { token, plantaId } : { token }
   })
 
   socket.on('connect', () => { liveStatus.value = 'CONNECTED' })

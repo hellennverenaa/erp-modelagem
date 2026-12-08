@@ -583,7 +583,11 @@ export function useConfiguracoesSistema() {
         try {
           await configuracoesSistemaService.atualizarPlanta(planta.id, { ativo: novoStatus })
           planta.ativo = novoStatus
-          configStore.invalidatePlantas()
+          const ativas = plantas.value.filter((p) => p.ativo)
+          configStore.setPlantasCache?.(ativas)
+          if (!planta.ativo && authStore.plantaAtivaId?.value === planta.id) {
+            authStore.setPlantaAtiva?.(ativas[0]?.id ?? authStore.user.value?.plantaId ?? null)
+          }
           addToast('success', `Planta "${planta.nome}" ${novoStatus ? 'ativada' : 'inativada'} com sucesso.`)
         } catch (err: any) {
           addToast('error', err?.response?.data?.error || err?.response?.data?.message || 'Falha ao atualizar status da planta.')
@@ -863,7 +867,11 @@ export function useConfiguracoesSistema() {
       } else {
         Object.assign(planta, payload)
       }
-      configStore.invalidatePlantas()
+      const ativas = plantas.value.filter((p) => p.ativo)
+      configStore.setPlantasCache?.(ativas)
+      if (!planta.ativo && authStore.plantaAtivaId?.value === planta.id) {
+        authStore.setPlantaAtiva?.(ativas[0]?.id ?? authStore.user.value?.plantaId ?? null)
+      }
       addToast('success', `Planta "${planta.nome}" atualizada com sucesso.`)
       return { ok: true }
     } catch (err: any) {

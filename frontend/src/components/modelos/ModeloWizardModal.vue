@@ -22,7 +22,7 @@ import type {
   PecaSelecionada,
 } from '../../composables/useGestaoModelos'
 
-defineProps<{
+const props = defineProps<{
   showModal: boolean
   editingModeloId: string
   modalStep: number
@@ -43,6 +43,7 @@ const emit = defineEmits<{
   (e: 'update:modalStep', value: number): void
   (e: 'update:searchPecaText', value: string): void
   (e: 'update:showAutocomplete', value: boolean): void
+  (e: 'update:form', value: ModeloFormState): void
   (e: 'close'): void
   (e: 'openBrandManager'): void
   (e: 'sanitizeCodigo', event: Event): void
@@ -52,6 +53,10 @@ const emit = defineEmits<{
   (e: 'removePeca', index: number): void
   (e: 'submit'): void
 }>()
+
+function updateFormField<K extends keyof ModeloFormState>(field: K, value: ModeloFormState[K]) {
+  emit('update:form', { ...props.form, [field]: value })
+}
 
 const autocompleteRef = ref<HTMLElement | null>(null)
 
@@ -132,9 +137,10 @@ onUnmounted(() => {
               <div class="select-wrap">
                 <select
                   id="sel-marca"
-                  v-model="form.marcaId"
+                  :value="form.marcaId"
                   class="form-select"
                   :class="{ 'form-select--error': formErrors.marcaId }"
+                  @change="updateFormField('marcaId', ($event.target as HTMLSelectElement).value)"
                 >
                   <option value="" disabled>
                     {{ marcas.length ? 'Selecione uma marca...' : 'Nenhuma marca ativa cadastrada' }}
@@ -177,12 +183,13 @@ onUnmounted(() => {
               </label>
               <input
                 id="inp-nome"
-                v-model="form.nome"
+                :value="form.nome"
                 type="text"
                 class="form-input"
                 :class="{ 'form-input--error': formErrors.nome }"
                 placeholder="Ex: AIR MAX EXCELLENCE"
                 maxlength="150"
+                @input="updateFormField('nome', ($event.target as HTMLInputElement).value)"
               />
               <span v-if="formErrors.nome" class="form-error" role="alert">
                 <AlertCircle :size="12" aria-hidden="true" />
@@ -196,9 +203,10 @@ onUnmounted(() => {
               </label>
               <input
                 id="inp-datacorte"
-                v-model="form.dataCorte"
+                :value="form.dataCorte"
                 type="date"
                 class="form-input"
+                @input="updateFormField('dataCorte', ($event.target as HTMLInputElement).value)"
               />
               <span class="field-hint">Previsão da data de corte para programação da OP.</span>
             </div>
@@ -391,7 +399,7 @@ onUnmounted(() => {
 .modal-icon-wrap {
   width: 2.25rem;
   height: 2.25rem;
-  background: #1d4ed8;
+  background: #2563eb;
   border-radius: 0.5rem;
   display: flex;
   align-items: center;
@@ -604,7 +612,7 @@ onUnmounted(() => {
   font-weight: 600;
   font-family: inherit;
   color: #475569;
-  background: transparent;
+  background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
   cursor: pointer;

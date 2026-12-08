@@ -126,7 +126,7 @@ defineEmits<{
   width: 2.75rem;
   height: 2.75rem;
   border-radius: .75rem;
-  background: #1d4ed8;
+  background: #2563eb;
   color: #fff;
   display: grid;
   place-items: center;
@@ -140,10 +140,10 @@ defineEmits<{
   justify-content: center;
   gap: .55rem;
   min-height: 2.8rem;
-  border: 1px solid #1d4ed8;
+  border: 1px solid #2563eb;
   border-radius: .7rem;
   padding: .7rem 1.2rem;
-  background: #1d4ed8;
+  background: #2563eb;
   color: #fff;
   font: inherit;
   font-size: .84rem;
@@ -151,9 +151,9 @@ defineEmits<{
   cursor: pointer;
   flex-shrink: 0;
   transition: background .15s, border-color .15s, transform .15s;
-  box-shadow: 0 4px 12px rgba(29, 78, 216, .2);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, .2);
 }
-.btn-import-erp:hover:not(:disabled) { background: #1e40af; border-color: #1e40af; transform: translateY(-1px); }
+.btn-import-erp:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; transform: translateY(-1px); }
 .btn-import-erp:disabled { opacity: .55; cursor: not-allowed; }
 .existing-models {
   padding: 1rem 1.15rem;
@@ -190,8 +190,8 @@ defineEmits<{
 .btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.65rem; border-radius: .5rem; padding: .6rem 1rem; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; white-space: nowrap; }
 .btn-primary { border: 1px solid #2563eb; background: #2563eb; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
-.btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
-.btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
+.btn-secondary { border: 1px solid #e2e8f0; background: #fff; color: #334155; }
+.btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
 .btn-primary:disabled, .btn-secondary:disabled { opacity: .55; cursor: not-allowed; }
 .wiz-error-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .75rem .9rem; border: 1px solid #fecaca; border-radius: .65rem; background: #fef2f2; color: #b91c1c; font-size: .8rem; }
 .wiz-info-banner { display: flex; align-items: flex-start; gap: .55rem; margin: 0 0 1rem; padding: .8rem .95rem; border: 1px solid #cbd5e1; border-radius: .65rem; background: #f8fafc; color: #334155; font-size: .8rem; line-height: 1.45; }

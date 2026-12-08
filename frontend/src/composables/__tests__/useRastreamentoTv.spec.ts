@@ -44,6 +44,7 @@ vi.mock('../../api/axios', () => ({
   expireAuthSession: vi.fn(),
   getApiOrigin: () => 'http://localhost:3000',
   getApiSocketPath: () => '/socket.io',
+  getSelectedPlantaId: vi.fn(() => null),
   isAuthSessionRejected: vi.fn(() => false),
   refreshAccessToken: vi.fn(),
 }))

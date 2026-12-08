@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute, RouterLink } from 'vue-router'
 import { authStore } from '../../api/auth.store'
+import { configStore } from '../../api/config.store'
 import {
   LayoutDashboard,
   ShieldCheck,
@@ -19,6 +20,9 @@ import {
   Search,
   Settings,
   X,
+  Building2,
+  ChevronsUpDown,
+  Check,
 } from '@lucide/vue'
 
 const props = withDefaults(
@@ -40,6 +44,33 @@ const mobileDrawerOpen = ref(false)
 const searchQuery = ref('')
 const compactSearchOpen = ref(false)
 const compactSearchInput = ref<HTMLInputElement | null>(null)
+const showUnitModal = ref(false)
+
+const plantasAtivas = computed(() =>
+  (configStore.plantas.value || []).filter((p) => p.ativo !== false),
+)
+const mostrarSeletorUnidade = computed(
+  () => Boolean(authStore.isMultiPlanta?.value) && plantasAtivas.value.length >= 2,
+)
+const plantaAtual = computed(
+  () =>
+    plantasAtivas.value.find((p) => p.id === authStore.plantaAtivaId?.value) ||
+    plantasAtivas.value.find((p) => p.id === user.value?.plantaId) ||
+    plantasAtivas.value[0] ||
+    null,
+)
+
+function carregarPlantasAtivas() {
+  if (!isFullscreen.value && authStore.isMultiPlanta?.value && authStore.token?.value) {
+    void configStore.getPlantas().catch(() => undefined)
+  }
+}
+
+function selecionarUnidade(plantaId: string) {
+  authStore.setPlantaAtiva?.(plantaId)
+  showUnitModal.value = false
+  closeMobileDrawer()
+}
 
 const isFullscreen = computed(
   () =>
@@ -165,6 +196,7 @@ function handleMediaChange() {
 
 function handleGlobalKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
+  if (showUnitModal.value) showUnitModal.value = false
   if (mobileDrawerOpen.value) closeMobileDrawer()
   if (compactSearchOpen.value) compactSearchOpen.value = false
 }
@@ -180,7 +212,15 @@ onMounted(() => {
   mobileQuery.addEventListener('change', handleMediaChange)
   tabletQuery.addEventListener('change', handleMediaChange)
   window.addEventListener('keydown', handleGlobalKeydown)
+  carregarPlantasAtivas()
 })
+
+watch(
+  () => [authStore.user.value?.id, authStore.isMultiPlanta?.value, isFullscreen.value],
+  () => {
+    carregarPlantasAtivas()
+  },
+)
 
 watch(
   () => route.fullPath,
@@ -419,6 +459,32 @@ onBeforeUnmount(() => {
       </nav>
 
       <div class="sidebar-footer">
+        <button
+          v-if="mostrarSeletorUnidade"
+          id="btn-unit-selector"
+          data-testid="sidebar-unit-selector"
+          type="button"
+          class="unit-selector-btn"
+          :title="!sidebarExpanded ? `Unidade: ${plantaAtual?.nome || 'Selecionar'}` : 'Trocar unidade'"
+          :aria-label="`Unidade: ${plantaAtual?.nome || 'Selecionar'}. Clique para trocar de unidade`"
+          @click="showUnitModal = true"
+        >
+          <Building2 :size="16" class="unit-selector-icon" aria-hidden="true" />
+          <span
+            class="unit-selector-label"
+            :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+            :aria-hidden="!sidebarExpanded || undefined"
+          >
+            Unidade: {{ plantaAtual?.nome || 'Selecionar' }}
+          </span>
+          <ChevronsUpDown
+            :size="14"
+            class="unit-selector-chevron"
+            :class="{ 'sidebar-text--hidden': !sidebarExpanded }"
+            aria-hidden="true"
+          />
+        </button>
+
         <div
           class="user-chip"
           :aria-label="
@@ -489,6 +555,71 @@ onBeforeUnmount(() => {
         <slot />
       </main>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="showUnitModal"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="unit-modal-title"
+        @click.self="showUnitModal = false"
+      >
+        <div class="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+          <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <div class="flex items-center gap-2.5">
+              <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <Building2 :size="17" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 id="unit-modal-title" class="text-sm font-bold text-slate-900">Trocar Unidade</h2>
+                <p class="text-xs text-slate-500">Selecione a planta ativa para o seu contexto de operação</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
+              aria-label="Fechar modal de unidade"
+              @click="showUnitModal = false"
+            >
+              <X :size="15" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="max-h-80 space-y-2 overflow-y-auto p-4">
+            <button
+              v-for="planta in plantasAtivas"
+              :key="planta.id"
+              type="button"
+              class="flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors"
+              :class="
+                planta.id === plantaAtual?.id
+                  ? 'border-blue-600 bg-blue-50/70 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+              "
+              @click="selecionarUnidade(planta.id)"
+            >
+              <div class="min-w-0">
+                <p class="truncate text-sm font-semibold">{{ planta.nome }}</p>
+                <p v-if="planta.cidade || planta.estado" class="truncate text-xs text-slate-500">
+                  {{ [planta.cidade, planta.estado].filter(Boolean).join(' / ') }}
+                </p>
+              </div>
+              <Check
+                v-if="planta.id === plantaAtual?.id"
+                :size="16"
+                class="shrink-0 text-blue-600"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <div class="flex justify-end border-t border-slate-100 bg-slate-50 px-5 py-3">
+            <button type="button" class="btn-secondary" @click="showUnitModal = false">Fechar</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -950,6 +1081,53 @@ onBeforeUnmount(() => {
   gap: 0.5rem;
   padding: 0.7rem 0.55rem 0.65rem;
   border-top: 1px solid var(--sidebar-border);
+}
+
+.unit-selector-btn {
+  display: flex;
+  min-width: 0;
+  min-height: 2.35rem;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.55rem;
+  padding: 0.4rem 0.68rem;
+  overflow: hidden;
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-radius: 0.6rem;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-align: left;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.unit-selector-btn:hover {
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.unit-selector-icon {
+  flex: 0 0 auto;
+  color: #94a3b8;
+}
+
+.unit-selector-label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.unit-selector-chevron {
+  flex: 0 0 auto;
+  color: #64748b;
+  transition: opacity 0.16s cubic-bezier(0.23, 1, 0.32, 1), transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .user-chip {

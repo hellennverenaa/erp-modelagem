@@ -153,8 +153,8 @@ function updatePlanta(value: string) {
 .btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.65rem; border-radius: .5rem; padding: .65rem 1rem; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
 .btn-primary { border: 1px solid #2563eb; background: #2563eb; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
-.btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
-.btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
+.btn-secondary { border: 1px solid #e2e8f0; background: #fff; color: #334155; }
+.btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
 .btn-primary:disabled, .btn-secondary:disabled { opacity: .55; cursor: not-allowed; }
 .wiz-spinner { animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

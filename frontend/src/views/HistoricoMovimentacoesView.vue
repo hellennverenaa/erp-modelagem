@@ -419,7 +419,7 @@ onUnmounted(() => {
       >
         <template #filters>
           <select
-            v-if="authStore.isAdminAutomacao.value && opcoes.acessoTodasPlantas"
+            v-if="(authStore.isMultiPlanta?.value || authStore.isAdminAutomacao.value) && opcoes.acessoTodasPlantas"
             v-model="filtros.plantaId"
             aria-label="Planta"
             class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
@@ -539,6 +539,8 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 0.875rem;
   width: 100%;
+  min-width: 0;
+  overflow-x: clip;
   padding: 0 0 1.5rem;
   color: #1e293b;
 }

@@ -16,8 +16,13 @@ const emit = defineEmits<{
   close: []
   openBrandManager: []
   sanitizeCodigo: [event: Event]
+  'update:form': [value: ModeloFormState]
   submit: []
 }>()
+
+function updateFormField<K extends keyof ModeloFormState>(field: K, value: ModeloFormState[K]) {
+  emit('update:form', { ...props.form, [field]: value })
+}
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.show && !props.loading) {
@@ -95,10 +100,11 @@ onBeforeUnmount(() => {
               <div class="select-wrap">
                 <select
                   id="edit-sel-marca"
-                  v-model="form.marcaId"
+                  :value="form.marcaId"
                   class="form-select"
                   :class="{ 'form-select--error': formErrors.marcaId }"
                   :disabled="loading"
+                  @change="updateFormField('marcaId', ($event.target as HTMLSelectElement).value)"
                 >
                   <option value="" disabled>
                     {{ marcas.length ? 'Selecione uma marca...' : 'Nenhuma marca ativa cadastrada' }}
@@ -142,13 +148,14 @@ onBeforeUnmount(() => {
               </label>
               <input
                 id="edit-inp-nome"
-                v-model="form.nome"
+                :value="form.nome"
                 type="text"
                 class="form-input"
                 :class="{ 'form-input--error': formErrors.nome }"
                 placeholder="Ex: AIR MAX EXCELLENCE"
                 maxlength="150"
                 :disabled="loading"
+                @input="updateFormField('nome', ($event.target as HTMLInputElement).value)"
               />
               <span v-if="formErrors.nome" class="form-error" role="alert">
                 <AlertCircle :size="12" aria-hidden="true" />
@@ -162,10 +169,11 @@ onBeforeUnmount(() => {
               </label>
               <input
                 id="edit-inp-datacorte"
-                v-model="form.dataCorte"
+                :value="form.dataCorte"
                 type="date"
                 class="form-input"
                 :disabled="loading"
+                @input="updateFormField('dataCorte', ($event.target as HTMLInputElement).value)"
               />
             </div>
 
@@ -404,7 +412,7 @@ onBeforeUnmount(() => {
   font-family: inherit;
   color: #475569;
   background: #ffffff;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
   cursor: pointer;
 }

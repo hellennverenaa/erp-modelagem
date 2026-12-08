@@ -50,8 +50,8 @@ defineEmits<{
 .btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.55rem; border-radius: .5rem; padding: .6rem .9rem; font: inherit; font-size: .78rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
 .btn-primary { border: 1px solid #2563eb; background: #2563eb; color: #fff; }
 .btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
-.btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #334155; }
-.btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
+.btn-secondary { border: 1px solid #e2e8f0; background: #fff; color: #334155; }
+.btn-secondary:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; }
 .queue-card { min-height: 17rem; }
 .queue-empty { display: flex; align-items: center; justify-content: center; gap: .65rem; min-height: 10rem; border: 1px dashed #cbd5e1; border-radius: .8rem; color: #64748b; font-size: .85rem; }
 .queue-list { display: flex; flex-direction: column; gap: .65rem; }

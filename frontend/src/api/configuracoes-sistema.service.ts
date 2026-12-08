@@ -213,7 +213,8 @@ export const configuracoesSistemaService = {
 
   async listarPlantas(incluirInativas = true): Promise<PlantaItem[]> {
     const { data } = await api.get<PlantaItem[]>('/admin/plantas', {
-      params: { incluirInativas }
+      params: { incluirInativas },
+      skipPlantaContext: true,
     })
     return data || []
   },

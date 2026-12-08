@@ -86,7 +86,6 @@ const {
         title="Central de Inspeção de Qualidade"
         subtitle="Avaliação técnica de lote, liberação de produção e retrabalho cirúrgico"
         :breadcrumbs="[{ label: 'Produção' }, { label: 'Inspeção de Qualidade' }]"
-        :badges="[{ label: 'Posto Ativo', status: 'ONLINE', dot: true }]"
       >
         <template #actions>
           <button

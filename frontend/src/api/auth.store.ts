@@ -1,7 +1,9 @@
 import api, {
   clearStoredAuth,
+  getSelectedPlantaId,
   isTransientApiFailure,
   revokeRemoteSession,
+  setSelectedPlantaId,
   storeAccessToken,
 } from './axios'
 import axios from 'axios'
@@ -16,6 +18,7 @@ export interface UsuarioLogado {
   perfilNome?: string | null
   permissoes?: Record<string, boolean>
   podeInterromperSla?: boolean
+  acessoMultiPlanta?: boolean
   setorId?: string | null
   plantaId?: string | null
 }
@@ -23,6 +26,8 @@ export interface UsuarioLogado {
 const token = ref<string | null>(localStorage.getItem('erp_token'))
 const userRaw = localStorage.getItem('erp_user')
 const user = ref<UsuarioLogado | null>(userRaw ? JSON.parse(userRaw) : null)
+const selectedPlantaId = ref<string | null>(getSelectedPlantaId())
+const plantaSwitchVersion = ref(0)
 let retrySessionEndpointAfter = 0
 const sessionValidationIntervalMs = 30_000
 const transientRetryDelayMs = 10_000
@@ -39,6 +44,12 @@ window.addEventListener('erp:auth-session-ended', () => {
   retrySessionEndpointAfter = 0
   token.value = null
   user.value = null
+  selectedPlantaId.value = null
+})
+
+window.addEventListener('erp:planta-context-invalid', () => {
+  selectedPlantaId.value = null
+  plantaSwitchVersion.value += 1
 })
 
 const contasAdminAutomacao = new Set([
@@ -53,6 +64,35 @@ const isAdminAutomacao = computed(() => {
   const usuario = user.value.usuario?.trim().toLowerCase()
   return perfil === 'ADMIN_AUTOMACAO' && !!usuario && contasAdminAutomacao.has(usuario)
 })
+
+const isMultiPlanta = computed(() => {
+  if (!user.value) return false
+  if (user.value.acessoMultiPlanta === true || isAdminAutomacao.value) return true
+  const perfil = user.value.perfilNome?.trim().toUpperCase() || ''
+  return perfil === 'ADMIN_GLOBAL' || perfil === 'ADMIN_AUTOMACAO'
+})
+
+const plantaAtivaId = computed(() =>
+  isMultiPlanta.value ? selectedPlantaId.value || user.value?.plantaId || null : user.value?.plantaId || null,
+)
+
+function setPlantaAtiva(plantaId: string | null): void {
+  const normalized = plantaId?.trim() || null
+  if (!isMultiPlanta.value) {
+    setSelectedPlantaId(null)
+    selectedPlantaId.value = null
+    return
+  }
+
+  const prev = plantaAtivaId.value
+  setSelectedPlantaId(normalized)
+  selectedPlantaId.value = normalized
+
+  if (plantaAtivaId.value !== prev) {
+    plantaSwitchVersion.value += 1
+    window.dispatchEvent(new CustomEvent('erp:planta-changed', { detail: plantaAtivaId.value }))
+  }
+}
 
 const podeInterromperSla = computed(() =>
   isAdminAutomacao.value || user.value?.podeInterromperSla === true,
@@ -95,6 +135,10 @@ function login(newToken: string, userData: UsuarioLogado) {
   user.value = userData
   storeAccessToken(newToken)
   localStorage.setItem('erp_user', JSON.stringify(userData))
+  if (!isMultiPlanta.value) {
+    setSelectedPlantaId(null)
+    selectedPlantaId.value = null
+  }
 }
 
 function logout() {
@@ -107,8 +151,13 @@ export const authStore = {
   token,
   user,
   isAdminAutomacao,
+  isMultiPlanta,
+  selectedPlantaId,
+  plantaAtivaId,
+  plantaSwitchVersion,
   podeInterromperSla,
   hasPermission,
+  setPlantaAtiva,
   refreshCurrentUser,
   login,
   logout

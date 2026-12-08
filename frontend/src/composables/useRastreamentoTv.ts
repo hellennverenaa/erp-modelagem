@@ -5,6 +5,7 @@ import api, {
   expireAuthSession,
   getApiOrigin,
   getApiSocketPath,
+  getSelectedPlantaId,
   isAuthSessionRejected,
   refreshAccessToken,
 } from '../api/axios'
@@ -541,7 +542,8 @@ export function useRastreamentoTv() {
     try {
       const token = await refreshAccessToken()
       if (!socket) return
-      socket.auth = { token }
+      const plantaId = getSelectedPlantaId()
+      socket.auth = plantaId ? { token, plantaId } : { token }
       socket.connect()
     } catch (error: any) {
       if (isAuthSessionRejected(error)) {
@@ -557,6 +559,7 @@ export function useRastreamentoTv() {
   function initWebSocket() {
     const socketUrl = getApiOrigin()
     const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
+    const plantaId = getSelectedPlantaId()
 
     socket = io(socketUrl, {
       path: getApiSocketPath(),
@@ -565,7 +568,7 @@ export function useRastreamentoTv() {
       reconnectionDelay: 1000,
       reconnectionAttempts: 5,
       withCredentials: true,
-      auth: { token },
+      auth: plantaId ? { token, plantaId } : { token },
     })
 
     socket.on('connect', () => {

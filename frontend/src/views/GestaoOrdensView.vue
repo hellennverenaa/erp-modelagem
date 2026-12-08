@@ -13,7 +13,7 @@ import {
   ClipboardCheck,
 } from '@lucide/vue'
 import { io, type Socket } from 'socket.io-client'
-import api, { getApiOrigin, getApiSocketPath } from '../api/axios'
+import api, { getApiOrigin, getApiSocketPath, getSelectedPlantaId } from '../api/axios'
 import { authStore } from '../api/auth.store'
 import { configStore } from '../api/config.store'
 import { formatDate } from '../utils/date'
@@ -343,6 +343,7 @@ function scheduleSocketRefresh() {
 function initWebSocket() {
   const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
   if (!token) return
+  const plantaId = getSelectedPlantaId()
 
   socket = io(getApiOrigin(), {
     path: getApiSocketPath(),
@@ -351,7 +352,7 @@ function initWebSocket() {
     reconnectionDelay: 1500,
     reconnectionAttempts: 5,
     withCredentials: true,
-    auth: { token },
+    auth: plantaId ? { token, plantaId } : { token },
   })
 
   socket.on('ordem:status', scheduleSocketRefresh)
