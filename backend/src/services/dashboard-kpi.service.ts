@@ -8,7 +8,7 @@ import { Anexo } from '../entities/Anexo';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
 import {
-  isAdminAutomacao,
+  isMultiPlantaAdmin,
   PlantaScopeError,
   PlantaScopeUser,
   resolvePlantaScopeFromUser,
@@ -67,7 +67,7 @@ export class DashboardKpiService {
     user: PlantaScopeUser | undefined,
     plantaIdSolicitada?: string,
   ): Promise<EscopoPlantasDashboard> {
-    const acessoTodasPlantas = isAdminAutomacao(user);
+    const acessoTodasPlantas = isMultiPlantaAdmin(user);
     const plantaId = resolvePlantaScopeFromUser(user, plantaIdSolicitada);
 
     if (acessoTodasPlantas && plantaIdSolicitada) {

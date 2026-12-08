@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../config/rbac.constants';
 
 export const FORBIDDEN_PLANT_SCOPE_CODE = 'FORBIDDEN_PLANT_SCOPE';
 
@@ -9,6 +9,9 @@ export interface PlantaScopeUser {
   perfilNome?: string | null;
   plantaId?: string | null;
   planta_id?: string | null;
+  plantaLotacaoId?: string | null;
+  plantaContextoHeader?: string | null;
+  acessoMultiPlanta?: boolean;
   usuario?: string | null;
 }
 
@@ -33,6 +36,13 @@ export function isAdminAutomacao(user?: PlantaScopeUser | null): boolean {
   return String(user?.perfilNome || '').trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO;
 }
 
+export function isMultiPlantaAdmin(user?: PlantaScopeUser | null): boolean {
+  if (!user) return false;
+  if (user.acessoMultiPlanta === true) return true;
+  const perfilNormalizado = String(user.perfilNome || '').trim().toUpperCase();
+  return perfilNormalizado === PERFIL_ADMIN_AUTOMACAO || perfilNormalizado === PERFIL_ADMIN_GLOBAL;
+}
+
 export function resolvePlantaScopeFromUser(
   user?: PlantaScopeUser | null,
   requestedPlantaId?: string | null,
@@ -43,7 +53,7 @@ export function resolvePlantaScopeFromUser(
 
   const userPlantaId = normalizePlantaId(user.plantaId ?? user.planta_id);
 
-  if (isAdminAutomacao(user)) {
+  if (isMultiPlantaAdmin(user)) {
     return normalizePlantaId(requestedPlantaId) ?? userPlantaId ?? null;
   }
 
@@ -80,7 +90,7 @@ export function assertPlantaAccess(
     throw new PlantaScopeError('Usuário não autenticado.', 401, 'AUTH_UNAUTHENTICATED');
   }
 
-  if (isAdminAutomacao(user)) {
+  if (isMultiPlantaAdmin(user)) {
     return;
   }
 

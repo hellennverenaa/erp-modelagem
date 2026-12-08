@@ -13,7 +13,7 @@ import {
   fichaTecnicaImportService,
 } from '../services/ficha-tecnica-import.service';
 import {
-  isAdminAutomacao,
+  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
@@ -72,7 +72,7 @@ function isAutomationActor(req: Request): boolean {
 }
 
 async function podeGerenciarTodasPlantas(req: Request): Promise<boolean> {
-  if (isAdminAutomacao(req.user)) {
+  if (isMultiPlantaAdmin(req.user)) {
     return true;
   }
   if (req.user?.perfilId) {
@@ -227,7 +227,7 @@ export class AdminController {
         (res.locals?.validated?.query as ListarSetoresQuery | undefined) ??
         listarSetoresQuerySchema.parse(req.query ?? {});
       const scopedPlantaId =
-        isAdminAutomacao(req.user) && Boolean(incluirInativos) && !plantaId
+        isMultiPlantaAdmin(req.user) && Boolean(incluirInativos) && !plantaId && !req.user?.plantaContextoHeader
           ? null
           : resolvePlantaScope(req, plantaId);
       return res.json(await adminEstruturaService.listarSetores(Boolean(incluirInativos), scopedPlantaId));
@@ -256,7 +256,7 @@ export class AdminController {
         body,
         {
           plantaId: scopedPlantaId,
-          isAdminAutomacao: isAdminAutomacao(req.user),
+          isAdminAutomacao: isMultiPlantaAdmin(req.user),
         },
         {
           usuarioId: req.user?.userId ?? null,
@@ -620,10 +620,10 @@ export class AdminController {
         (res.locals?.validated?.query as ListarPlantasQuery | undefined) ??
         listarPlantasQuerySchema.parse(req.query ?? {});
       const podeVerTodas =
-        isAdminAutomacao(req.user) ||
+        isMultiPlantaAdmin(req.user) ||
         (Boolean(incluirInativas) && (await podeGerenciarTodasPlantas(req)));
       const scopedPlantaId =
-        podeVerTodas && !plantaId
+        podeVerTodas && !plantaId && !req.user?.plantaContextoHeader
           ? null
           : resolvePlantaScope(req, plantaId);
       return res.json(await adminEstruturaService.listarPlantas(Boolean(incluirInativas), scopedPlantaId));
@@ -717,8 +717,15 @@ export class AdminController {
       const { offset, limit } =
         (res.locals?.validated?.query as AuditoriaRbacQuery | undefined) ??
         auditoriaRbacQuerySchema.parse(req.query ?? {});
-      return res.json(await adminEstruturaService.listarAuditoriaRbac(offset, limit));
+      const scopedPlantaId =
+        isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader
+          ? null
+          : resolvePlantaScope(req);
+      return res.json(await adminEstruturaService.listarAuditoriaRbac(offset, limit, scopedPlantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao carregar auditoria RBAC:');
       return res.status(500).json({ error: 'Erro ao carregar auditoria de acessos.' });
@@ -851,11 +858,15 @@ export class AdminController {
 
       const resultado = await AdminRbacService.atualizarPermissaoPausaSla(id, permitido, {
         usuarioId: req.user?.userId,
+        plantaId: resolvePlantaScope(req),
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
       });
       return res.json(resultado);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar permissão individual de pausa do SLA:');

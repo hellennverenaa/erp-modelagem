@@ -328,6 +328,8 @@ export class TransferenciaFluxoService {
       return;
     }
 
+    const plantaId = resultado.evento.plantaId;
+
     webSocketService.emit('transferencia:realizada', {
       ordemTesteId: resultado.evento.ordemTesteId,
       tipoLote: resultado.evento.tipoLote,
@@ -338,13 +340,13 @@ export class TransferenciaFluxoService {
       setoresAbertos: resultado.setoresAbertos,
       setoresConcluidos: resultado.setoresConcluidos,
       timestamp: resultado.evento.createdAt.toISOString(),
-    });
+    }, plantaId);
 
     if (resultado.setorDestinoAberto && resultado.rastreamentoDestino) {
-      webSocketService.emit('peca:avanco', { action: 'entrada', data: resultado.rastreamentoDestino });
+      webSocketService.emit('peca:avanco', { action: 'entrada', data: resultado.rastreamentoDestino }, plantaId);
     }
     if (resultado.origemEncerrada && resultado.rastreamentoOrigem) {
-      webSocketService.emit('peca:avanco', { action: 'saida', data: resultado.rastreamentoOrigem });
+      webSocketService.emit('peca:avanco', { action: 'saida', data: resultado.rastreamentoOrigem }, plantaId);
     }
     if (resultado.ordemTransicionadaFinal) {
       webSocketService.emit('ordem:status', {
@@ -355,13 +357,13 @@ export class TransferenciaFluxoService {
         acao: 'CONCLUSAO_ULTIMA_ETAPA',
         usuarioId: resultado.ordemTransicionadaFinal.usuarioId,
         timestamp: new Date().toISOString(),
-      });
+      }, plantaId);
       webSocketService.emit('ordem:atualizada', {
         ordemId: resultado.ordemTransicionadaFinal.ordemId,
         codigoBarras: resultado.ordemTransicionadaFinal.codigoBarras,
         status: resultado.ordemTransicionadaFinal.statusNovo,
-      });
-      webSocketService.emit('dashboard:update', {});
+      }, plantaId);
+      webSocketService.emit('dashboard:update', {}, plantaId);
     }
   }
 

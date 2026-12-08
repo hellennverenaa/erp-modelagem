@@ -555,7 +555,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     expect(webSocketService.emit).toHaveBeenCalledWith('dashboard:update', {
       action: 'ordem:modelagem_finalizada',
       ordemTesteId: ordemLiberada.id,
-    });
+    }, ordemLiberada.plantaId);
     expect(registrarAuditoria).toHaveBeenCalledWith(
       manager,
       expect.objectContaining({ acao: 'PECAS_MODELO_ALTERADAS', entidadeId: importado.modelo.id }),

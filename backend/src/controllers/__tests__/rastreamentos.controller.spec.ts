@@ -268,10 +268,10 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     expect(webSocketService.emit).toHaveBeenCalledWith('transferencia:reaberta', expect.objectContaining({
       ordemTesteId: resultadoReabertura.ordemTesteId,
       setorId: resultadoReabertura.setorId,
-    }));
+    }), undefined);
     expect(webSocketService.emit).toHaveBeenCalledWith('rastreamento:atualizado', {
       action: 'reabertura',
       data: resultadoReabertura.rastreamento,
-    });
+    }, undefined);
   });
 });

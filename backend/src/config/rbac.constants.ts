@@ -1,4 +1,5 @@
 export const PERFIL_ADMIN_AUTOMACAO = 'ADMIN_AUTOMACAO';
+export const PERFIL_ADMIN_GLOBAL = 'ADMIN_GLOBAL';
 
 /** Contas autorizadas a receber o perfil de administração do RBAC. */
 export const USUARIOS_ADMIN_AUTOMACAO = new Set([

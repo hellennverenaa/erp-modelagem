@@ -177,7 +177,11 @@ describe('Ciclo Final da Ordem de Teste', () => {
         expect.anything(),
         expect.objectContaining({ acao: 'VEREDITO_FINAL_REGISTRADO', entidadeId: 'ordem-10' }),
       );
-      expect(wsSpy).toHaveBeenCalledWith('ordem:status', expect.objectContaining({ statusNovo: OrdemTesteStatus.LIBERADO_PRODUCAO }));
+      expect(wsSpy).toHaveBeenCalledWith(
+        'ordem:status',
+        expect.objectContaining({ statusNovo: OrdemTesteStatus.LIBERADO_PRODUCAO }),
+        'planta-1',
+      );
     });
 
     it('reprova a ordem e cria retrabalho cirúrgico retornando para o setor de origem da falha', async () => {

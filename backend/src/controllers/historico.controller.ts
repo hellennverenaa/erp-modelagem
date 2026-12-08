@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger';
 import {
-  isAdminAutomacao,
+  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
@@ -36,7 +36,7 @@ class HistoricoRequestError extends Error {
 
 export class HistoricoController {
   private async resolverEscopo(req: Request, plantaIdSolicitada?: string): Promise<EscopoHistorico> {
-    const acessoTodasPlantas = isAdminAutomacao(req.user);
+    const acessoTodasPlantas = isMultiPlantaAdmin(req.user);
     const plantaId = resolvePlantaScope(req, plantaIdSolicitada);
 
     if (acessoTodasPlantas && plantaIdSolicitada && !await buscarPlantaHistorico(plantaIdSolicitada)) {

@@ -11,6 +11,7 @@ import { CatalogoItemChecklist } from '../entities/CatalogoItemChecklist';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Checklist } from '../entities/Checklist';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+import { assertPlantaScopeMatch, PlantaScopeError } from '../middlewares/planta-scope';
 
 const STATUS_ORDEM_ENCERRADA = [
   OrdemTesteStatus.APROVADO,
@@ -68,6 +69,11 @@ export class ValorConfiguracaoInvalidoError extends Error {
   }
 }
 
+export interface EscopoConfiguracoesContexto {
+  plantaId?: string | null;
+  acessoTodasPlantas?: boolean;
+}
+
 export class ConfiguracoesService {
   private get configRepo() {
     return AppDataSource.getRepository(ConfiguracaoSistema);
@@ -78,10 +84,35 @@ export class ConfiguracoesService {
   }
 
   /**
-   * Lista todas as configurações cadastradas com filtros opcionais.
+   * Lista todas as configurações cadastradas com filtros opcionais e isolamento por planta.
    */
-  public async listar(filtros: FiltrosConfiguracao = {}): Promise<ConfiguracaoSistema[]> {
+  public async listar(
+    filtros: FiltrosConfiguracao = {},
+    scope?: EscopoConfiguracoesContexto,
+  ): Promise<ConfiguracaoSistema[]> {
     const qb = this.configRepo.createQueryBuilder('c');
+
+    if (scope && !scope.acessoTodasPlantas) {
+      if (!scope.plantaId) {
+        throw new PlantaScopeError('Usuário sem planta associada.');
+      }
+      if (filtros.escopo === 'planta' && filtros.escopoId && filtros.escopoId !== scope.plantaId) {
+        throw new PlantaScopeError('Acesso negado: configurações pertencem a outra unidade.');
+      }
+      if (filtros.escopo === 'setor' && filtros.escopoId) {
+        const setorFiltro = await AppDataSource.getRepository(Setor).findOne({
+          where: { id: filtros.escopoId },
+          select: { id: true, plantaId: true },
+        });
+        if (!setorFiltro || setorFiltro.plantaId !== scope.plantaId) {
+          throw new PlantaScopeError('Acesso negado: setor pertence a outra unidade.');
+        }
+      }
+      qb.andWhere(
+        "(c.escopo = 'global' OR (c.escopo = 'planta' AND c.escopoId = :plantaId) OR (c.escopo = 'setor' AND c.escopoId IN (SELECT s.id FROM setores s WHERE s.planta_id = :plantaId)))",
+        { plantaId: scope.plantaId },
+      );
+    }
 
     if (filtros.apenasAtivos !== false) {
       qb.andWhere('c.ativo = true');
@@ -191,12 +222,25 @@ export class ConfiguracoesService {
     dto: AtualizarConfiguracaoDTO,
     usuario: ContextoUsuarioOperador,
     auditoria?: ContextoAuditoria,
+    scope?: EscopoConfiguracoesContexto,
   ): Promise<ConfiguracaoSistema> {
     const chaveNormalizada = chave.trim().toUpperCase();
 
     const config = await this.configRepo.findOne({ where: { chave: chaveNormalizada } });
     if (!config) {
       throw new ConfiguracaoNaoEncontradaError(chaveNormalizada);
+    }
+
+    if (scope && !scope.acessoTodasPlantas) {
+      if (config.escopo === 'planta' && config.escopoId) {
+        assertPlantaScopeMatch(scope.plantaId, config.escopoId, false, 'Acesso negado: configuração pertence a outra unidade.');
+      } else if (config.escopo === 'setor' && config.escopoId) {
+        const setorConfig = await AppDataSource.getRepository(Setor).findOne({
+          where: { id: config.escopoId },
+          select: { id: true, plantaId: true },
+        });
+        assertPlantaScopeMatch(scope.plantaId, setorConfig?.plantaId, false, 'Acesso negado: configuração de setor pertence a outra unidade.');
+      }
     }
 
     if (!config.editavel) {
@@ -263,18 +307,32 @@ export class ConfiguracoesService {
   /**
    * Consulta o histórico de alterações de uma configuração.
    */
-  public async obterHistorico(configuracaoIdOuChave: string): Promise<ConfiguracaoHistorico[]> {
+  public async obterHistorico(
+    configuracaoIdOuChave: string,
+    scope?: EscopoConfiguracoesContexto,
+  ): Promise<ConfiguracaoHistorico[]> {
     let configuracaoId = configuracaoIdOuChave;
 
-    // Se não for UUID, busca o ID a partir da chave
-    if (!/^[0-9a-f-]{36}$/i.test(configuracaoIdOuChave)) {
-      const config = await this.configRepo.findOne({
-        where: { chave: configuracaoIdOuChave.trim().toUpperCase() },
-        select: { id: true },
-      });
-      if (!config) throw new ConfiguracaoNaoEncontradaError(configuracaoIdOuChave);
-      configuracaoId = config.id;
+    const isUuid = /^[0-9a-f-]{36}$/i.test(configuracaoIdOuChave);
+    const config = await this.configRepo.findOne({
+      where: isUuid ? { id: configuracaoIdOuChave } : { chave: configuracaoIdOuChave.trim().toUpperCase() },
+      select: { id: true, escopo: true, escopoId: true },
+    });
+    if (!config) throw new ConfiguracaoNaoEncontradaError(configuracaoIdOuChave);
+
+    if (scope && !scope.acessoTodasPlantas) {
+      if (config.escopo === 'planta' && config.escopoId) {
+        assertPlantaScopeMatch(scope.plantaId, config.escopoId, false, 'Acesso negado: histórico pertence a outra unidade.');
+      } else if (config.escopo === 'setor' && config.escopoId) {
+        const setorConfig = await AppDataSource.getRepository(Setor).findOne({
+          where: { id: config.escopoId },
+          select: { id: true, plantaId: true },
+        });
+        assertPlantaScopeMatch(scope.plantaId, setorConfig?.plantaId, false, 'Acesso negado: histórico de setor pertence a outra unidade.');
+      }
     }
+
+    configuracaoId = config.id;
 
     return this.historicoRepo.find({
       where: { configuracaoId },
@@ -283,14 +341,29 @@ export class ConfiguracoesService {
   }
 
   /**
-   * Lista o histórico recente global de alterações de configurações.
+   * Lista o histórico recente global de alterações de configurações (filtrado por planta quando aplicável).
    */
-  public async listarHistoricoRecente(limite = 50): Promise<ConfiguracaoHistorico[]> {
-    return this.historicoRepo.find({
-      relations: { configuracao: true },
-      order: { createdAt: 'DESC' },
-      take: Math.min(limite, 100),
-    });
+  public async listarHistoricoRecente(
+    limite = 50,
+    scope?: EscopoConfiguracoesContexto,
+  ): Promise<ConfiguracaoHistorico[]> {
+    const qb = this.historicoRepo
+      .createQueryBuilder('h')
+      .leftJoinAndSelect('h.configuracao', 'c')
+      .orderBy('h.createdAt', 'DESC')
+      .take(Math.min(limite, 100));
+
+    if (scope && !scope.acessoTodasPlantas) {
+      if (!scope.plantaId) {
+        throw new PlantaScopeError('Usuário sem planta associada.');
+      }
+      qb.andWhere(
+        "(c.escopo = 'global' OR (c.escopo = 'planta' AND c.escopoId = :plantaId) OR (c.escopo = 'setor' AND c.escopoId IN (SELECT s.id FROM setores s WHERE s.planta_id = :plantaId)))",
+        { plantaId: scope.plantaId },
+      );
+    }
+
+    return qb.getMany();
   }
 
   /**

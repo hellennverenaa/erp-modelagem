@@ -276,6 +276,11 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   describe('obterHistorico', () => {
     it('deve retornar histórico diretamente quando passado UUID', async () => {
       const mockHistorico = [{ id: 'h1', valorAnterior: 10, valorNovo: 20 }];
+      mockConfigRepo.findOne.mockResolvedValue({
+        id: '11111111-2222-3333-4444-555555555555',
+        escopo: 'global',
+        escopoId: null,
+      });
       mockHistoricoRepo.find.mockResolvedValue(mockHistorico);
 
       const res = await service.obterHistorico('11111111-2222-3333-4444-555555555555');
@@ -288,14 +293,14 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
     });
 
     it('deve resolver chave para UUID antes de buscar histórico quando informada chave textual', async () => {
-      mockConfigRepo.findOne.mockResolvedValue({ id: 'uuid-resolvido' });
+      mockConfigRepo.findOne.mockResolvedValue({ id: 'uuid-resolvido', escopo: 'global', escopoId: null });
       mockHistoricoRepo.find.mockResolvedValue([{ id: 'h2' }]);
 
       const res = await service.obterHistorico('SLA_CORTE_MINUTOS');
 
       expect(mockConfigRepo.findOne).toHaveBeenCalledWith({
         where: { chave: 'SLA_CORTE_MINUTOS' },
-        select: { id: true },
+        select: { id: true, escopo: true, escopoId: true },
       });
       expect(mockHistoricoRepo.find).toHaveBeenCalledWith({
         where: { configuracaoId: 'uuid-resolvido' },
@@ -308,16 +313,21 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   describe('listarHistoricoRecente', () => {
     it('deve listar registros recentes com limite respeitado', async () => {
       const mockHistoricos = [{ id: 'h-1' }, { id: 'h-2' }];
-      mockHistoricoRepo.find.mockResolvedValue(mockHistoricos);
+      const qbMock = {
+        leftJoinAndSelect: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
+        take: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        getMany: vi.fn().mockResolvedValue(mockHistoricos),
+      };
+      mockHistoricoRepo.createQueryBuilder = vi.fn().mockReturnValue(qbMock);
 
       const res = await service.listarHistoricoRecente(25);
 
       expect(res).toEqual(mockHistoricos);
-      expect(mockHistoricoRepo.find).toHaveBeenCalledWith({
-        relations: { configuracao: true },
-        order: { createdAt: 'DESC' },
-        take: 25,
-      });
+      expect(qbMock.leftJoinAndSelect).toHaveBeenCalledWith('h.configuracao', 'c');
+      expect(qbMock.orderBy).toHaveBeenCalledWith('h.createdAt', 'DESC');
+      expect(qbMock.take).toHaveBeenCalledWith(25);
     });
   });
 

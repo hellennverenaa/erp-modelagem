@@ -221,6 +221,15 @@ export class InspecoesController {
       }
 
       const scopedPlantaId = resolvePlantaScope(req, queryParsed.data.plantaId);
+      if (queryParsed.data.setorId && scopedPlantaId) {
+        const setorFiltro = await AppDataSource.getRepository(Setor).findOne({
+          where: { id: queryParsed.data.setorId },
+          select: { id: true, plantaId: true },
+        });
+        if (setorFiltro && setorFiltro.plantaId !== scopedPlantaId) {
+          throw new PlantaScopeError('O setor informado pertence a outra unidade.');
+        }
+      }
       const escopoSetores = await resolverEscopoSetoresInspecao(req.user, queryParsed.data.setorId);
 
       if (escopoSetores.setoresPermitidos !== null && escopoSetores.setoresPermitidos.length === 0) {
@@ -388,7 +397,7 @@ export class InspecoesController {
       const setorIds = [setorId, ...(setorDestinoId ? [setorDestinoId] : [])];
       const setoresAtivos = await AppDataSource.getRepository(Setor).find({
         where: { id: In(setorIds), ativo: true },
-        select: { id: true, nome: true },
+        select: { id: true, nome: true, plantaId: true },
       });
       if (setoresAtivos.length !== new Set(setorIds).size) {
         return res.status(409).json({ error: 'O setor não está ativo para inspeção ou retrabalho.', code: 'SETOR_INATIVO' });
@@ -412,6 +421,9 @@ export class InspecoesController {
           throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
         }
         assertPlantaAccess(req, ordem.plantaId);
+        if (setoresAtivos.some((s) => s.plantaId !== undefined && s.plantaId !== ordem.plantaId)) {
+          throw new PlantaScopeError('O setor informado pertence a outra unidade.');
+        }
         if (req.user?.setorId) {
           await resolverEscopoSetoresInspecao(req.user, setorId);
         }
@@ -657,20 +669,21 @@ export class InspecoesController {
           await transactionalEntityManager.save(Rastreamento, newRast);
         }
 
-        return savedInspecao;
+        return { savedInspecao, ordemPlantaId: ordem.plantaId };
       });
 
-      webSocketService.emit('dashboard:update', {});
+      webSocketService.emit('dashboard:update', {}, inspecaoSalva.ordemPlantaId);
       webSocketService.emit('rastreamento:atualizado', {
         action: resultado === ResultadoInspecao.REPROVADO ? 'retrabalho' : 'inspecao',
         data: {
           ordemTesteId,
+          plantaId: inspecaoSalva.ordemPlantaId,
           setorId: resultado === ResultadoInspecao.REPROVADO ? (setorDestinoId || setorId) : setorId,
           tipoLote,
           resultado,
-          inspecaoId: inspecaoSalva.id,
+          inspecaoId: inspecaoSalva.savedInspecao.id,
         },
-      });
+      }, inspecaoSalva.ordemPlantaId);
       if (transicaoFinalOrdem) {
         const transicao = transicaoFinalOrdem as {
           ordemId: string;
@@ -686,16 +699,16 @@ export class InspecoesController {
           acao: 'CONCLUSAO_ULTIMA_ETAPA',
           usuarioId: req.user!.userId,
           timestamp: new Date().toISOString(),
-        });
+        }, inspecaoSalva.ordemPlantaId);
         webSocketService.emit('ordem:atualizada', {
           ordemId: transicao.ordemId,
           codigoBarras: transicao.codigoBarras,
           status: transicao.statusNovo,
-        });
+        }, inspecaoSalva.ordemPlantaId);
       }
       return res.status(201).json({
         message: 'Inspeção de qualidade registrada com sucesso.',
-        inspecao: inspecaoSalva
+        inspecao: inspecaoSalva.savedInspecao
       });
 
     } catch (error: any) {
@@ -745,7 +758,7 @@ export class InspecoesController {
 
       const setoresAtivos = await AppDataSource.getRepository(Setor).find({
         where: { id: In(setorIdsUnicos), ativo: true },
-        select: { id: true, nome: true },
+        select: { id: true, nome: true, plantaId: true },
       });
       if (setoresAtivos.length !== setorIdsUnicos.length) {
         return res.status(409).json({
@@ -771,6 +784,9 @@ export class InspecoesController {
           throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
         }
         assertPlantaAccess(req, ordem.plantaId);
+        if (setoresAtivos.some((s) => s.plantaId !== undefined && s.plantaId !== ordem.plantaId)) {
+          throw new PlantaScopeError('Um ou mais setores informados pertencem a outra unidade.');
+        }
         if (ordem.status === 'AGUARDANDO_MODELAGEM') {
           throw new TrackingDomainError(
             'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
@@ -892,14 +908,14 @@ export class InspecoesController {
           });
         }
 
-        return criadas;
+        return { criadas, ordemPlantaId: ordem.plantaId };
       });
 
-      webSocketService.emit('dashboard:update', {});
+      webSocketService.emit('dashboard:update', {}, inspecoesSalvas.ordemPlantaId);
       webSocketService.emit('rastreamento:atualizado', {
         action: 'inspecao',
-        data: { ordemTesteId, setorIds: setorIdsUnicos, tipoLote, resultado },
-      });
+        data: { ordemTesteId, plantaId: inspecoesSalvas.ordemPlantaId, setorIds: setorIdsUnicos, tipoLote, resultado },
+      }, inspecoesSalvas.ordemPlantaId);
       if (transicaoFinalBatch) {
         const transicao = transicaoFinalBatch as {
           ordemId: string;
@@ -915,17 +931,17 @@ export class InspecoesController {
           acao: 'CONCLUSAO_ULTIMA_ETAPA',
           usuarioId: req.user!.userId,
           timestamp: new Date().toISOString(),
-        });
+        }, inspecoesSalvas.ordemPlantaId);
         webSocketService.emit('ordem:atualizada', {
           ordemId: transicao.ordemId,
           codigoBarras: transicao.codigoBarras,
           status: transicao.statusNovo,
-        });
+        }, inspecoesSalvas.ordemPlantaId);
       }
 
       return res.status(201).json({
-        message: `${inspecoesSalvas.length} etapa(s) avaliada(s) com sucesso.`,
-        inspecoes: inspecoesSalvas,
+        message: `${inspecoesSalvas.criadas.length} etapa(s) avaliada(s) com sucesso.`,
+        inspecoes: inspecoesSalvas.criadas,
       });
     } catch (error: any) {
       if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
@@ -1091,7 +1107,7 @@ export class InspecoesController {
         return savedRetrabalho;
       });
 
-      webSocketService.emit('dashboard:update', {});
+      webSocketService.emit('dashboard:update', {}, ordemPlantaId);
       return res.status(201).json({
         message: 'Retrabalho cirúrgico aberto com sucesso.',
         retrabalho: retrabalhoSalvo

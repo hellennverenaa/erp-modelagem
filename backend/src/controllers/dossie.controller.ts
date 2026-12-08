@@ -70,6 +70,7 @@ export class DossieController {
       // Dispara geração do PDF em background via fila assíncrona BullMQ
       const jobId = await triggerGeracaoDossie(dossie.id, {
         ordemTesteId: dossie.ordemTesteId,
+        plantaId: testOrder.plantaId,
         userId: req.user.userId,
         requestId: req.requestId,
       });

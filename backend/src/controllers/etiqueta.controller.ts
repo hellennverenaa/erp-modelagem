@@ -9,7 +9,7 @@ import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { TipoLote } from '../entities/Rastreamento';
 import { TicketSetor } from '../entities/TicketSetor';
 import { EtiquetaService, EtiquetaDTO } from '../services/etiqueta.service';
-import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
+import { assertPlantaAccess, isMultiPlantaAdmin, PlantaScopeError } from '../middlewares/planta-scope';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 import { mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
 import { logger } from '../config/logger';
@@ -310,7 +310,9 @@ async function processarGeracaoEtiquetas(req: Request, res: Response, forceAsync
 
     // Se solicitado processamento assíncrono (ou em lote via fila)
     if (forceAsync || validatedQuery.async === 'true') {
+      const plantaIdsOrdens = [...new Set(ordens.map((o) => o.plantaId).filter(Boolean))];
       const jobId = await documentosQueueService.adicionarJobEtiquetas(etiquetasDTO, {
+        plantaId: plantaIdsOrdens.length === 1 ? plantaIdsOrdens[0] : req.user?.plantaId,
         userId: req.user?.userId,
         requestId: req.requestId,
         nomeArquivo: 'etiquetas-rastreamento.pdf',
@@ -520,6 +522,7 @@ async function processarTicketsCompletosDaOrdem(req: Request, res: Response, for
 
     if (forceAsync || validatedQuery.async === 'true') {
       const jobId = await documentosQueueService.adicionarJobEtiquetas(etiquetas, {
+        plantaId: ordem.plantaId,
         userId: req.user.userId,
         requestId: req.requestId,
         nomeArquivo: `tickets-ordem-${ordem.codigoBarras}.pdf`,
@@ -588,6 +591,9 @@ export const obterStatusJobEtiqueta = async (req: Request, res: Response): Promi
     if (!status) {
       return res.status(404).json({ error: 'Job de renderização não encontrado.', code: 'JOB_NOT_FOUND' });
     }
+    if (status.plantaId) {
+      assertPlantaAccess(req, status.plantaId);
+    }
     return res.status(200).json(status);
   } catch (error) {
     if (error instanceof PlantaScopeError) {
@@ -616,6 +622,15 @@ export const downloadJobEtiqueta = async (req: Request, res: Response): Promise<
     const { jobId } =
       (res.locals?.validated?.params as EtiquetaJobIdParam | undefined) ??
       etiquetaJobIdParamSchema.parse(req.params ?? {});
+    const status = await documentosQueueService.obterStatusJob(jobId);
+    if (status?.plantaId) {
+      assertPlantaAccess(req, status.plantaId);
+    } else if (!status && !isMultiPlantaAdmin(req.user)) {
+      return res.status(404).json({
+        error: 'Job de renderização não encontrado.',
+        code: 'JOB_NOT_FOUND',
+      });
+    }
     const filePath = path.join(uploadDir, `etiquetas_${jobId}.pdf`);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({

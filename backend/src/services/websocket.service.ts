@@ -6,7 +6,9 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { AppDataSource } from '../config/database';
 import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
+import { Planta } from '../entities/Planta';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { isMultiPlantaAdmin } from '../middlewares/planta-scope';
 import { obterPermissoesGlobais } from './rbac.service';
 import { logger } from '../config/logger';
 import { isAllowedOrigin } from '../config/cors';
@@ -18,12 +20,20 @@ const ROOMS_BY_EVENT: Record<string, string[]> = {
   'gargalo:update': ['screen:gerencial'],
   'dashboard:update': ['screen:gerencial'],
   'ordem:status': ['screen:gerencial', 'screen:rastreamento'],
+  'ordem:atualizada': ['screen:gerencial', 'screen:rastreamento'],
   'transferencia:realizada': ['screen:gerencial', 'screen:rastreamento'],
+  'transferencia:reaberta': ['screen:gerencial', 'screen:rastreamento'],
   'dossie:concluido': ['screen:gerencial', 'screen:rastreamento'],
   'dossie:erro': ['screen:gerencial', 'screen:rastreamento'],
   'etiquetas:concluida': ['screen:gerencial', 'screen:rastreamento'],
   'etiquetas:erro': ['screen:gerencial', 'screen:rastreamento'],
 };
+
+function normalizePlantaId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 class WebSocketService {
   private io: Server | null = null;
@@ -93,6 +103,32 @@ class WebSocketService {
 
         if (!userLocal.perfil || !userLocal.perfil.ativo) return next(new Error('AUTH_PROFILE_INACTIVE'));
 
+        const ehMultiPlanta = isMultiPlantaAdmin({
+          perfilNome: userLocal.perfil.nome,
+          usuario: userLocal.usuario,
+        });
+
+        const rawPlantaReq =
+          socket.handshake.auth?.plantaId ||
+          socket.handshake.headers?.['x-planta-id'] ||
+          socket.handshake.query?.plantaId;
+        const requestedPlantaId = normalizePlantaId(Array.isArray(rawPlantaReq) ? rawPlantaReq[0] : rawPlantaReq);
+
+        let effectivePlantaId = userLocal.plantaId;
+        if (requestedPlantaId && requestedPlantaId !== userLocal.plantaId && ehMultiPlanta) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedPlantaId)) {
+            return next(new Error('PLANTA_ID_INVALID'));
+          }
+          const plantaSolicitada = await AppDataSource.getRepository(Planta).findOne({
+            where: { id: requestedPlantaId, ativo: true },
+            select: { id: true, ativo: true },
+          });
+          if (!plantaSolicitada) {
+            return next(new Error('PLANTA_INATIVA_OU_INEXISTENTE'));
+          }
+          effectivePlantaId = plantaSolicitada.id;
+        }
+
         const permissions = await obterPermissoesGlobais(userLocal.perfilId);
         const user = {
           ...decoded,
@@ -100,15 +136,20 @@ class WebSocketService {
           usuario: userLocal.usuario,
           perfilId: userLocal.perfilId,
           perfilNome: userLocal.perfil.nome,
-          plantaId: userLocal.plantaId,
+          plantaId: effectivePlantaId,
+          plantaLotacaoId: userLocal.plantaId,
+          acessoMultiPlanta: ehMultiPlanta,
           setorId: userLocal.setorId || undefined,
           permissoes: permissions,
         };
 
         socket.data.user = user;
         if (user.userId) socket.join(`user:${user.userId}`);
-        if (permissions.TELA_TORRE_CONTROLE === true) socket.join('screen:gerencial');
-        if (permissions.TELA_RASTREAMENTO === true) socket.join('screen:rastreamento');
+        if (effectivePlantaId) {
+          socket.join(`planta:${effectivePlantaId}`);
+          if (permissions.TELA_TORRE_CONTROLE === true) socket.join(`planta:${effectivePlantaId}:screen:gerencial`);
+          if (permissions.TELA_RASTREAMENTO === true) socket.join(`planta:${effectivePlantaId}:screen:rastreamento`);
+        }
         next();
       } catch (err: any) {
         logger.warn({ socketId: socket.id, err: err.message }, '[WebSocket Auth] Rejeitado — Falha no token do Socket:');
@@ -126,18 +167,41 @@ class WebSocketService {
     return this.io;
   }
 
-  public emit(event: string, data: any): void {
+  public emit(event: string, data: any, plantaId?: string): void {
     if (!this.io) return;
+    const resolvedPlantaId = normalizePlantaId(
+      plantaId ?? data?.plantaId ?? data?.data?.plantaId ?? data?.data?.ordemTeste?.plantaId,
+    );
     const rooms = ROOMS_BY_EVENT[event];
-    if (!rooms?.length) {
-      this.io.emit(event, data);
+
+    if (rooms?.length) {
+      if (!resolvedPlantaId) {
+        logger.warn({ event }, '[WebSocket] Evento operacional ignorado por ausência de plantaId para isolamento.');
+        return;
+      }
+      let emitter: any = this.io;
+      for (const room of rooms) {
+        emitter = emitter.to(`planta:${resolvedPlantaId}:${room}`);
+      }
+      const payload =
+        data && typeof data === 'object' && !Array.isArray(data)
+          ? { ...data, plantaId: data.plantaId ?? resolvedPlantaId }
+          : data;
+      emitter.emit(event, payload);
       return;
     }
-    let emitter: any = this.io;
-    for (const room of rooms) {
-      emitter = emitter.to(room);
+
+    if (resolvedPlantaId) {
+      this.io.to(`planta:${resolvedPlantaId}`).emit(event, data);
+      return;
     }
-    emitter.emit(event, data);
+
+    this.io.emit(event, data);
+  }
+
+  public emitToPlanta(plantaId: string, event: string, data: any): void {
+    if (!this.io || !plantaId) return;
+    this.emit(event, data, plantaId);
   }
 
   public emitToUser(userId: string, event: string, data: any): void {

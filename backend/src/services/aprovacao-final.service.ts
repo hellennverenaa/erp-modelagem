@@ -144,6 +144,7 @@ export class AprovacaoFinalService {
         onCommit(() => {
           void triggerGeracaoDossie(dossie.id, {
             ordemTesteId: ordem.id,
+            plantaId: ordem.plantaId,
             userId: input.usuarioId,
             requestId: input.requestId,
           }).catch((err) => {
@@ -161,14 +162,14 @@ export class AprovacaoFinalService {
             acao: 'VEREDITO_FINAL',
             usuarioId: input.usuarioId,
             timestamp: agora.toISOString(),
-          });
+          }, ordem.plantaId);
           webSocketService.emit('ordem:atualizada', {
             ordemId: ordem.id,
             codigoBarras: ordem.codigoBarras,
             status: novoStatus,
             liberadoProducao: true,
-          });
-          webSocketService.emit('dashboard:update', {});
+          }, ordem.plantaId);
+          webSocketService.emit('dashboard:update', {}, ordem.plantaId);
         });
 
         return {
@@ -351,23 +352,24 @@ export class AprovacaoFinalService {
           acao: 'VEREDITO_FINAL_REPROVADO',
           usuarioId: input.usuarioId,
           timestamp: agora.toISOString(),
-        });
+        }, ordem.plantaId);
         webSocketService.emit('ordem:atualizada', {
           ordemId: ordem.id,
           codigoBarras: ordem.codigoBarras,
           status: OrdemTesteStatus.EM_RETRABALHO,
           liberadoProducao: false,
-        });
+        }, ordem.plantaId);
         webSocketService.emit('rastreamento:atualizado', {
           action: 'retrabalho',
           data: {
             ordemTesteId: ordem.id,
+            plantaId: ordem.plantaId,
             setorId: setorDestino.id,
             tipoLote: TipoLote.LOTE_PRINCIPAL,
             retrabalhoId: retrabalhoSalvo.id,
           },
-        });
-        webSocketService.emit('dashboard:update', {});
+        }, ordem.plantaId);
+        webSocketService.emit('dashboard:update', {}, ordem.plantaId);
       });
 
       return {

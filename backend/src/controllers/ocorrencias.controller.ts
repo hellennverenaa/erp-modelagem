@@ -351,8 +351,8 @@ export class OcorrenciasController {
         return salva;
       });
 
-      // Emitir evento via WebSocket
-      webSocketService.emit('gargalo:update', { action: 'create', data: ocorrenciaSalva });
+      // Emitir evento via WebSocket isolado por planta
+      webSocketService.emit('gargalo:update', { action: 'create', data: ocorrenciaSalva }, ot.plantaId);
 
       return res.status(201).json(ocorrenciaSalva);
     } catch (error: any) {
@@ -437,8 +437,8 @@ export class OcorrenciasController {
         });
       });
 
-      // Emitir evento via WebSocket
-      webSocketService.emit('gargalo:update', { action: 'resolve', data: ocorrencia });
+      // Emitir evento via WebSocket isolado por planta
+      webSocketService.emit('gargalo:update', { action: 'resolve', data: ocorrencia }, plantaIdOcorrencia ?? undefined);
 
       return res.json(ocorrencia);
     } catch (error: any) {
@@ -495,8 +495,9 @@ export class OcorrenciasController {
       const anexoRepo = AppDataSource.getRepository(Anexo);
       const anexoSalvo = await anexoRepo.save(anexo);
 
-      // Emitir evento via WebSocket
-      webSocketService.emit('gargalo:update', { action: 'upload', data: anexoSalvo });
+      // Emitir evento via WebSocket isolado por planta
+      const plantaIdAnexo = ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId ?? undefined;
+      webSocketService.emit('gargalo:update', { action: 'upload', data: anexoSalvo }, plantaIdAnexo);
 
       return res.status(201).json(anexoSalvo);
     } catch (error: any) {

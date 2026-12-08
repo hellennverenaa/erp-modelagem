@@ -6,6 +6,7 @@ import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Usuario } from '../entities/Usuario';
 import { TicketSetor } from '../entities/TicketSetor';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { EstacaoTrabalho } from '../entities/EstacaoTrabalho';
 import { Retrabalho } from '../entities/Retrabalho';
 import { Divergencia } from '../entities/Divergencia';
 import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
@@ -17,7 +18,7 @@ import {
 } from './tracking-state-machine.service';
 import { transferenciaFluxoService } from './transferencia-fluxo.service';
 import { runWithPostCommit } from '../utils/post-commit';
-import { assertPlantaAccess, PlantaScopeUser } from '../middlewares/planta-scope';
+import { assertPlantaAccess, PlantaScopeError, PlantaScopeUser } from '../middlewares/planta-scope';
 import { registrarAuditoria } from './auditoria.service';
 
 const isUuidString = (val: string) =>
@@ -96,6 +97,16 @@ export class RastreamentoOperacaoService {
 
       if (input.user) {
         assertPlantaAccess(input.user, ordem.plantaId);
+      }
+
+      if (input.estacaoId) {
+        const estacao = await manager.getRepository(EstacaoTrabalho).findOne({
+          where: { id: input.estacaoId },
+          relations: { setor: true },
+        });
+        if (estacao?.setor && estacao.setor.plantaId !== ordem.plantaId) {
+          throw new PlantaScopeError('A estação de trabalho informada pertence a outra unidade.');
+        }
       }
 
       if (input.codigoTicket) {
@@ -196,8 +207,8 @@ export class RastreamentoOperacaoService {
       });
 
       onCommit(() => {
-        webSocketService.emit('peca:avanco', { action: 'entrada', data: salvoPopulado });
-        webSocketService.emit('rastreamento:atualizado', { action: 'entrada', data: salvoPopulado });
+        webSocketService.emit('peca:avanco', { action: 'entrada', data: salvoPopulado }, ordem.plantaId);
+        webSocketService.emit('rastreamento:atualizado', { action: 'entrada', data: salvoPopulado }, ordem.plantaId);
       });
 
       return { salvoPopulado, statusHttp };
@@ -356,13 +367,13 @@ export class RastreamentoOperacaoService {
       });
 
       onCommit(() => {
-        webSocketService.emit('peca:avanco', { action: 'saida', data: atualizadoPopulado });
-        webSocketService.emit('rastreamento:atualizado', { action: 'saida', data: atualizadoPopulado });
+        webSocketService.emit('peca:avanco', { action: 'saida', data: atualizadoPopulado }, ordem.plantaId);
+        webSocketService.emit('rastreamento:atualizado', { action: 'saida', data: atualizadoPopulado }, ordem.plantaId);
 
         if (validacao.isSetorHandoffAutomatico && handoffResult && !handoffResult.aguardandoParalelos) {
           for (const prox of handoffResult.proximosRastreamentos) {
-            webSocketService.emit('peca:avanco', { action: 'handoff', data: prox });
-            webSocketService.emit('rastreamento:atualizado', { action: 'handoff', data: prox });
+            webSocketService.emit('peca:avanco', { action: 'handoff', data: prox }, ordem.plantaId);
+            webSocketService.emit('rastreamento:atualizado', { action: 'handoff', data: prox }, ordem.plantaId);
           }
         }
 
@@ -375,13 +386,13 @@ export class RastreamentoOperacaoService {
             acao: 'CONCLUSAO_ULTIMA_ETAPA',
             usuarioId: input.operadorId,
             timestamp: new Date().toISOString(),
-          });
+          }, ordem.plantaId);
           webSocketService.emit('ordem:atualizada', {
             ordemId: ordem.id,
             codigoBarras: ordem.codigoBarras,
             status: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
-          });
-          webSocketService.emit('dashboard:update', {});
+          }, ordem.plantaId);
+          webSocketService.emit('dashboard:update', {}, ordem.plantaId);
         }
       });
 
@@ -517,14 +528,15 @@ export class RastreamentoOperacaoService {
       );
 
       onCommit(() => {
+        const plantaIdReabertura = resultado.rastreamento?.plantaId ?? undefined;
         webSocketService.emit('transferencia:reaberta', {
           ordemTesteId: resultado.ordemTesteId,
           setorId: resultado.setorId,
           tipoLote: resultado.tipoLote,
           setoresAbertos: resultado.setoresAbertos,
           setoresConcluidos: resultado.setoresConcluidos,
-        });
-        webSocketService.emit('rastreamento:atualizado', { action: 'reabertura', data: resultado.rastreamento });
+        }, plantaIdReabertura);
+        webSocketService.emit('rastreamento:atualizado', { action: 'reabertura', data: resultado.rastreamento }, plantaIdReabertura);
       });
 
       return resultado;

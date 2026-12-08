@@ -136,7 +136,10 @@ export class LoteQueryService {
           : Promise.resolve([]),
         modeloIds.length > 0
           ? AppDataSource.getRepository(RotaModelo).find({
-              where: { modeloId: In(modeloIds) },
+              where: {
+                modeloId: In(modeloIds),
+                ...(params.plantaUsuarioId ? { plantaId: params.plantaUsuarioId } : {}),
+              },
               relations: { setor: true },
               order: { ordem: 'ASC' },
             })
@@ -303,40 +306,47 @@ export class LoteQueryService {
         ),
       ];
 
+      const rastreamentoQb = AppDataSource.getRepository(Rastreamento)
+        .createQueryBuilder('r')
+        .leftJoin('r.setor', 'setor')
+        .leftJoin('r.estacao', 'estacao')
+        .leftJoin('r.operadorEntrada', 'operadorEntrada')
+        .leftJoin('r.operadorSaida', 'operadorSaida')
+        .select([
+          'r.id',
+          'r.ordemTesteId',
+          'r.setorId',
+          'r.tipoLote',
+          'r.status',
+          'r.dataEntrada',
+          'r.dataSaida',
+          'r.tempoPermanenciaMin',
+          'setor.id',
+          'setor.nome',
+          'estacao.id',
+          'estacao.codigo',
+          'estacao.descricao',
+          'operadorEntrada.id',
+          'operadorEntrada.nomeCompleto',
+          'operadorEntrada.usuario',
+          'operadorSaida.id',
+          'operadorSaida.nomeCompleto',
+          'operadorSaida.usuario',
+        ])
+        .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds });
+
+      if (params.plantaUsuarioId) {
+        rastreamentoQb.andWhere('r.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
+      }
+
       const [rastreamentos, rotas] = await Promise.all([
-        AppDataSource.getRepository(Rastreamento)
-          .createQueryBuilder('r')
-          .leftJoin('r.setor', 'setor')
-          .leftJoin('r.estacao', 'estacao')
-          .leftJoin('r.operadorEntrada', 'operadorEntrada')
-          .leftJoin('r.operadorSaida', 'operadorSaida')
-          .select([
-            'r.id',
-            'r.ordemTesteId',
-            'r.setorId',
-            'r.tipoLote',
-            'r.status',
-            'r.dataEntrada',
-            'r.dataSaida',
-            'r.tempoPermanenciaMin',
-            'setor.id',
-            'setor.nome',
-            'estacao.id',
-            'estacao.codigo',
-            'estacao.descricao',
-            'operadorEntrada.id',
-            'operadorEntrada.nomeCompleto',
-            'operadorEntrada.usuario',
-            'operadorSaida.id',
-            'operadorSaida.nomeCompleto',
-            'operadorSaida.usuario',
-          ])
-          .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
-          .orderBy('r.dataEntrada', 'ASC')
-          .getMany(),
+        rastreamentoQb.orderBy('r.dataEntrada', 'ASC').getMany(),
         modeloIdsSemSnapshot.length > 0
           ? AppDataSource.getRepository(RotaModelo).find({
-              where: { modeloId: In(modeloIdsSemSnapshot) },
+              where: {
+                modeloId: In(modeloIdsSemSnapshot),
+                ...(params.plantaUsuarioId ? { plantaId: params.plantaUsuarioId } : {}),
+              },
               relations: { setor: true },
               order: { ordem: 'ASC' },
             })

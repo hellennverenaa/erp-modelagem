@@ -187,7 +187,8 @@ describe('Fila BullMQ e Worker Assíncrono de Renderização (Documentos)', () =
           dossieId: 'dos-100',
           ordemTesteId: 'ot-200',
           downloadUrl: '/api/dossies/download/dos-100',
-        })
+        }),
+        undefined,
       );
 
       // Notificação direcionada ao usuário solicitante
@@ -229,7 +230,8 @@ describe('Fila BullMQ e Worker Assíncrono de Renderização (Documentos)', () =
           dossieId: 'dos-falha',
           status: 'ERRO',
           erro: 'Chromium out of memory',
-        })
+        }),
+        undefined,
       );
       expect(webSocketService.emitToUser).toHaveBeenCalledWith(
         'user-pcp',
@@ -281,7 +283,8 @@ describe('Fila BullMQ e Worker Assíncrono de Renderização (Documentos)', () =
           jobId: 'job-etiquetas-99',
           downloadUrl: '/api/etiquetas/jobs/job-etiquetas-99/download',
           totalEtiquetas: 1,
-        })
+        }),
+        undefined,
       );
 
       expect(webSocketService.emitToUser).toHaveBeenCalledWith(
@@ -311,7 +314,8 @@ describe('Fila BullMQ e Worker Assíncrono de Renderização (Documentos)', () =
           jobId: 'job-etiquetas-falha',
           status: 'ERRO',
           erro: 'Timeout de renderização',
-        })
+        }),
+        undefined,
       );
       expect(webSocketService.emitToUser).toHaveBeenCalledWith(
         'user-operador-2',

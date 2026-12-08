@@ -229,7 +229,7 @@ export class LoteCommandService {
       await garantirTicketsSetorDaOrdem(manager, ordemSalva);
 
       onCommit(() => {
-        webSocketService.emit('dashboard:update', { action: 'ordem:criada', ordemTesteId: ordemSalva.id });
+        webSocketService.emit('dashboard:update', { action: 'ordem:criada', ordemTesteId: ordemSalva.id }, ordemSalva.plantaId);
       });
 
       return ordemSalva;
@@ -550,7 +550,7 @@ export class LoteCommandService {
       });
 
       onCommit(() => {
-        webSocketService.emit('dashboard:update', { action: 'ordem:configuracao', ordemTesteId: params.id });
+        webSocketService.emit('dashboard:update', { action: 'ordem:configuracao', ordemTesteId: params.id }, lote.plantaId);
       });
 
       return { loteAtualizado, auditLogs };
@@ -958,7 +958,7 @@ export class LoteCommandService {
       onCommit(async () => {
         await cacheService.del(`pecas:modelo:${atual.modeloId}`);
         await cacheService.delByPattern(`rota:${atual.modeloId}:*`);
-        webSocketService.emit('dashboard:update', { action: 'ordem:modelagem_finalizada', ordemTesteId: ordemSalva.id });
+        webSocketService.emit('dashboard:update', { action: 'ordem:modelagem_finalizada', ordemTesteId: ordemSalva.id }, ordemSalva.plantaId);
       });
 
       return ordemSalva;

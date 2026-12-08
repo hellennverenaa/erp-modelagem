@@ -284,7 +284,8 @@ describe('OrderStateMachine - Ciclo de Vida da Ordem e Regras de Transição', (
         expect.objectContaining({
           ordemId: 'ordem-1',
           statusNovo: OrdemTesteStatus.LIBERADO_PRODUCAO,
-        })
+        }),
+        undefined,
       );
     });
   });

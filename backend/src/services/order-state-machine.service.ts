@@ -194,7 +194,7 @@ export class OrderStateMachine {
         acao,
         usuarioId: contexto.usuarioId,
         timestamp: new Date().toISOString(),
-      });
+      }, ordem.plantaId);
 
       return ordemSalva;
     };

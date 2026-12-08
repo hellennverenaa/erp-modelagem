@@ -1051,7 +1051,7 @@ export async function processarGeracaoDossie(dossieId: string): Promise<void> {
  */
 export async function triggerGeracaoDossie(
   dossieId: string,
-  options?: { ordemTesteId?: string; userId?: string; requestId?: string },
+  options?: { ordemTesteId?: string; plantaId?: string; userId?: string; requestId?: string },
 ): Promise<string> {
   logger.info({ dossieId, options }, '[DossieService] Disparando geração do dossiê na fila de documentos.');
   return documentosQueueService.adicionarJobDossie(dossieId, options);

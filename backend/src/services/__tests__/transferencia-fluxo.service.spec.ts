@@ -246,6 +246,7 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
         declaracao: DeclaracaoTransferencia.PARCIAL,
         origemEncerrada: false,
       }),
+      'planta-1',
     );
   });
 

@@ -86,6 +86,7 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       if (entity === PerfilPermissao) return mockPerfilPermRepo as any;
       if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
       if (entity === Inspecao) return mockInspecaoRepo as any;
+      if (entity === Setor) return { findOne: vi.fn().mockResolvedValue({ id: setorCorteId, plantaId: 'planta-1' }) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
     vi.mocked(AppDataSource.manager.getRepository).mockImplementation((entity: any) => {
@@ -167,6 +168,7 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       if (entity === PerfilPermissao) return mockPerfilPermRepo as any;
       if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
       if (entity === Inspecao) return mockInspecaoRepo as any;
+      if (entity === Setor) return { findOne: vi.fn().mockResolvedValue({ id: setorCorteId, plantaId: 'planta-1' }) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
     vi.mocked(AppDataSource.manager.getRepository).mockImplementation((entity: any) => {

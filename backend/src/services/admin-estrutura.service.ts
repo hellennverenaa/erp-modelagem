@@ -224,11 +224,20 @@ export class AdminEstruturaService {
     });
   }
 
-  public async listarAuditoriaRbac(offset: number, limit: number) {
-    const [rows, total] = await AppDataSource.getRepository(AuditLog)
+  public async listarAuditoriaRbac(offset: number, limit: number, plantaId?: string | null) {
+    const qb = AppDataSource.getRepository(AuditLog)
       .createQueryBuilder('audit')
       .leftJoinAndSelect('audit.usuario', 'usuario')
-      .where('left(audit.acao, 5) = :prefix', { prefix: 'RBAC_' })
+      .where('left(audit.acao, 5) = :prefix', { prefix: 'RBAC_' });
+
+    if (plantaId) {
+      qb.andWhere(
+        "(audit.plantaId = :plantaId OR (audit.plantaId IS NULL AND audit.entidadeTipo IN ('perfis', 'perfil_permissoes')))",
+        { plantaId },
+      );
+    }
+
+    const [rows, total] = await qb
       .orderBy('audit.createdAt', 'DESC')
       .addOrderBy('audit.id', 'DESC')
       .skip(offset)

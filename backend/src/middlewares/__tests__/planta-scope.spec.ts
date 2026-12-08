@@ -4,6 +4,7 @@ import {
   assertPlantaAccess,
   FORBIDDEN_PLANT_SCOPE_CODE,
   isAdminAutomacao,
+  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../planta-scope';
@@ -15,13 +16,24 @@ import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { Setor } from '../../entities/Setor';
 import { OcorrenciaProducao } from '../../entities/OcorrenciaProducao';
 import { Inspecao } from '../../entities/Inspecao';
+import { DossieModelo } from '../../entities/DossieModelo';
+import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
+import { AuditLog } from '../../entities/AuditLog';
+import { EtapaCorte } from '../../entities/EtapaCorte';
+import { Divergencia } from '../../entities/Divergencia';
 import { LotesController } from '../../controllers/lotes.controller';
 import { RotasController } from '../../controllers/rotas.controller';
 import { OcorrenciasController } from '../../controllers/ocorrencias.controller';
 import { InspecoesController } from '../../controllers/inspecoes.controller';
 import { AdminController } from '../../controllers/admin.controller';
 import { DashboardController } from '../../controllers/dashboard.controller';
-import { PERFIL_ADMIN_AUTOMACAO } from '../../config/rbac.constants';
+import { ConfiguracoesController } from '../../controllers/configuracoes.controller';
+import { DossieController } from '../../controllers/dossie.controller';
+import { obterStatusJobEtiqueta, downloadJobEtiqueta } from '../../controllers/etiqueta.controller';
+import { ApoioController } from '../../controllers/apoio.controller';
+import { CorteController } from '../../controllers/corte.controller';
+import { documentosQueueService } from '../../queues/documentos.queue';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -436,6 +448,240 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
           plantaId: PLANTA_SEST,
         }),
       );
+    });
+
+    it('isMultiPlantaAdmin reconhece ADMIN_GLOBAL e permite resolver planta solicitada', () => {
+      const req = {
+        user: {
+          userId: 'usr-global',
+          perfilId: 'perf-global',
+          perfilNome: PERFIL_ADMIN_GLOBAL,
+          plantaId: PLANTA_SEST,
+        },
+      } as Pick<Request, 'user'>;
+
+      expect(isMultiPlantaAdmin(req.user)).toBe(true);
+      expect(resolvePlantaScope(req, PLANTA_ITABUNA)).toBe(PLANTA_ITABUNA);
+    });
+
+    it('ConfiguracoesController.getConfiguracaoPorChave bloqueia consulta por setorId de outra planta com 403', async () => {
+      const setorItabunaId = '88888888-8888-4888-8888-888888888888';
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === Setor) {
+          return { findOne: vi.fn().mockResolvedValue({ id: setorItabunaId, plantaId: PLANTA_ITABUNA }) } as any;
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new ConfiguracoesController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'GESTOR', plantaId: PLANTA_SEST },
+        params: { chave: 'SLA_PADRAO' },
+        query: { setorId: setorItabunaId },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.getConfiguracaoPorChave(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
+    });
+
+    it('ConfiguracoesController.updateConfiguracao (PUT) bloqueia alteração de configuração de outra planta com 403', async () => {
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === ConfiguracaoSistema) {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: 'cfg-1',
+              chave: 'SLA_PLANTA',
+              escopo: 'planta',
+              escopoId: PLANTA_ITABUNA,
+              editavel: true,
+              tipo: 'number',
+            }),
+          } as any;
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new ConfiguracoesController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'GESTOR', plantaId: PLANTA_SEST },
+        params: { chave: 'SLA_PLANTA' },
+        body: { valor: 120 },
+        ip: '127.0.0.1',
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.updateConfiguracao(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
+    });
+
+    it('AdminController.getAuditoriaRbac filtra auditoria pela planta do usuário comum', async () => {
+      const qbMock = {
+        leftJoinAndSelect: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
+        addOrderBy: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        take: vi.fn().mockReturnThis(),
+        getManyAndCount: vi.fn().mockResolvedValue([[], 0]),
+      };
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === AuditLog) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new AdminController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'GESTOR', plantaId: PLANTA_SEST },
+        query: { offset: '0', limit: '20' },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.getAuditoriaRbac(req, res);
+
+      expect(qbMock.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('audit.plantaId = :plantaId'),
+        { plantaId: PLANTA_SEST },
+      );
+      expect(res.json).toHaveBeenCalledWith({ total: 0, items: [] });
+    });
+
+    it('DossieController.downloadDossie bloqueia download de dossiê de outra unidade com 403', async () => {
+      const dossieId = '99999999-9999-4999-8999-999999999999';
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === DossieModelo) {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: dossieId,
+              caminhoPdf: '/tmp/fake.pdf',
+              ordemTeste: { id: 'ord-1', plantaId: PLANTA_ITABUNA },
+            }),
+          } as any;
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new DossieController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'PCP', plantaId: PLANTA_SEST },
+        params: { id: dossieId },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.downloadDossie(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
+    });
+
+    it('EtiquetaController bloqueia status e download de job de etiquetas de outra unidade com 403', async () => {
+      const jobId = 'job-itabuna-1';
+      vi.spyOn(documentosQueueService, 'obterStatusJob').mockResolvedValue({
+        jobId,
+        tipo: 'GERAR_ETIQUETAS' as any,
+        status: 'CONCLUIDO',
+        plantaId: PLANTA_ITABUNA,
+      });
+
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'PCP', plantaId: PLANTA_SEST },
+        params: { jobId },
+      } as unknown as Request;
+
+      const resStatus = criarResponseMock();
+      await obterStatusJobEtiqueta(req, resStatus);
+      expect(resStatus.status).toHaveBeenCalledWith(403);
+      expect(resStatus.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
+
+      const resDownload = criarResponseMock();
+      await downloadJobEtiqueta(req, resDownload);
+      expect(resDownload.status).toHaveBeenCalledWith(403);
+      expect(resDownload.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
+    });
+
+    it('ApoioController.getStatus bloqueia consulta de ordem de outra unidade com 403', async () => {
+      const ordemId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === OrdemTeste) {
+          return { findOne: vi.fn().mockResolvedValue({ id: ordemId, plantaId: PLANTA_ITABUNA }) } as any;
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new ApoioController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'OPERADOR', plantaId: PLANTA_SEST },
+        params: { ordemTesteId: ordemId },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.getStatus(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
+    });
+
+    it('CorteController.getEficiencia força plantaId do usuário comum mesmo com query.plantaId de outra unidade', async () => {
+      const qbCorteMock = {
+        innerJoin: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        getCount: vi.fn().mockResolvedValue(10),
+      };
+      const qbDivMock = {
+        innerJoin: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        getCount: vi.fn().mockResolvedValue(0),
+      };
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === EtapaCorte) return { createQueryBuilder: vi.fn(() => qbCorteMock) } as any;
+        if (entity === Divergencia) return { createQueryBuilder: vi.fn(() => qbDivMock) } as any;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new CorteController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'OPERADOR', plantaId: PLANTA_SEST },
+        query: { plantaId: PLANTA_ITABUNA },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.getEficiencia(req, res);
+
+      expect(qbCorteMock.where).toHaveBeenCalledWith('r.plantaId = :plantaId', { plantaId: PLANTA_SEST });
+      expect(qbDivMock.where).toHaveBeenCalledWith('o.plantaId = :plantaId', { plantaId: PLANTA_SEST });
+      expect(res.json).toHaveBeenCalledWith({
+        eficienciaPercentual: 100,
+        pecasCortadas: 10,
+        divergenciasDetectadas: 0,
+      });
+    });
+
+    it('LotesController.updateLote (PUT) bloqueia atualização de ordem de outra unidade com 403', async () => {
+      const ordemId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === OrdemTeste) {
+          return { findOne: vi.fn().mockResolvedValue({ id: ordemId, plantaId: PLANTA_ITABUNA }) } as any;
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const controller = new LotesController();
+      const req = {
+        user: { userId: 'usr-sest', perfilId: 'p-1', perfilNome: 'PCP', plantaId: PLANTA_SEST },
+        params: { id: ordemId },
+        body: { observacoes: 'Alteração indevida' },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      await controller.updateLote(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
     });
   });
 });

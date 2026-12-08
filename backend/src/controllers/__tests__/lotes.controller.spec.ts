@@ -158,6 +158,7 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       leftJoin: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([
         { id: 'r-1', ordemTesteId: 'ord-tv-1', setorId: 'set-1', tipoLote: TipoLote.LOTE_PRINCIPAL },

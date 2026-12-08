@@ -15,8 +15,14 @@ import {
 } from '../schemas/configuracoes.schema';
 import { AppDataSource } from '../config/database';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { Setor } from '../entities/Setor';
 import { logger } from '../config/logger';
-import { PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
+import {
+  assertPlantaAccess,
+  isMultiPlantaAdmin,
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 
 export class ConfiguracoesController {
   /**
@@ -30,9 +36,20 @@ export class ConfiguracoesController {
         return res.status(400).json({ error: 'Parâmetros de filtro inválidos', detalhes: parsedQuery.error.format() });
       }
 
-      const configuracoes = await configuracoesService.listar(parsedQuery.data);
+      const scopedPlantaId = req.user
+        ? resolvePlantaScope(req, typeof req.query.plantaId === 'string' ? req.query.plantaId : undefined)
+        : null;
+      const acessoTodasPlantas = isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader && !req.query.plantaId;
+
+      const configuracoes = await configuracoesService.listar(parsedQuery.data, {
+        plantaId: scopedPlantaId,
+        acessoTodasPlantas,
+      });
       return res.json(configuracoes);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[ConfiguracoesController] Erro ao obter configurações:');
       return res.status(500).json({ error: 'Erro ao obter configurações do sistema.' });
     }
@@ -45,12 +62,27 @@ export class ConfiguracoesController {
   public async getConfiguracaoPorChave(req: Request, res: Response): Promise<Response> {
     try {
       const chave = String(req.params.chave);
-      const plantaId = (req.query.plantaId as string) || req.user?.plantaId;
-      const setorId = req.query.setorId as string | undefined;
+      const requestedPlantaId = typeof req.query.plantaId === 'string' ? req.query.plantaId : undefined;
+      const plantaId = (req.user ? resolvePlantaScope(req, requestedPlantaId) : requestedPlantaId) ?? undefined;
+      const setorId = typeof req.query.setorId === 'string' ? req.query.setorId : undefined;
+
+      if (setorId && req.user) {
+        const setor = await AppDataSource.getRepository(Setor).findOne({
+          where: { id: setorId },
+          select: { id: true, plantaId: true },
+        });
+        if (!setor) {
+          return res.status(404).json({ error: 'Setor não encontrado.' });
+        }
+        assertPlantaAccess(req, setor.plantaId, 'O setor informado pertence a outra unidade.');
+      }
 
       const configuracao = await configuracoesService.obterPorChave(chave, { plantaId, setorId });
       return res.json(configuracao);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ConfiguracaoNaoEncontradaError) {
         return res.status(404).json({ error: error.message });
       }
@@ -91,6 +123,7 @@ export class ConfiguracoesController {
           plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
         },
+        req.user ? { plantaId, acessoTodasPlantas: isMultiPlantaAdmin(req.user) } : undefined,
       );
 
       return res.json({
@@ -98,6 +131,9 @@ export class ConfiguracoesController {
         configuracao: configuracaoAtualizada,
       });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ConfiguracaoNaoEncontradaError) {
         return res.status(404).json({ error: error.message });
       }
@@ -119,9 +155,17 @@ export class ConfiguracoesController {
   public async getHistoricoConfiguracao(req: Request, res: Response): Promise<Response> {
     try {
       const chave = String(req.params.chave);
-      const historico = await configuracoesService.obterHistorico(chave);
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const acessoTodasPlantas = isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader;
+      const historico = await configuracoesService.obterHistorico(
+        chave,
+        req.user ? { plantaId, acessoTodasPlantas } : undefined,
+      );
       return res.json(historico);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ConfiguracaoNaoEncontradaError) {
         return res.status(404).json({ error: error.message });
       }
@@ -137,9 +181,17 @@ export class ConfiguracoesController {
   public async getHistoricoGeral(req: Request, res: Response): Promise<Response> {
     try {
       const limite = Number(req.query.limite) || 50;
-      const historico = await configuracoesService.listarHistoricoRecente(limite);
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const acessoTodasPlantas = isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader;
+      const historico = await configuracoesService.listarHistoricoRecente(
+        limite,
+        req.user ? { plantaId, acessoTodasPlantas } : undefined,
+      );
       return res.json(historico);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[ConfiguracoesController] Erro ao obter histórico geral:');
       return res.status(500).json({ error: 'Erro ao obter histórico recente de configurações.' });
     }

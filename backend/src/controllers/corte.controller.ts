@@ -2,6 +2,9 @@ import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
+import { Divergencia } from '../entities/Divergencia';
+import { EstacaoTrabalho } from '../entities/EstacaoTrabalho';
+import { EtapaCorte, EtapaCorteTipo, ResultadoConformidade } from '../entities/EtapaCorte';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
@@ -9,7 +12,7 @@ import { Setor } from '../entities/Setor';
 import { RouteIntegrityError, resolveEffectiveOrderRoute } from '../services/route-integrity.service';
 import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { getSetorCorteOpcaoIdsDaOrdem, mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
-import { assertPlantaAccess, PlantaScopeError } from '../middlewares/planta-scope';
+import { assertPlantaAccess, PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   BiparCorteBody,
@@ -162,23 +165,77 @@ export class CorteController {
     }
   }
 
-  public async biparCorte(req: Request, res: Response): Promise<Response> {
+  public biparCorte = async (req: Request, res: Response): Promise<Response> => {
     try {
+      if (!req.user?.userId) {
+        return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
+
       const body =
         (res.locals?.validated?.body as BiparCorteBody | undefined) ??
         biparCorteBodySchema.parse(req.body ?? {});
 
+      const estacao = await AppDataSource.getRepository(EstacaoTrabalho).findOne({
+        where: { codigo: body.codigoMaquina, ativo: true },
+        relations: { setor: true },
+      });
+      if (!estacao || !estacao.setor) {
+        return res.status(404).json({ error: 'Máquina/estação de corte não encontrada ou inativa.', code: 'ESTACAO_NOT_FOUND' });
+      }
+      assertPlantaAccess(req, estacao.setor.plantaId, 'A máquina informada pertence a outra unidade.');
+
+      const peca = await AppDataSource.getRepository(Peca).findOne({
+        where: { codigoBarras: body.codigoPeca },
+        select: { id: true, modeloId: true },
+      });
+      if (!peca) {
+        return res.status(404).json({ error: 'Peça não encontrada para o código informado.', code: 'PECA_NOT_FOUND' });
+      }
+
+      const rastreamento = await AppDataSource.getRepository(Rastreamento)
+        .createQueryBuilder('r')
+        .innerJoin('r.ordemTeste', 'o')
+        .where('r.setorId = :setorId', { setorId: estacao.setorId })
+        .andWhere('r.plantaId = :plantaId', { plantaId: estacao.setor.plantaId })
+        .andWhere('o.modeloId = :modeloId', { modeloId: peca.modeloId })
+        .andWhere('r.status = :status', { status: RastreamentoStatus.EM_PROCESSO })
+        .orderBy('r.createdAt', 'DESC')
+        .getOne();
+
+      if (!rastreamento) {
+        return res.status(409).json({
+          error: 'Nenhum rastreamento ativo no corte para esta peça nesta unidade.',
+          code: 'RASTREAMENTO_NAO_ENCONTRADO',
+        });
+      }
+
+      const agora = new Date();
+      const etapaRepo = AppDataSource.getRepository(EtapaCorte);
+      const etapa = etapaRepo.create({
+        rastreamentoId: rastreamento.id,
+        rastreamentoCreatedAt: rastreamento.createdAt,
+        estacaoId: estacao.id,
+        etapa: EtapaCorteTipo.REVISAO_MAQUINA,
+        operadorId: req.user.userId,
+        dataBip: agora,
+        resultadoConformidade: ResultadoConformidade.OK,
+      });
+      const salva = await etapaRepo.save(etapa);
+
       return res.status(201).json({
-        id: '550e8400-e29b-41d4-a716-446655440000',
-        ordemTesteId: '550e8400-e29b-41d4-a716-446655440000',
-        pecaId: '550e8400-e29b-41d4-a716-446655440000',
-        operadorId: '550e8400-e29b-41d4-a716-446655440000',
+        id: salva.id,
+        ordemTesteId: rastreamento.ordemTesteId,
+        pecaId: peca.id,
+        operadorId: salva.operadorId,
         codigoPeca: body.codigoPeca,
         codigoMaquina: body.codigoMaquina,
         bipagemDuplaOk: true,
-        dataBipagem: new Date().toISOString(),
+        dataBipagem: salva.dataBip.toISOString(),
       });
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',
@@ -189,19 +246,53 @@ export class CorteController {
           })),
         });
       }
+      logger.error({ err: error, requestId: req.requestId, body: req.body }, '[CorteController.biparCorte] Erro:');
       return res.status(500).json({ error: 'Erro na bipagem dupla de corte' });
     }
-  }
+  };
 
-  public async getEficiencia(_req: Request, res: Response): Promise<Response> {
+  public getEficiencia = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const scopedPlantaId = resolvePlantaScope(
+        req,
+        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
+      );
+
+      const qbCortes = AppDataSource.getRepository(EtapaCorte)
+        .createQueryBuilder('ec')
+        .innerJoin('ec.rastreamento', 'r');
+      if (scopedPlantaId) {
+        qbCortes.where('r.plantaId = :plantaId', { plantaId: scopedPlantaId });
+      }
+
+      const qbDiv = AppDataSource.getRepository(Divergencia)
+        .createQueryBuilder('d')
+        .innerJoin('d.ordemTeste', 'o');
+      if (scopedPlantaId) {
+        qbDiv.where('o.plantaId = :plantaId', { plantaId: scopedPlantaId });
+      }
+
+      const [pecasCortadas, divergenciasDetectadas] = await Promise.all([
+        qbCortes.getCount(),
+        qbDiv.getCount(),
+      ]);
+
+      const totalAvaliado = pecasCortadas + divergenciasDetectadas;
+      const eficienciaPercentual = totalAvaliado > 0
+        ? Number(((pecasCortadas / totalAvaliado) * 100).toFixed(2))
+        : 100;
+
       return res.json({
-        eficienciaPercentual: 92.4,
-        pecasCortadas: 1520,
-        divergenciasDetectadas: 12
+        eficienciaPercentual,
+        pecasCortadas,
+        divergenciasDetectadas,
       });
-    } catch (_error) {
+    } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[CorteController.getEficiencia] Erro:');
       return res.status(500).json({ error: 'Erro ao carregar eficiência do corte' });
     }
-  }
+  };
 }
