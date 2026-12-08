@@ -193,7 +193,7 @@ const INDUSTRIAL_STATUS_LABELS: Record<string, { label: string; tone: 'warning' 
   AGUARDANDO_MODELAGEM: { label: 'Aguardando Modelagem', tone: 'warning' },
   AGUARDANDO_MATERIAL: { label: 'Aguardando Material', tone: 'warning' },
   AGUARDANDO_VALIDACAO: { label: 'Aguardando Validação', tone: 'warning' },
-  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Resultado', tone: 'warning' },
+  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Avaliação', tone: 'active' },
   EM_RETRABALHO: { label: 'Em Retrabalho', tone: 'warning' },
   CONFERENCIA_INICIAL: { label: 'Conferência Inicial', tone: 'active' },
   EM_ANDAMENTO: { label: 'Em Andamento', tone: 'active' },
@@ -600,6 +600,12 @@ export function useRastreamentoTv() {
       scheduleOrdensRefresh()
     })
     socket.on('transferencia:reaberta', () => {
+      scheduleOrdensRefresh()
+    })
+    socket.on('ordem:status', () => {
+      scheduleOrdensRefresh()
+    })
+    socket.on('ordem:atualizada', () => {
       scheduleOrdensRefresh()
     })
   }

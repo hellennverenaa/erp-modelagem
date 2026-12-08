@@ -24,7 +24,7 @@ const props = withDefaults(
     label: undefined,
     variant: undefined,
     size: 'sm',
-    dot: false,
+    dot: true,
   },
 )
 
@@ -46,7 +46,7 @@ const STATUS_MAP: Record<string, { label: string; variant: StatusVariant }> = {
   MONTAGEM: { label: 'Montagem', variant: 'indigo' },
   VULCANIZADO: { label: 'Vulcanizado', variant: 'indigo' },
   LABORATORIO: { label: 'Laboratório', variant: 'purple' },
-  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Resultado', variant: 'warning' },
+  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Avaliação', variant: 'indigo' },
   APROVACAO_CONCESSAO: { label: 'Aprovação/Concessão', variant: 'warning' },
   APROVADO_COM_CONCESSAO: { label: 'Aprovado c/ Concessão', variant: 'warning' },
   APROVADO_CONCESSAO: { label: 'Aprovado c/ Concessão', variant: 'warning' },
@@ -132,8 +132,8 @@ const VARIANT_CLASSES: Record<StatusVariant, { pill: string; dot: string }> = {
     dot: 'bg-blue-600',
   },
   orange: {
-    pill: 'bg-orange-50 text-orange-700 border-orange-200',
-    dot: 'bg-orange-500',
+    pill: 'bg-slate-50 text-slate-700 border-slate-300',
+    dot: 'bg-slate-500',
   },
   neutral: {
     pill: 'bg-status-neutral-bg text-status-neutral-text border-status-neutral-border',
@@ -162,7 +162,7 @@ const resolved = computed(() => {
 
 <template>
   <span
-    class="inline-flex items-center rounded-full border font-medium whitespace-nowrap leading-tight"
+    class="inline-flex items-center rounded-md border font-semibold whitespace-nowrap leading-tight tracking-tight"
     :class="[resolved.classes.pill, SIZE_CLASSES[size]]"
   >
     <span
