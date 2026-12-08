@@ -817,7 +817,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container min-h-[calc(100vh-4rem)] flex flex-col">
     <PageHeader
       title="Bipagem Operacional"
       subtitle="Chão de fábrica — Registro de rastreamento de produção"
@@ -830,10 +830,27 @@ onMounted(async () => {
           dot
         />
       </template>
+      <template v-if="isAdmin" #actions>
+        <div class="w-full sm:w-64 flex flex-col gap-1">
+          <label for="select-god-setor" class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Simular como Setor
+          </label>
+          <select
+            id="select-god-setor"
+            v-model="selecionouSetorId"
+            class="god-select w-full h-9 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg shadow-sm outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="loadingSetores || loadingBip || codigoTicketAtivo !== null"
+          >
+            <option value="">Simular setor...</option>
+            <option v-for="setor in setoresSimulacao" :key="setor.id" :value="setor.id">
+              {{ setor.nome }}
+            </option>
+          </select>
+        </div>
+      </template>
     </PageHeader>
 
-    <div class="bp-root font-sans text-content-primary">
-      <!-- ══ TOAST NOTIFICATION ═══════════════════════════════════════════ -->
+    <!-- ══ TOAST NOTIFICATION ═══════════════════════════════════════════ -->
     <Transition name="toast-slide">
       <div v-if="showToast" class="bp-toast" :class="`bp-toast--${toastType}`" role="alert">
         <AlertTriangle v-if="toastType === 'error'" :size="20" class="toast-icon" aria-hidden="true" />
@@ -851,54 +868,34 @@ onMounted(async () => {
       @close="pararCamera"
     />
 
-    <!-- ══ FAIXA DE FILA OFFLINE / RESILIÊNCIA DO QUIOSQUE ═══════════════ -->
-    <div v-if="!kioskOnline || filaPendenteCount > 0" class="kiosk-queue-banner" role="status" aria-live="polite">
-      <div class="kiosk-queue-info">
-        <WifiOff :size="18" class="kiosk-queue-icon" aria-hidden="true" />
-        <div>
-          <strong>{{ !kioskOnline ? 'Modo Offline Ativo no Quiosque' : 'Sincronização Pendente no Quiosque' }}</strong>
-          <span>
-            {{ filaPendenteCount }} {{ filaPendenteCount === 1 ? 'bipagem na fila segura' : 'bipagens na fila segura' }} com Idempotency-Key.
-          </span>
+    <div class="bp-root flex-1 flex items-center justify-center w-full py-6 font-sans text-content-primary">
+      <div class="w-full max-w-xl mx-auto px-4 sm:px-6 space-y-4 my-auto">
+        <!-- ══ FAIXA DE FILA OFFLINE / RESILIÊNCIA DO QUIOSQUE ═══════════════ -->
+        <div v-if="!kioskOnline || filaPendenteCount > 0" class="kiosk-queue-banner w-full" role="status" aria-live="polite">
+          <div class="kiosk-queue-info">
+            <WifiOff :size="18" class="kiosk-queue-icon" aria-hidden="true" />
+            <div>
+              <strong>{{ !kioskOnline ? 'Modo Offline Ativo no Quiosque' : 'Sincronização Pendente no Quiosque' }}</strong>
+              <span>
+                {{ filaPendenteCount }} {{ filaPendenteCount === 1 ? 'bipagem na fila segura' : 'bipagens na fila segura' }} com Idempotency-Key.
+              </span>
+            </div>
+          </div>
+          <button
+            v-if="filaPendenteCount > 0 && kioskOnline"
+            type="button"
+            class="kiosk-queue-btn"
+            :disabled="kioskSyncing"
+            @click="sincronizarFilaPendente"
+          >
+            <RefreshCw :size="15" :class="{ spinner: kioskSyncing }" aria-hidden="true" />
+            <span>{{ kioskSyncing ? 'Sincronizando...' : 'Sincronizar Agora' }}</span>
+          </button>
         </div>
-      </div>
-      <button
-        v-if="filaPendenteCount > 0 && kioskOnline"
-        type="button"
-        class="kiosk-queue-btn"
-        :disabled="kioskSyncing"
-        @click="sincronizarFilaPendente"
-      >
-        <RefreshCw :size="15" :class="{ spinner: kioskSyncing }" aria-hidden="true" />
-        <span>{{ kioskSyncing ? 'Sincronizando...' : 'Sincronizar Agora' }}</span>
-      </button>
-    </div>
 
-    <!-- ══ CARD CONTAINER (Tablet-focused layout) ════════════════════════ -->
-    <!-- Modo Deus / Admin Override Panel -->
-    <div v-if="isAdmin" class="admin-god-panel">
-      <div class="god-panel-left">
-        <Settings :size="16" class="god-icon" aria-hidden="true" />
-        <span class="god-title">Modo Administrador — Controle Global de Setores</span>
-      </div>
-      <div class="god-panel-right">
-        <label for="select-god-setor" class="god-label">Simular como Setor:</label>
-        <select
-          id="select-god-setor"
-          v-model="selecionouSetorId"
-          class="god-select"
-          :disabled="loadingSetores || loadingBip || codigoTicketAtivo !== null"
-        >
-          <option value="">Selecione um setor da rota</option>
-          <option v-for="setor in setoresSimulacao" :key="setor.id" :value="setor.id">
-            {{ setor.nome }}
-          </option>
-        </select>
-      </div>
-    </div>
-
-    <main class="bp-card">
-      <header v-if="ordemAtiva" class="bp-card-header">
+        <!-- ══ CARD CONTAINER ════════════════════════════════════════════════ -->
+        <main class="bp-card w-full my-auto bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <header v-if="ordemAtiva" class="bp-card-header flex items-center justify-between gap-4 px-6 py-4 sm:px-8 sm:py-5 bg-slate-50 border-b border-slate-200">
         <div class="bp-header-info">
           <Barcode :size="20" class="header-icon" aria-hidden="true" />
           <div>
@@ -915,8 +912,8 @@ onMounted(async () => {
         </div>
       </header>
 
-      <form @submit.prevent class="bp-form">
-        <fieldset :disabled="!podeBipar" style="border: 0; padding: 0; margin: 0; min-width: 0;">
+      <form @submit.prevent class="bp-form p-6 sm:p-8">
+        <fieldset :disabled="!podeBipar" class="border-0 p-0 m-0 min-w-0 space-y-5">
         <!-- ── CONTEXTO DO SETOR ── -->
         <div class="field-group">
           <div class="label-row-security">
@@ -928,12 +925,12 @@ onMounted(async () => {
           </div>
           <div class="select-wrapper">
             <Settings :size="16" class="select-icon" aria-hidden="true" />
-            <div class="select-input select-input--disabled" role="status" aria-live="polite">
+            <div class="select-input select-input--disabled min-h-[44px] flex items-center" role="status" aria-live="polite">
               <template v-if="loadingSetores">Carregando rota da ordem...</template>
               <template v-else>{{ setorSelecionado?.nome || (ordemAtiva ? 'Leia o ticket do setor' : 'Aguardando ordem ou ticket') }}</template>
             </div>
           </div>
-          <span v-if="ordemAtiva && rotaCongelada && resumoRota" class="field-hint">
+          <span v-if="ordemAtiva && rotaCongelada && resumoRota" class="field-hint mt-1.5 block text-xs text-slate-500 leading-relaxed">
             Rota desta ordem: {{ resumoRota }}
           </span>
           <span v-else-if="ordemAtiva && !loadingSetores && !rotaCongelada" class="field-hint-security">
@@ -944,7 +941,7 @@ onMounted(async () => {
         <!-- ── TIPO DE LOTE SELECTOR ── -->
         <div class="field-group">
           <span class="field-label">Tipo de Lote</span>
-          <div class="tabs-selector">
+          <div class="tabs-selector min-h-[44px]">
             <button
               type="button"
               class="tab-btn"
@@ -966,7 +963,7 @@ onMounted(async () => {
               <span>Caixa Teste</span>
             </button>
           </div>
-          <span v-if="codigoTicketAtivo" class="field-hint text-brand-primary mt-2 block font-medium">
+          <span v-if="codigoTicketAtivo" class="field-hint text-brand-primary mt-2 block text-xs font-medium leading-relaxed">
             O ticket identificou automaticamente o setor e o fluxo {{ tipoLote === 'CAIXA_TESTE' ? 'Caixa Teste' : 'Lote Principal' }}.
           </span>
         </div>
@@ -974,15 +971,15 @@ onMounted(async () => {
         <!-- ── BARCODE INPUT & CAMERA ACTION ── -->
         <div class="field-group">
           <label for="input-barcode" class="field-label">Código de Barras (Ticket ou Ordem de Teste)</label>
-          <div class="input-action-row">
-            <div class="barcode-input-wrapper">
-              <Barcode :size="24" class="barcode-input-icon" aria-hidden="true" />
+          <div class="input-action-row flex items-center gap-3 w-full">
+            <div class="barcode-input-wrapper relative flex items-center flex-1">
+              <Barcode :size="20" class="barcode-input-icon absolute left-3.5 text-slate-400 pointer-events-none" aria-hidden="true" />
               <input
                 id="input-barcode"
                 ref="inputFocusRef"
                 v-model="codigoLeitura"
                 type="text"
-                class="barcode-input"
+                class="barcode-input w-full h-[3.25rem] pl-11 pr-4 text-base font-mono font-semibold tracking-wide text-slate-900 bg-slate-50 border-2 border-slate-200 rounded-xl outline-none transition-all focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10 placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:text-slate-400"
                 placeholder="Aguardando bipagem..."
                 autocomplete="off"
                 :disabled="loadingBip"
@@ -991,7 +988,7 @@ onMounted(async () => {
             </div>
             <button
               type="button"
-              class="btn-camera"
+              class="btn-camera h-[3.25rem] w-[3.25rem] shrink-0 flex items-center justify-center rounded-xl bg-slate-100 border border-slate-200 text-slate-600 hover:bg-slate-200 hover:text-slate-900 transition-colors"
               @click="iniciarCamera"
               :disabled="loadingBip"
               title="Ler código com a câmera traseira"
@@ -1000,7 +997,9 @@ onMounted(async () => {
               <Camera :size="20" aria-hidden="true" />
             </button>
           </div>
-          <span class="field-hint">Foque este campo e utilize o leitor físico ou clique no ícone da câmera para escanear</span>
+          <span class="field-hint mt-2 block text-xs text-slate-500 leading-relaxed">
+            Foque este campo e utilize o leitor físico ou clique no ícone da câmera para escanear
+          </span>
           <div v-if="ordemAguardandoModelagem" class="pending-modeling-notice" role="status">
             <AlertTriangle :size="18" aria-hidden="true" />
             <div>
@@ -1020,10 +1019,10 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="action-grid">
+          <div class="action-grid grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <button
               type="button"
-              class="btn-action btn-action--parcial bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+              class="btn-action btn-action--parcial min-h-[3.5rem] py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('transferencia_parcial')"
             >
@@ -1037,7 +1036,7 @@ onMounted(async () => {
 
             <button
               type="button"
-              class="btn-action btn-action--final bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
+              class="btn-action btn-action--final min-h-[3.5rem] py-3 px-4 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('transferencia_final')"
             >
@@ -1060,10 +1059,10 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="action-grid">
+          <div class="action-grid grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <button
               type="button"
-              class="btn-action btn-action--entrada bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+              class="btn-action btn-action--entrada h-12 py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('entrada')"
             >
@@ -1074,7 +1073,7 @@ onMounted(async () => {
 
             <button
               type="button"
-              class="btn-action btn-action--saida bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
+              class="btn-action btn-action--saida h-12 py-3 px-4 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
               :disabled="loadingBip || loadingSetores || ordemAguardandoModelagem"
               @click="processarBipagem('saida')"
             >
@@ -1085,20 +1084,22 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="ocorrencia-divider"></div>
-
-        <button
-          type="button"
-          class="btn-ocorrencia"
-          :disabled="!ordemAtiva || !selecionouSetorId || ordemAguardandoModelagem || loadingBip || loadingSetores"
-          @click="abrirModalOcorrencia"
-        >
-          <AlertOctagon :size="20" class="ocorrencia-icon" aria-hidden="true" />
-          <span>Reportar Ocorrencia</span>
-        </button>
+        <div class="pt-4 border-t border-slate-100">
+          <button
+            type="button"
+            class="btn-ocorrencia h-12 py-3 px-4 w-full rounded-lg"
+            :disabled="!ordemAtiva || !selecionouSetorId || ordemAguardandoModelagem || loadingBip || loadingSetores"
+            @click="abrirModalOcorrencia"
+          >
+            <AlertOctagon :size="18" class="ocorrencia-icon" aria-hidden="true" />
+            <span>Reportar Ocorrência</span>
+          </button>
+        </div>
         </fieldset>
       </form>
-    </main>
+        </main>
+      </div>
+    </div>
 
     <!-- ══ MODAL DE OCORRÊNCIA ═══════════════════════════════════════════ -->
     <BipagemOcorrenciaModal
@@ -1142,8 +1143,6 @@ onMounted(async () => {
       @close="fecharBloqueioModal"
       @converter-parcial="converterParaParcial"
     />
-
-    </div>
   </div>
 </template>
 
@@ -1151,93 +1150,10 @@ onMounted(async () => {
 /* ═══════════════════════════════════════════════════════
    ROOT LAYOUT & CARDS
 ═══════════════════════════════════════════════════════ */
-.bp-root {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  width: 100%;
-  padding: 0.5rem 0 1.5rem;
-}
-
-/* Admin God Panel style */
-.admin-god-panel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  max-width: 32rem;
-  padding: 0.75rem 1rem;
-  background: #eff6ff;
-  border: 1.5px solid #bfdbfe;
-  border-radius: 0.75rem;
-  margin-bottom: 1rem;
-  box-shadow: 0 2px 4px rgba(30, 58, 138, 0.04);
-}
-.god-panel-left {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: #1d4ed8;
-}
-.god-icon {
-  flex-shrink: 0;
-  animation: pulse 2s infinite ease-in-out;
-}
-.god-title {
-  font-size: 0.75rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.god-panel-right {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.god-label {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #475569;
-}
 .god-select {
-  padding: 0.375rem 0.625rem;
-  font-size: 0.75rem;
-  font-weight: 700;
   font-family: inherit;
-  color: #1d4ed8;
-  background: #ffffff;
-  border: 1px solid #bfdbfe;
-  border-radius: 0.375rem;
-  outline: none;
   cursor: pointer;
   transition: border-color 0.15s;
-}
-.god-select:focus {
-  border-color: #2563eb;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.6; }
-}
-
-.bp-card {
-  width: 100%;
-  max-width: 32rem;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 1rem;
-  box-shadow:
-    0 4px 6px -1px rgba(0, 0, 0, 0.05),
-    0 10px 15px -3px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
-}
-
-.bp-card-header {
-  padding: 1.5rem;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
 }
 
 .bp-header-info {
@@ -1263,13 +1179,6 @@ onMounted(async () => {
   font-size: 0.75rem;
   color: #64748b;
   margin: 0;
-}
-
-.bp-form {
-  padding: 1.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -1413,77 +1322,9 @@ onMounted(async () => {
   cursor: not-allowed;
 }
 
-/* Barcode Input and camera action row */
-.input-action-row {
-  display: flex;
-  gap: 0.75rem;
-  width: 100%;
-}
-
-.barcode-input-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-}
-
-.barcode-input-icon {
-  position: absolute;
-  left: 1.25rem;
-  color: #94a3b8;
-  pointer-events: none;
-}
-
-.barcode-input {
-  width: 100%;
-  padding: 1.125rem 1.25rem 1.125rem 3.5rem;
-  font-size: 1.5rem;
-  font-family: monospace;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: #0f172a;
-  background: #f8fafc;
-  border: 2px solid #e2e8f0;
-  border-radius: 0.75rem;
-  outline: none;
-  transition: all 0.15s ease;
-}
-
-.barcode-input::placeholder {
-  color: #cbd5e1;
-  font-family: inherit;
-  font-weight: 500;
-  font-size: 1.25rem;
-  letter-spacing: 0;
-}
-
-.barcode-input:focus {
-  border-color: #2563eb;
-  background: #ffffff;
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
-}
-
-.btn-camera {
-  width: 3.5rem; /* Combinar com a altura de 56px */
-  height: 3.5rem;
-  background: #f1f5f9;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 0.75rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  color: #475569;
-  transition: all 0.15s ease;
-  flex-shrink: 0;
-}
-
-.btn-camera:hover:not(:disabled) {
-  background: #e2e8f0;
-  color: #0f172a;
-  border-color: #cbd5e1;
-}
-
+/* ═══════════════════════════════════════════════════════
+   ACTION BUTTONS E RESPONSIVIDADE ULTRA (PASSO 8.2)
+═══════════════════════════════════════════════════════ */
 .btn-camera:active:not(:disabled) {
   transform: scale(0.97);
 }
@@ -1493,31 +1334,11 @@ onMounted(async () => {
   cursor: not-allowed;
 }
 
-/* ═══════════════════════════════════════════════════════
-   ACTION BUTTONS E RESPONSIVIDADE ULTRA (PASSO 8.2)
-═══════════════════════════════════════════════════════ */
-.action-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 12px;
-  margin-top: 0.5rem;
-}
-
-@media (min-width: 768px) {
-  .action-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
 .btn-action {
-  min-height: 48px;
-  height: auto;
-  padding: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.625rem;
-  border-radius: 0.5rem;
   font-size: 0.9375rem;
   font-weight: 700;
   font-family: inherit;
@@ -1730,28 +1551,17 @@ onMounted(async () => {
 /* ═══════════════════════════════════════════════════════
    OCORRÊNCIA TRIGGER
    ═══════════════════════════════════════════════════════ */
-.ocorrencia-divider {
-  height: 1px;
-  background: #e2e8f0;
-  margin: 0.5rem 0;
-  width: 100%;
-}
-
 .btn-ocorrencia {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  width: 100%;
-  min-height: 3.5rem;
-  padding: 0.875rem 1.5rem;
   font-size: 0.875rem;
   font-weight: 700;
   font-family: inherit;
   color: #b91c1c;
   background: #fef2f2;
   border: 1.5px solid #fecaca;
-  border-radius: 0.75rem;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -1795,7 +1605,6 @@ onMounted(async () => {
 
 .kiosk-queue-banner {
   width: 100%;
-  max-width: 36rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
