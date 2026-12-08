@@ -33,6 +33,13 @@ export interface CriarCatalogoPecaInput {
   descricao?: string | null;
 }
 
+export interface AtualizarCatalogoPecaInput {
+  numero?: string;
+  nome?: string;
+  codigoOriginal?: string | null;
+  descricao?: string | null;
+}
+
 export class PecasService {
   public async listarPecasDoModelo(modeloId: string): Promise<Peca[]> {
     return cacheService.remember(`pecas:modelo:${modeloId}`, 1800, async () => {
@@ -155,6 +162,122 @@ export class PecasService {
       });
 
       return pecaSalva;
+    });
+  }
+
+  public async atualizarPecaCatalogo(
+    id: string,
+    input: AtualizarCatalogoPecaInput,
+    auditoria: ContextoAuditoria,
+  ): Promise<CatalogoPeca> {
+    return runWithPostCommit(async (manager, onCommit) => {
+      const repo = manager.getRepository(CatalogoPeca);
+      const atual = await repo.findOne({ where: { id, ativo: true } });
+      if (!atual) {
+        throw new PecasServiceError(404, 'PECA_CATALOGO_NOT_FOUND', 'Peça não encontrada no catálogo.');
+      }
+
+      const numeroNovo = input.numero !== undefined ? input.numero.trim() : atual.numero;
+      if (numeroNovo !== atual.numero) {
+        const duplicado = await repo.findOne({
+          where: { numero: numeroNovo },
+          select: { id: true },
+        });
+        if (duplicado && duplicado.id !== id) {
+          throw new PecasServiceError(
+            409,
+            'PECA_CATALOGO_DUPLICATE_NUMERO',
+            'Já existe uma peça cadastrada com este número.',
+          );
+        }
+      }
+
+      const dadosAnteriores = {
+        numero: atual.numero,
+        nome: atual.nome,
+        codigoOriginal: atual.codigoOriginal,
+        descricao: atual.descricao,
+      };
+
+      atual.numero = numeroNovo;
+      if (input.nome !== undefined) {
+        atual.nome = input.nome.trim().toUpperCase();
+      }
+      if (input.codigoOriginal !== undefined) {
+        atual.codigoOriginal = input.codigoOriginal ? input.codigoOriginal.trim() : null;
+      }
+      if (input.descricao !== undefined) {
+        atual.descricao = input.descricao ? input.descricao.trim() : null;
+      }
+
+      const pecaAtualizada = await repo.save(atual);
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria.usuarioId ?? null,
+        plantaId: null,
+        ipAddress: auditoria.ipAddress ?? null,
+        acao: 'PECA_CATALOGO_ATUALIZADA',
+        entidadeTipo: 'catalogo_pecas',
+        entidadeId: pecaAtualizada.id,
+        dadosAnteriores,
+        dadosNovos: {
+          numero: pecaAtualizada.numero,
+          nome: pecaAtualizada.nome,
+          codigoOriginal: pecaAtualizada.codigoOriginal,
+          descricao: pecaAtualizada.descricao,
+        },
+      });
+
+      onCommit(async () => {
+        await cacheService.delByPattern('catalogo_pecas:lista:*');
+      });
+
+      return pecaAtualizada;
+    });
+  }
+
+  public async inativarPecaCatalogo(
+    id: string,
+    auditoria: ContextoAuditoria,
+  ): Promise<CatalogoPeca> {
+    return runWithPostCommit(async (manager, onCommit) => {
+      const repo = manager.getRepository(CatalogoPeca);
+      const atual = await repo.findOne({ where: { id } });
+      if (!atual) {
+        throw new PecasServiceError(404, 'PECA_CATALOGO_NOT_FOUND', 'Peça não encontrada no catálogo.');
+      }
+
+      if (!atual.ativo) {
+        return atual;
+      }
+
+      const dadosAnteriores = {
+        numero: atual.numero,
+        nome: atual.nome,
+        ativo: atual.ativo,
+      };
+
+      atual.ativo = false;
+      const inativada = await repo.save(atual);
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria.usuarioId ?? null,
+        plantaId: null,
+        ipAddress: auditoria.ipAddress ?? null,
+        acao: 'PECA_CATALOGO_INATIVADA',
+        entidadeTipo: 'catalogo_pecas',
+        entidadeId: inativada.id,
+        dadosAnteriores,
+        dadosNovos: {
+          ativo: inativada.ativo,
+        },
+      });
+
+      onCommit(async () => {
+        await cacheService.delByPattern('catalogo_pecas:lista:*');
+      });
+
+      return inativada;
     });
   }
 }

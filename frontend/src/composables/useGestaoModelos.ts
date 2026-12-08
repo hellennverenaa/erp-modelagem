@@ -3,6 +3,7 @@ import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import { configStore } from '../api/config.store'
 import { toDateInputValue } from '../utils/date'
+import { useConfirmModal } from './useConfirmModal'
 
 export interface Marca {
   id: string
@@ -103,6 +104,23 @@ export function useGestaoModelos() {
   const searchPecaText = ref('')
   const showAutocomplete = ref(false)
 
+  const selectedHubModelo = ref<Modelo | null>(null)
+  const showHubModal = ref(false)
+
+  const showEditDataModal = ref(false)
+  const editingDataModelo = ref<Modelo | null>(null)
+  const loadingEditData = ref(false)
+  const editDataForm = ref<ModeloFormState>({
+    marcaId: '',
+    codigoProduto: '',
+    nome: '',
+    dataCorte: '',
+  })
+  const editDataErrors = ref<Record<string, string>>({})
+  const loadingToggleAtivo = ref(false)
+
+  const { confirm } = useConfirmModal()
+
   const filteredModelos = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
     if (!q) return modelos.value
@@ -115,6 +133,7 @@ export function useGestaoModelos() {
   })
 
   const podeEditarCatalogo = computed(() => authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS'))
+  const podeAcessarRotas = computed(() => authStore.hasPermission('TELA_CONSTRUTOR_ROTA'))
 
   const stats = computed(() => ({
     total: modelos.value.length,
@@ -357,6 +376,119 @@ export function useGestaoModelos() {
     editingModeloId.value = ''
   }
 
+  function openHub(modelo: Modelo) {
+    selectedHubModelo.value = modelo
+    showHubModal.value = true
+  }
+
+  function closeHub() {
+    showHubModal.value = false
+    selectedHubModelo.value = null
+  }
+
+  function sanitizeEditCodigoProduto(event: Event) {
+    const input = event.target as HTMLInputElement
+    const codigo = input.value.replace(/\D/g, '').slice(0, 50)
+    editDataForm.value.codigoProduto = codigo
+    input.value = codigo
+  }
+
+  async function openEditDados(modelo: Modelo) {
+    editingDataModelo.value = modelo
+    editDataErrors.value = {}
+    editDataForm.value = {
+      marcaId: modelo.marcaId || modelo.marca?.id || '',
+      codigoProduto: modelo.codigoProduto || '',
+      nome: modelo.nome || '',
+      dataCorte: toDateInputValue(modelo.dataCorte),
+    }
+    showEditDataModal.value = true
+  }
+
+  function closeEditDados() {
+    if (loadingEditData.value) return
+    showEditDataModal.value = false
+    editingDataModelo.value = null
+    editDataErrors.value = {}
+  }
+
+  async function handleUpdateModelo() {
+    const target = editingDataModelo.value
+    if (!target || loadingEditData.value) return
+
+    editDataErrors.value = {}
+    if (!editDataForm.value.marcaId.trim()) {
+      editDataErrors.value.marcaId = 'Selecione uma marca.'
+    }
+    if (!editDataForm.value.codigoProduto.trim()) {
+      editDataErrors.value.codigoProduto = 'Código do produto é obrigatório.'
+    } else if (!/^[0-9]+$/.test(editDataForm.value.codigoProduto.trim())) {
+      editDataErrors.value.codigoProduto = 'Use somente números no código do produto.'
+    }
+    if (!editDataForm.value.nome.trim()) {
+      editDataErrors.value.nome = 'Nome do modelo é obrigatório.'
+    }
+
+    if (Object.keys(editDataErrors.value).length > 0) return
+
+    loadingEditData.value = true
+    try {
+      await api.put(`/admin/modelos/${target.id}`, {
+        marcaId: editDataForm.value.marcaId,
+        codigoProduto: editDataForm.value.codigoProduto.trim(),
+        nome: editDataForm.value.nome.trim(),
+        dataCorte: editDataForm.value.dataCorte ? editDataForm.value.dataCorte : null,
+      })
+      addToast('success', `Dados do modelo "${editDataForm.value.nome.trim()}" atualizados.`)
+      configStore.invalidateModelos()
+      await fetchModelos(true)
+      showEditDataModal.value = false
+      editingDataModelo.value = null
+    } catch (err: any) {
+      const code = err?.response?.data?.code
+      const serverMsg = err?.response?.data?.error
+      if (code === 'MODELO_DUPLICATE_CODE') {
+        editDataErrors.value.codigoProduto = 'Este código de produto já está em uso.'
+      } else {
+        addToast('error', typeof serverMsg === 'string' ? serverMsg : 'Erro ao atualizar dados do modelo.')
+      }
+    } finally {
+      loadingEditData.value = false
+    }
+  }
+
+  async function handleToggleAtivoModelo(modelo: Modelo) {
+    if (loadingToggleAtivo.value) return
+    const isAtivo = modelo.ativo !== false
+    const confirmed = await confirm({
+      title: isAtivo ? 'Inativar modelo' : 'Reativar modelo',
+      message: isAtivo
+        ? `Deseja inativar o modelo "${modelo.nome}" (${modelo.codigoProduto})? Ele deixará de aparecer para novas ordens de teste.`
+        : `Deseja reativar o modelo "${modelo.nome}" (${modelo.codigoProduto}) no catálogo?`,
+      confirmLabel: isAtivo ? 'Inativar' : 'Reativar',
+      cancelLabel: 'Cancelar',
+    })
+    if (!confirmed) return
+
+    loadingToggleAtivo.value = true
+    try {
+      if (isAtivo) {
+        await api.delete(`/admin/modelos/${modelo.id}`)
+        addToast('success', `Modelo "${modelo.nome}" inativado com sucesso.`)
+      } else {
+        await api.put(`/admin/modelos/${modelo.id}`, { ativo: true })
+        addToast('success', `Modelo "${modelo.nome}" reativado com sucesso.`)
+      }
+      configStore.invalidateModelos()
+      await fetchModelos(true)
+    } catch (err: any) {
+      const serverMsg = err?.response?.data?.error
+      addToast('error', typeof serverMsg === 'string' ? serverMsg : 'Erro ao alterar status do modelo.')
+    } finally {
+      loadingToggleAtivo.value = false
+    }
+  }
+
   onMounted(async () => {
     await Promise.all([fetchModelos(), fetchMarcas()])
   })
@@ -381,11 +513,21 @@ export function useGestaoModelos() {
     showAutocomplete,
     filteredModelos,
     podeEditarCatalogo,
+    podeAcessarRotas,
     stats,
     filteredCatalogo,
+    selectedHubModelo,
+    showHubModal,
+    showEditDataModal,
+    editingDataModelo,
+    loadingEditData,
+    editDataForm,
+    editDataErrors,
+    loadingToggleAtivo,
     getStatusBadge: getModeloStatusBadge,
     addToast,
     sanitizeCodigoProduto,
+    sanitizeEditCodigoProduto,
     fetchModelos,
     handleMarcaCreated,
     handleMarcaUpdated,
@@ -397,5 +539,11 @@ export function useGestaoModelos() {
     openModal,
     openEditPecas,
     closeModal,
+    openHub,
+    closeHub,
+    openEditDados,
+    closeEditDados,
+    handleUpdateModelo,
+    handleToggleAtivoModelo,
   }
 }

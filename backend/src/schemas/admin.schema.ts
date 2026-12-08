@@ -222,6 +222,22 @@ export const createModeloBodySchema = z
   })
   .strict();
 
+export const updateModeloBodySchema = z
+  .object({
+    marcaId: z.string().uuid('Selecione uma marca válida.').optional(),
+    codigoProduto: z
+      .string()
+      .trim()
+      .min(1, 'Código do produto é obrigatório.')
+      .max(50)
+      .regex(/^[0-9]+$/, 'Use somente números no código do produto.')
+      .optional(),
+    nome: z.string().trim().min(1, 'Nome do modelo é obrigatório.').max(150).optional(),
+    dataCorte: z.string().optional().nullable(),
+    ativo: z.boolean().optional(),
+  })
+  .strict();
+
 export const atualizarPecasModeloBodySchema = z
   .object({
     pecas: z
@@ -386,6 +402,7 @@ export type UpdateMarcaBody = z.infer<typeof updateMarcaBodySchema>;
 export type CreateModeloRascunhoBody = z.infer<typeof createModeloRascunhoBodySchema>;
 export type UpdatePrevisaoCorteBody = z.infer<typeof updatePrevisaoCorteBodySchema>;
 export type CreateModeloBody = z.infer<typeof createModeloBodySchema>;
+export type UpdateModeloBody = z.infer<typeof updateModeloBodySchema>;
 export type AtualizarPecasModeloBody = z.infer<typeof atualizarPecasModeloBodySchema>;
 export type AuditoriaRbacQuery = z.infer<typeof auditoriaRbacQuerySchema>;
 export type PermissaoItemBody = z.infer<typeof permissaoItemBodySchema>;

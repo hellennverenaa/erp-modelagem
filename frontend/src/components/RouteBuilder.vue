@@ -110,6 +110,12 @@ function handleEscapeKey(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  if (!props.modeloId && !props.isWizardMode && typeof window !== 'undefined') {
+    const queryModeloId = new URLSearchParams(window.location.search).get('modeloId')?.trim()
+    if (queryModeloId) {
+      selectedModeloId.value = queryModeloId
+    }
+  }
   window.addEventListener('keydown', handleEscapeKey)
 })
 

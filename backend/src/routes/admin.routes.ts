@@ -21,6 +21,7 @@ import {
   patchPlantaBodySchema,
   patchSetorBodySchema,
   updateMarcaBodySchema,
+  updateModeloBodySchema,
   updatePerfilBodySchema,
   updatePermissoesBodySchema,
   updatePrevisaoCorteBodySchema,
@@ -794,6 +795,20 @@ router.get(
   ]),
   validateRequest({ params: adminIdParamSchema }),
   adminController.getModeloPorId,
+);
+
+router.put(
+  '/modelos/:id',
+  exigirAlgumaPermissao(['EDITAR_TELA_CATALOGO_MODELOS']),
+  validateRequest({ params: adminIdParamSchema, body: updateModeloBodySchema }),
+  adminController.updateModelo,
+);
+
+router.delete(
+  '/modelos/:id',
+  exigirAlgumaPermissao(['EDITAR_TELA_CATALOGO_MODELOS']),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.inativarModelo,
 );
 
 /**

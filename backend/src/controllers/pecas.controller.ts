@@ -108,6 +108,52 @@ export class PecasController {
       return res.status(400).json({ error: error.message || 'Erro ao cadastrar peça no catálogo.' });
     }
   };
+
+  public updateCatalogoPeca = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const id = String(req.params.id);
+      const { numero, nome, codigoOriginal, descricao } = req.body ?? {};
+      const updated = await pecasService.atualizarPecaCatalogo(
+        id,
+        {
+          ...(numero !== undefined ? { numero: String(numero) } : {}),
+          ...(nome !== undefined ? { nome: String(nome) } : {}),
+          ...(codigoOriginal !== undefined ? { codigoOriginal: codigoOriginal ? String(codigoOriginal) : null } : {}),
+          ...(descricao !== undefined ? { descricao: descricao ? String(descricao) : null } : {}),
+        },
+        {
+          usuarioId: req.user?.userId ?? null,
+          plantaId: null,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        },
+      );
+      return res.json(updated);
+    } catch (error: any) {
+      if (error instanceof PecasServiceError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[PecasController] Erro ao atualizar peça no catálogo:');
+      return res.status(400).json({ error: error.message || 'Erro ao atualizar peça no catálogo.' });
+    }
+  };
+
+  public deleteCatalogoPeca = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const id = String(req.params.id);
+      const inativada = await pecasService.inativarPecaCatalogo(id, {
+        usuarioId: req.user?.userId ?? null,
+        plantaId: null,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      });
+      return res.json({ message: 'Peça inativada com sucesso.', peca: inativada });
+    } catch (error: any) {
+      if (error instanceof PecasServiceError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[PecasController] Erro ao inativar peça no catálogo:');
+      return res.status(400).json({ error: error.message || 'Erro ao inativar peça no catálogo.' });
+    }
+  };
 }
 
 export const pecasController = new PecasController();

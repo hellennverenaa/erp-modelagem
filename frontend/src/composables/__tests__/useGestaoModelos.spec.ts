@@ -5,6 +5,7 @@ const {
   apiGetMock,
   apiPostMock,
   apiPutMock,
+  apiDeleteMock,
   hasPermissionMock,
   isAdminAutomacaoMock,
   getCatalogoModelosMock,
@@ -13,10 +14,12 @@ const {
   getPlantasMock,
   invalidateModelosMock,
   invalidateMarcasMock,
+  confirmMock,
 } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
   apiPostMock: vi.fn(),
   apiPutMock: vi.fn(),
+  apiDeleteMock: vi.fn(),
   hasPermissionMock: vi.fn(),
   isAdminAutomacaoMock: { value: false },
   getCatalogoModelosMock: vi.fn(),
@@ -25,6 +28,7 @@ const {
   getPlantasMock: vi.fn(),
   invalidateModelosMock: vi.fn(),
   invalidateMarcasMock: vi.fn(),
+  confirmMock: vi.fn(),
 }))
 
 vi.mock('../../api/axios', () => ({
@@ -32,7 +36,14 @@ vi.mock('../../api/axios', () => ({
     get: apiGetMock,
     post: apiPostMock,
     put: apiPutMock,
+    delete: apiDeleteMock,
   },
+}))
+
+vi.mock('../useConfirmModal', () => ({
+  useConfirmModal: () => ({
+    confirm: confirmMock,
+  }),
 }))
 
 vi.mock('../../api/auth.store', () => ({
@@ -360,6 +371,72 @@ describe('useGestaoModelos', () => {
 
     await gm.handleMarcaUpdated({ id: 'marca-3', nome: 'Puma', ativo: false })
     expect(gm.form.value.marcaId).toBe('')
+
+    unmount()
+  })
+
+  it('abre e fecha o hub de ações, edita dados do modelo via PUT e trata código duplicado', async () => {
+    apiPutMock.mockResolvedValueOnce({ data: { message: 'ok' } })
+    const { gm, unmount } = mountGestaoModelos()
+    await flushPromises()
+
+    gm.openHub(modelosFixture[0])
+    expect(gm.showHubModal.value).toBe(true)
+    expect(gm.selectedHubModelo.value?.id).toBe('mod-1')
+
+    gm.closeHub()
+    expect(gm.showHubModal.value).toBe(false)
+    expect(gm.selectedHubModelo.value).toBeNull()
+
+    await gm.openEditDados(modelosFixture[0])
+    expect(gm.showEditDataModal.value).toBe(true)
+    expect(gm.editDataForm.value).toEqual({
+      marcaId: 'marca-1',
+      codigoProduto: '100200',
+      nome: 'Air Zoom Pegasus',
+      dataCorte: '2026-12-01',
+    })
+
+    gm.editDataForm.value.nome = 'Air Zoom Pegasus 41'
+    await gm.handleUpdateModelo()
+
+    expect(apiPutMock).toHaveBeenCalledWith('/admin/modelos/mod-1', {
+      marcaId: 'marca-1',
+      codigoProduto: '100200',
+      nome: 'Air Zoom Pegasus 41',
+      dataCorte: '2026-12-01',
+    })
+    expect(invalidateModelosMock).toHaveBeenCalledTimes(1)
+    expect(gm.showEditDataModal.value).toBe(false)
+
+    // Código duplicado mantém modal aberto e exibe erro no campo
+    apiPutMock.mockRejectedValueOnce({
+      response: { data: { code: 'MODELO_DUPLICATE_CODE' } },
+    })
+    await gm.openEditDados(modelosFixture[0])
+    await gm.handleUpdateModelo()
+    expect(gm.showEditDataModal.value).toBe(true)
+    expect(gm.editDataErrors.value.codigoProduto).toBe('Este código de produto já está em uso.')
+
+    unmount()
+  })
+
+  it('inativa e reativa modelo via ConfirmModal global (DELETE e PUT /admin/modelos/:id)', async () => {
+    confirmMock.mockResolvedValueOnce(true)
+    apiDeleteMock.mockResolvedValueOnce({ data: { message: 'Modelo inativado com sucesso.' } })
+
+    const { gm, unmount } = mountGestaoModelos()
+    await flushPromises()
+
+    await gm.handleToggleAtivoModelo(modelosFixture[0])
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    expect(apiDeleteMock).toHaveBeenCalledWith('/admin/modelos/mod-1')
+    expect(invalidateModelosMock).toHaveBeenCalledTimes(1)
+
+    confirmMock.mockResolvedValueOnce(true)
+    apiPutMock.mockResolvedValueOnce({ data: { message: 'Modelo atualizado com sucesso.' } })
+    await gm.handleToggleAtivoModelo({ ...modelosFixture[0], ativo: false })
+    expect(apiPutMock).toHaveBeenCalledWith('/admin/modelos/mod-1', { ativo: true })
 
     unmount()
   })

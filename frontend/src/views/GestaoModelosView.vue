@@ -7,17 +7,19 @@ import {
   CheckCircle2,
   XCircle,
   Tag,
-  Calendar,
-  Scissors,
+  ChevronRight,
 } from '@lucide/vue'
-import { authStore } from '../api/auth.store'
+import { useRouter } from 'vue-router'
 import { formatDate, formatDateOnly } from '../utils/date'
 import BrandManagerModal from '../components/BrandManagerModal.vue'
 import ModeloWizardModal from '../components/modelos/ModeloWizardModal.vue'
+import ModeloHubModal from '../components/modelos/ModeloHubModal.vue'
+import ModeloEditModal from '../components/modelos/ModeloEditModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
-import { useGestaoModelos } from '../composables/useGestaoModelos'
+import { useGestaoModelos, type Modelo } from '../composables/useGestaoModelos'
+
+const router = useRouter()
 
 const {
   marcas,
@@ -38,9 +40,18 @@ const {
   showAutocomplete,
   filteredModelos,
   podeEditarCatalogo,
+  podeAcessarRotas,
   stats,
   filteredCatalogo,
+  selectedHubModelo,
+  showHubModal,
+  showEditDataModal,
+  loadingEditData,
+  editDataForm,
+  editDataErrors,
+  loadingToggleAtivo,
   sanitizeCodigoProduto,
+  sanitizeEditCodigoProduto,
   fetchModelos,
   handleMarcaCreated,
   handleMarcaUpdated,
@@ -52,7 +63,28 @@ const {
   openModal,
   openEditPecas,
   closeModal,
+  openHub,
+  openEditDados,
+  closeEditDados,
+  handleUpdateModelo,
+  handleToggleAtivoModelo,
 } = useGestaoModelos()
+
+const MODELO_STATUS_LABELS: Record<string, string> = {
+  CADASTRADO: 'Cadastrado',
+  EM_TESTE: 'Em Teste',
+  LIBERADO: 'Liberado',
+  NAO_LIBERADO: 'Não Liberado',
+}
+
+function getModeloStatusLabel(modelo: Modelo): string {
+  if (modelo.ativo === false) return 'Inativo'
+  return MODELO_STATUS_LABELS[modelo.status] ?? modelo.status
+}
+
+function abrirConstrutorRota(modelo: Modelo) {
+  void router.push({ name: 'rotas', query: { modeloId: modelo.id } })
+}
 </script>
 
 <template>
@@ -179,42 +211,52 @@ const {
               <th scope="col" class="text-center">Peças</th>
               <th scope="col" class="text-center">Status</th>
               <th scope="col">Cadastrado em</th>
-              <th v-if="authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS')" scope="col" class="text-center">Ações</th>
+              <th scope="col" class="w-10"></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="modelo in filteredModelos" :key="modelo.id" class="gm-row">
+            <tr
+              v-for="modelo in filteredModelos"
+              :key="modelo.id"
+              class="gm-row gm-row--clickable cursor-pointer hover:bg-slate-50 transition-colors"
+              tabindex="0"
+              role="button"
+              :aria-label="`Abrir ações do modelo ${modelo.nome}`"
+              @click="openHub(modelo)"
+              @keydown.enter.prevent="openHub(modelo)"
+              @keydown.space.prevent="openHub(modelo)"
+            >
               <td>
-                <span class="code-cell">{{ modelo.codigoProduto }}</span>
+                <span class="code-cell tabular-nums">{{ modelo.codigoProduto }}</span>
               </td>
               <td>
-                <span class="nome-cell">{{ modelo.nome }}</span>
+                <span class="nome-cell" :class="{ 'text-slate-400': modelo.ativo === false }">
+                  {{ modelo.nome }}
+                </span>
               </td>
               <td>
                 <span class="marca-cell">{{ modelo.marca?.nome ?? '—' }}</span>
               </td>
               <td class="text-center">
-                <span v-if="modelo.dataCorte" class="date-pill">
-                  <Calendar :size="11" aria-hidden="true" />
+                <span v-if="modelo.dataCorte" class="date-cell tabular-nums">
                   {{ formatDateOnly(modelo.dataCorte) }}
                 </span>
                 <span v-else class="empty-dash">—</span>
               </td>
               <td class="text-center">
-                <span v-if="modelo.pecas && modelo.pecas.length > 0" class="pecas-pill">
+                <span v-if="modelo.pecas && modelo.pecas.length > 0" class="pecas-text tabular-nums">
                   {{ modelo.pecas.length }} peça{{ modelo.pecas.length !== 1 ? 's' : '' }}
                 </span>
                 <span v-else class="empty-dash">—</span>
               </td>
               <td class="text-center">
-                <StatusBadge :status="modelo.status" size="xs" />
+                <span class="status-neutral-badge">
+                  {{ getModeloStatusLabel(modelo) }}
+                </span>
               </td>
-              <td class="date-cell">{{ formatDate(modelo.createdAt) }}</td>
-              <td v-if="authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS')" class="text-center">
-                <button type="button" class="btn-outline" @click="openEditPecas(modelo)" :disabled="loadingCreate">
-                  <Scissors :size="14" aria-hidden="true" />
-                  Editar peças
-                </button>
+              <td class="date-cell tabular-nums">{{ formatDate(modelo.createdAt) }}</td>
+              <td class="text-right">
+                <ChevronRight :size="16" class="row-chevron" aria-hidden="true" />
               </td>
             </tr>
           </tbody>
@@ -251,6 +293,31 @@ const {
       @vincular-peca="vincularPecaExistente"
       @remove-peca="removePeca"
       @submit="handleCreateModelo"
+    />
+
+    <ModeloHubModal
+      v-model="showHubModal"
+      :modelo="selectedHubModelo"
+      :pode-editar-catalogo="podeEditarCatalogo"
+      :pode-acessar-rotas="podeAcessarRotas"
+      :busy="loadingCreate || loadingEditData || loadingToggleAtivo"
+      @editar-pecas="openEditPecas"
+      @abrir-rota="abrirConstrutorRota"
+      @editar-dados="openEditDados"
+      @toggle-ativo="handleToggleAtivoModelo"
+    />
+
+    <ModeloEditModal
+      :show="showEditDataModal"
+      :loading="loadingEditData"
+      :pode-editar-catalogo="podeEditarCatalogo"
+      :marcas="marcas"
+      :form="editDataForm"
+      :form-errors="editDataErrors"
+      @close="closeEditDados"
+      @open-brand-manager="showBrandManager = true"
+      @sanitize-codigo="sanitizeEditCodigoProduto"
+      @submit="handleUpdateModelo"
     />
 
     <BrandManagerModal
@@ -475,44 +542,39 @@ const {
 }
 .gm-row { border-bottom: 1px solid #f1f5f9; transition: background 0.12s; }
 .gm-row:hover { background: #f8fafc; }
+.gm-row--clickable { cursor: pointer; }
+.gm-row--clickable:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.gm-row--clickable:hover .row-chevron { color: #2563eb; transform: translateX(2px); }
 .gm-row:last-child { border-bottom: none; }
 .gm-table td { padding: 0.875rem 1rem; color: #0f172a; vertical-align: middle; }
 .text-center { text-align: center !important; }
+.text-right { text-align: right !important; }
+.w-10 { width: 2.5rem; }
 
 .code-cell {
-  font-family: monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
   font-size: 0.8125rem;
-  font-weight: 700;
-  background: #f1f5f9;
-  padding: 0.25rem 0.625rem;
-  border-radius: 0.25rem;
+  font-weight: 600;
   white-space: nowrap;
-  color: #0f172a;
+  color: #334155;
 }
 .nome-cell  { font-weight: 600; color: #0f172a; }
 .marca-cell { font-size: 0.875rem; color: #475569; }
 .date-cell  { font-size: 0.8125rem; color: #64748b; white-space: nowrap; }
+.pecas-text { font-size: 0.8125rem; font-weight: 500; color: #475569; white-space: nowrap; }
 .empty-dash { color: #cbd5e1; }
+.row-chevron { color: #94a3b8; transition: color 0.15s, transform 0.15s; display: inline-block; vertical-align: middle; }
 
-.date-pill, .pecas-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.2rem 0.5rem;
-  background: #f1f5f9;
+.status-neutral-badge {
+  display: inline-block;
+  padding: 0.1875rem 0.5rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #475569;
+  background: #f8fafc;
   border: 1px solid #e2e8f0;
-  border-radius: 9999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: #334155;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   white-space: nowrap;
-}
-.pecas-pill {
-  background: #eff6ff;
-  color: #1d4ed8;
-  border-color: #bfdbfe;
 }
 
 /* Badges */

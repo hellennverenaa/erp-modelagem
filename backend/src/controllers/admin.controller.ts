@@ -49,6 +49,8 @@ import {
   patchSetorBodySchema,
   UpdateMarcaBody,
   updateMarcaBodySchema,
+  UpdateModeloBody,
+  updateModeloBodySchema,
   UpdatePerfilBody,
   updatePerfilBodySchema,
   UpdatePermissoesBody,
@@ -367,6 +369,49 @@ export class AdminController {
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar peças do modelo:');
       return res.status(500).json({ error: 'Erro ao atualizar as peças do modelo.' });
+    }
+  }
+
+  public async updateModelo(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+      const body =
+        (res.locals?.validated?.body as UpdateModeloBody | undefined) ??
+        updateModeloBodySchema.parse(req.body ?? {});
+
+      const modelo = await adminModelosService.atualizarModelo(id, body, {
+        usuarioId: req.user?.userId ?? null,
+        plantaId: null,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      });
+      return res.json({ message: 'Modelo atualizado com sucesso.', modelo });
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
+      if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar modelo:');
+      return res.status(500).json({ error: 'Erro ao atualizar modelo.' });
+    }
+  }
+
+  public async inativarModelo(req: Request, res: Response): Promise<Response> {
+    try {
+      const { id } =
+        (res.locals?.validated?.params as AdminIdParam | undefined) ??
+        adminIdParamSchema.parse(req.params ?? {});
+
+      const modelo = await adminModelosService.inativarModelo(id, {
+        usuarioId: req.user?.userId ?? null,
+        plantaId: null,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      });
+      return res.json({ message: 'Modelo inativado com sucesso.', modelo });
+    } catch (error: any) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
+      if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao inativar modelo:');
+      return res.status(500).json({ error: 'Erro ao inativar modelo.' });
     }
   }
 

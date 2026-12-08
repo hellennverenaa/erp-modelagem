@@ -250,6 +250,138 @@ export class AdminModelosService {
       return result;
     });
   }
+
+  public async atualizarModelo(
+    modeloId: string,
+    input: {
+      marcaId?: string;
+      codigoProduto?: string;
+      nome?: string;
+      dataCorte?: string | null;
+      ativo?: boolean;
+    },
+    auditoria: ContextoAuditoria,
+  ): Promise<Modelo> {
+    return runWithPostCommit(async (manager, onCommit) => {
+      await lockModelConfiguration(manager, modeloId);
+      const repo = manager.getRepository(Modelo);
+      const atual = await repo.findOne({ where: { id: modeloId } });
+      if (!atual) {
+        throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
+      }
+
+      if (input.marcaId && input.marcaId !== atual.marcaId) {
+        const marca = await manager.getRepository(Marca).findOne({
+          where: { id: input.marcaId, ativo: true },
+        });
+        if (!marca) {
+          throw new AdminModeloError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
+        }
+      }
+
+      if (input.codigoProduto && input.codigoProduto !== atual.codigoProduto) {
+        const duplicado = await repo.findOne({
+          where: { codigoProduto: input.codigoProduto },
+          select: { id: true },
+        });
+        if (duplicado && duplicado.id !== modeloId) {
+          throw new AdminModeloError(
+            409,
+            'MODELO_DUPLICATE_CODE',
+            'Já existe um modelo com este código de produto.',
+          );
+        }
+      }
+
+      const dadosAnteriores = {
+        marcaId: atual.marcaId,
+        codigoProduto: atual.codigoProduto,
+        nome: atual.nome,
+        dataCorte: atual.dataCorte,
+        ativo: atual.ativo,
+      };
+
+      if (input.marcaId !== undefined) atual.marcaId = input.marcaId;
+      if (input.codigoProduto !== undefined) atual.codigoProduto = input.codigoProduto;
+      if (input.nome !== undefined) atual.nome = input.nome;
+      if (input.dataCorte !== undefined) atual.dataCorte = parseDateOnly(input.dataCorte);
+      if (input.ativo !== undefined) atual.ativo = input.ativo;
+
+      const atualizado = await repo.save(atual);
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria.usuarioId ?? null,
+        plantaId: null,
+        ipAddress: auditoria.ipAddress ?? null,
+        acao: 'MODELO_ATUALIZADO',
+        entidadeTipo: 'modelos',
+        entidadeId: atualizado.id,
+        dadosAnteriores,
+        dadosNovos: {
+          marcaId: atualizado.marcaId,
+          codigoProduto: atualizado.codigoProduto,
+          nome: atualizado.nome,
+          dataCorte: atualizado.dataCorte,
+          ativo: atualizado.ativo,
+        },
+      });
+
+      onCommit(async () => {
+        await cacheService.del(`pecas:modelo:${atualizado.id}`);
+        await cacheService.delByPattern(`rota:${atualizado.id}:*`);
+      });
+
+      return atualizado;
+    });
+  }
+
+  public async inativarModelo(
+    modeloId: string,
+    auditoria: ContextoAuditoria,
+  ): Promise<Modelo> {
+    return runWithPostCommit(async (manager, onCommit) => {
+      await lockModelConfiguration(manager, modeloId);
+      const repo = manager.getRepository(Modelo);
+      const atual = await repo.findOne({ where: { id: modeloId } });
+      if (!atual) {
+        throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
+      }
+
+      if (!atual.ativo) {
+        return atual;
+      }
+
+      const dadosAnteriores = {
+        marcaId: atual.marcaId,
+        codigoProduto: atual.codigoProduto,
+        nome: atual.nome,
+        ativo: atual.ativo,
+      };
+
+      atual.ativo = false;
+      const inativado = await repo.save(atual);
+
+      await registrarAuditoria(manager, {
+        usuarioId: auditoria.usuarioId ?? null,
+        plantaId: null,
+        ipAddress: auditoria.ipAddress ?? null,
+        acao: 'MODELO_INATIVADO',
+        entidadeTipo: 'modelos',
+        entidadeId: inativado.id,
+        dadosAnteriores,
+        dadosNovos: {
+          ativo: inativado.ativo,
+        },
+      });
+
+      onCommit(async () => {
+        await cacheService.del(`pecas:modelo:${inativado.id}`);
+        await cacheService.delByPattern(`rota:${inativado.id}:*`);
+      });
+
+      return inativado;
+    });
+  }
 }
 
 export const adminModelosService = new AdminModelosService();
