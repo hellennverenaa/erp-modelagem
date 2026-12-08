@@ -49,6 +49,7 @@ vi.mock('../../api/axios', () => ({
 }))
 
 import {
+  getIndustrialOrdemStatusMeta,
   isNodeCompleted,
   partitionTrackNodes,
   sortNodesByRoute,
@@ -493,6 +494,102 @@ describe('useRastreamentoTv', () => {
 
     tv.prevTvOrdem()
     expect(tv.tvCurrentIndex.value).toBe(2)
+
+    unmount()
+  })
+
+  it('getIndustrialOrdemStatusMeta mapeia status reais para placas industriais neutras sem fundo pastel amarelo/laranja', () => {
+    const material = getIndustrialOrdemStatusMeta('AGUARDANDO_MATERIAL')
+    expect(material.label).toBe('Aguardando Material')
+    expect(material.plateClass).toContain('bg-slate-50')
+    expect(material.plateClass).not.toContain('bg-amber-')
+    expect(material.indicatorClass).toBe('bg-amber-600')
+
+    const modelagem = getIndustrialOrdemStatusMeta('AGUARDANDO_MODELAGEM')
+    expect(modelagem.label).toBe('Aguardando Modelagem')
+    expect(modelagem.plateClass).toContain('bg-slate-50')
+
+    const andamento = getIndustrialOrdemStatusMeta('EM_ANDAMENTO')
+    expect(andamento.label).toBe('Em Andamento')
+    expect(andamento.indicatorClass).toBe('bg-brand-primary')
+
+    const reprovado = getIndustrialOrdemStatusMeta('REPROVADO')
+    expect(reprovado.label).toBe('Reprovado')
+    expect(reprovado.indicatorClass).toBe('bg-red-600')
+
+    const desconhecido = getIndustrialOrdemStatusMeta('STATUS_CUSTOM')
+    expect(desconhecido.label).toBe('STATUS_CUSTOM')
+    expect(desconhecido.indicatorClass).toBe('bg-slate-400')
+  })
+
+  it('filtra ordens por nome do modelo (sem acento/case-insensitive), codigoBarras, referencia e selecao direta', async () => {
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'op-1',
+          codigoBarras: 'OT-1001',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm1', nome: 'Tênis Nike Downshifter', referencia: 'NK-014' },
+          rastreamentos: [],
+        },
+        {
+          id: 'op-2',
+          codigoBarras: 'OT-2002',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm2', nome: 'Tênis Fila Speedrocker', referencia: 'FL-900' },
+          rastreamentos: [],
+        },
+        {
+          id: 'op-3',
+          codigoBarras: 'OT-3003',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm3', nome: 'Sapatênis Casual', referencia: 'SC-300' },
+          rastreamentos: [],
+        },
+      ],
+    })
+
+    const { tv, unmount } = mountRastreamentoTv()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(tv.filteredOrdens.value).toHaveLength(3)
+    expect(tv.hasActiveFilter.value).toBe(false)
+
+    tv.searchQuery.value = 'tenis fila'
+    expect(tv.hasActiveFilter.value).toBe(true)
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-2'])
+    expect(tv.activeTvOrdem.value?.id).toBe('op-2')
+
+    tv.searchQuery.value = 'NK-014'
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-1'])
+
+    tv.searchQuery.value = 'OT-3003'
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-3'])
+
+    tv.clearFilters()
+    expect(tv.hasActiveFilter.value).toBe(false)
+    expect(tv.filteredOrdens.value).toHaveLength(3)
+
+    tv.selectedFilterOrdemId.value = 'op-2'
+    expect(tv.hasActiveFilter.value).toBe(true)
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-2'])
+    expect(tv.activeTvOrdem.value?.id).toBe('op-2')
+
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'op-1',
+          codigoBarras: 'OT-1001',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm1', nome: 'Tênis Nike Downshifter', referencia: 'NK-014' },
+          rastreamentos: [],
+        },
+      ],
+    })
+    await tv.fetchOrdensEPosicoes()
+    expect(tv.selectedFilterOrdemId.value).toBe('')
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-1'])
 
     unmount()
   })

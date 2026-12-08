@@ -183,6 +183,69 @@ export function formatEstacao(nome: string | null | undefined): string {
   return nome
 }
 
+export interface IndustrialOrdemStatusMeta {
+  label: string
+  plateClass: string
+  indicatorClass: string
+}
+
+const INDUSTRIAL_STATUS_LABELS: Record<string, { label: string; tone: 'warning' | 'active' | 'success' | 'danger' }> = {
+  AGUARDANDO_MODELAGEM: { label: 'Aguardando Modelagem', tone: 'warning' },
+  AGUARDANDO_MATERIAL: { label: 'Aguardando Material', tone: 'warning' },
+  AGUARDANDO_VALIDACAO: { label: 'Aguardando Validação', tone: 'warning' },
+  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Resultado', tone: 'warning' },
+  EM_RETRABALHO: { label: 'Em Retrabalho', tone: 'warning' },
+  CONFERENCIA_INICIAL: { label: 'Conferência Inicial', tone: 'active' },
+  EM_ANDAMENTO: { label: 'Em Andamento', tone: 'active' },
+  EM_CORTE: { label: 'Em Corte', tone: 'active' },
+  INSPECAO_QUALIDADE: { label: 'Inspeção Qualidade', tone: 'active' },
+  SERIGRAFIA: { label: 'Serigrafia', tone: 'active' },
+  APOIO: { label: 'Apoio', tone: 'active' },
+  BORDADO: { label: 'Bordado', tone: 'active' },
+  COSTURA_PROGRAMADA: { label: 'Costura Programada', tone: 'active' },
+  COSTURA: { label: 'Costura', tone: 'active' },
+  PRE_FABRICADO: { label: 'Pré-fabricado', tone: 'active' },
+  MONTAGEM: { label: 'Montagem', tone: 'active' },
+  VULCANIZADO: { label: 'Vulcanizado', tone: 'active' },
+  LABORATORIO: { label: 'Laboratório', tone: 'active' },
+  APROVADO: { label: 'Aprovado', tone: 'success' },
+  LIBERADO_PRODUCAO: { label: 'Liberado Produção', tone: 'success' },
+  CONCLUIDO: { label: 'Concluído', tone: 'success' },
+  REPROVADO: { label: 'Reprovado', tone: 'danger' },
+  CANCELADO: { label: 'Cancelado', tone: 'danger' },
+  BLOQUEADO: { label: 'Bloqueado', tone: 'danger' },
+}
+
+const INDUSTRIAL_TONE_STYLES: Record<
+  'warning' | 'active' | 'success' | 'danger' | 'neutral',
+  { plateClass: string; indicatorClass: string }
+> = {
+  warning: { plateClass: 'border-slate-300 bg-slate-50 text-slate-800', indicatorClass: 'bg-amber-600' },
+  active: { plateClass: 'border-slate-300 bg-slate-50 text-slate-800', indicatorClass: 'bg-brand-primary' },
+  success: { plateClass: 'border-slate-300 bg-slate-50 text-slate-800', indicatorClass: 'bg-emerald-600' },
+  danger: { plateClass: 'border-red-300 bg-red-50/50 text-red-900', indicatorClass: 'bg-red-600' },
+  neutral: { plateClass: 'border-slate-300 bg-slate-50 text-slate-700', indicatorClass: 'bg-slate-400' },
+}
+
+export function getIndustrialOrdemStatusMeta(status: string): IndustrialOrdemStatusMeta {
+  const key = (status || '').trim().toUpperCase()
+  const mapped = INDUSTRIAL_STATUS_LABELS[key]
+  const tone = mapped?.tone ?? 'neutral'
+  return {
+    label: mapped?.label ?? (status || '—'),
+    ...INDUSTRIAL_TONE_STYLES[tone],
+  }
+}
+
+function normalizeFilterText(value: string | null | undefined): string {
+  if (!value) return ''
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
 export function useRastreamentoTv() {
   const route = useRoute()
   const router = useRouter()
@@ -198,6 +261,8 @@ export function useRastreamentoTv() {
   const expandedTracks = ref<Record<string, boolean>>({})
   const tvCurrentIndex = ref(0)
   const tvAutoRotatePaused = ref(false)
+  const searchQuery = ref('')
+  const selectedFilterOrdemId = ref('')
 
   let socket: Socket | null = null
   let timerInterval: ReturnType<typeof setInterval> | null = null
@@ -234,24 +299,57 @@ export function useRastreamentoTv() {
     })
   })
 
+  const hasActiveFilter = computed(() =>
+    Boolean(searchQuery.value.trim() || selectedFilterOrdemId.value)
+  )
+
+  const filteredOrdens = computed(() => {
+    let list = sortedOrdens.value
+
+    if (selectedFilterOrdemId.value) {
+      list = list.filter((o) => o.id === selectedFilterOrdemId.value)
+    }
+
+    const query = normalizeFilterText(searchQuery.value)
+    if (query) {
+      list = list.filter((o) => {
+        const campos = [
+          o.modelo?.nome,
+          o.codigoBarras,
+          o.modelo?.referencia,
+          o.modelo?.codigoProduto,
+        ]
+        return campos.some((campo) => normalizeFilterText(campo).includes(query))
+      })
+    }
+
+    return list
+  })
+
   const activeTvOrdem = computed(
-    () => sortedOrdens.value[tvCurrentIndex.value] ?? sortedOrdens.value[0] ?? null
+    () => filteredOrdens.value[tvCurrentIndex.value] ?? filteredOrdens.value[0] ?? null
   )
 
   function nextTvOrdem() {
-    const total = sortedOrdens.value.length
+    const total = filteredOrdens.value.length
     if (total <= 1) return
     tvCurrentIndex.value = (tvCurrentIndex.value + 1) % total
   }
 
   function prevTvOrdem() {
-    const total = sortedOrdens.value.length
+    const total = filteredOrdens.value.length
     if (total <= 1) return
     tvCurrentIndex.value = (tvCurrentIndex.value - 1 + total) % total
   }
 
   function toggleTvAutoRotate() {
     tvAutoRotatePaused.value = !tvAutoRotatePaused.value
+  }
+
+  function clearFilters() {
+    searchQuery.value = ''
+    selectedFilterOrdemId.value = ''
+    tvCurrentIndex.value = 0
   }
 
   function getElapsedTimeInfo(node: NodeTrackItem) {
@@ -507,7 +605,16 @@ export function useRastreamentoTv() {
   }
 
   watch(
-    () => sortedOrdens.value.length,
+    sortedOrdens,
+    (list) => {
+      if (selectedFilterOrdemId.value && !list.some((o) => o.id === selectedFilterOrdemId.value)) {
+        selectedFilterOrdemId.value = ''
+      }
+    }
+  )
+
+  watch(
+    () => filteredOrdens.value.length,
     (len) => {
       if (len === 0 || tvCurrentIndex.value >= len) {
         tvCurrentIndex.value = 0
@@ -532,7 +639,7 @@ export function useRastreamentoTv() {
         isTvMode.value &&
         !tvAutoRotatePaused.value &&
         !selectedAuditNode.value &&
-        sortedOrdens.value.length > 1
+        filteredOrdens.value.length > 1
       ) {
         nextTvOrdem()
       }
@@ -572,12 +679,17 @@ export function useRastreamentoTv() {
     now,
     selectedAuditNode,
     sortedOrdens,
+    searchQuery,
+    selectedFilterOrdemId,
+    hasActiveFilter,
+    filteredOrdens,
     tvCurrentIndex,
     tvAutoRotatePaused,
     activeTvOrdem,
     nextTvOrdem,
     prevTvOrdem,
     toggleTvAutoRotate,
+    clearFilters,
     isTrackExpanded,
     toggleTrackExpanded,
     openAuditDrawer,
