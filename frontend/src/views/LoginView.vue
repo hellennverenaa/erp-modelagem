@@ -186,7 +186,7 @@ async function handleLogin() {
         <div class="card-inner">
           <header class="brand-header">
             <div class="brand-logo" aria-hidden="true">
-              <img src="/LogoAutomacao.png" alt="Logo Automação" class="logo-img" />
+              <div class="logo-mark"></div>
             </div>
             <div class="brand-text">
               <h1 class="brand-name">ERP Modelagem</h1>
@@ -293,7 +293,7 @@ async function handleLogin() {
 
             <button
               type="submit"
-              class="btn-submit bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+              class="btn-submit"
               :disabled="loading || unitsLoading || units.length === 0"
               :aria-busy="loading"
             >
@@ -403,22 +403,22 @@ async function handleLogin() {
 .brand-logo {
   width: 2.5rem;
   height: 2.5rem;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: linear-gradient(135deg, #0f172a 0%, #1e40af 100%);
   border-radius: 0.75rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 4px 16px rgba(30, 64, 175, 0.3);
   flex-shrink: 0;
-  overflow: hidden;
 }
 
-.logo-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 0.6rem;
+.logo-mark {
+  width: 1.65rem;
+  height: 1.65rem;
+  background: #ffffff;
+  -webkit-mask: url('../assets/brand-symbol-white.png') center / 235% auto no-repeat;
+  mask: url('../assets/brand-symbol-white.png') center / 235% auto no-repeat;
+  mask-mode: luminance;
 }
 
 .brand-name {
@@ -441,11 +441,13 @@ async function handleLogin() {
 
 @media (min-width: 1536px) {
   .brand-logo { width: 3.4rem; height: 3.4rem; border-radius: 0.9rem; }
+  .logo-mark { width: 2.2rem; height: 2.2rem; }
   .brand-name { font-size: 1.5rem; }
   .brand-subtitle { font-size: 0.7rem; }
 }
 @media (min-width: 2560px) {
   .brand-logo { width: 4.6rem; height: 4.6rem; border-radius: 1rem; }
+  .logo-mark { width: 3rem; height: 3rem; }
   .brand-name { font-size: 2.1rem; }
   .brand-subtitle { font-size: 0.95rem; }
 }
@@ -570,7 +572,7 @@ async function handleLogin() {
   transition: color 0.15s ease;
 }
 
-.input-wrapper:focus-within .input-icon { color: #2563eb; }
+.input-wrapper:focus-within .input-icon { color: #1e40af; }
 
 .field-input {
   width: 100%;
@@ -605,9 +607,9 @@ async function handleLogin() {
 .field-input::placeholder { color: #94a3b8; font-weight: 400; }
 
 .field-input:focus {
-  border-color: #2563eb;
+  border-color: #1e40af;
   background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.12);
 }
 
 .field-input:disabled {
@@ -636,7 +638,7 @@ async function handleLogin() {
 }
 
 /* ==============================
-   SUBMIT BUTTON (ERP Modelagem Primary Blue)
+   SUBMIT BUTTON
 ============================== */
 .btn-submit {
   display: flex;
@@ -650,21 +652,21 @@ async function handleLogin() {
   font-family: inherit;
   letter-spacing: 0.01em;
   color: #ffffff;
-  background-color: #2563eb;
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #1e40af 100%);
   border: none;
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   cursor: pointer;
   margin-top: 0.5rem;
   will-change: transform;
   transition:
-    background-color 0.15s ease,
+    opacity 0.15s ease,
     box-shadow 0.2s ease,
     transform 0.1s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .btn-submit:hover:not(:disabled) {
-  background-color: #1d4ed8;
-  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.28);
+  opacity: 0.92;
+  box-shadow: 0 8px 24px rgba(30, 64, 175, 0.35);
   transform: translateY(-1px);
 }
 
@@ -674,7 +676,7 @@ async function handleLogin() {
 }
 
 .btn-submit:focus-visible {
-  outline: 3px solid #2563eb;
+  outline: 3px solid #1e40af;
   outline-offset: 2px;
 }
 
@@ -693,12 +695,14 @@ async function handleLogin() {
   .btn-submit {
     font-size: 1rem;
     padding: 0.95rem 1.5rem;
+    border-radius: 0.7rem;
   }
 }
 @media (min-width: 2560px) {
   .btn-submit {
     font-size: 1.3rem;
     padding: 1.2rem 2rem;
+    border-radius: 0.85rem;
     gap: 0.65rem;
   }
 }
@@ -724,14 +728,14 @@ async function handleLogin() {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  color: #2563eb;
+  color: #1e40af;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .login-links a:hover,
 .error-text a:hover {
-  color: #1d4ed8;
+  color: #1e3a8a;
 }
 
 .login-footer {
