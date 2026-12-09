@@ -72,6 +72,7 @@ WITH eventos AS (
     CASE
       WHEN auditoria.acao LIKE 'RBAC\\_%' ESCAPE '\\' OR auditoria.entidade_tipo IN ('perfis', 'perfil_permissoes', 'usuarios') THEN 'RBAC'
       WHEN auditoria.acao LIKE 'ROTA\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'MODELO\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'PECAS\\_MODELO\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'PECA\\_CATALOGO\\_%' ESCAPE '\\' THEN 'MODELAGEM_ROTAS'
+      WHEN auditoria.acao IN ('VEREDITO_FINAL_REGISTRADO') THEN 'QUALIDADE'
       WHEN auditoria.acao LIKE 'ORDEM\\_%' ESCAPE '\\' OR auditoria.acao IN ('SLA_ALTERADO', 'PECA_REMANEJADA', 'MODO_FLUXO_ALTERADO') THEN 'ORDEM'
       ELSE 'CONFIGURACAO'
     END::text AS categoria,
@@ -88,11 +89,18 @@ WITH eventos AS (
         WHEN 'ROTA_ATUALIZADA' THEN 'Rota atualizada'
         WHEN 'ROTA_MODELO_ATUALIZADA' THEN 'Rota do modelo atualizada'
         WHEN 'PECA_CATALOGO_CRIADA' THEN 'Peça adicionada ao catálogo'
+        WHEN 'PECA_CATALOGO_ATUALIZADA' THEN 'Peça do catálogo atualizada'
+        WHEN 'PECA_CATALOGO_INATIVADA' THEN 'Peça do catálogo inativada'
         WHEN 'SLA_ALTERADO' THEN 'SLA da ordem alterado'
         WHEN 'PECA_REMANEJADA' THEN 'Peça remanejada na ordem'
         WHEN 'MODO_FLUXO_ALTERADO' THEN 'Modo de fluxo alterado'
         WHEN 'SETOR_REABERTO_FLUXO_PARCIAL' THEN 'Setor reaberto no fluxo parcial'
         WHEN 'ORDEM_LIBERADA_MODELAGEM' THEN 'Ordem liberada pela Modelagem'
+        WHEN 'ORDEM_AGUARDANDO_RESULTADO_FINAL' THEN 'Ordem aguardando avaliação final'
+        WHEN 'VEREDITO_FINAL_REGISTRADO' THEN 'Veredito final registrado'
+        WHEN 'CONCLUSAO_ULTIMA_ETAPA' THEN 'Conclusão da última etapa'
+        WHEN 'TRANSICAO_FLUXO_CRIADA' THEN 'Transição de fluxo criada'
+        WHEN 'TRANSICAO_FLUXO_EXCLUIDA' THEN 'Transição de fluxo excluída'
         WHEN 'SETOR_ATUALIZADO' THEN 'Setor atualizado'
         WHEN 'PLANTA_ATUALIZADA' THEN 'Planta atualizada'
         WHEN 'CONFIGURACAO_SISTEMA_ATUALIZADA' THEN 'Configuração do sistema atualizada'
@@ -102,6 +110,7 @@ WITH eventos AS (
         WHEN 'MARCA_CRIADA' THEN 'Marca cadastrada'
         WHEN 'MARCA_ATUALIZADA' THEN 'Marca atualizada'
         WHEN 'MARCA_INATIVADA' THEN 'Marca inativada'
+        WHEN 'MARCA_EXCLUIDA' THEN 'Marca excluída'
         WHEN 'MARCA_CRIADA_AUTOMATICAMENTE' THEN 'Marca criada automaticamente'
         WHEN 'MARCA_REATIVADA_AUTOMATICAMENTE' THEN 'Marca reativada automaticamente'
         WHEN 'RBAC_PERFIL_CRIADO' THEN 'Perfil RBAC criado'
@@ -896,7 +905,68 @@ function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   return { valores, where: condicoes.length ? condicoes.join(' AND ') : 'TRUE' };
 }
 
-function rotularAcao(acao: string): string {
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const TRADUCOES_ENUM_TEXTO: Record<string, string> = {
+  CAIXA_TESTE: 'Caixa Teste',
+  LOTE_PRINCIPAL: 'Lote Principal',
+  AGUARDANDO_RESULTADO_FINAL: 'Aguardando Avaliação',
+  LIBERADO_PRODUCAO: 'Liberado para Produção',
+  APROVACAO_CONCESSAO: 'Aprovação com Concessão',
+  APROVADO_CONCESSAO: 'Aprovado com Concessão',
+  APROVADO_PARCIAL: 'Aprovado Parcialmente',
+  APROVADO: 'Aprovado',
+  REPROVADO: 'Reprovado',
+  REUNIAO_CONSENSO: 'Reunião de Consenso',
+  SAIDA_SETOR: 'Saída de Setor',
+  LABORATORIO_APOIO: 'Laboratório de Apoio',
+};
+
+const ENUM_TOKEN_REGEX = new RegExp(`\\b(${Object.keys(TRADUCOES_ENUM_TEXTO).join('|')})\\b`, 'g');
+
+export function humanizarDescricao(descricao: string): string {
+  if (!descricao) return '';
+  return descricao.replace(ENUM_TOKEN_REGEX, (token) => TRADUCOES_ENUM_TEXTO[token] ?? token);
+}
+
+const CHAVES_INTERNAS_OCULTAS = new Set([
+  'id',
+  'passwordHash',
+  'senhaHash',
+  'createdAt',
+  'updatedAt',
+  'created_at',
+  'updated_at',
+  'descricao',
+]);
+
+const TIPOS_TECNICOS_OCULTOS = new Set([
+  'REUNIAO_CONSENSO',
+  'INTERMEDIARIA',
+  'SAIDA_SETOR',
+  'FORMAL',
+  'LABORATORIO',
+  'LABORATORIO_APOIO',
+]);
+
+function sanitizarCamposAuditoria(
+  obj: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const limpo: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(obj)) {
+    if (CHAVES_INTERNAS_OCULTAS.has(chave)) continue;
+    if (chave.endsWith('Id') || chave.endsWith('_id')) continue;
+    if (typeof valor === 'string' && UUID_REGEX.test(valor.trim())) continue;
+    if (chave === 'tipo' && typeof valor === 'string' && TIPOS_TECNICOS_OCULTOS.has(valor.trim().toUpperCase())) {
+      continue;
+    }
+    limpo[chave] = valor;
+  }
+  return Object.keys(limpo).length > 0 ? limpo : null;
+}
+
+export function rotularAcao(acao: string): string {
   const rotulos: Record<string, string> = {
     ORDEM_CRIADA: 'Ordem criada',
     BIPAGEM_ENTRADA: 'Entrada bipada',
@@ -907,6 +977,11 @@ function rotularAcao(acao: string): string {
     CHECKLIST_PREENCHIDO: 'Checklist preenchido',
     SETOR_VALIDADO: 'Validação de setor',
     APROVACAO_FINAL: 'Aprovação final',
+    VEREDITO_FINAL_REGISTRADO: 'Veredito final registrado',
+    ORDEM_AGUARDANDO_RESULTADO_FINAL: 'Ordem aguardando avaliação final',
+    CONCLUSAO_ULTIMA_ETAPA: 'Conclusão da última etapa',
+    TRANSICAO_FLUXO_CRIADA: 'Transição de fluxo criada',
+    TRANSICAO_FLUXO_EXCLUIDA: 'Transição de fluxo excluída',
     DIVERGENCIA_REGISTRADA: 'Divergência registrada',
     DIVERGENCIA_RESOLVIDA: 'Divergência resolvida',
     RETRABALHO_REGISTRADO: 'Retrabalho registrado',
@@ -929,6 +1004,8 @@ function rotularAcao(acao: string): string {
     PECAS_MODELO_CRIADAS: 'Peças do modelo cadastradas',
     PECAS_MODELO_ALTERADAS: 'Peças do modelo alteradas',
     PECA_CATALOGO_CRIADA: 'Peça adicionada ao catálogo',
+    PECA_CATALOGO_ATUALIZADA: 'Peça do catálogo atualizada',
+    PECA_CATALOGO_INATIVADA: 'Peça do catálogo inativada',
     SLA_ALTERADO: 'SLA da ordem alterado',
     PECA_REMANEJADA: 'Peça remanejada na ordem',
     MODO_FLUXO_ALTERADO: 'Modo de fluxo alterado',
@@ -942,6 +1019,9 @@ function rotularAcao(acao: string): string {
     MARCA_CRIADA: 'Marca cadastrada',
     MARCA_ATUALIZADA: 'Marca atualizada',
     MARCA_INATIVADA: 'Marca inativada',
+    MARCA_EXCLUIDA: 'Marca excluída',
+    MARCA_CRIADA_AUTOMATICAMENTE: 'Marca criada automaticamente',
+    MARCA_REATIVADA_AUTOMATICAMENTE: 'Marca reativada automaticamente',
     RBAC_PERFIL_CRIADO: 'Perfil RBAC criado',
     RBAC_PERFIL_ATUALIZADO: 'Perfil RBAC atualizado',
     RBAC_PERFIL_EXCLUIDO: 'Perfil RBAC excluído',
@@ -949,7 +1029,9 @@ function rotularAcao(acao: string): string {
     RBAC_USUARIO_ATUALIZADO: 'Perfil/setor de usuário atualizado',
     RBAC_USUARIO_PAUSA_SLA_ALTERADA: 'Permissão de pausa de SLA alterada',
   };
-  return rotulos[acao] ?? acao.toLocaleLowerCase('pt-BR').replace(/_/g, ' ');
+  if (rotulos[acao]) return rotulos[acao];
+  const texto = acao.toLocaleLowerCase('pt-BR').replace(/_/g, ' ').trim();
+  return texto ? texto.charAt(0).toLocaleUpperCase('pt-BR') + texto.slice(1) : 'Evento registrado';
 }
 
 export async function buscarMovimentacoes(
@@ -984,7 +1066,7 @@ export async function buscarMovimentacoes(
       categoria: evento.categoria,
       acao: evento.acao,
       rotuloAcao: rotularAcao(evento.acao),
-      descricao: evento.descricao,
+      descricao: humanizarDescricao(evento.descricao),
       usuario: evento.usuario_id || evento.usuario_nome
         ? { id: evento.usuario_id, nome: evento.usuario_nome }
         : null,
@@ -999,17 +1081,13 @@ export async function buscarMovimentacoes(
         ? { id: evento.ordem_id, codigoBarras: evento.codigo_ordem }
         : null,
       entidade: { tipo: evento.entidade_tipo, id: evento.entidade_id },
-      dadosAnteriores: evento.dados_anteriores,
-      dadosNovos: evento.dados_novos,
+      dadosAnteriores: sanitizarCamposAuditoria(evento.dados_anteriores),
+      dadosNovos: sanitizarCamposAuditoria(evento.dados_novos),
       detalhes:
         evento.dados_anteriores ||
-        evento.dados_novos ||
-        !evento.detalhes ||
-        typeof evento.detalhes !== 'object' ||
-        Array.isArray(evento.detalhes) ||
-        Object.keys(evento.detalhes).length === 0
+        evento.dados_novos
           ? null
-          : evento.detalhes,
+          : sanitizarCamposAuditoria(evento.detalhes),
     })),
     pagina: filtros.pagina,
     limite: filtros.limite,
@@ -1056,7 +1134,7 @@ export async function exportarMovimentacoesCsv(
     evento.data_hora instanceof Date ? evento.data_hora.toISOString() : String(evento.data_hora),
     evento.categoria,
     rotularAcao(evento.acao),
-    evento.descricao,
+    humanizarDescricao(evento.descricao),
     evento.usuario_nome ?? '',
     evento.planta_nome ?? '',
     evento.setor_nome ?? '',

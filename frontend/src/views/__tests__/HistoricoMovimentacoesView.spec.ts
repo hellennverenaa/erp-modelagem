@@ -16,6 +16,7 @@ vi.mock('../../api/axios', () => ({
 vi.mock('../../api/auth.store', () => ({
   authStore: {
     user: { value: { id: 'u1', nomeCompleto: 'Hellen', plantaId: 'p1' } },
+    plantaAtivaId: { value: 'p1' },
     isAdminAutomacao: isAdminAutomacaoMock,
   },
 }))
@@ -138,6 +139,10 @@ describe('HistoricoMovimentacoesView', () => {
     expect(container.querySelectorAll('details')).toHaveLength(0)
     expect(container.textContent).not.toContain('"versao"')
     expect(container.textContent).not.toContain('{')
+    expect(container.querySelector('select[aria-label="Planta"]')).toBeNull()
+
+    const filtrosCall = apiGetMock.mock.calls.find(([url]) => url === '/historico/filtros')
+    expect(filtrosCall?.[1]?.params).toEqual({ plantaId: 'p1' })
 
     const buttons = Array.from(container.querySelectorAll('.category-pill')) as HTMLButtonElement[]
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
@@ -158,6 +163,7 @@ describe('HistoricoMovimentacoesView', () => {
     const movCalls = apiGetMock.mock.calls.filter(([url]) => url === '/historico/movimentacoes')
     const lastCallParams = movCalls[movCalls.length - 1]?.[1]?.params
     expect(lastCallParams).toMatchObject({
+      plantaId: 'p1',
       modulo: 'RBAC',
       pagina: 1,
       limite: 25,
@@ -174,5 +180,138 @@ describe('HistoricoMovimentacoesView', () => {
       pagina: 1,
       limite: 25,
     })
+  })
+
+  it('elimina jargões técnicos, enums crús e UUIDs exibindo títulos capitalizados, Antes → Depois e ações simples em português', async () => {
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/historico/filtros') {
+        return Promise.resolve({
+          data: {
+            acessoTodasPlantas: false,
+            plantaId: 'p1',
+            plantas: [{ id: 'p1', nome: 'Santo Estêvão', ativo: true }],
+            setores: [{ id: 's1', nome: 'Costura', plantaId: 'p1' }],
+            categorias: [],
+            modulos: [{ chave: 'TODOS', nome: 'Todos os Módulos' }],
+          },
+        })
+      }
+      if (url === '/historico/movimentacoes') {
+        return Promise.resolve({
+          data: {
+            itens: [
+              {
+                id: 'auditoria:ver-1',
+                dataHora: '2026-12-09T10:00:00.000Z',
+                categoria: 'QUALIDADE',
+                acao: 'VEREDITO_FINAL_REGISTRADO',
+                rotuloAcao: 'veredito final registrado',
+                descricao: 'Veredito final (APROVADO) registrado na ordem OT-010.',
+                usuario: { id: 'u1', nome: 'Hellen' },
+                responsavel: null,
+                planta: { id: 'p1', nome: 'Santo Estêvão' },
+                setor: null,
+                ordem: { id: 'o1', codigoBarras: 'OT-010' },
+                entidade: { tipo: 'ordens_teste', id: 'o1' },
+                dadosAnteriores: { status: 'AGUARDANDO_RESULTADO_FINAL', liberadoProducao: false },
+                dadosNovos: {
+                  status: 'LIBERADO_PRODUCAO',
+                  resultado: 'APROVADO',
+                  liberadoProducao: true,
+                  justificativa: 'Amostra dentro do padrão',
+                  dossieId: '11111111-1111-4111-8111-111111111111',
+                  descricao: 'Veredito final (APROVADO) registrado na ordem OT-010.',
+                },
+                detalhes: null,
+              },
+              {
+                id: 'bipagem-entrada:b1',
+                dataHora: '2026-12-09T09:30:00.000Z',
+                categoria: 'BIPAGEM',
+                acao: 'BIPAGEM_ENTRADA',
+                rotuloAcao: 'Entrada bipada',
+                descricao: 'Entrada registrada no setor',
+                usuario: { id: 'u2', nome: 'João' },
+                responsavel: null,
+                planta: { id: 'p1', nome: 'Santo Estêvão' },
+                setor: { id: 's1', nome: 'Costura' },
+                ordem: { id: 'o1', codigoBarras: 'OT-010' },
+                entidade: { tipo: 'rastreamentos', id: 'b1' },
+                dadosAnteriores: null,
+                dadosNovos: null,
+                detalhes: { tipoLote: 'CAIXA_TESTE' },
+              },
+              {
+                id: 'inspecao:i1',
+                dataHora: '2026-12-09T09:40:00.000Z',
+                categoria: 'QUALIDADE',
+                acao: 'INSPECAO_REGISTRADA',
+                rotuloAcao: 'Inspeção registrada',
+                descricao: 'Inspeção de qualidade registrada',
+                usuario: { id: 'u3', nome: 'Maria' },
+                responsavel: null,
+                planta: { id: 'p1', nome: 'Santo Estêvão' },
+                setor: { id: 's1', nome: 'Costura' },
+                ordem: { id: 'o1', codigoBarras: 'OT-010' },
+                entidade: { tipo: 'inspecoes', id: 'i1' },
+                dadosAnteriores: null,
+                dadosNovos: null,
+                detalhes: { tipo: 'SAIDA_SETOR', tipoLote: 'CAIXA_TESTE', resultado: 'APROVADO' },
+              },
+              {
+                id: 'aprovacao-final:a1',
+                dataHora: '2026-12-09T09:50:00.000Z',
+                categoria: 'QUALIDADE',
+                acao: 'APROVACAO_FINAL',
+                rotuloAcao: 'Aprovação final',
+                descricao: 'Aprovação final registrada',
+                usuario: { id: 'u1', nome: 'Hellen' },
+                responsavel: null,
+                planta: { id: 'p1', nome: 'Santo Estêvão' },
+                setor: null,
+                ordem: { id: 'o1', codigoBarras: 'OT-010' },
+                entidade: { tipo: 'aprovacoes_finais', id: 'a1' },
+                dadosAnteriores: null,
+                dadosNovos: null,
+                detalhes: { tipo: 'REUNIAO_CONSENSO', resultado: 'APROVADO', justificativa: 'Lote conforme' },
+              },
+            ],
+            pagina: 1,
+            limite: 25,
+            total: 4,
+            totalPaginas: 1,
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = createApp(HistoricoMovimentacoesView)
+    app.mount(container)
+
+    await flushPromises()
+
+    const text = container.textContent || ''
+    expect(text).toContain('Veredito final registrado')
+    expect(text).toContain('Status: Aguardando Avaliação → Liberado para Produção')
+    expect(text).toContain('Liberado para produção: Não → Sim')
+    expect(text).toContain('Justificativa: Amostra dentro do padrão')
+    expect(text).toContain('Entrada registrada — Caixa Teste')
+    expect(text).toContain('Inspeção aprovada — Caixa Teste')
+    expect(text).toContain('Aprovado para produção — Justificativa: Lote conforme')
+
+    // Zero termos técnicos, enums crús ou UUIDs na UI
+    expect(text).not.toContain('AGUARDANDO_RESULTADO_FINAL')
+    expect(text).not.toContain('LIBERADO_PRODUCAO')
+    expect(text).not.toContain('APROVADO')
+    expect(text).not.toContain('CAIXA_TESTE')
+    expect(text).not.toContain('SAIDA_SETOR')
+    expect(text).not.toContain('REUNIAO_CONSENSO')
+    expect(text).not.toContain('Dossie id')
+    expect(text).not.toContain('11111111-1111-4111-8111-111111111111')
+    expect(text).not.toContain('Tipo:')
+    expect(text).not.toContain('Descricao:')
   })
 })

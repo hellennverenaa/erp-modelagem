@@ -5,6 +5,7 @@ import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
+import { formatarTituloEvento, obterLinhaResumo } from '../utils/historicoFormatter'
 
 type CategoriaHistorico =
   | 'CONFIGURACAO'
@@ -79,8 +80,8 @@ const opcoes = ref<OpcoesFiltro>({
   categorias: [],
   modulos: [],
 })
+const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 const filtros = ref({
-  plantaId: '',
   setorId: '',
   categoria: '' as CategoriaHistorico | '',
   modulo: 'TODOS' as ModuloHistorico,
@@ -102,7 +103,7 @@ const periodoInvalido = computed(() => Boolean(
   filtros.value.dataInicio && filtros.value.dataFim && filtros.value.dataInicio > filtros.value.dataFim,
 ))
 const setoresVisiveis = computed(() => opcoes.value.setores.filter(
-  setor => !filtros.value.plantaId || setor.plantaId === filtros.value.plantaId,
+  setor => !plantaAtivaId.value || setor.plantaId === plantaAtivaId.value,
 ))
 const paginaExibida = computed(() => Math.max(totalPaginas.value, 1))
 const resumo = computed(() => `${total.value.toLocaleString('pt-BR')} registro${total.value === 1 ? '' : 's'}`)
@@ -112,9 +113,7 @@ async function carregarOpcoes() {
   erroFiltros.value = false
   try {
     const { data } = await api.get('/historico/filtros', {
-      params: opcoes.value.acessoTodasPlantas && filtros.value.plantaId
-        ? { plantaId: filtros.value.plantaId }
-        : undefined,
+      params: plantaAtivaId.value ? { plantaId: plantaAtivaId.value } : undefined,
     })
     opcoes.value = {
       acessoTodasPlantas: data.acessoTodasPlantas === true,
@@ -146,7 +145,7 @@ async function carregarEventos() {
     pagina: pagina.value,
     limite: limite.value,
   }
-  if (filtros.value.plantaId) params.plantaId = filtros.value.plantaId
+  if (plantaAtivaId.value) params.plantaId = plantaAtivaId.value
   if (filtros.value.setorId) params.setorId = filtros.value.setorId
   if (filtros.value.modulo && filtros.value.modulo !== 'TODOS') {
     params.modulo = filtros.value.modulo
@@ -190,7 +189,6 @@ async function selecionarModulo(modulo: ModuloHistorico) {
 
 async function limparFiltros() {
   filtros.value = {
-    plantaId: '',
     setorId: '',
     categoria: '',
     modulo: 'TODOS',
@@ -198,13 +196,6 @@ async function limparFiltros() {
     dataFim: '',
     busca: '',
   }
-  pagina.value = 1
-  await carregarOpcoes()
-  await carregarEventos()
-}
-
-async function alterarPlanta() {
-  filtros.value.setorId = ''
   pagina.value = 1
   await carregarOpcoes()
   await carregarEventos()
@@ -229,137 +220,6 @@ function formatarData(valor: string) {
     dateStyle: 'short',
     timeStyle: 'medium',
   }).format(data)
-}
-
-const CAMPOS_IGNORADOS = new Set([
-  'id',
-  'createdAt',
-  'updatedAt',
-  'created_at',
-  'updated_at',
-  'usuarioId',
-  'usuario_id',
-  'plantaId',
-  'planta_id',
-  'setorId',
-  'setor_id',
-  'ordemId',
-  'ordem_id',
-  'passwordHash',
-  'senhaHash',
-])
-
-const ROTULOS_CAMPOS: Record<string, string> = {
-  versao: 'Versão',
-  ativo: 'Status',
-  nome: 'Nome',
-  permitido: 'Permissão',
-  slaPadraoMin: 'SLA padrão',
-  slaAlvoMin: 'SLA alvo',
-  status: 'Status',
-  justificativa: 'Justificativa',
-  motivo: 'Motivo',
-  observacao: 'Observação',
-  observacoes: 'Observações',
-  valor: 'Valor',
-  valorJson: 'Valor',
-  ordem: 'Ordem',
-  ordemFluxo: 'Ordem no fluxo',
-  exigeChecklist: 'Exige checklist',
-  bloqueiaSeDivergencia: 'Bloqueia divergência',
-  cidade: 'Cidade',
-  estado: 'UF',
-  codigoBarras: 'Código de barras',
-  codigoProduto: 'Código do produto',
-  tipo: 'Tipo',
-  label: 'Rótulo',
-}
-
-function formatarNomeCampo(campo: string): string {
-  if (ROTULOS_CAMPOS[campo]) return ROTULOS_CAMPOS[campo]
-  const comEspacos = campo
-    .replace(/_/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .trim()
-    .toLowerCase()
-  return comEspacos.charAt(0).toUpperCase() + comEspacos.slice(1)
-}
-
-function formatarValorLegivel(campo: string, valor: unknown): string | null {
-  if (valor === null || valor === undefined || valor === '') return 'Não informado'
-  if (typeof valor === 'boolean') {
-    if (campo === 'ativo') return valor ? 'Ativo' : 'Inativo'
-    return valor ? 'Sim' : 'Não'
-  }
-  if (typeof valor === 'number') {
-    if (campo === 'slaPadraoMin' || campo === 'slaAlvoMin') return `${valor} min`
-    return String(valor)
-  }
-  if (typeof valor === 'string') return valor
-  if (Array.isArray(valor)) {
-    const itens = valor
-      .filter((item) => item === null || typeof item !== 'object')
-      .map((item) => String(item))
-    return itens.length > 0 ? itens.join(', ') : null
-  }
-  return null
-}
-
-function obterResumoAlteracoes(evento: EventoHistorico): string[] {
-  const linhas: string[] = []
-  const anteriores = evento.dadosAnteriores ?? {}
-  const novos = evento.dadosNovos ?? {}
-  const detalhes = evento.detalhes ?? {}
-
-  const chavesDiff = Array.from(new Set([...Object.keys(anteriores), ...Object.keys(novos)]))
-    .filter((chave) => !CAMPOS_IGNORADOS.has(chave))
-
-  for (const chave of chavesDiff) {
-    const temAntes = chave in anteriores
-    const temDepois = chave in novos
-    const rotulo = formatarNomeCampo(chave)
-
-    if (temAntes && temDepois) {
-      const antesFmt = formatarValorLegivel(chave, anteriores[chave])
-      const depoisFmt = formatarValorLegivel(chave, novos[chave])
-      if (antesFmt !== null && depoisFmt !== null && antesFmt !== depoisFmt) {
-        linhas.push(`${rotulo}: ${antesFmt} → ${depoisFmt}`)
-      }
-    } else if (temDepois) {
-      const depoisFmt = formatarValorLegivel(chave, novos[chave])
-      if (depoisFmt !== null) {
-        linhas.push(`${rotulo}: ${depoisFmt}`)
-      }
-    } else if (temAntes) {
-      const antesFmt = formatarValorLegivel(chave, anteriores[chave])
-      if (antesFmt !== null) {
-        linhas.push(`${rotulo} anterior: ${antesFmt}`)
-      }
-    }
-  }
-
-  for (const [chave, valor] of Object.entries(detalhes)) {
-    if (CAMPOS_IGNORADOS.has(chave)) continue
-    if (chave in novos || chave in anteriores) continue
-    const fmt = formatarValorLegivel(chave, valor)
-    if (fmt !== null) {
-      linhas.push(`${formatarNomeCampo(chave)}: ${fmt}`)
-    }
-  }
-
-  return linhas
-}
-
-function obterLinhaResumo(evento: EventoHistorico): string {
-  const alteracoes = obterResumoAlteracoes(evento)
-  const partes: string[] = []
-  if (evento.descricao?.trim()) {
-    partes.push(evento.descricao.trim())
-  }
-  if (alteracoes.length > 0) {
-    partes.push(alteracoes.join(' · '))
-  }
-  return partes.join(' — ')
 }
 
 function obterLocalEvento(evento: EventoHistorico): string {
@@ -418,20 +278,6 @@ onUnmounted(() => {
         @clear="aplicarFiltros"
       >
         <template #filters>
-          <select
-            v-if="(authStore.isMultiPlanta?.value || authStore.isAdminAutomacao.value) && opcoes.acessoTodasPlantas"
-            v-model="filtros.plantaId"
-            aria-label="Planta"
-            class="h-10 rounded-control border border-slate-200 bg-surface-card px-3 text-xs font-medium text-content-primary"
-            :disabled="carregandoFiltros"
-            @change="alterarPlanta"
-          >
-            <option value="">Todas as plantas</option>
-            <option v-for="planta in opcoes.plantas" :key="planta.id" :value="planta.id">
-              {{ planta.nome }}{{ planta.ativo === false ? ' (inativa)' : '' }}
-            </option>
-          </select>
-
           <select
             v-model="filtros.setorId"
             aria-label="Setor"
@@ -497,7 +343,7 @@ onUnmounted(() => {
         <li v-for="evento in eventos" :key="evento.id" class="timeline-item">
           <span class="timeline-marker" aria-hidden="true"></span>
           <article class="event-card">
-            <h2 class="event-title">{{ evento.rotuloAcao }}</h2>
+            <h2 class="event-title">{{ formatarTituloEvento(evento) }}</h2>
             <p v-if="obterLinhaResumo(evento)" class="event-change">{{ obterLinhaResumo(evento) }}</p>
             <footer class="event-meta">
               <span>Responsável: {{ evento.usuario?.nome || evento.responsavel || 'Sistema' }}</span>
