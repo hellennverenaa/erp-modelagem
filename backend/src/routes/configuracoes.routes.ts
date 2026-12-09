@@ -2,7 +2,14 @@ import { Router } from 'express';
 import { ConfiguracoesController } from '../controllers/configuracoes.controller';
 import { exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
-import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema, opcaoIdParamSchema } from '../schemas/configuracoes.schema';
+import {
+  atualizarConfiguracaoSchema,
+  atualizarOpcaoBodySchema,
+  criarOpcaoBodySchema,
+  filtrosConfiguracaoSchema,
+  historicoQuerySchema,
+  opcaoIdParamSchema,
+} from '../schemas/configuracoes.schema';
 
 const router = Router();
 const configuracoesController = new ConfiguracoesController();
@@ -69,6 +76,7 @@ router.get(
 router.get(
   '/historico',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ query: historicoQuerySchema }),
   configuracoesController.getHistoricoGeral.bind(configuracoesController)
 );
 
@@ -100,6 +108,7 @@ router.get(
 router.post(
   '/opcoes',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ body: criarOpcaoBodySchema }),
   configuracoesController.criarOpcao.bind(configuracoesController)
 );
 
@@ -114,6 +123,7 @@ router.post(
 router.patch(
   '/opcoes/:id',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ params: opcaoIdParamSchema, body: atualizarOpcaoBodySchema }),
   configuracoesController.atualizarOpcao.bind(configuracoesController)
 );
 

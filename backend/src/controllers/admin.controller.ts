@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
-import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
+import { perfilPossuiPermissao } from '../services/rbac.service';
 import { carregarCatalogoRbac } from '../services/rbac-catalog.service';
 import { ModelPiecesError, ModelPieceInput } from '../services/model-pieces.service';
 import { AdminRbacService, AdminRbacError } from '../services/admin-rbac.service';
@@ -13,6 +13,7 @@ import {
   fichaTecnicaImportService,
 } from '../services/ficha-tecnica-import.service';
 import {
+  assertPlantaScopeMatch,
   isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
@@ -76,10 +77,7 @@ async function podeGerenciarTodasPlantas(req: Request): Promise<boolean> {
     return true;
   }
   if (req.user?.perfilId) {
-    return perfilPossuiAlgumaPermissao(req.user.perfilId, [
-      'ADMINISTRAR_CONFIGURACOES',
-      'TELA_GESTAO_RBAC',
-    ]);
+    return perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
   }
   return false;
 }
@@ -171,9 +169,11 @@ export class AdminController {
 
       const salvo = await AdminRbacService.criarPerfil(body, {
         usuarioId: req.user?.userId,
+        perfilId: req.user?.perfilId ?? null,
         plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
+        isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
       });
       return res.status(201).json(salvo);
     } catch (error: any) {
@@ -195,12 +195,15 @@ export class AdminController {
 
       const salvo = await AdminRbacService.atualizarPerfil(id, body, {
         usuarioId: req.user?.userId,
+        perfilId: req.user?.perfilId ?? null,
         plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
+        isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
       });
       return res.json(salvo);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar perfil:');
@@ -216,12 +219,15 @@ export class AdminController {
 
       const perfil = await AdminRbacService.excluirPerfil(id, {
         usuarioId: req.user?.userId,
+        perfilId: req.user?.perfilId ?? null,
         plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
+        isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
       });
       return res.json({ mensagem: 'Perfil excluído com sucesso.', perfil });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao excluir perfil:');
@@ -698,9 +704,10 @@ export class AdminController {
       const { incluirInativas, plantaId } =
         (res.locals?.validated?.query as ListarPlantasQuery | undefined) ??
         listarPlantasQuerySchema.parse(req.query ?? {});
-      const podeVerTodas =
-        isMultiPlantaAdmin(req.user) ||
-        (Boolean(incluirInativas) && (await podeGerenciarTodasPlantas(req)));
+      const podeVerTodas = await podeGerenciarTodasPlantas(req);
+      if (!podeVerTodas && plantaId) {
+        assertPlantaScopeMatch(resolvePlantaScope(req), plantaId);
+      }
       const scopedPlantaId =
         podeVerTodas && !plantaId && !req.user?.plantaContextoHeader
           ? null
@@ -866,12 +873,15 @@ export class AdminController {
     try {
       const savedItems = await AdminRbacService.atualizarPermissoes([...normalizedItems.values()], {
         usuarioId: req.user?.userId,
+        perfilId: req.user?.perfilId ?? null,
         plantaId: req.user?.plantaId ?? null,
         ipAddress: req.ip || null,
         isAutomationActor: automationActor,
+        isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
       });
       return res.json(savedItems);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       if (error instanceof AdminRbacError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController.updatePermissoes] Erro crítico ao atualizar permissões:');
       return res.status(500).json({ error: 'Erro ao atualizar permissões no banco de dados.' });
@@ -893,9 +903,11 @@ export class AdminController {
         setorId,
         {
           usuarioId: req.user?.userId,
+          perfilId: req.user?.perfilId ?? null,
           plantaId: resolvePlantaScope(req),
           ipAddress: req.ip || null,
           isAutomationActor: isAutomationActor(req),
+          isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
         },
         { plantaId, ativo },
       );
@@ -934,9 +946,11 @@ export class AdminController {
 
       const resultado = await AdminRbacService.atualizarPermissaoPausaSla(id, permitido, {
         usuarioId: req.user?.userId,
+        perfilId: req.user?.perfilId ?? null,
         plantaId: resolvePlantaScope(req),
         ipAddress: req.ip || null,
         isAutomationActor: isAutomationActor(req),
+        isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
       });
       return res.json(resultado);
     } catch (error: any) {

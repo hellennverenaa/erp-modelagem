@@ -414,20 +414,62 @@ export class TransicoesFluxoController {
         atualizarTransicaoBodySchema.parse(req.body ?? {});
 
       const plantaId = resolvePlantaScope(req);
-      const transicaoRepo = AppDataSource.getRepository(TransicaoFluxo);
-      const transicao = await transicaoRepo.findOne({ where: { id, plantaId } });
+      const ipAddress = req.ip || req.socket?.remoteAddress || null;
 
-      if (!transicao) {
-        return res.status(404).json({ error: 'Transição de fluxo não encontrada.' });
+      const atualizado = await AppDataSource.transaction(async (manager) => {
+        const transicaoRepo = manager.getRepository(TransicaoFluxo);
+        const transicao = await transicaoRepo.findOne({ where: { id, plantaId } });
+
+        if (!transicao) {
+          return null;
+        }
+
+        const dadosAnteriores = {
+          ativo: transicao.ativo,
+          exigeChecklist: transicao.exigeChecklist,
+          bloqueiaSeDivergencia: transicao.bloqueiaSeDivergencia,
+          descricao: transicao.descricao,
+          ordem: transicao.ordem,
+        };
+
+        if (ativo !== undefined) transicao.ativo = ativo;
+        if (exigeChecklist !== undefined) transicao.exigeChecklist = exigeChecklist;
+        if (bloqueiaSeDivergencia !== undefined) transicao.bloqueiaSeDivergencia = bloqueiaSeDivergencia;
+        if (descricao !== undefined) transicao.descricao = descricao;
+        if (ordem !== undefined) transicao.ordem = ordem;
+
+        const saved = await transicaoRepo.save(transicao);
+        const dadosNovos = {
+          ativo: saved.ativo,
+          exigeChecklist: saved.exigeChecklist,
+          bloqueiaSeDivergencia: saved.bloqueiaSeDivergencia,
+          descricao: saved.descricao,
+          ordem: saved.ordem,
+        };
+
+        if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+          await registrarAuditoria(manager, {
+            usuarioId: req.user?.userId ?? null,
+            plantaId,
+            ipAddress,
+            acao: 'TRANSICAO_FLUXO_ATUALIZADA',
+            entidadeTipo: 'transicoes_fluxo',
+            entidadeId: saved.id,
+            dadosAnteriores,
+            dadosNovos,
+          });
+        }
+
+        return saved;
+      });
+
+      if (!atualizado) {
+        return res.status(404).json({
+          error: 'Transição de fluxo não encontrada.',
+          code: 'TRANSICAO_NOT_FOUND',
+        });
       }
 
-      if (ativo !== undefined) transicao.ativo = ativo;
-      if (exigeChecklist !== undefined) transicao.exigeChecklist = exigeChecklist;
-      if (bloqueiaSeDivergencia !== undefined) transicao.bloqueiaSeDivergencia = bloqueiaSeDivergencia;
-      if (descricao !== undefined) transicao.descricao = descricao;
-      if (ordem !== undefined) transicao.ordem = ordem;
-
-      const atualizado = await transicaoRepo.save(transicao);
       return res.json({ mensagem: 'Transição atualizada com sucesso.', transicao: atualizado });
     } catch (error) {
       if (error instanceof PlantaScopeError) {

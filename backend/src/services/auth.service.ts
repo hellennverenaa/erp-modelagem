@@ -4,11 +4,11 @@ import { AppDataSource } from '../config/database';
 import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
-import { obterPermissoesGlobais, usuarioPodeInterromperSla } from './rbac.service';
+import { obterPermissoesGlobais, perfilPossuiPermissao, usuarioPodeInterromperSla } from './rbac.service';
 import { Planta } from '../entities/Planta';
 import { logger } from '../config/logger';
 import { garantirSetoresOperacionaisPlantas } from './setor.service';
-import { isMultiPlantaAdmin } from '../middlewares/planta-scope';
+import { FORBIDDEN_PLANT_SCOPE_CODE, isMultiPlantaAdmin, PlantaScopeError } from '../middlewares/planta-scope';
 
 const LEGACY_UNIT_CODE = 'SEST';
 const HIDDEN_UNIT_CODES = new Set(['IVT']);
@@ -46,10 +46,6 @@ export interface SsoLoginResult {
     usuario: string;
     cargo: string;
     email: string | null;
-    rfid: string | null;
-    codigoBarrasCracha: string | null;
-    codigoCrachao: string | null;
-    codigoCracha: string | null;
     ativo: boolean;
     perfilId: string;
     perfilNome: string | null;
@@ -573,10 +569,14 @@ export class AuthService {
         }
       }
 
-      const ehMultiPlanta = isMultiPlantaAdmin({
-        perfilNome: userLocal.perfil?.nome,
-        usuario: userLocal.usuario,
-      });
+      const ehMultiPlanta =
+        isMultiPlantaAdmin({
+          perfilNome: userLocal.perfil?.nome,
+          usuario: userLocal.usuario,
+        }) ||
+        (userLocal.perfilId
+          ? await perfilPossuiPermissao(userLocal.perfilId, 'ACESSAR_TODAS_PLANTAS')
+          : false);
 
       if (unidadeSolicitada && unidadeToken && unidadeSolicitada !== unidadeToken && !ehMultiPlanta) {
         throw new AuthError(
@@ -626,10 +626,11 @@ export class AuthService {
         );
       }
 
-      const ehMultiPlantaNovo = isMultiPlantaAdmin({
-        perfilNome: perfil.nome,
-        usuario: unixUsuario,
-      });
+      const ehMultiPlantaNovo =
+        isMultiPlantaAdmin({
+          perfilNome: perfil.nome,
+          usuario: unixUsuario,
+        }) || (await perfilPossuiPermissao(perfil.id, 'ACESSAR_TODAS_PLANTAS'));
       if (unidadeSolicitada && unidadeToken && unidadeSolicitada !== unidadeToken && !ehMultiPlantaNovo) {
         throw new AuthError(
           'Acesso negado para a unidade selecionada.',
@@ -677,13 +678,15 @@ export class AuthService {
       throw new AuthError('O perfil de acesso deste usuário está inativo.', 403, 'AUTH_PROFILE_INACTIVE');
     }
 
-    const acessoMultiPlanta = isMultiPlantaAdmin({
-      perfilNome: userLocal.perfil?.nome,
-      usuario: userLocal.usuario,
-    });
     const plantaIdEfetiva = plantaSessao?.id || userLocal.plantaId;
 
     const permissoes = await obterPermissoesGlobais(userLocal.perfilId);
+    const acessoMultiPlanta =
+      permissoes.ACESSAR_TODAS_PLANTAS === true ||
+      isMultiPlantaAdmin({
+        perfilNome: userLocal.perfil?.nome,
+        usuario: userLocal.usuario,
+      });
     const podeInterromperSla = await usuarioPodeInterromperSla(
       userLocal.id,
       userLocal.usuario,
@@ -699,10 +702,6 @@ export class AuthService {
         usuario: userLocal.usuario,
         cargo: userLocal.cargo,
         email: userLocal.email,
-        rfid: userLocal.rfid,
-        codigoBarrasCracha: userLocal.codigoBarrasCracha,
-        codigoCrachao: userLocal.codigoCrachao,
-        codigoCracha: userLocal.codigoCracha,
         ativo: userLocal.ativo,
         perfilId: userLocal.perfilId,
         perfilNome: userLocal.perfil?.nome || null,
@@ -722,9 +721,14 @@ export class AuthService {
   }
 
   /**
-   * Valida credenciais de crachá/RFID de forma agnóstica a hardware.
+   * Valida credenciais de crachá/RFID de forma agnóstica a hardware, restrita à planta da sessão.
    */
-  public static async validarCracha(codigoCredencial: string) {
+  public static async validarCracha(codigoCredencial: string, plantaId: string) {
+    const plantaEscopo = typeof plantaId === 'string' ? plantaId.trim() : '';
+    if (!plantaEscopo) {
+      throw new PlantaScopeError('Usuário sem planta de lotação associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+    }
+
     const codigoLimpo = Usuario.normalizarCodigoCrachao(codigoCredencial);
     if (!codigoLimpo) {
       throw new AuthError('Código de credencial inválido ou vazio.', 400, 'INVALID_CREDENTIAL_FORMAT');
@@ -737,7 +741,8 @@ export class AuthService {
       .createQueryBuilder('u')
       .leftJoinAndSelect('u.perfil', 'perfil')
       .leftJoinAndSelect('u.setor', 'setor')
-      .where('u.ativo = true');
+      .where('u.ativo = true')
+      .andWhere('u.plantaId = :plantaId', { plantaId: plantaEscopo });
 
     if (isUuid) {
       query.andWhere('u.id = :uuid', { uuid: codigoLimpo });

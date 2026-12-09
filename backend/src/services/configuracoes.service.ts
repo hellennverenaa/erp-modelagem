@@ -413,7 +413,11 @@ export class ConfiguracoesService {
     }
 
     if (!categoria) {
-      throw new Error(`Categoria '${categoriaIdOuSlug}' não encontrada.`);
+      throw new ConfigOpcaoError(
+        `Categoria '${categoriaIdOuSlug}' não encontrada.`,
+        404,
+        'CONFIG_CATEGORIA_NOT_FOUND',
+      );
     }
 
     const plantaId = auditoria?.plantaId ?? undefined;
@@ -469,7 +473,11 @@ export class ConfiguracoesService {
       where: auditoria?.plantaId ? { id, plantaId: auditoria.plantaId } : { id },
     });
     if (!opcao) {
-      throw new Error(`Opção com ID '${id}' não encontrada.`);
+      throw new ConfigOpcaoError(
+        `Opção com ID '${id}' não encontrada.`,
+        404,
+        'CONFIG_OPCAO_NOT_FOUND',
+      );
     }
 
     const dadosAnteriores = {

@@ -5,6 +5,7 @@ import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
 import { Planta } from '../entities/Planta';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { perfilPossuiPermissao } from '../services/rbac.service';
 import { isMultiPlantaAdmin } from './planta-scope';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -129,10 +130,14 @@ export async function verificaToken(req: Request, res: Response, next: NextFunct
     }
 
     const perfilNomeEfetivo = userLocal.perfil?.nome || decoded.perfilNome || '';
-    const ehMultiPlanta = isMultiPlantaAdmin({
-      perfilNome: perfilNomeEfetivo,
-      usuario: userLocal.usuario,
-    });
+    const ehMultiPlanta =
+      isMultiPlantaAdmin({
+        perfilNome: perfilNomeEfetivo,
+        usuario: userLocal.usuario,
+      }) ||
+      (userLocal.perfilId
+        ? await perfilPossuiPermissao(userLocal.perfilId, 'ACESSAR_TODAS_PLANTAS')
+        : false);
 
     const rawHeaderPlanta = req.headers['x-planta-id'];
     const headerPlantaId = (Array.isArray(rawHeaderPlanta) ? rawHeaderPlanta[0] : rawHeaderPlanta)?.trim() || '';

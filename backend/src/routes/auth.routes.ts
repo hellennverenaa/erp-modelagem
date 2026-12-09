@@ -131,6 +131,7 @@ router.post('/logout', authController.logout);
  */
 router.post(
   '/validar-cracha',
+  verificaToken,
   validateRequest({ body: validarCrachaBodySchema }),
   authController.validarCracha,
 );

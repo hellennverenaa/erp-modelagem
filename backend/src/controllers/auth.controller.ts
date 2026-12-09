@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { AuthService, AuthError } from '../services/auth.service';
 import { obterPermissoesGlobais, usuarioPodeInterromperSla } from '../services/rbac.service';
+import { PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   LoginBody,
@@ -202,10 +203,17 @@ export class AuthController {
       }
 
       const { codigoCredencial } = validatedBody ?? validarCrachaBodySchema.parse(rawBody);
+      const plantaId = resolvePlantaScope(req);
 
-      const result = await AuthService.validarCracha(codigoCredencial);
+      const result = await AuthService.validarCracha(codigoCredencial, plantaId);
       return res.json(result);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',

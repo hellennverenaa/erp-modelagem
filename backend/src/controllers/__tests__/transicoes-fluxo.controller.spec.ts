@@ -238,4 +238,69 @@ describe('TransicoesFluxoController — criarTransicao e excluirTransicao', () =
       expect.objectContaining({ code: 'VALIDATION_ERROR' }),
     );
   });
+
+  it('atualiza regra da esteira em transação e registra TRANSICAO_FLUXO_ATUALIZADA no audit_log', async () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const transicaoExistente = {
+      id,
+      plantaId: '33333333-3333-4333-8333-333333333333',
+      ativo: true,
+      exigeChecklist: false,
+      bloqueiaSeDivergencia: false,
+      descricao: 'Antiga',
+      ordem: 2,
+    };
+    const mockTransicaoRepo = {
+      findOne: vi.fn().mockResolvedValue(transicaoExistente),
+      save: vi.fn(async (data: any) => ({ ...data })),
+    };
+    const mockAuditRepo = {
+      create: vi.fn((data: any) => data),
+      save: vi.fn(async (data: any) => data),
+    };
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === TransicaoFluxo) return mockTransicaoRepo;
+        if (entity === AuditLog) return mockAuditRepo;
+        throw new Error(`Repositório inesperado: ${entity?.name}`);
+      }),
+    };
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+
+    const req = {
+      params: { id },
+      body: {
+        exigeChecklist: true,
+        descricao: 'Nova descrição',
+      },
+      user: {
+        userId: '22222222-2222-4222-8222-222222222222',
+        plantaId: '33333333-3333-4333-8333-333333333333',
+      },
+      ip: '127.0.0.1',
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.atualizarTransicao(req, res);
+
+    expect(AppDataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(mockAuditRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'TRANSICAO_FLUXO_ATUALIZADA',
+        entidadeTipo: 'transicoes_fluxo',
+        entidadeId: id,
+        dadosAnteriores: expect.objectContaining({
+          exigeChecklist: false,
+          descricao: 'Antiga',
+        }),
+        dadosNovos: expect.objectContaining({
+          exigeChecklist: true,
+          descricao: 'Nova descrição',
+        }),
+      }),
+    );
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ mensagem: 'Transição atualizada com sucesso.' }),
+    );
+  });
 });

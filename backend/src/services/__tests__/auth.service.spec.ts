@@ -28,6 +28,7 @@ vi.mock('../../config/logger', () => ({
 }));
 vi.mock('../rbac.service', () => ({
   obterPermissoesGlobais: vi.fn(),
+  perfilPossuiPermissao: vi.fn().mockResolvedValue(false),
   usuarioPodeInterromperSla: vi.fn(),
 }));
 vi.mock('../setor.service', () => ({
@@ -422,13 +423,15 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         usuario: 'maria.silva',
         nomeCompleto: 'Maria Silva',
         email: 'maria.silva@dass.com.br',
-        rfid: '2629318421',
-        codigoBarrasCracha: 'CRACHA-9988',
         perfilId: 'perfil-vis-id',
         perfilNome: 'VISUALIZADOR',
         permissoes: { VER_PAINEL: true },
         podeInterromperSla: false,
       });
+      expect(result.usuario).not.toHaveProperty('rfid');
+      expect(result.usuario).not.toHaveProperty('codigoBarrasCracha');
+      expect(result.usuario).not.toHaveProperty('codigoCrachao');
+      expect(result.usuario).not.toHaveProperty('codigoCracha');
     });
 
     it('deve atualizar usuário existente no login e promover ator de automação para PERFIL_ADMIN_AUTOMACAO', async () => {
@@ -478,7 +481,11 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
 
       expect(result.usuario.perfilNome).toBe(PERFIL_ADMIN_AUTOMACAO);
       expect(result.usuario.podeInterromperSla).toBe(true);
-      expect(result.usuario.rfid).toBe('RFID-AUTO-01');
+      expect(mockUsuarioRepo.save).toHaveBeenCalledWith(expect.objectContaining({ rfid: 'RFID-AUTO-01' }));
+      expect(result.usuario).not.toHaveProperty('rfid');
+      expect(result.usuario).not.toHaveProperty('codigoBarrasCracha');
+      expect(result.usuario).not.toHaveProperty('codigoCrachao');
+      expect(result.usuario).not.toHaveProperty('codigoCracha');
     });
   });
 
@@ -725,15 +732,24 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
   });
 
   describe('validarCracha', () => {
+    const plantaSessaoId = '11111111-1111-4111-8111-111111111111';
+
+    it('deve rejeitar com 403 FORBIDDEN_PLANT_SCOPE quando plantaId não for informada', async () => {
+      await expect(AuthService.validarCracha('CRACHA-0091', '')).rejects.toMatchObject({
+        statusCode: 403,
+        code: 'FORBIDDEN_PLANT_SCOPE',
+      });
+    });
+
     it('deve rejeitar com 400 INVALID_CREDENTIAL_FORMAT quando o código do crachá for vazio ou apenas caracteres de controle', async () => {
-      await expect(AuthService.validarCracha('   \r\n\t  ')).rejects.toMatchObject({
+      await expect(AuthService.validarCracha('   \r\n\t  ', plantaSessaoId)).rejects.toMatchObject({
         name: 'AuthError',
         statusCode: 400,
         code: 'INVALID_CREDENTIAL_FORMAT',
       });
     });
 
-    it('deve buscar por RFID/código de barras normalizado quando a credencial não for UUID', async () => {
+    it('deve buscar por RFID/código de barras normalizado com filtro estrito de plantaId e ativo', async () => {
       mockQueryBuilder.getOne.mockResolvedValueOnce({
         id: 'gestor-uuid-1',
         nomeCompleto: 'Carlos Gestor',
@@ -744,9 +760,12 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         setorId: 'setor-corte',
       });
 
-      const response = await AuthService.validarCracha('  cracha-0091\r\n ');
+      const response = await AuthService.validarCracha('  cracha-0091\r\n ', plantaSessaoId);
 
       expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.ativo = true');
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('u.plantaId = :plantaId', {
+        plantaId: plantaSessaoId,
+      });
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
         expect.stringContaining('UPPER(u.rfid) = :code'),
         { code: 'CRACHA-0091' },
@@ -776,7 +795,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         setorId: null,
       });
 
-      const response = await AuthService.validarCracha(validUuid);
+      const response = await AuthService.validarCracha(validUuid, plantaSessaoId);
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith('u.id = :uuid', {
         uuid: validUuid.toUpperCase(),
@@ -787,7 +806,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
     it('deve lançar 404 CREDENCIAL_INVALIDA quando nenhum usuário ativo for encontrado para o crachá', async () => {
       mockQueryBuilder.getOne.mockResolvedValueOnce(null);
 
-      await expect(AuthService.validarCracha('00009999')).rejects.toThrow(
+      await expect(AuthService.validarCracha('00009999', plantaSessaoId)).rejects.toThrow(
         new AuthError(
           'Credencial de gestor/coordenador inválida ou crachá não cadastrado.',
           404,
@@ -803,7 +822,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         ativo: false,
       });
 
-      await expect(AuthService.validarCracha('CRACHA-INATIVO')).rejects.toMatchObject({
+      await expect(AuthService.validarCracha('CRACHA-INATIVO', plantaSessaoId)).rejects.toMatchObject({
         statusCode: 403,
         code: 'USUARIO_INATIVO',
       });

@@ -4,12 +4,17 @@ import jwt from 'jsonwebtoken';
 import { AppDataSource } from '../../config/database';
 import { Usuario } from '../../entities/Usuario';
 import { Planta } from '../../entities/Planta';
+import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
     getRepository: vi.fn(),
   },
+}));
+
+vi.mock('../../services/rbac.service', () => ({
+  perfilPossuiPermissao: vi.fn().mockResolvedValue(false),
 }));
 
 const PLANTA_SEST = '11111111-1111-4111-8111-111111111111';
@@ -241,5 +246,51 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
     expect(req.user?.plantaLotacaoId).toBe(PLANTA_SEST);
     expect(req.user?.plantaContextoHeader).toBeUndefined();
     expect(req.user?.acessoMultiPlanta).toBe(false);
+  });
+
+  it('permite que perfil customizado com ACESSAR_TODAS_PLANTAS troque de unidade via x-planta-id', async () => {
+    const { perfilPossuiPermissao } = await import('../../services/rbac.service');
+    vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(true);
+    const { verificaToken } = await import('../auth.middleware');
+    const token = jwt.sign({ usuario: 'coordenador.multi' }, JWT_SECRET);
+
+    const mockUsuarioRepo = {
+      findOne: vi.fn().mockResolvedValue({
+        id: 'usr-multi',
+        usuario: 'coordenador.multi',
+        nomeCompleto: 'Coordenador Multi',
+        ativo: true,
+        perfilId: 'perf-multi',
+        plantaId: PLANTA_SEST,
+        setorId: null,
+        perfil: { id: 'perf-multi', nome: 'COORDENADOR_CORPORATIVO', ativo: true },
+      }),
+    };
+    const mockPlantaRepo = {
+      findOne: vi.fn().mockResolvedValue({ id: PLANTA_ITABUNA, ativo: true }),
+    };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === Usuario) return mockUsuarioRepo as any;
+      if (entity === Planta) return mockPlantaRepo as any;
+      if (entity === PerfilPermissao) return { findOne: vi.fn() } as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const req = {
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-planta-id': PLANTA_ITABUNA,
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+    const next = vi.fn() as NextFunction;
+
+    await verificaToken(req, res, next);
+
+    expect(perfilPossuiPermissao).toHaveBeenCalledWith('perf-multi', 'ACESSAR_TODAS_PLANTAS');
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.user?.plantaId).toBe(PLANTA_ITABUNA);
+    expect(req.user?.acessoMultiPlanta).toBe(true);
   });
 });

@@ -297,6 +297,56 @@ async function syncRbacCatalogo(manager: EntityManager): Promise<number> {
   return items.length;
 }
 
+async function syncRbacCompatPermissoes(manager: EntityManager): Promise<void> {
+  const schema = getSchemaName(manager);
+
+  await manager.query(
+    `INSERT INTO "${schema}"."perfil_permissoes" ("perfil_id", "setor_id", "acao", "permitido")
+     SELECT DISTINCT p."id", NULL::uuid, 'TELA_CONFIGURACOES', TRUE
+     FROM "${schema}"."perfis" p
+     LEFT JOIN "${schema}"."perfil_permissoes" pp
+       ON pp."perfil_id" = p."id"
+      AND pp."setor_id" IS NULL
+      AND pp."acao" = 'ADMINISTRAR_CONFIGURACOES'
+      AND pp."permitido" = TRUE
+     WHERE p."ativo" = TRUE
+       AND (p."nome" IN ('ADMIN', 'ADMIN_AUTOMACAO', 'ADMIN_GLOBAL') OR pp."id" IS NOT NULL)
+     ON CONFLICT ("perfil_id", "acao") WHERE "setor_id" IS NULL DO NOTHING`,
+  );
+
+  await manager.query(
+    `INSERT INTO "${schema}"."perfil_permissoes" ("perfil_id", "setor_id", "acao", "permitido")
+     SELECT DISTINCT p."id", NULL::uuid, 'ADMINISTRAR_RBAC', TRUE
+     FROM "${schema}"."perfis" p
+     LEFT JOIN "${schema}"."perfil_permissoes" pp
+       ON pp."perfil_id" = p."id"
+      AND pp."setor_id" IS NULL
+      AND pp."acao" = 'TELA_GESTAO_RBAC'
+      AND pp."permitido" = TRUE
+     WHERE p."ativo" = TRUE
+       AND (p."nome" IN ('ADMIN', 'ADMIN_AUTOMACAO', 'ADMIN_GLOBAL') OR pp."id" IS NOT NULL)
+     ON CONFLICT ("perfil_id", "acao") WHERE "setor_id" IS NULL DO NOTHING`,
+  );
+
+  await manager.query(
+    `INSERT INTO "${schema}"."perfil_permissoes" ("perfil_id", "setor_id", "acao", "permitido")
+     SELECT p."id", NULL::uuid, 'REGISTRAR_VEREDICTO_FINAL', TRUE
+     FROM "${schema}"."perfis" p
+     WHERE p."ativo" = TRUE
+       AND p."nome" IN ('ADMIN', 'ADMIN_AUTOMACAO', 'ADMIN_GLOBAL')
+     ON CONFLICT ("perfil_id", "acao") WHERE "setor_id" IS NULL DO NOTHING`,
+  );
+
+  await manager.query(
+    `INSERT INTO "${schema}"."perfil_permissoes" ("perfil_id", "setor_id", "acao", "permitido")
+     SELECT p."id", NULL::uuid, 'ACESSAR_TODAS_PLANTAS', TRUE
+     FROM "${schema}"."perfis" p
+     WHERE p."ativo" = TRUE
+       AND p."nome" IN ('ADMIN_AUTOMACAO', 'ADMIN_GLOBAL')
+     ON CONFLICT ("perfil_id", "acao") WHERE "setor_id" IS NULL DO NOTHING`,
+  );
+}
+
 async function syncDefaultConfigs(manager: EntityManager): Promise<number> {
   const schema = getSchemaName(manager);
   for (const cfg of DEFAULT_SYSTEM_CONFIGS) {
@@ -343,6 +393,7 @@ export async function runBootstrap(dataSource: DataSource = AppDataSource): Prom
     await ensureConditionalSectors(manager);
     const pecas = await syncCatalogoPecas(manager);
     const rbacItens = await syncRbacCatalogo(manager);
+    await syncRbacCompatPermissoes(manager);
     const configsSistema = await syncDefaultConfigs(manager);
 
     return { unidades, pecas, rbacItens, configsSistema };

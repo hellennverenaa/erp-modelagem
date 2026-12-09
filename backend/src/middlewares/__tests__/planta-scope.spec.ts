@@ -346,7 +346,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       );
     });
 
-    it('AdminController.getPlantas retorna todas as plantas para ADMIN_AUTOMACAO e administradores de configurações, e filtra para usuário comum', async () => {
+    it('AdminController.getPlantas retorna todas as plantas apenas para ADMIN_AUTOMACAO/multi-planta (ACESSAR_TODAS_PLANTAS), e filtra para gestor local mesmo com ADMINISTRAR_CONFIGURACOES', async () => {
       const findPlantasMock = vi.fn().mockResolvedValue([]);
       const findPermissoesMock = vi.fn().mockResolvedValue([]);
       const findOnePermissaoMock = vi.fn().mockResolvedValue(null);
@@ -380,6 +380,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
 
       findPlantasMock.mockClear();
       findPermissoesMock.mockResolvedValueOnce([{ acao: 'ADMINISTRAR_CONFIGURACOES', permitido: true }]);
+      findOnePermissaoMock.mockResolvedValueOnce(null);
       const reqAdminConfig = {
         user: {
           userId: 'usr-config',
@@ -393,6 +394,26 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       const resAdminConfig = criarResponseMock();
 
       await controller.getPlantas(reqAdminConfig, resAdminConfig);
+
+      expect(findPlantasMock).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: PLANTA_SEST } }),
+      );
+
+      findPlantasMock.mockClear();
+      findPermissoesMock.mockResolvedValueOnce([{ acao: 'ACESSAR_TODAS_PLANTAS', permitido: true }]);
+      const reqMultiPerm = {
+        user: {
+          userId: 'usr-multi',
+          perfilId: 'p-multi',
+          perfilNome: 'COORDENADOR_CORP',
+          plantaId: PLANTA_SEST,
+          usuario: 'corp.sest',
+        },
+        query: { incluirInativas: 'true' },
+      } as unknown as Request;
+      const resMultiPerm = criarResponseMock();
+
+      await controller.getPlantas(reqMultiPerm, resMultiPerm);
 
       expect(findPlantasMock).toHaveBeenCalledWith(
         expect.objectContaining({ where: {} }),

@@ -9,7 +9,13 @@ import {
 } from '../services/configuracoes.service';
 import {
   atualizarConfiguracaoSchema,
+  AtualizarOpcaoBody,
+  atualizarOpcaoBodySchema,
+  CriarOpcaoBody,
+  criarOpcaoBodySchema,
   filtrosConfiguracaoSchema,
+  HistoricoQuery,
+  historicoQuerySchema,
   OpcaoIdParam,
   opcaoIdParamSchema,
 } from '../schemas/configuracoes.schema';
@@ -175,7 +181,9 @@ export class ConfiguracoesController {
    */
   public async getHistoricoGeral(req: Request, res: Response): Promise<Response> {
     try {
-      const limite = Number(req.query.limite) || 50;
+      const { limite = 50 } =
+        (res.locals?.validated?.query as HistoricoQuery | undefined) ??
+        historicoQuerySchema.parse(req.query ?? {});
       const plantaId = req.user ? resolvePlantaScope(req) : null;
       const historico = await configuracoesService.listarHistoricoRecente(
         limite,
@@ -183,6 +191,16 @@ export class ConfiguracoesController {
       );
       return res.json(historico);
     } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Parâmetros de consulta inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'query',
+            mensagem: issue.message,
+          })),
+        });
+      }
       if (error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
@@ -215,10 +233,9 @@ export class ConfiguracoesController {
    */
   public async criarOpcao(req: Request, res: Response): Promise<Response> {
     try {
-      const { categoria, valor, label, ordem } = req.body;
-      if (!categoria || !valor || !label) {
-        return res.status(400).json({ error: 'Os campos categoria, valor e label são obrigatórios.' });
-      }
+      const { categoria, valor, label, ordem } =
+        (res.locals?.validated?.body as CriarOpcaoBody | undefined) ??
+        criarOpcaoBodySchema.parse(req.body ?? {});
 
       const plantaId = req.user ? resolvePlantaScope(req) : null;
       const opcao = await configuracoesService.criarOpcao(
@@ -232,8 +249,33 @@ export class ConfiguracoesController {
       );
       return res.status(201).json({ mensagem: 'Opção cadastrada com sucesso.', opcao });
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ConfigOpcaoError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error?.code === '23505') {
+        return res.status(409).json({
+          error: 'Já existe uma opção com este valor nesta categoria.',
+          code: 'CONFIG_OPCAO_DUPLICATE',
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[ConfiguracoesController] Erro ao criar opção:');
-      return res.status(400).json({ error: error.message || 'Erro ao cadastrar opção auxiliar.' });
+      return res.status(500).json({
+        error: 'Erro ao cadastrar opção auxiliar.',
+        code: 'CONFIG_OPCAO_CREATE_FAILED',
+      });
     }
   }
 
@@ -243,8 +285,13 @@ export class ConfiguracoesController {
    */
   public async atualizarOpcao(req: Request, res: Response): Promise<Response> {
     try {
-      const id = String(req.params.id);
-      const { label, ativo, ordem } = req.body;
+      const { id } =
+        (res.locals?.validated?.params as OpcaoIdParam | undefined) ??
+        opcaoIdParamSchema.parse(req.params ?? {});
+      const { label, ativo, ordem } =
+        (res.locals?.validated?.body as AtualizarOpcaoBody | undefined) ??
+        atualizarOpcaoBodySchema.parse(req.body ?? {});
+
       const plantaId = req.user ? resolvePlantaScope(req) : null;
       const opcao = await configuracoesService.atualizarOpcao(
         id,
@@ -257,8 +304,33 @@ export class ConfiguracoesController {
       );
       return res.json({ mensagem: 'Opção atualizada com sucesso.', opcao });
     } catch (error: any) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({
+          error: 'Dados de entrada inválidos.',
+          code: 'VALIDATION_ERROR',
+          detalhes: error.issues.map((issue) => ({
+            campo: issue.path.join('.') || 'body',
+            mensagem: issue.message,
+          })),
+        });
+      }
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ConfigOpcaoError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error?.code === '23505') {
+        return res.status(409).json({
+          error: 'Já existe uma opção com este valor nesta categoria.',
+          code: 'CONFIG_OPCAO_DUPLICATE',
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[ConfiguracoesController] Erro ao atualizar opção:');
-      return res.status(400).json({ error: error.message || 'Erro ao atualizar opção auxiliar.' });
+      return res.status(500).json({
+        error: 'Erro ao atualizar opção auxiliar.',
+        code: 'CONFIG_OPCAO_UPDATE_FAILED',
+      });
     }
   }
 

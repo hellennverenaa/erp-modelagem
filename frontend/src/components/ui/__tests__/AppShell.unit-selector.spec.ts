@@ -164,4 +164,40 @@ describe('AppShell — Seletor Automático de Unidade na Sidebar', () => {
 
     unmount()
   })
+
+  it('separa visibilidade de /dashboard/rbac e /dashboard/configuracoes na sidebar', async () => {
+    authStore.login('token-123', {
+      id: 'u-config',
+      nomeCompleto: 'Gestor Config',
+      usuario: 'gestor.config',
+      perfilNome: 'GESTOR_CONFIG',
+      plantaId: 'planta-1',
+      permissoes: { ADMINISTRAR_CONFIGURACOES: true },
+    })
+
+    const mountedConfig = await mountShell()
+    const linksConfig = Array.from(mountedConfig.container.querySelectorAll('a')).map((a) =>
+      a.getAttribute('href'),
+    )
+    expect(linksConfig).toContain('/dashboard/configuracoes')
+    expect(linksConfig).not.toContain('/dashboard/rbac')
+    mountedConfig.unmount()
+
+    authStore.login('token-123', {
+      id: 'u-rbac',
+      nomeCompleto: 'Gestor RBAC',
+      usuario: 'gestor.rbac',
+      perfilNome: 'GESTOR_RBAC',
+      plantaId: 'planta-1',
+      permissoes: { TELA_GESTAO_RBAC: true },
+    })
+
+    const mountedRbac = await mountShell()
+    const linksRbac = Array.from(mountedRbac.container.querySelectorAll('a')).map((a) =>
+      a.getAttribute('href'),
+    )
+    expect(linksRbac).toContain('/dashboard/rbac')
+    expect(linksRbac).not.toContain('/dashboard/configuracoes')
+    mountedRbac.unmount()
+  })
 })

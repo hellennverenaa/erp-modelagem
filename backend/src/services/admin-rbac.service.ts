@@ -1,4 +1,4 @@
-import { In, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Perfil } from '../entities/Perfil';
 import { Usuario } from '../entities/Usuario';
@@ -6,7 +6,7 @@ import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { Setor } from '../entities/Setor';
 import { Planta } from '../entities/Planta';
 import { AuditLog } from '../entities/AuditLog';
-import { PERFIL_ADMIN_AUTOMACAO, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiPermissao } from './rbac.service';
 import { carregarCatalogoRbac } from './rbac-catalog.service';
 import { cacheService } from './cache.service';
@@ -25,10 +25,15 @@ export class AdminRbacError extends Error {
 
 export interface ContextoAuditoria {
   usuarioId?: string | null;
+  perfilId?: string | null;
   plantaId?: string | null;
   ipAddress?: string | null;
   isAutomationActor: boolean;
+  isMultiPlantaActor?: boolean;
 }
+
+const PERFIS_SISTEMA_RESERVADOS = ['ADMIN', PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL];
+const PERFIS_SISTEMA_PROTEGIDOS = ['ADMIN', 'VISUALIZADOR', PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL];
 
 export interface ItemPermissaoInput {
   perfilId: string;
@@ -103,7 +108,7 @@ export class AdminRbacService {
     const perfilRepo = AppDataSource.getRepository(Perfil);
     const nome = dados.nome.replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR');
 
-    if (['ADMIN', 'ADMIN_AUTOMACAO'].includes(nome)) {
+    if (PERFIS_SISTEMA_RESERVADOS.includes(nome)) {
       throw new AdminRbacError('Esse nome é reservado a um perfil de sistema.', 409, 'PERFIL_SYSTEM_NAME_RESERVED');
     }
 
@@ -154,11 +159,21 @@ export class AdminRbacService {
       throw new AdminRbacError('Perfil não encontrado.', 404, 'PERFIL_NOT_FOUND');
     }
 
+    const isMultiPlanta = Boolean(contexto.isAutomationActor || contexto.isMultiPlantaActor);
+
     if (!contexto.isAutomationActor && perfil.nome === PERFIL_ADMIN_AUTOMACAO) {
       throw new AdminRbacError(
         'O perfil ADMIN_AUTOMACAO só pode ser administrado pela equipe de automação.',
         403,
         'RBAC_AUTOMACAO_PROFILE_PROTECTED'
+      );
+    }
+
+    if (!isMultiPlanta && perfil.nome === PERFIL_ADMIN_GLOBAL) {
+      throw new AdminRbacError(
+        'O perfil ADMIN_GLOBAL só pode ser administrado por administradores multi-planta.',
+        403,
+        'RBAC_GLOBAL_PROFILE_PROTECTED'
       );
     }
 
@@ -170,7 +185,7 @@ export class AdminRbacService {
       );
     }
 
-    if (['ADMIN', 'VISUALIZADOR', PERFIL_ADMIN_AUTOMACAO].includes(perfil.nome) && (
+    if (PERFIS_SISTEMA_PROTEGIDOS.includes(perfil.nome) && (
       (dados.nome !== undefined && dados.nome.trim().toLocaleUpperCase('pt-BR') !== perfil.nome) ||
       dados.ativo === false
     )) {
@@ -181,11 +196,24 @@ export class AdminRbacService {
       );
     }
 
+    if (!isMultiPlanta && contexto.plantaId) {
+      const usuariosOutraPlanta = await AppDataSource.getRepository(Usuario).count({
+        where: { perfilId: perfil.id, plantaId: Not(contexto.plantaId) },
+      });
+      if (usuariosOutraPlanta > 0) {
+        throw new PlantaScopeError(
+          'Não é permitido alterar ou inativar um perfil utilizado por outra unidade.',
+          403,
+          FORBIDDEN_PLANT_SCOPE_CODE,
+        );
+      }
+    }
+
     const anteriores = { nome: perfil.nome, descricao: perfil.descricao, ativo: perfil.ativo };
 
     if (dados.nome !== undefined) {
       const nome = dados.nome.replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR');
-      if (['ADMIN', 'ADMIN_AUTOMACAO', 'VISUALIZADOR'].includes(nome) && nome !== perfil.nome) {
+      if ([...PERFIS_SISTEMA_RESERVADOS, 'VISUALIZADOR'].includes(nome) && nome !== perfil.nome) {
         throw new AdminRbacError('Esse nome é reservado a um perfil de sistema.', 409, 'PERFIL_SYSTEM_NAME_RESERVED');
       }
       const duplicado = await perfilRepo.findOne({ where: { nome } });
@@ -249,6 +277,8 @@ export class AdminRbacService {
       throw new AdminRbacError('Perfil não encontrado.', 404, 'PERFIL_NOT_FOUND');
     }
 
+    const isMultiPlanta = Boolean(contexto.isAutomationActor || contexto.isMultiPlantaActor);
+
     if (!contexto.isAutomationActor && perfil.nome === PERFIL_ADMIN_AUTOMACAO) {
       throw new AdminRbacError(
         'O perfil ADMIN_AUTOMACAO só pode ser administrado pela equipe de automação.',
@@ -257,12 +287,33 @@ export class AdminRbacService {
       );
     }
 
-    if (['ADMIN', 'VISUALIZADOR', PERFIL_ADMIN_AUTOMACAO].includes(perfil.nome)) {
+    if (!isMultiPlanta && perfil.nome === PERFIL_ADMIN_GLOBAL) {
+      throw new AdminRbacError(
+        'O perfil ADMIN_GLOBAL só pode ser administrado por administradores multi-planta.',
+        403,
+        'RBAC_GLOBAL_PROFILE_PROTECTED'
+      );
+    }
+
+    if (PERFIS_SISTEMA_PROTEGIDOS.includes(perfil.nome)) {
       throw new AdminRbacError(
         `O perfil ${perfil.nome} é protegido e não pode ser excluído.`,
         409,
         'PERFIL_SYSTEM_PROTECTED'
       );
+    }
+
+    if (!isMultiPlanta && contexto.plantaId) {
+      const usuariosOutraPlanta = await AppDataSource.getRepository(Usuario).count({
+        where: { perfilId: perfil.id, plantaId: Not(contexto.plantaId) },
+      });
+      if (usuariosOutraPlanta > 0) {
+        throw new PlantaScopeError(
+          'Não é permitido excluir um perfil utilizado por outra unidade.',
+          403,
+          FORBIDDEN_PLANT_SCOPE_CODE,
+        );
+      }
     }
 
     if (!contexto.isAutomationActor && await perfilPossuiPermissao(perfil.id, 'TELA_GESTAO_RBAC')) {
@@ -311,6 +362,53 @@ export class AdminRbacService {
     return { id, nome: nomePerfil };
   }
 
+  private static async garantirOutroAdminRbacAtivo(
+    manager: EntityManager,
+    options: { excludeUserId?: string; excludePerfilIds?: string[] }
+  ): Promise<void> {
+    const qb = manager
+      .getRepository(Usuario)
+      .createQueryBuilder('u')
+      .innerJoin('u.perfil', 'p')
+      .where('u.ativo = true')
+      .andWhere('p.ativo = true')
+      .andWhere((subQb) => {
+        const subQuery = subQb
+          .subQuery()
+          .select('1')
+          .from(PerfilPermissao, 'pp')
+          .where('pp.perfilId = p.id')
+          .andWhere('pp.setorId IS NULL')
+          .andWhere('pp.acao = :acaoRbac')
+          .andWhere('pp.permitido = true')
+          .getQuery();
+        return `(p.nome = :perfilAuto OR EXISTS ${subQuery})`;
+      })
+      .setParameters({
+        acaoRbac: 'TELA_GESTAO_RBAC',
+        perfilAuto: PERFIL_ADMIN_AUTOMACAO,
+      })
+      .setLock('pessimistic_write', undefined, ['u']);
+
+    if (options.excludeUserId) {
+      qb.andWhere('u.id <> :excludeUserId', { excludeUserId: options.excludeUserId });
+    }
+    if (options.excludePerfilIds && options.excludePerfilIds.length > 0) {
+      qb.andWhere('u.perfilId NOT IN (:...excludePerfilIds)', {
+        excludePerfilIds: options.excludePerfilIds,
+      });
+    }
+
+    const adminsRestantes = await qb.select(['u.id']).getMany();
+    if (adminsRestantes.length === 0) {
+      throw new AdminRbacError(
+        'Não é possível remover o último administrador ativo com acesso à gestão de RBAC.',
+        409,
+        'RBAC_LAST_ADMIN_PROTECTED'
+      );
+    }
+  }
+
   /**
    * Atualiza permissões de forma atômica calculando dependências (edição requer visualização) e gravando auditoria.
    */
@@ -318,6 +416,7 @@ export class AdminRbacService {
     itens: ItemPermissaoInput[],
     contexto: ContextoAuditoria
   ): Promise<PerfilPermissao[]> {
+    const isMultiPlanta = Boolean(contexto.isAutomationActor || contexto.isMultiPlantaActor);
     const catalogo = await carregarCatalogoRbac();
     const byPermissionKey = new Map(itens.map((item) => [
       `${item.perfilId}|${item.setorId || ''}|${item.acao}`,
@@ -377,6 +476,39 @@ export class AdminRbacService {
         );
       }
 
+      if (!isMultiPlanta && profiles.some((profile) => profile.nome === PERFIL_ADMIN_GLOBAL)) {
+        throw new AdminRbacError(
+          'O perfil ADMIN_GLOBAL só pode ser administrado por administradores multi-planta.',
+          403,
+          'RBAC_GLOBAL_PROFILE_PROTECTED'
+        );
+      }
+
+      let actorPerfilId = contexto.perfilId ?? null;
+      if (!contexto.isAutomationActor && !actorPerfilId && contexto.usuarioId) {
+        const ator = await manager.getRepository(Usuario).findOne({
+          where: { id: contexto.usuarioId },
+          select: { id: true, perfilId: true },
+        });
+        actorPerfilId = ator?.perfilId ?? null;
+      }
+
+      if (!contexto.isAutomationActor && actorPerfilId && profileIds.includes(actorPerfilId)) {
+        throw new AdminRbacError(
+          'Não é permitido alterar as permissões do próprio perfil.',
+          403,
+          'RBAC_SELF_PERMISSION_EDIT_FORBIDDEN'
+        );
+      }
+
+      if (!isMultiPlanta && itemsToSave.some((item) => item.setorId === null)) {
+        throw new PlantaScopeError(
+          'Somente administradores multi-planta podem alterar permissões globais de perfis.',
+          403,
+          FORBIDDEN_PLANT_SCOPE_CODE,
+        );
+      }
+
       const sectorIds = [...new Set(itemsToSave.map(({ setorId }) => setorId).filter((id): id is string => !!id))];
       const setorPlantaPorId = new Map<string, string>();
       if (sectorIds.length > 0) {
@@ -385,8 +517,55 @@ export class AdminRbacService {
           throw new AdminRbacError('Um ou mais setores não existem ou estão inativos.', 404, 'SETOR_NOT_FOUND');
         }
         for (const sector of sectors) {
+          if (!isMultiPlanta && contexto.plantaId && sector.plantaId !== contexto.plantaId) {
+            throw new PlantaScopeError(
+              'Não é permitido alterar permissões de setores de outra unidade.',
+              403,
+              FORBIDDEN_PLANT_SCOPE_CODE,
+            );
+          }
           setorPlantaPorId.set(sector.id, sector.plantaId);
         }
+      }
+
+      if (!contexto.isAutomationActor && actorPerfilId) {
+        const itensConcedidos = itemsToSave.filter((item) => item.permitido);
+        if (itensConcedidos.length > 0) {
+          const permissoesAtor = await manager.getRepository(PerfilPermissao).find({
+            where: { perfilId: actorPerfilId, permitido: true },
+          });
+          const chavesAtor = new Set(
+            permissoesAtor.map((perm) => `${perm.setorId ?? ''}|${perm.acao}`),
+          );
+          for (const item of itensConcedidos) {
+            const chave = `${item.setorId ?? ''}|${item.acao}`;
+            if (!chavesAtor.has(chave)) {
+              throw new AdminRbacError(
+                `Não é permitido conceder a permissão "${item.acao}" pois seu perfil não a possui.`,
+                403,
+                'RBAC_PRIVILEGE_ESCALATION_FORBIDDEN'
+              );
+            }
+          }
+        }
+      }
+
+      const perfilIdsRevogandoRbac = [
+        ...new Set(
+          itemsToSave
+            .filter(
+              (item) =>
+                item.acao === 'TELA_GESTAO_RBAC' &&
+                item.setorId === null &&
+                item.permitido === false,
+            )
+            .map((item) => item.perfilId),
+        ),
+      ];
+      if (perfilIdsRevogandoRbac.length > 0) {
+        await this.garantirOutroAdminRbacAtivo(manager, {
+          excludePerfilIds: perfilIdsRevogandoRbac,
+        });
       }
 
       const permissionRepo = manager.getRepository(PerfilPermissao);
@@ -450,6 +629,7 @@ export class AdminRbacService {
     contexto: ContextoAuditoria,
     opcoes?: { plantaId?: string; ativo?: boolean }
   ): Promise<Usuario> {
+    const isMultiPlanta = Boolean(contexto.isAutomationActor || contexto.isMultiPlantaActor);
     const userRepo = AppDataSource.getRepository(Usuario);
     const perfilRepo = AppDataSource.getRepository(Perfil);
 
@@ -460,6 +640,14 @@ export class AdminRbacService {
 
     if (!user) {
       throw new AdminRbacError('Usuário não encontrado.', 404, 'USUARIO_NOT_FOUND');
+    }
+
+    if (contexto.usuarioId && usuarioId === contexto.usuarioId && novoPerfilId !== user.perfilId) {
+      throw new AdminRbacError(
+        'Não é permitido alterar o próprio perfil de acesso.',
+        403,
+        'RBAC_SELF_PROFILE_EDIT_FORBIDDEN'
+      );
     }
 
     if (!contexto.isAutomationActor && contexto.plantaId && user.plantaId !== contexto.plantaId) {
@@ -485,6 +673,14 @@ export class AdminRbacService {
       throw new AdminRbacError('Perfil não encontrado ou inativo.', 404, 'PERFIL_NOT_FOUND');
     }
 
+    if (!isMultiPlanta && (novoPerfil.nome === PERFIL_ADMIN_GLOBAL || user.perfil?.nome === PERFIL_ADMIN_GLOBAL)) {
+      throw new AdminRbacError(
+        'O perfil ADMIN_GLOBAL só pode ser atribuído ou alterado por administradores multi-planta.',
+        403,
+        'RBAC_GLOBAL_PROFILE_RESTRICTED'
+      );
+    }
+
     if (!contexto.isAutomationActor && novoPerfil.id !== user.perfilId) {
       const [origemTemAcessoRbac, destinoTemAcessoRbac] = await Promise.all([
         perfilPossuiPermissao(user.perfilId, 'TELA_GESTAO_RBAC'),
@@ -496,6 +692,36 @@ export class AdminRbacService {
           403,
           'RBAC_MATRIX_ACCESS_AUTOMATION_ONLY'
         );
+      }
+
+      let actorPerfilId = contexto.perfilId ?? null;
+      if (!actorPerfilId && contexto.usuarioId) {
+        const ator = await userRepo.findOne({
+          where: { id: contexto.usuarioId },
+          select: { id: true, perfilId: true },
+        });
+        actorPerfilId = ator?.perfilId ?? null;
+      }
+
+      if (actorPerfilId) {
+        const permRepo = AppDataSource.getRepository(PerfilPermissao);
+        const [permissoesAtor, permissoesDestino] = await Promise.all([
+          permRepo.find({ where: { perfilId: actorPerfilId, permitido: true } }),
+          permRepo.find({ where: { perfilId: novoPerfil.id, permitido: true } }),
+        ]);
+        const chavesAtor = new Set(
+          (permissoesAtor || []).map((perm) => `${perm.setorId ?? ''}|${perm.acao}`),
+        );
+        const possuiPermissaoSuperior = (permissoesDestino || []).some(
+          (perm) => !chavesAtor.has(`${perm.setorId ?? ''}|${perm.acao}`),
+        );
+        if (possuiPermissaoSuperior) {
+          throw new AdminRbacError(
+            'Não é permitido atribuir um perfil com permissões superiores às do seu próprio perfil.',
+            403,
+            'RBAC_PRIVILEGE_ESCALATION_FORBIDDEN'
+          );
+        }
       }
     }
 
@@ -511,6 +737,7 @@ export class AdminRbacService {
       );
     }
 
+    const perfilAnteriorNome = user.perfil?.nome;
     const anteriores = {
       perfilId: user.perfilId,
       setorId: user.setorId,
@@ -588,7 +815,21 @@ export class AdminRbacService {
       user.ativo = opcoes.ativo;
     }
 
+    const eraAdminRbac =
+      anteriores.ativo === true &&
+      (perfilAnteriorNome === PERFIL_ADMIN_AUTOMACAO ||
+        (await perfilPossuiPermissao(anteriores.perfilId, 'TELA_GESTAO_RBAC')));
+    const continuaAdminRbac =
+      user.ativo === true &&
+      (novoPerfil.nome === PERFIL_ADMIN_AUTOMACAO ||
+        (user.perfilId === anteriores.perfilId
+          ? eraAdminRbac
+          : await perfilPossuiPermissao(novoPerfil.id, 'TELA_GESTAO_RBAC')));
+
     const resultado = await AppDataSource.transaction(async (manager) => {
+      if (eraAdminRbac && !continuaAdminRbac) {
+        await this.garantirOutroAdminRbacAtivo(manager, { excludeUserId: user.id });
+      }
       const atualizado = await manager.getRepository(Usuario).save(user);
       const novos = {
         perfilId: atualizado.perfilId,

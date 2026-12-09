@@ -120,12 +120,13 @@ const visibleNavSections = computed(() => {
       ...section,
       items: section.items.filter((item) => {
         const allowed =
-          item.to === '/dashboard/rbac' || item.to === '/dashboard/configuracoes'
-            ? authStore.isAdminAutomacao.value ||
-              authStore.hasPermission(item.permission) ||
-              authStore.hasPermission('ADMINISTRAR_CONFIGURACOES') ||
-              authStore.hasPermission('TELA_GESTAO_RBAC')
-            : authStore.hasPermission(item.permission)
+          item.to === '/dashboard/rbac'
+            ? authStore.isAdminAutomacao.value || authStore.hasPermission('TELA_GESTAO_RBAC')
+            : item.to === '/dashboard/configuracoes'
+              ? authStore.isAdminAutomacao.value ||
+                authStore.hasPermission('TELA_CONFIGURACOES') ||
+                authStore.hasPermission('ADMINISTRAR_CONFIGURACOES')
+              : authStore.hasPermission(item.permission)
 
         return allowed && (!query || normalizeSearchText(item.label).includes(query))
       }),

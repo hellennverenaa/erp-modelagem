@@ -7,7 +7,9 @@ import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { Setor } from '../../entities/Setor';
 import { Planta } from '../../entities/Planta';
 import { AuditLog } from '../../entities/AuditLog';
-import { PERFIL_ADMIN_AUTOMACAO } from '../../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
+import { perfilPossuiPermissao } from '../rbac.service';
+import { PlantaScopeError } from '../../middlewares/planta-scope';
 import { cacheService } from '../cache.service';
 
 vi.mock('../../config/database', () => ({
@@ -45,8 +47,20 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
   let mockPlantaRepo: any;
   let mockAuditRepo: any;
 
+  let mockUsuarioQueryBuilder: any;
+
   beforeEach(() => {
     vi.clearAllMocks();
+
+    mockUsuarioQueryBuilder = {
+      innerJoin: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      setParameters: vi.fn().mockReturnThis(),
+      setLock: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([{ id: 'admin-remanescente' }]),
+    };
 
     mockPerfilRepo = {
       find: vi.fn(),
@@ -61,9 +75,11 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       findOne: vi.fn(),
       count: vi.fn(),
       save: vi.fn((data: any) => Promise.resolve(data)),
+      createQueryBuilder: vi.fn(() => mockUsuarioQueryBuilder),
     };
 
     mockPermissaoRepo = {
+      find: vi.fn().mockResolvedValue([]),
       findOne: vi.fn(),
       create: vi.fn((data: any) => ({ ...data, id: 'perm-mock-id' })),
       save: vi.fn((data: any) => Promise.resolve(data)),
@@ -126,9 +142,13 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
   });
 
   describe('criarPerfil', () => {
-    it('deve impedir criação de perfil com nomes reservados do sistema (ADMIN ou ADMIN_AUTOMACAO)', async () => {
+    it('deve impedir criação de perfil com nomes reservados do sistema (ADMIN, ADMIN_AUTOMACAO ou ADMIN_GLOBAL)', async () => {
       await expect(
         AdminRbacService.criarPerfil({ nome: 'admin' }, { isAutomationActor: false })
+      ).rejects.toThrow(new AdminRbacError('Esse nome é reservado a um perfil de sistema.', 409, 'PERFIL_SYSTEM_NAME_RESERVED'));
+
+      await expect(
+        AdminRbacService.criarPerfil({ nome: PERFIL_ADMIN_GLOBAL }, { isAutomationActor: true })
       ).rejects.toThrow(new AdminRbacError('Esse nome é reservado a um perfil de sistema.', 409, 'PERFIL_SYSTEM_NAME_RESERVED'));
     });
 
@@ -312,6 +332,172 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       await expect(
         AdminRbacService.atualizarPerfil('p-operador', { ativo: false }, { isAutomationActor: false })
       ).rejects.toThrow(new AdminRbacError('Reatribua os usuários deste perfil antes de desativá-lo.', 409, 'PERFIL_HAS_USERS'));
+    });
+    it('deve bloquear alteração de perfil usado em outra planta por ator local', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-op', nome: 'OPERADOR', ativo: true });
+      mockUsuarioRepo.count.mockResolvedValueOnce(2);
+
+      await expect(
+        AdminRbacService.atualizarPerfil(
+          'p-op',
+          { descricao: 'Nova desc' },
+          { plantaId: 'planta-1', isAutomationActor: false, isMultiPlantaActor: false },
+        ),
+      ).rejects.toThrow(PlantaScopeError);
+    });
+
+    it('deve bloquear edição de permissões do próprio perfil e escalação de privilégios', async () => {
+      mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-gestor', nome: 'GESTOR_LOCAL', ativo: true }]);
+
+      await expect(
+        AdminRbacService.atualizarPermissoes(
+          [{ perfilId: 'p-gestor', setorId: 'setor-1', acao: 'BIPAR_CORTE', permitido: true }],
+          {
+            usuarioId: 'usr-gestor',
+            perfilId: 'p-gestor',
+            plantaId: 'planta-1',
+            isAutomationActor: false,
+            isMultiPlantaActor: false,
+          },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RBAC_SELF_PERMISSION_EDIT_FORBIDDEN' });
+
+      mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-alvo', nome: 'OPERADOR', ativo: true }]);
+      mockSetorRepo.findBy.mockResolvedValueOnce([{ id: 'setor-1', plantaId: 'planta-1', ativo: true }]);
+      mockPermissaoRepo.find.mockResolvedValueOnce([
+        { perfilId: 'p-gestor', setorId: 'setor-1', acao: 'BIPAR_CORTE', permitido: true },
+      ]);
+
+      await expect(
+        AdminRbacService.atualizarPermissoes(
+          [{ perfilId: 'p-alvo', setorId: 'setor-1', acao: 'BIPAR_CORTE', permitido: true }],
+          {
+            usuarioId: 'usr-gestor',
+            perfilId: 'p-gestor',
+            plantaId: 'planta-1',
+            isAutomationActor: false,
+            isMultiPlantaActor: false,
+          },
+        ),
+      ).resolves.toBeDefined();
+
+      mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-alvo', nome: 'OPERADOR', ativo: true }]);
+      mockSetorRepo.findBy.mockResolvedValueOnce([{ id: 'setor-1', plantaId: 'planta-1', ativo: true }]);
+      mockPermissaoRepo.find.mockResolvedValueOnce([]);
+
+      await expect(
+        AdminRbacService.atualizarPermissoes(
+          [{ perfilId: 'p-alvo', setorId: 'setor-1', acao: 'BIPAR_CORTE', permitido: true }],
+          {
+            usuarioId: 'usr-gestor',
+            perfilId: 'p-gestor',
+            plantaId: 'planta-1',
+            isAutomationActor: false,
+            isMultiPlantaActor: false,
+          },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RBAC_PRIVILEGE_ESCALATION_FORBIDDEN' });
+    });
+
+    it('deve bloquear alteração de permissões em setor de outra planta e permissões globais por gestor local', async () => {
+      mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-alvo', nome: 'OPERADOR', ativo: true }]);
+
+      await expect(
+        AdminRbacService.atualizarPermissoes(
+          [{ perfilId: 'p-alvo', setorId: null, acao: 'CRIAR_ORDEM', permitido: true }],
+          {
+            usuarioId: 'usr-gestor',
+            perfilId: 'p-gestor',
+            plantaId: 'planta-1',
+            isAutomationActor: false,
+            isMultiPlantaActor: false,
+          },
+        ),
+      ).rejects.toThrow(PlantaScopeError);
+
+      mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-alvo', nome: 'OPERADOR', ativo: true }]);
+      mockSetorRepo.findBy.mockResolvedValueOnce([{ id: 'setor-planta-2', plantaId: 'planta-2', ativo: true }]);
+
+      await expect(
+        AdminRbacService.atualizarPermissoes(
+          [{ perfilId: 'p-alvo', setorId: 'setor-planta-2', acao: 'BIPAR_CORTE', permitido: true }],
+          {
+            usuarioId: 'usr-gestor',
+            perfilId: 'p-gestor',
+            plantaId: 'planta-1',
+            isAutomationActor: false,
+            isMultiPlantaActor: false,
+          },
+        ),
+      ).rejects.toThrow(PlantaScopeError);
+    });
+
+    it('deve bloquear atribuição de ADMIN_GLOBAL por não multi-planta, auto-edição de perfil e remoção do último admin RBAC', async () => {
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-gestor',
+        usuario: 'gestor.local',
+        perfilId: 'p-gestor',
+        perfil: { id: 'p-gestor', nome: 'GESTOR_LOCAL' },
+        plantaId: 'planta-1',
+        ativo: true,
+      });
+
+      await expect(
+        AdminRbacService.atualizarPerfilUsuario(
+          'usr-gestor',
+          'p-outro',
+          null,
+          { usuarioId: 'usr-gestor', perfilId: 'p-gestor', plantaId: 'planta-1', isAutomationActor: false },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RBAC_SELF_PROFILE_EDIT_FORBIDDEN' });
+
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-1',
+        usuario: 'maria.silva',
+        perfilId: 'p-vis',
+        perfil: { id: 'p-vis', nome: 'VISUALIZADOR' },
+        plantaId: 'planta-1',
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-global', nome: PERFIL_ADMIN_GLOBAL, ativo: true });
+
+      await expect(
+        AdminRbacService.atualizarPerfilUsuario(
+          'usr-1',
+          'p-global',
+          null,
+          {
+            usuarioId: 'usr-gestor',
+            perfilId: 'p-gestor',
+            plantaId: 'planta-1',
+            isAutomationActor: false,
+            isMultiPlantaActor: false,
+          },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RBAC_GLOBAL_PROFILE_RESTRICTED' });
+
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-ultimo-admin',
+        usuario: 'admin.unico',
+        perfilId: 'p-admin',
+        perfil: { id: 'p-admin', nome: 'ADMIN' },
+        plantaId: 'planta-1',
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-admin', nome: 'ADMIN', ativo: true });
+      vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(true);
+      mockUsuarioQueryBuilder.getMany.mockResolvedValueOnce([]);
+
+      await expect(
+        AdminRbacService.atualizarPerfilUsuario(
+          'usr-ultimo-admin',
+          'p-admin',
+          null,
+          { usuarioId: 'usr-auto', isAutomationActor: true },
+          { ativo: false },
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'RBAC_LAST_ADMIN_PROTECTED' });
+      expect(mockUsuarioQueryBuilder.setLock).toHaveBeenCalledWith('pessimistic_write', undefined, ['u']);
     });
   });
 
