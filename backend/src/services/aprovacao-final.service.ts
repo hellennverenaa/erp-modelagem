@@ -17,6 +17,7 @@ import {
   setorPertenceARotaOuCorte,
 } from './route-integrity.service';
 import { TrackingDomainError } from './tracking-state-machine.service';
+import { cacheService } from './cache.service';
 import { webSocketService } from './websocket.service';
 import { runWithPostCommit } from '../utils/post-commit';
 import { logger } from '../config/logger';
@@ -148,6 +149,7 @@ export class AprovacaoFinalService {
         });
 
         onCommit(() => {
+          void cacheService.del(`modelos:ativos:${ordem.plantaId}`);
           void triggerGeracaoDossie(dossie.id, {
             ordemTesteId: ordem.id,
             plantaId: ordem.plantaId,
@@ -372,6 +374,7 @@ export class AprovacaoFinalService {
       });
 
       onCommit(() => {
+        void cacheService.del(`modelos:ativos:${ordem.plantaId}`);
         webSocketService.emit('ordem:status', {
           ordemId: ordem.id,
           codigoBarras: ordem.codigoBarras,

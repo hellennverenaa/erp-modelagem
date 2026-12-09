@@ -229,4 +229,59 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       }),
     );
   });
+
+  it('getLotes com compact=true omite peças/rotas/rastreamentos e retorna kpis agregados reais', async () => {
+    const ordemQbMock: any = {
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
+      setParameters: vi.fn().mockReturnThis(),
+      getRawOne: vi.fn().mockResolvedValue({ total: '42', emAndamento: '30', aprovados: '10' }),
+      getManyAndCount: vi.fn().mockResolvedValue([
+        [{ id: 'ord-1', modeloId: 'mod-1', plantaId: 'planta-1', status: OrdemTesteStatus.EM_CORTE }],
+        42,
+      ]),
+    };
+    ordemQbMock.clone = vi.fn(() => ordemQbMock);
+
+    const pecaRepoMock = { find: vi.fn() };
+    const rotaRepoMock = { find: vi.fn() };
+    const rastRepoMock = { createQueryBuilder: vi.fn() };
+    const dossieRepoMock = { find: vi.fn().mockResolvedValue([]) };
+    const aprovacaoRepoMock = { find: vi.fn().mockResolvedValue([]) };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === OrdemTeste) return { createQueryBuilder: () => ordemQbMock } as any;
+      if (entity === Peca) return pecaRepoMock as any;
+      if (entity === RotaModelo) return rotaRepoMock as any;
+      if (entity === Rastreamento) return rastRepoMock as any;
+      if (entity === DossieModelo) return dossieRepoMock as any;
+      if (entity === AprovacaoFinal) return aprovacaoRepoMock as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const controller = new LotesController();
+    const req = {
+      user: { perfilId: 'perfil-op', plantaId: 'planta-1' },
+      query: { page: '1', limit: '15', compact: 'true' },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getLotes(req, res);
+
+    expect(pecaRepoMock.find).not.toHaveBeenCalled();
+    expect(rotaRepoMock.find).not.toHaveBeenCalled();
+    expect(rastRepoMock.createQueryBuilder).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total: 42,
+        kpis: { total: 42, emAndamento: 30, aprovados: 10 },
+      }),
+    );
+  });
 });

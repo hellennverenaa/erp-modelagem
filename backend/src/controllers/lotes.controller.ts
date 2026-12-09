@@ -211,15 +211,17 @@ export class LotesController {
       const limit = query.limit;
       const status = query.status;
       const ativosOnly = Boolean(query.ativosOnly);
+      const compact = Boolean(query.compact);
       const q = query.q;
 
-      const { lotes, total } = await loteQueryService.listarLotes({
+      const { lotes, total, kpis } = await loteQueryService.listarLotes({
         acessoTodasPlantas,
         plantaUsuarioId,
         page,
         limit,
         status,
         ativosOnly,
+        compact,
         q,
       });
 
@@ -233,6 +235,7 @@ export class LotesController {
           page: page || 1,
           limit: take,
           totalPages: Math.ceil(total / take),
+          kpis,
         });
       }
 

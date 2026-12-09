@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
 import { In } from 'typeorm';
-import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { Planta } from '../entities/Planta';
@@ -239,6 +238,7 @@ export class LoteCommandService {
       await garantirTicketsSetorDaOrdem(manager, ordemSalva);
 
       onCommit(() => {
+        void cacheService.del(`modelos:ativos:${ordemSalva.plantaId}`);
         webSocketService.emit('dashboard:update', { action: 'ordem:criada', ordemTesteId: ordemSalva.id }, ordemSalva.plantaId);
       });
 
@@ -259,66 +259,65 @@ export class LoteCommandService {
       throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
-    const loteRepo = AppDataSource.getRepository(OrdemTeste);
-    let lote = await loteRepo.findOne({
-      where: { id: params.id },
-    });
+    return runWithPostCommit(async (manager, onCommit) => {
+      const lote = await manager.getRepository(OrdemTeste).findOne({
+        where: { id: params.id },
+        lock: { mode: 'pessimistic_write' },
+      });
 
-    if (!lote) {
-      throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
-    }
+      if (!lote) {
+        throw new LoteCommandError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
+      }
 
-    assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
+      assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
 
-    const { status, liberadoProducao, permitirAvancoParcial, observacoes } = params;
+      const { status, liberadoProducao, permitirAvancoParcial, observacoes } = params;
 
-    if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
-      throw new LoteCommandError(
-        409,
-        'MODELAGEM_REQUIRED',
-        'A ordem só pode sair de Aguardando Modelagem após concluir a configuração de peças, Caixa Teste e rota.',
-      );
-    }
-    if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && liberadoProducao === true) {
-      throw new LoteCommandError(
-        409,
-        'MODELAGEM_REQUIRED',
-        'A liberação é concluída somente pelo fluxo de finalização da Modelagem.',
-      );
-    }
-    if (status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && lote.status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
-      throw new LoteCommandError(
-        409,
-        'MODELAGEM_STATUS_MANAGED',
-        'O estado Aguardando Modelagem é controlado pelo fluxo de configuração.',
-      );
-    }
-    if (liberadoProducao === true || (status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM)) {
-      if (lote.possuiCaixaTeste === null) {
+      if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
         throw new LoteCommandError(
           409,
-          'CAIXA_TESTE_NOT_DEFINED',
-          'A Modelagem precisa definir Caixa Teste antes de avançar o estado da ordem.',
+          'MODELAGEM_REQUIRED',
+          'A ordem só pode sair de Aguardando Modelagem após concluir a configuração de peças, Caixa Teste e rota.',
         );
       }
-      try {
-        await validatePersistedModelRoute(AppDataSource.manager, lote.modeloId, lote.plantaId, lote.rotaVersao);
-      } catch (error) {
-        if (error instanceof RouteIntegrityError) {
-          throw new LoteCommandError(409, 'ROTA_INVALIDA', `A ordem não pode avançar sem uma rota válida: ${error.message}`);
-        }
-        throw error;
+      if (lote.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && liberadoProducao === true) {
+        throw new LoteCommandError(
+          409,
+          'MODELAGEM_REQUIRED',
+          'A liberação é concluída somente pelo fluxo de finalização da Modelagem.',
+        );
       }
-    }
+      if (status === OrdemTesteStatus.AGUARDANDO_MODELAGEM && lote.status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM) {
+        throw new LoteCommandError(
+          409,
+          'MODELAGEM_STATUS_MANAGED',
+          'O estado Aguardando Modelagem é controlado pelo fluxo de configuração.',
+        );
+      }
+      if (liberadoProducao === true || (status !== undefined && status !== OrdemTesteStatus.AGUARDANDO_MODELAGEM)) {
+        if (lote.possuiCaixaTeste === null) {
+          throw new LoteCommandError(
+            409,
+            'CAIXA_TESTE_NOT_DEFINED',
+            'A Modelagem precisa definir Caixa Teste antes de avançar o estado da ordem.',
+          );
+        }
+        try {
+          await validatePersistedModelRoute(manager, lote.modeloId, lote.plantaId, lote.rotaVersao);
+        } catch (error) {
+          if (error instanceof RouteIntegrityError) {
+            throw new LoteCommandError(409, 'ROTA_INVALIDA', `A ordem não pode avançar sem uma rota válida: ${error.message}`);
+          }
+          throw error;
+        }
+      }
 
-    if (status !== undefined) lote.status = status;
-    if (liberadoProducao !== undefined) lote.liberadoProducao = liberadoProducao;
-    if (permitirAvancoParcial !== undefined) lote.permitirAvancoParcial = permitirAvancoParcial;
-    if (observacoes !== undefined) lote.observacoes = observacoes;
+      if (status !== undefined) lote.status = status;
+      if (liberadoProducao !== undefined) lote.liberadoProducao = liberadoProducao;
+      if (permitirAvancoParcial !== undefined) lote.permitirAvancoParcial = permitirAvancoParcial;
+      if (observacoes !== undefined) lote.observacoes = observacoes;
 
-    const loteParaSalvar = lote;
-    const loteAtualizado = await AppDataSource.transaction(async (manager) => {
-      const saved = await manager.getRepository(OrdemTeste).save(loteParaSalvar);
+      const saved = await manager.getRepository(OrdemTeste).save(lote);
       if (status !== undefined || liberadoProducao !== undefined) {
         let novoModeloStatus: ModeloStatus | null = null;
         if (
@@ -338,11 +337,13 @@ export class LoteCommandService {
             { id: saved.modeloId, plantaId: saved.plantaId },
             { status: novoModeloStatus },
           );
+          onCommit(() => {
+            void cacheService.del(`modelos:ativos:${saved.plantaId}`);
+          });
         }
       }
       return saved;
     });
-    return loteAtualizado;
   }
 
   public async atualizarManutencaoLote(params: {
@@ -616,7 +617,7 @@ export class LoteCommandService {
     );
 
     try {
-      return await AppDataSource.transaction(async (manager) => {
+      return await runWithPostCommit(async (manager, onCommit) => {
         await lockModelConfiguration(manager, dados.modeloId);
 
         const modeloRepo = manager.getRepository(Modelo);
@@ -714,6 +715,10 @@ export class LoteCommandService {
             status: ordemSalva.status,
             descricao: `Ordem de teste ${ordemSalva.codigoBarras} criada pelo PCP.`,
           },
+        });
+
+        onCommit(() => {
+          void cacheService.del(`modelos:ativos:${dados.plantaId}`);
         });
 
         return ordemSalva;
@@ -1002,6 +1007,7 @@ export class LoteCommandService {
       });
 
       onCommit(async () => {
+        await cacheService.del(`modelos:ativos:${atual.plantaId}`);
         await cacheService.del(`pecas:modelo:${atual.plantaId}:${atual.modeloId}`);
         await cacheService.delByPattern(`rota:${atual.modeloId}:${atual.plantaId}*`);
         webSocketService.emit('dashboard:update', { action: 'ordem:modelagem_finalizada', ordemTesteId: ordemSalva.id }, ordemSalva.plantaId);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, watch, reactive } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, reactive } from 'vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import { useKioskQueue } from '../composables/useKioskQueue'
@@ -98,6 +98,8 @@ const showRfidModal = ref(false)
 const rfidModalRef = ref<InstanceType<typeof BipagemRfidModal> | null>(null)
 const rfidCode = ref('')
 const rfidError = ref('')
+const observacaoParcial = ref('')
+const observacaoParcialError = ref('')
 let rfidErrorTimeout: any = null
 
 const loadingSetores = ref(false)
@@ -113,13 +115,22 @@ const {
 } = useBipagemCamera({
   readerElementId: 'camera-reader',
   onScanSuccess: (decodedText) => {
+    if (showRfidModal.value) {
+      rfidCode.value = decodedText
+      if (!loadingBip.value) {
+        void processarLeituraRfid()
+      }
+      return
+    }
     codigoLeitura.value = decodedText
   },
 })
 
 async function pararCamera() {
   await fecharCameraModal()
-  forcarFocoInput()
+  if (!showRfidModal.value) {
+    forcarFocoInput()
+  }
 }
 
 const {
@@ -409,8 +420,18 @@ async function submeterOcorrencia() {
 }
 
 async function processarLeituraRfid() {
+  if (loadingBip.value) return
+
   const cracha = rfidCode.value.trim()
   if (!cracha) return
+
+  const acao = acaoPendente.value
+  const observacaoTrim = observacaoParcial.value.trim()
+  if (acao === 'transferencia_parcial' && !observacaoTrim) {
+    observacaoParcialError.value = 'Informe a justificativa do recebimento parcial.'
+    return
+  }
+  observacaoParcialError.value = ''
 
   loadingBip.value = true
   try {
@@ -423,8 +444,6 @@ async function processarLeituraRfid() {
       return
     }
 
-    const acao = acaoPendente.value
-
     if (acao === 'transferencia_parcial' || acao === 'transferencia_final') {
       const declaracao = acao === 'transferencia_parcial' ? 'PARCIAL' : 'FINAL'
       const chaveIdempotencia = gerarUuidV4()
@@ -436,6 +455,7 @@ async function processarLeituraRfid() {
         declaracao,
         chaveIdempotencia,
         codigoCrachao: cracha,
+        ...(declaracao === 'PARCIAL' ? { observacao: observacaoTrim } : {}),
       }
       ultimoPayloadTransferencia.value = { ...payload }
 
@@ -544,9 +564,17 @@ async function processarLeituraRfid() {
   }
 }
 
-async function converterParaParcial() {
+async function converterParaParcial(observacao?: string) {
+  if (loadingBip.value) return
+
   if (!ultimoPayloadTransferencia.value) {
     fecharBloqueioModal()
+    return
+  }
+
+  const observacaoTrim = (observacao ?? observacaoParcial.value).trim()
+  if (!observacaoTrim) {
+    triggerToast('Informe a justificativa do recebimento parcial.', 'error')
     return
   }
 
@@ -556,6 +584,7 @@ async function converterParaParcial() {
     const payload = {
       ...ultimoPayloadTransferencia.value,
       declaracao: 'PARCIAL',
+      observacao: observacaoTrim,
       chaveIdempotencia,
     }
 
@@ -589,6 +618,8 @@ function fecharBloqueioModal() {
   showBloqueioModal.value = false
   bloqueioInfo.value = null
   ultimoPayloadTransferencia.value = null
+  observacaoParcial.value = ''
+  observacaoParcialError.value = ''
   forcarFocoInput()
 }
 
@@ -596,6 +627,8 @@ function fecharRfidModal() {
   showRfidModal.value = false
   rfidCode.value = ''
   rfidError.value = ''
+  observacaoParcial.value = ''
+  observacaoParcialError.value = ''
   if (rfidErrorTimeout) clearTimeout(rfidErrorTimeout)
   forcarFocoInput()
 }
@@ -745,12 +778,24 @@ async function processarBipagem(acao: 'entrada' | 'saida' | 'transferencia_parci
   acaoPendente.value = acao
   rfidCode.value = ''
   rfidError.value = ''
+  observacaoParcial.value = ''
+  observacaoParcialError.value = ''
   showRfidModal.value = true
   forcarFocoRfidInput()
 }
 
 // ─── 4. Watchers & Lifecycle Hooks (DECLARADOS POR ÚLTIMO) ─────────────────
-watch(codigoLeitura, async (novoCodigo) => {
+let codigoLookupDebounceTimer: ReturnType<typeof setTimeout> | null = null
+let codigoLookupAbortController: AbortController | null = null
+
+watch(codigoLeitura, (novoCodigo) => {
+  if (codigoLookupDebounceTimer) {
+    clearTimeout(codigoLookupDebounceTimer)
+    codigoLookupDebounceTimer = null
+  }
+  codigoLookupAbortController?.abort()
+  codigoLookupAbortController = null
+
   codigoTicketAtivo.value = null
   const codigo = novoCodigo.trim().toUpperCase()
   if (!codigo) {
@@ -764,54 +809,72 @@ watch(codigoLeitura, async (novoCodigo) => {
     return
   }
 
-  let loteEncontrado = lotesDisponiveis.value.find(
-    l => l.codigoBarras.toUpperCase() === codigo || l.id.toUpperCase() === codigo
-  )
+  codigoLookupDebounceTimer = setTimeout(async () => {
+    codigoLookupDebounceTimer = null
 
-  if (loteEncontrado) {
-    ordemAtiva.value = loteEncontrado
-    await carregarRotaDaOrdem(loteEncontrado)
-  } else if (
-    codigo.startsWith('LP-') ||
-    codigo.startsWith('CX-') ||
-    codigo.startsWith('TKT-') ||
-    codigo.length >= 8
-  ) {
-    try {
-      const { data } = await api.get<{ ticket: TicketSetorLookup }>(
-        `/lotes/tickets-setor/codigo/${encodeURIComponent(codigo)}`
-      )
-      const ticketLido = data.ticket
-      if (ticketLido) {
-        const lotePorTicket: OrdemTeste = {
-          id: ticketLido.ordemTesteId,
-          codigoBarras: ticketLido.ordemCodigoBarras,
-          status: ticketLido.ordemStatus,
-          possuiCaixaTeste: ticketLido.possuiCaixaTeste,
-          permitirAvancoParcial: ticketLido.permitirAvancoParcial ?? false,
-        }
-        ordemAtiva.value = lotePorTicket
-        tipoLote.value = ticketLido.tipoLote
-        selecionouSetorId.value = ticketLido.setorId
-        codigoTicketAtivo.value = ticketLido.codigoBarras
-        await carregarRotaDaOrdem(lotePorTicket)
-      }
-    } catch {
-      // Ignora silenciosamente enquanto o usuário digita
+    const loteEncontrado = lotesDisponiveis.value.find(
+      l => l.codigoBarras.toUpperCase() === codigo || l.id.toUpperCase() === codigo
+    )
+
+    if (loteEncontrado) {
+      ordemAtiva.value = loteEncontrado
+      await carregarRotaDaOrdem(loteEncontrado)
+      return
     }
-  } else {
-    ordemAtiva.value = null
-    rotaOrdemId.value = ''
-    rotaCongelada.value = false
-    ticketsDaOrdem.value = []
-    setores.value = isAdmin.value ? setoresAdmin.value : []
-    selecionouSetorId.value = ''
-    tipoLote.value = 'LOTE_PRINCIPAL'
-  }
+
+    if (
+      codigo.startsWith('LP-') ||
+      codigo.startsWith('CX-') ||
+      codigo.startsWith('TKT-') ||
+      codigo.length >= 8
+    ) {
+      const controller = new AbortController()
+      codigoLookupAbortController = controller
+      try {
+        const { data } = await api.get<{ ticket: TicketSetorLookup }>(
+          `/lotes/tickets-setor/codigo/${encodeURIComponent(codigo)}`,
+          { signal: controller.signal },
+        )
+        if (controller.signal.aborted) return
+        const ticketLido = data.ticket
+        if (ticketLido) {
+          const lotePorTicket: OrdemTeste = {
+            id: ticketLido.ordemTesteId,
+            codigoBarras: ticketLido.ordemCodigoBarras,
+            status: ticketLido.ordemStatus,
+            possuiCaixaTeste: ticketLido.possuiCaixaTeste,
+            permitirAvancoParcial: ticketLido.permitirAvancoParcial ?? false,
+          }
+          ordemAtiva.value = lotePorTicket
+          tipoLote.value = ticketLido.tipoLote
+          selecionouSetorId.value = ticketLido.setorId
+          codigoTicketAtivo.value = ticketLido.codigoBarras
+          await carregarRotaDaOrdem(lotePorTicket)
+        }
+      } catch (err: any) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') {
+          return
+        }
+        // Ignora silenciosamente enquanto o usuário digita
+      } finally {
+        if (codigoLookupAbortController === controller) {
+          codigoLookupAbortController = null
+        }
+      }
+    } else {
+      ordemAtiva.value = null
+      rotaOrdemId.value = ''
+      rotaCongelada.value = false
+      ticketsDaOrdem.value = []
+      setores.value = isAdmin.value ? setoresAdmin.value : []
+      selecionouSetorId.value = ''
+      tipoLote.value = 'LOTE_PRINCIPAL'
+    }
+  }, 400)
 }, { immediate: true })
 
 async function recarregarLotesAtivos() {
-  const resLotes = await api.get('/lotes', { params: { ativosOnly: 'true', page: 1, limit: 100 } })
+  const resLotes = await api.get('/lotes', { params: { ativosOnly: 'true', compact: 'true', page: 1, limit: 100 } })
   lotesDisponiveis.value = Array.isArray(resLotes.data) ? resLotes.data : (resLotes.data?.data || [])
 }
 
@@ -832,6 +895,19 @@ onMounted(async () => {
     loadingSetores.value = false
     forcarFocoInput()
   }
+})
+
+onUnmounted(() => {
+  if (codigoLookupDebounceTimer) {
+    clearTimeout(codigoLookupDebounceTimer)
+    codigoLookupDebounceTimer = null
+  }
+  codigoLookupAbortController?.abort()
+  codigoLookupAbortController = null
+  pecasContextoAbortController?.abort()
+  pecasContextoAbortController = null
+  if (rfidErrorTimeout) clearTimeout(rfidErrorTimeout)
+  if (toastTimeout) clearTimeout(toastTimeout)
 })
 
 </script>
@@ -1148,6 +1224,8 @@ onMounted(async () => {
       :ordem-codigo-barras="ordemAtiva?.codigoBarras"
       :acao-pendente="acaoPendente"
       v-model:rfid-code="rfidCode"
+      v-model:observacao-parcial="observacaoParcial"
+      :observacao-error="observacaoParcialError"
       :rfid-error="rfidError"
       :loading-bip="loadingBip"
       :texto-acao-pendente="getTextoAcaoPendente(acaoPendente)"

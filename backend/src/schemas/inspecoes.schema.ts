@@ -21,6 +21,8 @@ export const createInspecaoBodySchema = z
     tipoDivergencia: z.string().optional().default('QUALIDADE'),
     gravidade: z.string().optional().default('ALTA'),
     descricaoDefeito: z.string().optional().nullable(),
+    codigoCrachao: z.string().trim().min(1).max(120).optional().nullable(),
+    inspetorId: z.string().uuid({ message: 'inspetorId deve ser um UUID válido.' }).optional().nullable(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -53,6 +55,8 @@ export const getPendentesQuerySchema = z
   .object({
     plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }).optional(),
     setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }).optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
   })
   .strict();
 
@@ -67,6 +71,8 @@ export const createInspecoesBatchBodySchema = z
     tipoLote: z.nativeEnum(TipoLote),
     resultado: z.enum([ResultadoInspecao.APROVADO, ResultadoInspecao.APROVADO_CONCESSAO]),
     observacoes: z.string().optional().nullable(),
+    codigoCrachao: z.string().trim().min(1).max(120).optional().nullable(),
+    inspetorId: z.string().uuid({ message: 'inspetorId deve ser um UUID válido.' }).optional().nullable(),
   })
   .strict();
 

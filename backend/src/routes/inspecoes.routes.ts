@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { upload } from '../middlewares/upload.middleware';
 import { InspecoesController } from '../controllers/inspecoes.controller';
 import { exigirPermissao, verificarPermissaoSetor } from '../middlewares/rbac.middleware';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 import {
   createInspecaoBodySchema,
@@ -65,6 +66,7 @@ router.post(
   exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'),
   validateRequest({ body: createInspecaoBodySchema }),
   verificarPermissaoSetor('INSPECIONAR_SETOR', 'body'),
+  idempotencyMiddleware(),
   inspecoesController.createInspecao,
 );
 
@@ -85,6 +87,7 @@ router.post(
   '/batch',
   exigirPermissao('EDITAR_TELA_INSPECAO_QUALIDADE'),
   validateRequest({ body: createInspecoesBatchBodySchema }),
+  idempotencyMiddleware(),
   inspecoesController.createInspecoesBatch,
 );
 

@@ -38,6 +38,7 @@ function criarResponseMock() {
   return {
     status: vi.fn().mockReturnThis(),
     json: vi.fn().mockReturnThis(),
+    setHeader: vi.fn(),
   } as unknown as Response;
 }
 

@@ -52,9 +52,17 @@ export interface ValidarSaidaDTO {
 
 export interface CalculoSlaResult {
   tempoTotalMin: number;
+  tempoBrutoMin: number;
   tempoPausadoMin: number;
+  tempoLiquidoMin: number;
   tempoPermanenciaMin: number;
   ocorrenciasPausadoras: number;
+}
+
+export function calcularTempoLiquidoSlaMin(tempoBrutoMin: number, tempoPausadoMin: number): number {
+  const bruto = Math.max(0, Number(tempoBrutoMin) || 0);
+  const pausado = Math.min(bruto, Math.max(0, Number(tempoPausadoMin) || 0));
+  return Math.max(0, bruto - pausado);
 }
 
 export interface HandoffResult {
@@ -701,7 +709,7 @@ export class TrackingStateMachine {
     const dataSaidaMs = dataSaida.getTime();
     const diferencaBrutaMin = Math.floor(Math.max(0, dataSaidaMs - dataEntradaMs) / 60_000);
 
-    let totalMsPausados = 0;
+    const intervalos: Array<[number, number]> = [];
     for (const oc of ocorrenciasPausadoras) {
       const occStartMs = new Date(oc.dataOcorrencia).getTime();
       const occEndMs = oc.dataResolucao ? new Date(oc.dataResolucao).getTime() : dataSaidaMs;
@@ -710,17 +718,42 @@ export class TrackingStateMachine {
       const endIntersecao = Math.min(dataSaidaMs, occEndMs);
 
       if (endIntersecao > startIntersecao) {
-        totalMsPausados += endIntersecao - startIntersecao;
+        intervalos.push([startIntersecao, endIntersecao]);
       }
     }
 
+    intervalos.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+    let totalMsPausados = 0;
+    let cursorInicio = -1;
+    let cursorFim = -1;
+    for (const [inicio, fim] of intervalos) {
+      if (cursorFim === -1) {
+        cursorInicio = inicio;
+        cursorFim = fim;
+      } else if (inicio <= cursorFim) {
+        cursorFim = Math.max(cursorFim, fim);
+      } else {
+        totalMsPausados += cursorFim - cursorInicio;
+        cursorInicio = inicio;
+        cursorFim = fim;
+      }
+    }
+    if (cursorFim !== -1) {
+      totalMsPausados += cursorFim - cursorInicio;
+    }
+
     const tempoTotalMin = diferencaBrutaMin;
-    const tempoPausadoMin = Math.floor(totalMsPausados / 60_000);
-    const tempoPermanenciaMin = tempoTotalMin;
+    const tempoBrutoMin = diferencaBrutaMin;
+    const tempoPausadoMin = Math.min(tempoBrutoMin, Math.floor(totalMsPausados / 60_000));
+    const tempoLiquidoMin = calcularTempoLiquidoSlaMin(tempoBrutoMin, tempoPausadoMin);
+    const tempoPermanenciaMin = tempoBrutoMin;
 
     return {
       tempoTotalMin,
+      tempoBrutoMin,
       tempoPausadoMin,
+      tempoLiquidoMin,
       tempoPermanenciaMin,
       ocorrenciasPausadoras: ocorrenciasPausadoras.length,
     };

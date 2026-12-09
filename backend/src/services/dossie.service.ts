@@ -18,6 +18,7 @@ import path from 'path';
 import fs from 'fs';
 import { logger } from '../config/logger';
 import { documentosQueueService } from '../queues/documentos.queue';
+import { calcularTempoLiquidoSlaMin } from './tracking-state-machine.service';
 
 const tiposOcorrenciaLegiveis: Partial<Record<TipoOcorrencia, string>> = {
   [TipoOcorrencia.LIBERACAO_PARCIAL]: 'Liberação parcial',
@@ -225,10 +226,13 @@ export function generateDossieHtml(
   const rastRows = rastreamentos
     .map((r) => {
       const duracaoBruta = Number(r.tempoPermanenciaMin);
-      const pausaMin = Number(r.tempoPausadoMin ?? 0);
+      const pausaMin = Math.min(
+        Number.isFinite(duracaoBruta) ? Math.max(0, duracaoBruta) : 0,
+        Math.max(0, Number(r.tempoPausadoMin ?? 0)),
+      );
       const duracaoLiquida =
         r.tempoPermanenciaMin !== null && r.tempoPermanenciaMin !== undefined
-          ? Math.max(0, duracaoBruta - pausaMin)
+          ? calcularTempoLiquidoSlaMin(duracaoBruta, pausaMin)
           : null;
       const slaAlvoMin = resolverSlaAlvoEtapa(testOrder, r.setorId);
 

@@ -473,7 +473,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     await executarSubmissaoInspecao(inspetora)
   }
 
-  async function executarSubmissaoInspecao(_inspetora: any) {
+  async function executarSubmissaoInspecao(inspetora: any) {
     if (!opAtiva.value || !etapaSelecionada.value || !resultadoDecisao.value) return
 
     if (fotosPendentes.value.length) {
@@ -501,6 +501,8 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
           tipoLote: opAtiva.value.tipoLote || 'LOTE_PRINCIPAL',
           resultado: resultadoEnum,
           observacoes: observacaoDivergencia.value.trim() || undefined,
+          codigoCrachao: inspetora?.codigoCredencial || undefined,
+          inspetorId: inspetora?.id || undefined,
         })
         inspecaoId = resBatch?.data?.inspecoes?.[0]?.id
       } else {
@@ -513,6 +515,8 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
           resultado: resultadoEnum,
           observacoes: observacaoDivergencia.value.trim() || undefined,
           pecaId: etapa.pecaId || undefined,
+          codigoCrachao: inspetora?.codigoCredencial || undefined,
+          inspetorId: inspetora?.id || undefined,
         }
 
         if (resultadoDecisao.value === 'REPROVADO') {

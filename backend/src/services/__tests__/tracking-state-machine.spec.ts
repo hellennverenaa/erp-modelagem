@@ -689,9 +689,36 @@ describe('TrackingStateMachine - Validações e Regras de Negócio da Bipagem', 
       const sla = stateMachine.calcularSla(entrada, saida, ocorrencias);
 
       expect(sla.tempoTotalMin).toBe(60);
+      expect(sla.tempoBrutoMin).toBe(60);
       expect(sla.tempoPausadoMin).toBe(20);
+      expect(sla.tempoLiquidoMin).toBe(40);
       expect(sla.tempoPermanenciaMin).toBe(60);
       expect(sla.ocorrenciasPausadoras).toBe(1);
+    });
+
+    it('deve mesclar intervalos sobrepostos de pausa sem contar o mesmo minuto duas vezes', () => {
+      const entrada = new Date('2026-11-17T10:00:00Z');
+      const saida = new Date('2026-11-17T11:00:00Z'); // 60 min brutos
+
+      const ocorrencias: any[] = [
+        {
+          dataOcorrencia: new Date('2026-11-17T10:10:00Z'),
+          dataResolucao: new Date('2026-11-17T10:30:00Z'), // 20 min
+          interrompeSla: true,
+        },
+        {
+          dataOcorrencia: new Date('2026-11-17T10:20:00Z'),
+          dataResolucao: new Date('2026-11-17T10:40:00Z'), // sobrepõe 10 min -> união 10:10..10:40 = 30 min
+          interrompeSla: true,
+        },
+      ];
+
+      const sla = stateMachine.calcularSla(entrada, saida, ocorrencias);
+
+      expect(sla.tempoBrutoMin).toBe(60);
+      expect(sla.tempoPausadoMin).toBe(30);
+      expect(sla.tempoLiquidoMin).toBe(30);
+      expect(sla.ocorrenciasPausadoras).toBe(2);
     });
   });
 });

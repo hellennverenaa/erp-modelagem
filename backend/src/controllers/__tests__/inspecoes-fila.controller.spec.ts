@@ -42,6 +42,7 @@ function criarResponseMock() {
   return {
     status: vi.fn().mockReturnThis(),
     json: vi.fn().mockReturnThis(),
+    setHeader: vi.fn(),
   } as unknown as Response;
 }
 
@@ -348,10 +349,20 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       }),
       save: vi.fn(async (entity: any, data: any) => {
         if (entity === Inspecao) {
+          if (Array.isArray(data)) {
+            return data.map((item) => {
+              seq += 1;
+              return { ...item, id: `insp-batch-${seq}` };
+            });
+          }
           seq += 1;
           return { ...data, id: `insp-batch-${seq}` };
         }
         return data;
+      }),
+      find: vi.fn(async (entity: any) => {
+        if (entity === Rastreamento) return [rastCorte, rastCostura];
+        return [];
       }),
       findOne: vi.fn(async (_entity: any, opts: any) => {
         if (opts?.where?.setorId === setorCorteId) return rastCorte;
@@ -477,5 +488,133 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       operadorEntradaId: null,
       pecaId: null,
     });
+  });
+
+  it('getPendentes exclui ordens em status finais e suporta paginação opcional', async () => {
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+    const mockConfigOpcaoRepo = {
+      find: vi.fn().mockResolvedValue([{ id: 'opt-costura', valor: 'COSTURA' }]),
+    };
+    const mockTransicaoRepo = { find: vi.fn().mockResolvedValue([]) };
+    const mockInspecaoRepo = { find: vi.fn().mockResolvedValue([]) };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
+      if (entity === Inspecao) return mockInspecaoRepo as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+    vi.mocked(AppDataSource.manager.getRepository).mockImplementation((entity: any) => {
+      if (entity === ConfigOpcao) return mockConfigOpcaoRepo as any;
+      if (entity === TransicaoFluxo) return mockTransicaoRepo as any;
+      throw new Error(`Manager repositório não mockado: ${entity?.name}`);
+    });
+
+    qbMock.getMany.mockResolvedValue([
+      {
+        id: 'rast-1',
+        ordemTesteId: ordemId,
+        setorId: setorCosturaId,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        status: RastreamentoStatus.CONCLUIDO,
+        dataSaida: new Date('2026-12-07T10:00:00Z'),
+        setor: { id: setorCosturaId, nome: 'Costura', ativo: true, tipoOpcaoId: 'opt-costura' },
+        ordemTeste: { id: ordemId, codigoBarras: 'OP-001', plantaId: 'planta-1' },
+      },
+      {
+        id: 'rast-2',
+        ordemTesteId: '55555555-5555-4555-8555-555555555555',
+        setorId: setorCosturaId,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        status: RastreamentoStatus.CONCLUIDO,
+        dataSaida: new Date('2026-12-07T11:00:00Z'),
+        setor: { id: setorCosturaId, nome: 'Costura', ativo: true, tipoOpcaoId: 'opt-costura' },
+        ordemTeste: { id: '55555555-5555-4555-8555-555555555555', codigoBarras: 'OP-002', plantaId: 'planta-1' },
+      },
+    ]);
+
+    const req = {
+      user: { userId: 'adm-1', perfilId: 'perfil-adm', plantaId: 'planta-1' },
+      query: { page: '2', limit: '1' },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getPendentes(req, res);
+
+    expect(qbMock.andWhere).toHaveBeenCalledWith(
+      'ordemTeste.status NOT IN (:...statusFinais)',
+      expect.objectContaining({
+        statusFinais: expect.arrayContaining([OrdemTesteStatus.APROVADO, OrdemTesteStatus.REPROVADO]),
+      }),
+    );
+    expect(res.setHeader).toHaveBeenCalledWith('X-Total-Count', 2);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total: 2,
+        page: 2,
+        limit: 1,
+        totalPages: 2,
+        data: [expect.objectContaining({ id: 'rast-2' })],
+      }),
+    );
+  });
+
+  it('createInspecao resolve inspetorId real via codigoCrachao e bloqueia crachá de outra planta (403)', async () => {
+    const { Usuario } = await import('../../entities/Usuario');
+    vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+    vi.mocked(routeIntegrity.resolveEffectiveOrderRoute).mockResolvedValue({
+      etapas: [{ setorId: setorCosturaId, ordem: 1, obrigatorio: true }],
+    } as any);
+    vi.mocked(routeIntegrity.setorPertenceARotaOuCorte).mockResolvedValue(true);
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === Setor) return { find: vi.fn().mockResolvedValue([{ id: setorCosturaId, nome: 'Costura', plantaId: 'planta-1', ativo: true }]) } as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => {
+      const txManager = {
+        getRepository: vi.fn((entity: any) => {
+          if (entity === OrdemTeste) {
+            return {
+              findOne: vi.fn().mockResolvedValue({
+                id: ordemId,
+                codigoBarras: 'OP-001',
+                plantaId: 'planta-1',
+                status: OrdemTesteStatus.EM_CORTE,
+              }),
+            };
+          }
+          if (entity === Usuario) {
+            return {
+              findOne: vi.fn().mockResolvedValue({
+                id: 'inspetora-outra-planta',
+                plantaId: 'planta-2',
+                ativo: true,
+              }),
+            };
+          }
+          throw new Error(`TX Repositório não mockado: ${entity?.name}`);
+        }),
+      };
+      return cb(txManager);
+    });
+
+    const req = {
+      user: { userId: 'kiosk-user', perfilId: 'perfil-adm', plantaId: 'planta-1' },
+      body: {
+        ordemTesteId: ordemId,
+        setorId: setorCosturaId,
+        tipoInspecao: TipoInspecao.SAIDA_SETOR,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        resultado: ResultadoInspecao.APROVADO,
+        codigoCrachao: 'CRACHA-999',
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.createInspecao(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(403);
   });
 });

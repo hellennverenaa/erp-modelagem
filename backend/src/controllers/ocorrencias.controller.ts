@@ -283,7 +283,7 @@ export class OcorrenciasController {
             setorId: data.setorId,
             plantaId: ot.plantaId,
             dataSaida: IsNull(),
-            status: RastreamentoStatus.EM_PROCESSO,
+            status: In([RastreamentoStatus.EM_PROCESSO, RastreamentoStatus.EM_RETRABALHO]),
           },
           order: { createdAt: 'DESC' },
           select: { id: true, createdAt: true },
@@ -444,9 +444,42 @@ export class OcorrenciasController {
         req,
         typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
       );
+      const rawPage = req.query?.page;
+      const rawLimit = req.query?.limit;
+      const isPaginated = rawPage !== undefined || rawLimit !== undefined;
+      const page = Math.max(1, Number(rawPage) || 1);
+      const limit = Math.min(200, Math.max(1, Number(rawLimit) || 20));
+
       const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
+      const whereClause = scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined;
+
+      if (isPaginated) {
+        const [ocorrencias, total] = await ocorrenciaRepo.findAndCount({
+          where: whereClause,
+          relations: {
+            ordemTeste: { modelo: true },
+            setor: true,
+            reportadoPor: true,
+          },
+          order: { dataOcorrencia: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+        res.setHeader('X-Total-Count', total);
+        return res.json({
+          data: ocorrencias.map((oc) => ({
+            ...oc,
+            reportadoPor: toUsuarioResumoDTO(oc.reportadoPor),
+          })),
+          total,
+          page,
+          limit,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        });
+      }
+
       const ocorrencias = await ocorrenciaRepo.find({
-        where: scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined,
+        where: whereClause,
         relations: {
           ordemTeste: { modelo: true },
           setor: true,
@@ -454,6 +487,7 @@ export class OcorrenciasController {
         },
         order: { dataOcorrencia: 'DESC' }
       });
+      res.setHeader('X-Total-Count', ocorrencias.length);
       return res.json(
         ocorrencias.map((oc) => ({
           ...oc,

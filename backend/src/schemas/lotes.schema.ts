@@ -38,6 +38,7 @@ export const listarLotesQuerySchema = z
     limit: z.preprocess(emptyStringToUndefined, z.coerce.number().int().min(1).max(100).optional()),
     status: z.preprocess(emptyStringToUndefined, z.nativeEnum(OrdemTesteStatus).optional()),
     ativosOnly: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    compact: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
     q: z.preprocess(emptyStringToUndefined, z.string().trim().max(120).optional()),
     plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
   })

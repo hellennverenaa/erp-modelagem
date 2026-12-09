@@ -13,7 +13,8 @@ import { Retrabalho } from '../entities/Retrabalho';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
-import { In, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull } from 'typeorm';
+import { Usuario } from '../entities/Usuario';
 import {
   RouteIntegrityError,
   resolveEffectiveOrderRoute,
@@ -27,6 +28,7 @@ import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
 import { registrarAuditoria } from '../services/auditoria.service';
+import { STATUS_FINAIS_ORDEM } from '../services/lote-query.service';
 import { toUsuarioResumoDTO } from '../utils/usuario-dto';
 import {
   CreateInspecaoBody,
@@ -122,6 +124,66 @@ export async function resolverEscopoSetoresInspecao(
 }
 
 export class InspecoesController {
+  private resolverInspetorEfetivo = async (
+    manager: EntityManager,
+    params: {
+      reqUserId: string;
+      ordemPlantaId: string;
+      codigoCrachao?: string | null;
+      inspetorId?: string | null;
+    },
+  ): Promise<string> => {
+    const { reqUserId, ordemPlantaId, codigoCrachao, inspetorId } = params;
+
+    if (codigoCrachao && codigoCrachao.trim().length > 0) {
+      const usuarioRepo = manager.getRepository(Usuario);
+      const crachaoNormalizado = Usuario.normalizarCodigoCrachao(codigoCrachao);
+      const operador = await usuarioRepo.findOne({
+        where: [
+          { codigoCracha: crachaoNormalizado, ativo: true },
+          { rfid: crachaoNormalizado, ativo: true },
+          { codigoCrachao: crachaoNormalizado, ativo: true },
+          { codigoBarrasCracha: crachaoNormalizado, ativo: true },
+        ],
+        select: { id: true, plantaId: true, ativo: true },
+      });
+
+      if (!operador || operador.ativo === false) {
+        throw new TrackingDomainError(
+          'Crachá não cadastrado ou inspetor inativo no sistema.',
+          'CRACHA_NAO_ENCONTRADO',
+          404,
+        );
+      }
+      if (operador.plantaId && operador.plantaId !== ordemPlantaId) {
+        throw new PlantaScopeError('O crachá informado pertence a um operador de outra unidade.');
+      }
+      return operador.id;
+    }
+
+    if (inspetorId && inspetorId !== reqUserId) {
+      const usuarioRepo = manager.getRepository(Usuario);
+      const operador = await usuarioRepo.findOne({
+        where: { id: inspetorId, ativo: true },
+        select: { id: true, plantaId: true, ativo: true },
+      });
+
+      if (!operador || operador.ativo === false) {
+        throw new TrackingDomainError(
+          'Inspetor informado não encontrado ou inativo.',
+          'INSPETOR_NOT_FOUND',
+          404,
+        );
+      }
+      if (operador.plantaId && operador.plantaId !== ordemPlantaId) {
+        throw new PlantaScopeError('O inspetor informado pertence a outra unidade.');
+      }
+      return operador.id;
+    }
+
+    return reqUserId;
+  };
+
   /** Autoriza o vínculo antes de receber/gravar o multipart. */
   public validarAcessoAnexos = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     if (!req.user) {
@@ -232,8 +294,15 @@ export class InspecoesController {
         }
       }
       const escopoSetores = await resolverEscopoSetoresInspecao(req.user, queryParsed.data.setorId);
+      const { page, limit } = queryParsed.data;
+      const isPaginated = page !== undefined || limit !== undefined;
 
       if (escopoSetores.setoresPermitidos !== null && escopoSetores.setoresPermitidos.length === 0) {
+        res.setHeader('X-Total-Count', 0);
+        if (isPaginated) {
+          const take = limit ?? 20;
+          return res.json({ data: [], total: 0, page: page ?? 1, limit: take, totalPages: 1 });
+        }
         return res.json([]);
       }
 
@@ -252,7 +321,10 @@ export class InspecoesController {
             statusEmProcesso: RastreamentoStatus.EM_PROCESSO,
           },
         )
-        .andWhere('setor.ativo = TRUE');
+        .andWhere('setor.ativo = TRUE')
+        .andWhere('ordemTeste.status NOT IN (:...statusFinais)', {
+          statusFinais: STATUS_FINAIS_ORDEM,
+        });
 
       if (scopedPlantaId) {
         qb.andWhere('ordemTeste.plantaId = :plantaId', { plantaId: scopedPlantaId });
@@ -270,6 +342,11 @@ export class InspecoesController {
 
       const rastreamentos = await qb.getMany();
       if (rastreamentos.length === 0) {
+        res.setHeader('X-Total-Count', 0);
+        if (isPaginated) {
+          const take = limit ?? 20;
+          return res.json({ data: [], total: 0, page: page ?? 1, limit: take, totalPages: 1 });
+        }
         return res.json([]);
       }
 
@@ -345,6 +422,20 @@ export class InspecoesController {
         return true;
       });
 
+      res.setHeader('X-Total-Count', pendentes.length);
+      if (isPaginated) {
+        const take = limit ?? 20;
+        const currentPage = page ?? 1;
+        const offset = (currentPage - 1) * take;
+        return res.json({
+          data: pendentes.slice(offset, offset + take),
+          total: pendentes.length,
+          page: currentPage,
+          limit: take,
+          totalPages: Math.max(1, Math.ceil(pendentes.length / take)),
+        });
+      }
+
       return res.json(pendentes);
     } catch (error: any) {
       if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
@@ -395,7 +486,9 @@ export class InspecoesController {
         pecaId: bodyPecaId,
         tipoDivergencia,
         gravidade,
-        descricaoDefeito
+        descricaoDefeito,
+        codigoCrachao,
+        inspetorId: bodyInspetorId,
       } = parseResult.data;
 
       const setorIds = [setorId, ...(setorDestinoId ? [setorDestinoId] : [])];
@@ -431,6 +524,12 @@ export class InspecoesController {
         if (req.user?.setorId) {
           await resolverEscopoSetoresInspecao(req.user, setorId);
         }
+        const inspetorIdEfetivo = await this.resolverInspetorEfetivo(transactionalEntityManager, {
+          reqUserId: req.user!.userId,
+          ordemPlantaId: ordem.plantaId,
+          codigoCrachao,
+          inspetorId: bodyInspetorId,
+        });
         if (ordem.status === 'AGUARDANDO_MODELAGEM') {
           throw new TrackingDomainError(
             'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
@@ -496,7 +595,7 @@ export class InspecoesController {
         inspecao.tipoLote = tipoLote;
         inspecao.resultado = resultado;
         inspecao.observacoes = observacoes || null;
-        inspecao.inspetorId = req.user!.userId;
+        inspecao.inspetorId = inspetorIdEfetivo;
         inspecao.dataInspecao = new Date();
 
         const savedInspecao = await transactionalEntityManager.save(Inspecao, inspecao);
@@ -525,7 +624,7 @@ export class InspecoesController {
               setorId,
               tipoLote,
               aguardandoQualidade: false,
-              operadorId: req.user!.userId,
+              operadorId: inspetorIdEfetivo,
               etapasRotaAtiva: etapasRota,
               manager: transactionalEntityManager,
             });
@@ -541,7 +640,7 @@ export class InspecoesController {
         }
 
         await registrarAuditoria(transactionalEntityManager, {
-          usuarioId: req.user!.userId,
+          usuarioId: inspetorIdEfetivo,
           plantaId: ordem.plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
           acao: 'INSPECAO_REGISTRADA',
@@ -606,7 +705,7 @@ export class InspecoesController {
           divergencia.inspecaoId = savedInspecao.id;
           divergencia.pecaId = pecaId;
           divergencia.setorId = setorId;
-          divergencia.reportadoPorId = req.user!.userId;
+          divergencia.reportadoPorId = inspetorIdEfetivo;
           divergencia.descricao = descricaoDefeito || observacoes || 'Defeito de qualidade apontado em inspeção.';
           divergencia.tipoDivergencia = tipoDivergencia || 'QUALIDADE';
           divergencia.gravidade = gravidade || 'ALTA';
@@ -621,14 +720,14 @@ export class InspecoesController {
           retrabalho.pecaId = pecaId;
           retrabalho.setorOrigemId = setorId;
           retrabalho.setorDestinoId = setorDestinoId;
-          retrabalho.responsavelId = req.user!.userId;
+          retrabalho.responsavelId = inspetorIdEfetivo;
           retrabalho.descricao = descricaoDefeito || observacoes || 'Retrabalho iniciado por rejeição em inspeção.';
           retrabalho.status = 'PENDENTE';
 
           const savedRetrabalho = await transactionalEntityManager.save(Retrabalho, retrabalho);
 
           await registrarAuditoria(transactionalEntityManager, {
-            usuarioId: req.user!.userId,
+            usuarioId: inspetorIdEfetivo,
             plantaId: ordem.plantaId,
             ipAddress: req.ip || req.socket.remoteAddress || null,
             acao: 'RETRABALHO_REGISTRADO',
@@ -753,11 +852,20 @@ export class InspecoesController {
         });
       }
 
-      const { ordemTesteId, tipoInspecao, tipoLote, resultado, observacoes } = parseResult.data;
+      const { ordemTesteId, tipoInspecao, tipoLote, resultado, observacoes, codigoCrachao, inspetorId: bodyInspetorId } = parseResult.data;
       const setorIdsUnicos = [...new Set(parseResult.data.setorIds)];
 
-      for (const sId of setorIdsUnicos) {
-        await resolverEscopoSetoresInspecao(req.user, sId);
+      const escopoBatch = await resolverEscopoSetoresInspecao(req.user);
+      if (escopoBatch.setoresPermitidos !== null) {
+        const permitidosSet = new Set(escopoBatch.setoresPermitidos);
+        const setorNaoPermitido = setorIdsUnicos.find((sId) => !permitidosSet.has(sId));
+        if (setorNaoPermitido) {
+          throw new TrackingDomainError(
+            'Você não tem permissão para consultar ou inspecionar este setor.',
+            'SETOR_FORA_DO_ESCOPO',
+            403,
+          );
+        }
       }
 
       const setoresAtivos = await AppDataSource.getRepository(Setor).find({
@@ -791,6 +899,12 @@ export class InspecoesController {
         if (setoresAtivos.some((s) => s.plantaId !== undefined && s.plantaId !== ordem.plantaId)) {
           throw new PlantaScopeError('Um ou mais setores informados pertencem a outra unidade.');
         }
+        const inspetorIdEfetivo = await this.resolverInspetorEfetivo(transactionalEntityManager, {
+          reqUserId: req.user!.userId,
+          ordemPlantaId: ordem.plantaId,
+          codigoCrachao,
+          inspetorId: bodyInspetorId,
+        });
         if (ordem.status === 'AGUARDANDO_MODELAGEM') {
           throw new TrackingDomainError(
             'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
@@ -841,8 +955,8 @@ export class InspecoesController {
           }
         }
 
-        const criadas: Inspecao[] = [];
-        for (const sId of setorIdsUnicos) {
+        const agora = new Date();
+        const novasInspecoes = setorIdsUnicos.map((sId) => {
           const insp = new Inspecao();
           insp.ordemTesteId = ordemTesteId;
           insp.setorId = sId;
@@ -850,67 +964,88 @@ export class InspecoesController {
           insp.tipoLote = tipoLote;
           insp.resultado = resultado;
           insp.observacoes = observacoes || null;
-          insp.inspetorId = req.user!.userId;
-          insp.dataInspecao = new Date();
+          insp.inspetorId = inspetorIdEfetivo;
+          insp.dataInspecao = agora;
+          return insp;
+        });
 
-          const saved = await transactionalEntityManager.save(Inspecao, insp);
-          criadas.push(saved);
+        const criadas = await transactionalEntityManager.save(Inspecao, novasInspecoes);
+        const inspecaoPorSetor = new Map(criadas.map((c) => [c.setorId, c]));
 
-          const rastConcluido = await transactionalEntityManager.findOne(Rastreamento, {
-            where: {
-              ordemTesteId,
-              setorId: sId,
-              tipoLote,
-              status: RastreamentoStatus.CONCLUIDO,
-            },
-            order: { dataSaida: 'DESC', id: 'DESC' },
-          });
-          if (rastConcluido && !rastConcluido.inspecaoSaidaId) {
-            rastConcluido.inspecaoSaidaId = saved.id;
-            await transactionalEntityManager.save(Rastreamento, rastConcluido);
+        const rastreamentosConcluidos = await transactionalEntityManager.find(Rastreamento, {
+          where: {
+            ordemTesteId,
+            setorId: In(setorIdsUnicos),
+            tipoLote,
+            status: RastreamentoStatus.CONCLUIDO,
+          },
+          order: { dataSaida: 'DESC', id: 'DESC' },
+        });
+
+        const ultimoRastPorSetor = new Map<string, Rastreamento>();
+        for (const rast of rastreamentosConcluidos) {
+          if (!ultimoRastPorSetor.has(rast.setorId)) {
+            ultimoRastPorSetor.set(rast.setorId, rast);
           }
-
-          if (rastConcluido && tipoLote === TipoLote.LOTE_PRINCIPAL && !transicaoFinalBatch) {
-            const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
-              ordem,
-              setorId: sId,
-              tipoLote,
-              aguardandoQualidade: false,
-              operadorId: req.user!.userId,
-              etapasRotaAtiva: etapasRota,
-              manager: transactionalEntityManager,
-            });
-            if (transicaoFinal.transicionou) {
-              transicaoFinalBatch = {
-                ordemId: ordem.id,
-                codigoBarras: ordem.codigoBarras,
-                statusAnterior: transicaoFinal.statusAnterior,
-                statusNovo: transicaoFinal.statusNovo,
-              };
-            }
-          }
-
-          await registrarAuditoria(transactionalEntityManager, {
-            usuarioId: req.user!.userId,
-            plantaId: ordem.plantaId,
-            ipAddress: req.ip || req.socket.remoteAddress || null,
-            acao: 'INSPECAO_REGISTRADA',
-            entidadeTipo: 'inspecoes',
-            entidadeId: saved.id,
-            dadosAnteriores: null,
-            dadosNovos: {
-              ordemTesteId,
-              setorId: sId,
-              setorNome: nomePorSetor.get(sId) ?? null,
-              tipoInspecao,
-              tipoLote,
-              resultado,
-              liberaProximaEtapa: true,
-              observacoes: observacoes || null,
-              descricao: `Inspeção em lote (${resultado}) registrada na ordem ${ordem.codigoBarras} — setor ${nomePorSetor.get(sId) || sId}.`,
-            },
-          });
         }
+
+        const rastsParaAtualizar: Rastreamento[] = [];
+        for (const [sId, rastConcluido] of ultimoRastPorSetor.entries()) {
+          const inspSalva = inspecaoPorSetor.get(sId);
+          if (inspSalva && !rastConcluido.inspecaoSaidaId) {
+            rastConcluido.inspecaoSaidaId = inspSalva.id;
+            rastsParaAtualizar.push(rastConcluido);
+          }
+        }
+        if (rastsParaAtualizar.length > 0) {
+          await transactionalEntityManager.save(Rastreamento, rastsParaAtualizar);
+        }
+
+        if (ultimoRastPorSetor.size > 0 && tipoLote === TipoLote.LOTE_PRINCIPAL) {
+          const ultimoSetorId = setorIdsUnicos[setorIdsUnicos.length - 1];
+          const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
+            ordem,
+            setorId: ultimoSetorId,
+            tipoLote,
+            aguardandoQualidade: false,
+            operadorId: inspetorIdEfetivo,
+            etapasRotaAtiva: etapasRota,
+            manager: transactionalEntityManager,
+          });
+          if (transicaoFinal.transicionou) {
+            transicaoFinalBatch = {
+              ordemId: ordem.id,
+              codigoBarras: ordem.codigoBarras,
+              statusAnterior: transicaoFinal.statusAnterior,
+              statusNovo: transicaoFinal.statusNovo,
+            };
+          }
+        }
+
+        await Promise.all(
+          criadas.map((saved) =>
+            registrarAuditoria(transactionalEntityManager, {
+              usuarioId: inspetorIdEfetivo,
+              plantaId: ordem.plantaId,
+              ipAddress: req.ip || req.socket.remoteAddress || null,
+              acao: 'INSPECAO_REGISTRADA',
+              entidadeTipo: 'inspecoes',
+              entidadeId: saved.id,
+              dadosAnteriores: null,
+              dadosNovos: {
+                ordemTesteId,
+                setorId: saved.setorId,
+                setorNome: nomePorSetor.get(saved.setorId) ?? null,
+                tipoInspecao,
+                tipoLote,
+                resultado,
+                liberaProximaEtapa: true,
+                observacoes: observacoes || null,
+                descricao: `Inspeção em lote (${resultado}) registrada na ordem ${ordem.codigoBarras} — setor ${nomePorSetor.get(saved.setorId) || saved.setorId}.`,
+              },
+            }),
+          ),
+        );
 
         return { criadas, ordemPlantaId: ordem.plantaId };
       });
@@ -979,21 +1114,55 @@ export class InspecoesController {
       const querySetorId = typeof req.query?.setorId === 'string' ? req.query.setorId : undefined;
       const escopoSetores = await resolverEscopoSetoresInspecao(req.user, querySetorId);
 
+      const rawPage = req.query?.page;
+      const rawLimit = req.query?.limit;
+      const isPaginated = rawPage !== undefined || rawLimit !== undefined;
+      const page = Math.max(1, Number(rawPage) || 1);
+      const limit = Math.min(200, Math.max(1, Number(rawLimit) || 20));
+
       if (escopoSetores.setoresPermitidos !== null && escopoSetores.setoresPermitidos.length === 0) {
+        res.setHeader('X-Total-Count', 0);
+        if (isPaginated) {
+          return res.json({ data: [], total: 0, page, limit, totalPages: 1 });
+        }
         return res.json([]);
       }
 
       const divergenciaRepo = AppDataSource.getRepository(Divergencia);
+      const whereClause = {
+        ...(scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : {}),
+        ...(escopoSetores.setoresPermitidos !== null
+          ? { setorId: In(escopoSetores.setoresPermitidos) }
+          : {}),
+      };
+
+      if (isPaginated) {
+        const [divergencias, total] = await divergenciaRepo.findAndCount({
+          where: whereClause,
+          relations: { inspecao: true, peca: true, setor: true, reportadoPor: true },
+          order: { createdAt: 'DESC' },
+          skip: (page - 1) * limit,
+          take: limit,
+        });
+        res.setHeader('X-Total-Count', total);
+        return res.json({
+          data: divergencias.map((div) => ({
+            ...div,
+            reportadoPor: toUsuarioResumoDTO(div.reportadoPor),
+          })),
+          total,
+          page,
+          limit,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        });
+      }
+
       const divergencias = await divergenciaRepo.find({
-        where: {
-          ...(scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : {}),
-          ...(escopoSetores.setoresPermitidos !== null
-            ? { setorId: In(escopoSetores.setoresPermitidos) }
-            : {}),
-        },
+        where: whereClause,
         relations: { inspecao: true, peca: true, setor: true, reportadoPor: true },
         order: { createdAt: 'DESC' },
       });
+      res.setHeader('X-Total-Count', divergencias.length);
       return res.json(
         divergencias.map((div) => ({
           ...div,

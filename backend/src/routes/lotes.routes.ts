@@ -522,6 +522,7 @@ router.post(
   '/:id/veredito-final',
   exigirPermissaoVereditoFinal,
   validateRequest({ params: loteIdParamSchema, body: vereditoFinalBodySchema }),
+  idempotencyMiddleware(),
   lotesController.registrarVereditoFinal,
 );
 

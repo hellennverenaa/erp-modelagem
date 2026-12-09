@@ -78,6 +78,7 @@ export class LoteQueryService {
     limit?: number;
     status?: OrdemTesteStatus;
     ativosOnly?: boolean;
+    compact?: boolean;
     q?: string;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
@@ -91,6 +92,45 @@ export class LoteQueryService {
       .leftJoinAndSelect('ordem.planta', 'planta')
       .leftJoin('ordem.criadoPor', 'criadoPor')
       .addSelect(['criadoPor.id', 'criadoPor.nomeCompleto', 'criadoPor.usuario']);
+
+    if (params.compact) {
+      queryBuilder.select([
+        'ordem.id',
+        'ordem.modeloId',
+        'ordem.plantaId',
+        'ordem.criadoPorId',
+        'ordem.codigoBarras',
+        'ordem.dataInicio',
+        'ordem.dataFimPrevisto',
+        'ordem.dataFimReal',
+        'ordem.prioridadePcp',
+        'ordem.status',
+        'ordem.liberadoProducao',
+        'ordem.possuiCaixaTeste',
+        'ordem.permitirAvancoParcial',
+        'ordem.observacoes',
+        'ordem.slasPorSetor',
+        'ordem.rotaVersao',
+        'ordem.pecasRemanejadas',
+        'ordem.createdAt',
+        'ordem.updatedAt',
+        'modelo.id',
+        'modelo.nome',
+        'modelo.codigoProduto',
+        'modelo.referencia',
+        'modelo.status',
+        'modelo.slaCorteAutomaticoMin',
+        'marca.id',
+        'marca.nome',
+        'marca.corHex',
+        'planta.id',
+        'planta.nome',
+        'planta.codigo',
+        'criadoPor.id',
+        'criadoPor.nomeCompleto',
+        'criadoPor.usuario',
+      ]);
+    }
 
     if (params.plantaUsuarioId) {
       queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
@@ -108,6 +148,37 @@ export class LoteQueryService {
         { q: `%${params.q}%` },
       );
     }
+
+    const statusAprovados = [
+      OrdemTesteStatus.APROVADO,
+      OrdemTesteStatus.APROVACAO_CONCESSAO,
+      OrdemTesteStatus.LIBERADO_PRODUCAO,
+    ];
+    const kpiRow =
+      typeof queryBuilder.clone === 'function'
+        ? await queryBuilder
+            .clone()
+            .select('COUNT(ordem.id)', 'total')
+            .addSelect(
+              'SUM(CASE WHEN ordem.status NOT IN (:...statusFinaisKpi) THEN 1 ELSE 0 END)',
+              'emAndamento',
+            )
+            .addSelect(
+              'SUM(CASE WHEN ordem.status IN (:...statusAprovadosKpi) THEN 1 ELSE 0 END)',
+              'aprovados',
+            )
+            .setParameters({
+              statusFinaisKpi: STATUS_FINAIS_ORDEM,
+              statusAprovadosKpi: statusAprovados,
+            })
+            .getRawOne<{ total?: string | number; emAndamento?: string | number; aprovados?: string | number }>()
+        : null;
+
+    const kpis = {
+      total: Number(kpiRow?.total ?? 0),
+      emAndamento: Number(kpiRow?.emAndamento ?? 0),
+      aprovados: Number(kpiRow?.aprovados ?? 0),
+    };
 
     queryBuilder.orderBy('ordem.createdAt', 'DESC');
 
@@ -130,13 +201,13 @@ export class LoteQueryService {
       const modeloIds = [...new Set(lotes.map((l) => l.modeloId).filter(Boolean))];
 
       const [pecas, rotas, rastreamentos, dossies, aprovacoes] = await Promise.all([
-        modeloIds.length > 0
+        !params.compact && modeloIds.length > 0
           ? AppDataSource.getRepository(Peca).find({
               where: { modeloId: In(modeloIds) },
               relations: { setorCorteOpcao: true },
             })
           : Promise.resolve([]),
-        modeloIds.length > 0
+        !params.compact && modeloIds.length > 0
           ? AppDataSource.getRepository(RotaModelo).find({
               where: {
                 modeloId: In(modeloIds),
@@ -146,23 +217,25 @@ export class LoteQueryService {
               order: { ordem: 'ASC' },
             })
           : Promise.resolve([]),
-        AppDataSource.getRepository(Rastreamento)
-          .createQueryBuilder('r')
-          .leftJoinAndSelect('r.setor', 'setor')
-          .leftJoinAndSelect('r.estacao', 'estacao')
-          .leftJoin('r.operadorEntrada', 'operadorEntrada')
-          .leftJoin('r.operadorSaida', 'operadorSaida')
-          .addSelect([
-            'operadorEntrada.id',
-            'operadorEntrada.nomeCompleto',
-            'operadorEntrada.usuario',
-            'operadorSaida.id',
-            'operadorSaida.nomeCompleto',
-            'operadorSaida.usuario',
-          ])
-          .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
-          .orderBy('r.dataEntrada', 'ASC')
-          .getMany(),
+        !params.compact
+          ? AppDataSource.getRepository(Rastreamento)
+              .createQueryBuilder('r')
+              .leftJoinAndSelect('r.setor', 'setor')
+              .leftJoinAndSelect('r.estacao', 'estacao')
+              .leftJoin('r.operadorEntrada', 'operadorEntrada')
+              .leftJoin('r.operadorSaida', 'operadorSaida')
+              .addSelect([
+                'operadorEntrada.id',
+                'operadorEntrada.nomeCompleto',
+                'operadorEntrada.usuario',
+                'operadorSaida.id',
+                'operadorSaida.nomeCompleto',
+                'operadorSaida.usuario',
+              ])
+              .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
+              .orderBy('r.dataEntrada', 'ASC')
+              .getMany()
+          : Promise.resolve([]),
         AppDataSource.getRepository(DossieModelo).find({
           where: { ordemTesteId: In(ordemIds) },
           select: { id: true, ordemTesteId: true, status: true, geradoEm: true, tamanhoBytes: true },
@@ -204,9 +277,11 @@ export class LoteQueryService {
       }
 
       for (const lote of lotes) {
-        lote.rastreamentos = (rastPorOrdem.get(lote.id) ?? []).map((rast) =>
-          sanitizeRastreamentoUsuarios(rast),
-        );
+        if (!params.compact) {
+          lote.rastreamentos = (rastPorOrdem.get(lote.id) ?? []).map((rast) =>
+            sanitizeRastreamentoUsuarios(rast),
+          );
+        }
         (lote as any).criadoPor = toUsuarioResumoDTO(lote.criadoPor);
         const dossieOrdem = dossiePorOrdem.get(lote.id);
         const apOrdem = aprovacaoPorOrdem.get(lote.id);
@@ -227,7 +302,7 @@ export class LoteQueryService {
               aprovador: toUsuarioResumoDTO(apOrdem.aprovador),
             }
           : null;
-        if (lote.modelo) {
+        if (!params.compact && lote.modelo) {
           lote.modelo.pecas = pecasPorModelo.get(lote.modeloId) ?? [];
           const rotasDaPlanta = (rotasPorModelo.get(lote.modeloId) ?? []).filter(
             (rota) => rota.plantaId === lote.plantaId,
@@ -243,6 +318,7 @@ export class LoteQueryService {
     return {
       lotes: lotes.map((l) => ({ ...l, slasPorSetor: resolveOrderSlas(l) })),
       total,
+      kpis,
     };
   }
 

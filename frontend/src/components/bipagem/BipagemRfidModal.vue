@@ -12,10 +12,13 @@ defineProps<{
   rfidError: string
   loadingBip: boolean
   textoAcaoPendente: string
+  observacaoParcial?: string
+  observacaoError?: string
 }>()
 
 const emit = defineEmits<{
   (e: 'update:rfidCode', value: string): void
+  (e: 'update:observacaoParcial', value: string): void
   (e: 'confirmar'): void
   (e: 'fechar'): void
   (e: 'abrirCamera'): void
@@ -69,6 +72,28 @@ defineExpose({ focusInput })
             <strong>{{ textoAcaoPendente }}</strong>
           </p>
 
+          <div
+            v-if="acaoPendente === 'transferencia_parcial'"
+            class="field-group"
+            style="width: 100%; max-width: 360px;"
+          >
+            <label for="rfid-observacao-parcial" class="field-label">
+              Justificativa do Recebimento Parcial *
+            </label>
+            <textarea
+              id="rfid-observacao-parcial"
+              rows="2"
+              :value="observacaoParcial ?? ''"
+              :disabled="loadingBip"
+              class="parcial-textarea"
+              placeholder="Descreva o que foi recebido parcialmente e o que permanece na origem..."
+              @input="emit('update:observacaoParcial', ($event.target as HTMLTextAreaElement).value)"
+            />
+            <p v-if="observacaoError" class="parcial-error-text" role="alert">
+              {{ observacaoError }}
+            </p>
+          </div>
+
           <div class="field-group" style="width: 100%; max-width: 360px;">
             <label for="rfid-barcode-input" class="field-label">Ou bipe / digite o código do crachá:</label>
             <div class="input-action-row">
@@ -83,7 +108,8 @@ defineExpose({ focusInput })
                   class="barcode-input"
                   placeholder="Crachá / RFID..."
                   autocomplete="off"
-                  @keyup.enter="emit('confirmar')"
+                  :disabled="loadingBip"
+                  @keyup.enter="!loadingBip && emit('confirmar')"
                   @keyup.esc="!loadingBip && emit('fechar')"
                 />
               </div>
@@ -310,6 +336,43 @@ defineExpose({ focusInput })
   border-color: #2563eb;
   background: #ffffff;
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
+}
+
+.barcode-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.parcial-textarea {
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  font-family: inherit;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 0.625rem;
+  outline: none;
+  resize: vertical;
+  transition: all 0.15s ease;
+}
+
+.parcial-textarea:focus {
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.parcial-textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.parcial-error-text {
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #dc2626;
 }
 
 .btn-camera {

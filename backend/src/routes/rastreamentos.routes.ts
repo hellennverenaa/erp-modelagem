@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { RastreamentosController } from '../controllers/rastreamentos.controller';
 import { exigirPermissao, verificarPermissaoSetor } from '../middlewares/rbac.middleware';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware';
 
 const router = Router();
 const rastreamentosController = new RastreamentosController();
@@ -87,6 +88,7 @@ router.post(
   '/bipar-entrada',
   exigirPermissao('EDITAR_TELA_BIPAGEM'),
   verificarPermissaoSetor('BIPAR_ENTRADA', 'body'),
+  idempotencyMiddleware(),
   rastreamentosController.biparEntrada
 );
 
@@ -191,6 +193,7 @@ router.post(
   '/bipar-saida',
   exigirPermissao('EDITAR_TELA_BIPAGEM'),
   verificarPermissaoSetor('BIPAR_SAIDA', 'body'),
+  idempotencyMiddleware(),
   rastreamentosController.biparSaida
 );
 

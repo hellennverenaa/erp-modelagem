@@ -130,6 +130,7 @@ describe('BipagemView - Fluxo completo de Registro de Ocorrência', () => {
     const barcodeInput = container.querySelector('#input-barcode') as HTMLInputElement
     barcodeInput.value = 'OP-2026-001'
     barcodeInput.dispatchEvent(new Event('input'))
+    await new Promise((resolve) => setTimeout(resolve, 450))
     await flushPromises()
     await nextTick()
 

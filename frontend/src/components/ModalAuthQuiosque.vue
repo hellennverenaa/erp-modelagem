@@ -17,6 +17,7 @@ interface GestorUsuario {
   perfilId: string
   perfilNome: string | null
   setorId: string | null
+  codigoCredencial?: string
 }
 
 const props = defineProps<{
@@ -101,7 +102,7 @@ async function processarCredencial(codigo: string) {
     if (data?.usuario) {
       manualCode.value = ''
       scannedBuffer = ''
-      emit('sucesso', data.usuario)
+      emit('sucesso', { ...data.usuario, codigoCredencial: codigo })
     } else {
       errorMessage.value = 'Credencial inválida ou sem permissão para este setor.'
     }

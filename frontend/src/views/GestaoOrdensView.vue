@@ -207,6 +207,7 @@ const currentPage = ref(1)
 const pageSize = ref(15)
 const totalItems = ref(0)
 const totalPages = ref(1)
+const kpis = ref<{ total: number; emAndamento: number; aprovados: number } | null>(null)
 
 async function onOrdemCreated() {
   currentPage.value = 1
@@ -229,15 +230,24 @@ async function onVereditoSaved(payload: { ordem: OrdemTeste }) {
 }
 
 // ─── Computed ──────────────────────────────────────────────────
-const stats = computed(() => ({
-  total: totalItems.value,
-  emAndamento: ordens.value.filter(
-    (o) => !['APROVADO', 'APROVACAO_CONCESSAO', 'REPROVADO', 'LIBERADO_PRODUCAO'].includes(o.status)
-  ).length,
-  aprovados: ordens.value.filter((o) =>
-    ['APROVADO', 'APROVACAO_CONCESSAO', 'LIBERADO_PRODUCAO'].includes(o.status)
-  ).length,
-}))
+const stats = computed(() => {
+  if (kpis.value) {
+    return {
+      total: kpis.value.total,
+      emAndamento: kpis.value.emAndamento,
+      aprovados: kpis.value.aprovados,
+    }
+  }
+  return {
+    total: totalItems.value,
+    emAndamento: ordens.value.filter(
+      (o) => !['APROVADO', 'APROVACAO_CONCESSAO', 'REPROVADO', 'LIBERADO_PRODUCAO'].includes(o.status)
+    ).length,
+    aprovados: ordens.value.filter((o) =>
+      ['APROVADO', 'APROVACAO_CONCESSAO', 'LIBERADO_PRODUCAO'].includes(o.status)
+    ).length,
+  }
+})
 
 // ─── Controles de Busca e Paginação ────────────────────────────
 function onSearchTriggered() {
@@ -288,6 +298,7 @@ async function fetchOrdens() {
       params: {
         page: currentPage.value,
         limit: pageSize.value,
+        compact: 'true',
         ...(q ? { q } : {})
       },
       signal: controller.signal
@@ -298,11 +309,13 @@ async function fetchOrdens() {
       totalItems.value = (data as any).total || 0
       totalPages.value = (data as any).totalPages || 1
       currentPage.value = (data as any).page || 1
+      kpis.value = (data as any).kpis ?? null
     } else {
       ordens.value = Array.isArray(data) ? (data as OrdemTeste[]) : []
       const headerTotal = headers['x-total-count']
       totalItems.value = headerTotal ? Number(headerTotal) : ordens.value.length
       totalPages.value = Math.max(1, Math.ceil(totalItems.value / pageSize.value))
+      kpis.value = null
     }
 
     if (hubOrdem.value) {
