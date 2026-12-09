@@ -283,4 +283,222 @@ describe('DashboardGerencialMetrics', () => {
 
     unmount()
   })
+
+  it('emite abrir-detalhe ao clicar em todos os 7 cards da Torre de Controle e isola o clique na galeria', async () => {
+    const onAbrirDetalhe = vi.fn()
+    const onAbrirGaleria = vi.fn()
+
+    const kpiA: KpiAData = {
+      totalOrdensAtivas: 2,
+      mediaCaixaTeste: 4.5,
+      mediaLotePrincipal: 12.0,
+      grafico: [
+        {
+          ordemId: 'ord-1',
+          codigoBarras: 'OP-100',
+          tipoLote: 'LOTE_PRINCIPAL',
+          leadTimeHoras: 12,
+          modelo: 'Runner X',
+          marca: 'Fila',
+          marcaCorHex: '#2563eb',
+          dataInicio: '2026-12-01T08:00:00Z',
+          status: 'COSTURA',
+          etapaAtual: 'Costura',
+        },
+      ],
+      ordensAtivas: [
+        {
+          ordemId: 'ord-1',
+          ordemCodigo: 'OP-100',
+          modeloNome: 'Runner X',
+          marcaNome: 'Fila',
+          tipoLote: 'LOTE_PRINCIPAL',
+          setorAtual: 'Costura',
+          status: 'COSTURA',
+          dataInicio: '2026-12-01T08:00:00Z',
+        },
+      ],
+      lotesCaixaTeste: [
+        {
+          ordemId: 'ord-ct',
+          ordemCodigo: 'OP-CT1',
+          modeloNome: 'Runner X',
+          marcaNome: 'Fila',
+          leadTimeHoras: 4.5,
+          dataInicio: '2026-12-01T08:00:00Z',
+          dataFim: '2026-12-01T12:30:00Z',
+        },
+      ],
+      lotesLotePrincipal: [
+        {
+          ordemId: 'ord-1',
+          ordemCodigo: 'OP-100',
+          modeloNome: 'Runner X',
+          marcaNome: 'Fila',
+          leadTimeHoras: 12,
+          dataInicio: '2026-12-01T08:00:00Z',
+          dataFim: null,
+        },
+      ],
+    }
+
+    const kpiB: GargaloItem[] = [
+      {
+        id: 'oc-1',
+        ordemId: 'ord-1',
+        ordemCodigo: 'OP-100',
+        modeloNome: 'Runner X',
+        marcaNome: 'Fila',
+        titulo: 'Falta de componente',
+        descricao: 'Aguardando reposição',
+        tipoOcorrencia: 'FALTA_MATERIAL',
+        gravidade: 'ALTA',
+        status: 'ABERTA',
+        dataOcorrencia: '2026-12-02T10:15:00Z',
+        criadoEm: '2026-12-02T10:15:00Z',
+        setorId: 's-1',
+        setor: 'Costura',
+        setorNome: 'Costura',
+        plantaId: 'p-1',
+        planta: 'Planta Sul',
+        reportadoPor: 'Carlos',
+        responsavelNome: 'Carlos',
+        interrompeSla: true,
+        pecasAfetadas: [],
+        totalFotos: 1,
+        fotos: ['uploads/oc1.jpg'],
+        anexos: ['uploads/oc1.jpg'],
+      },
+    ]
+
+    const kpiC: KpiCData = {
+      fpyGlobal: 90,
+      totalInspecoes: 10,
+      setores: [
+        {
+          setorId: 's-1',
+          setor: 'Costura',
+          plantaId: 'p-1',
+          planta: 'Planta Sul',
+          totalInspecoes: 10,
+          aprovadasPrimeira: 9,
+          fpyPercentual: 90,
+        },
+      ],
+      inspecoes: [
+        {
+          id: 'insp-1',
+          ordemId: 'ord-1',
+          ordemCodigo: 'OP-100',
+          modeloNome: 'Runner X',
+          marcaNome: 'Fila',
+          setorId: 's-1',
+          setorNome: 'Costura',
+          resultado: 'APROVADO',
+          inspetoraNome: 'Ana',
+          dataInspecao: '2026-12-02T11:00:00Z',
+        },
+      ],
+    }
+
+    const kpiD: KpiDData = {
+      totalRetrabalhos: 1,
+      setores: [
+        {
+          setorId: 's-2',
+          setorOrigem: 'Montagem',
+          plantaId: 'p-1',
+          planta: 'Planta Sul',
+          totalRetrabalhos: 1,
+          tempoMedioMin: 25,
+          tiposDivergencia: 'Descolamento',
+          percentualDoTotal: 100,
+        },
+      ],
+      casos: [
+        {
+          id: 'rt-1',
+          ordemId: 'ord-1',
+          ordemCodigo: 'OP-100',
+          modeloNome: 'Runner X',
+          marcaNome: 'Fila',
+          setorOrigemId: 's-2',
+          setorOrigemNome: 'Montagem',
+          motivo: 'Descolamento',
+          pecaNome: 'SOLADO',
+          dataHora: '2026-12-02T14:00:00Z',
+          tempoMin: 25,
+          status: 'CONCLUIDO',
+        },
+      ],
+    }
+
+    const { container, unmount } = mountMetrics({
+      kpiA,
+      kpiB,
+      kpiC,
+      kpiD,
+      'onAbrir-detalhe': onAbrirDetalhe,
+      'onAbrir-galeria': onAbrirGaleria,
+    })
+
+    // 1. WIP Total
+    ;(container.querySelector('section[aria-label="WIP Total"]') as HTMLElement)?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tipo: 'wip', totalOrdensAtivas: 2 }),
+    )
+
+    // 2. Lead Time Caixa Teste
+    ;(container.querySelector('section[aria-label="Lead Time Caixa Teste"]') as HTMLElement)?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tipo: 'lead_time_caixa_teste', mediaHoras: 4.5 }),
+    )
+
+    // 3. Lead Time Lote Principal
+    ;(container.querySelector('section[aria-label="Lead Time Lote Principal"]') as HTMLElement)?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tipo: 'lead_time_lote_principal', mediaHoras: 12 }),
+    )
+
+    // 4. Variação do Lead Time (barra)
+    ;(container.querySelector('ul[aria-label="Lead time por modelo"] button') as HTMLElement)?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tipo: 'variacao_lead_time',
+        item: expect.objectContaining({ codigoBarras: 'OP-100' }),
+      }),
+    )
+
+    // 5. Saúde Operacional (clique na foto não abre detalhe; clique no card abre detalhe)
+    const countBeforePhoto = onAbrirDetalhe.mock.calls.length
+    ;(container.querySelector('button[aria-label*="fotos da ocorrência"]') as HTMLElement)?.click()
+    expect(onAbrirGaleria).toHaveBeenCalledWith(['uploads/oc1.jpg'])
+    expect(onAbrirDetalhe.mock.calls.length).toBe(countBeforePhoto)
+
+    ;(container.querySelector('section[aria-label="Saúde Operacional"] article') as HTMLElement)?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tipo: 'ocorrencia',
+        ocorrencia: expect.objectContaining({ id: 'oc-1', ordemCodigo: 'OP-100' }),
+      }),
+    )
+
+    // 6. First Pass Yield (FPY)
+    ;(container.querySelector('section[aria-label="First Pass Yield"]') as HTMLElement)?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tipo: 'fpy', fpyGlobal: 90, totalInspecoes: 10 }),
+    )
+
+    // 7. Distribuição dos Retrabalhos (item de setor)
+    const retrabalhoItem = container.querySelector('section[aria-label="Distribuição dos retrabalhos por setor de origem"] [role="button"]') as HTMLElement
+    retrabalhoItem?.click()
+    expect(onAbrirDetalhe).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tipo: 'retrabalho',
+        setorFiltro: expect.objectContaining({ setorOrigem: 'Montagem' }),
+      }),
+    )
+
+    unmount()
+  })
 })

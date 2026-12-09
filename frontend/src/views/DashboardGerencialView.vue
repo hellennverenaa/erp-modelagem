@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { io } from 'socket.io-client'
 import api, { getApiOrigin, getApiSocketPath, getSelectedPlantaId } from '../api/axios'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
-import type { DashboardFilterOptions, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, RetrabalhoSetor } from '../types/dashboardGerencial'
+import DashboardDetailModal from '../components/DashboardDetailModal.vue'
+import type { DashboardDetailModalPayload, DashboardFilterOptions, FpyInspecaoDetalhe, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, LeadTimeLoteDetalhe, RetrabalhoCasoDetalhe, RetrabalhoSetor, WipOrdemItem } from '../types/dashboardGerencial'
 import {
   Image as ImageIcon,
   X,
@@ -73,10 +75,12 @@ const kpiD = ref<KpiDData>({
   setores: []
 })
 
-// Modal Galeria de Fotos
+// Modal Galeria de Fotos & Modal Detalhes
+const router = useRouter()
 const modalGaleriaFotos = ref<string[] | null>(null)
 const fotoIndexAtiva = ref(0)
 const modalGaleriaDialogRef = ref<HTMLElement | null>(null)
+const detailModalPayload = ref<DashboardDetailModalPayload | null>(null)
 let lastFocusedElement: HTMLElement | null = null
 
 // Controle de rede e debounce para WebSocket
@@ -189,31 +193,75 @@ async function fetchKpis() {
       mediaCaixaTeste: raw.kpiA?.mediaCaixaTeste ?? 0,
       mediaLotePrincipal: raw.kpiA?.mediaLotePrincipal ?? 0,
       grafico: (raw.kpiA?.grafico ?? []).map((g: any) => ({
+        ordemId: g.ordemId ?? null,
         codigoBarras: g.codigoBarras ?? '',
         tipoLote: g.tipoLote ?? '',
         leadTimeHoras: g.leadTimeHoras ?? 0,
         modelo: g.modelo ?? '',
         marca: g.marca ?? '',
         marcaCorHex: g.marcaCorHex ?? null,
-        dataInicio: g.dataInicio ?? ''
+        dataInicio: g.dataInicio ?? '',
+        status: g.status ?? undefined,
+        etapaAtual: g.etapaAtual ?? undefined
+      })),
+      ordensAtivas: (raw.kpiA?.ordensAtivas ?? []).map((o: any): WipOrdemItem => ({
+        ordemId: o.ordemId ?? '',
+        ordemCodigo: o.ordemCodigo ?? 'N/A',
+        modeloNome: o.modeloNome ?? 'N/A',
+        marcaNome: o.marcaNome ?? 'N/A',
+        marcaCorHex: o.marcaCorHex ?? null,
+        tipoLote: o.tipoLote ?? 'LOTE_PRINCIPAL',
+        setorAtual: o.setorAtual ?? 'Aguardando entrada',
+        status: o.status ?? 'EM_ANDAMENTO',
+        dataInicio: o.dataInicio ?? ''
+      })),
+      lotesCaixaTeste: (raw.kpiA?.lotesCaixaTeste ?? []).map((l: any): LeadTimeLoteDetalhe => ({
+        ordemId: l.ordemId ?? '',
+        ordemCodigo: l.ordemCodigo ?? 'N/A',
+        modeloNome: l.modeloNome ?? 'N/A',
+        marcaNome: l.marcaNome ?? 'N/A',
+        marcaCorHex: l.marcaCorHex ?? null,
+        leadTimeHoras: l.leadTimeHoras ?? 0,
+        dataInicio: l.dataInicio ?? '',
+        dataFim: l.dataFim ?? null
+      })),
+      lotesLotePrincipal: (raw.kpiA?.lotesLotePrincipal ?? []).map((l: any): LeadTimeLoteDetalhe => ({
+        ordemId: l.ordemId ?? '',
+        ordemCodigo: l.ordemCodigo ?? 'N/A',
+        modeloNome: l.modeloNome ?? 'N/A',
+        marcaNome: l.marcaNome ?? 'N/A',
+        marcaCorHex: l.marcaCorHex ?? null,
+        leadTimeHoras: l.leadTimeHoras ?? 0,
+        dataInicio: l.dataInicio ?? '',
+        dataFim: l.dataFim ?? null
       }))
     }
 
     kpiB.value = (raw.kpiB ?? []).map((b: any) => ({
       id: b.id ?? '',
+      ordemId: b.ordemId ?? null,
+      ordemCodigo: b.ordemCodigo ?? 'N/A',
+      modeloNome: b.modeloNome ?? 'N/A',
+      marcaNome: b.marcaNome ?? 'N/A',
       titulo: b.titulo ?? '',
       descricao: b.descricao ?? '',
       tipoOcorrencia: b.tipoOcorrencia ?? '',
       gravidade: b.gravidade ?? 'BAIXA',
       status: b.status ?? '',
       dataOcorrencia: b.dataOcorrencia ?? '',
+      criadoEm: b.criadoEm ?? b.dataOcorrencia ?? '',
       setorId: b.setorId ?? '',
       setor: b.setor ?? 'N/A',
+      setorNome: b.setorNome ?? b.setor ?? 'N/A',
       plantaId: b.plantaId ?? null,
       planta: b.planta ?? 'N/A',
       reportadoPor: b.reportadoPor ?? 'N/A',
+      responsavelNome: b.responsavelNome ?? b.reportadoPor ?? 'N/A',
+      interrompeSla: Boolean(b.interrompeSla),
+      pecasAfetadas: Array.isArray(b.pecasAfetadas) ? b.pecasAfetadas : [],
       totalFotos: b.totalFotos ?? 0,
-      fotos: b.fotos ?? []
+      fotos: b.fotos ?? [],
+      anexos: b.anexos ?? b.fotos ?? []
     }))
 
     kpiC.value = {
@@ -227,6 +275,18 @@ async function fetchKpis() {
         totalInspecoes: s.totalInspecoes ?? 0,
         aprovadasPrimeira: s.aprovadasPrimeira ?? 0,
         fpyPercentual: s.fpyPercentual ?? 0
+      })),
+      inspecoes: (raw.kpiC?.inspecoes ?? []).map((i: any): FpyInspecaoDetalhe => ({
+        id: i.id ?? '',
+        ordemId: i.ordemId ?? null,
+        ordemCodigo: i.ordemCodigo ?? 'N/A',
+        modeloNome: i.modeloNome ?? 'N/A',
+        marcaNome: i.marcaNome ?? 'N/A',
+        setorId: i.setorId ?? '',
+        setorNome: i.setorNome ?? 'N/A',
+        resultado: i.resultado ?? '',
+        inspetoraNome: i.inspetoraNome ?? 'N/A',
+        dataInspecao: i.dataInspecao ?? ''
       }))
     }
 
@@ -241,6 +301,20 @@ async function fetchKpis() {
         tempoMedioMin: d.tempoMedioMin == null ? null : Number(d.tempoMedioMin),
         tiposDivergencia: d.tiposDivergencia ?? '',
         percentualDoTotal: d.percentualDoTotal ?? 0
+      })),
+      casos: (raw.kpiD?.casos ?? []).map((c: any): RetrabalhoCasoDetalhe => ({
+        id: c.id ?? '',
+        ordemId: c.ordemId ?? null,
+        ordemCodigo: c.ordemCodigo ?? 'N/A',
+        modeloNome: c.modeloNome ?? 'N/A',
+        marcaNome: c.marcaNome ?? 'N/A',
+        setorOrigemId: c.setorOrigemId ?? '',
+        setorOrigemNome: c.setorOrigemNome ?? 'N/A',
+        motivo: c.motivo ?? 'Não especificado',
+        pecaNome: c.pecaNome ?? 'Lote geral',
+        dataHora: c.dataHora ?? '',
+        tempoMin: c.tempoMin == null ? null : Number(c.tempoMin),
+        status: c.status ?? 'PENDENTE'
       }))
     }
     hasSuccessfulFetch.value = true
@@ -339,17 +413,38 @@ function fecharGaleria() {
   lastFocusedElement = null
 }
 
+function abrirDetalhe(payload: DashboardDetailModalPayload) {
+  detailModalPayload.value = payload
+}
+
+function fecharDetalhe() {
+  detailModalPayload.value = null
+}
+
+function irParaOrdem(destino: { ordemId?: string | null; ordemCodigo: string }) {
+  detailModalPayload.value = null
+  const query = destino.ordemCodigo && destino.ordemCodigo !== 'N/A' ? { busca: destino.ordemCodigo } : {}
+  void router.push({ name: 'ordens', query })
+}
+
 function handleModalKeydown(event: KeyboardEvent) {
-  if (!modalGaleriaFotos.value) return
-  if (event.key === 'Escape') {
+  if (modalGaleriaFotos.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      fecharGaleria()
+    } else if (event.key === 'ArrowLeft' && modalGaleriaFotos.value.length > 1) {
+      event.preventDefault()
+      fotoAnterior()
+    } else if (event.key === 'ArrowRight' && modalGaleriaFotos.value.length > 1) {
+      event.preventDefault()
+      fotoProxima()
+    }
+    return
+  }
+
+  if (detailModalPayload.value && event.key === 'Escape') {
     event.preventDefault()
-    fecharGaleria()
-  } else if (event.key === 'ArrowLeft' && modalGaleriaFotos.value.length > 1) {
-    event.preventDefault()
-    fotoAnterior()
-  } else if (event.key === 'ArrowRight' && modalGaleriaFotos.value.length > 1) {
-    event.preventDefault()
-    fotoProxima()
+    fecharDetalhe()
   }
 }
 
@@ -628,6 +723,15 @@ onUnmounted(() => {
         :format-hour="formatHour"
         :format-date="formatDate"
         @abrir-galeria="abrirGaleria"
+        @abrir-detalhe="abrirDetalhe"
+      />
+
+      <DashboardDetailModal
+        :payload="detailModalPayload"
+        :format-hour="formatHour"
+        @fechar="fecharDetalhe"
+        @abrir-galeria="abrirGaleria"
+        @ir-para-ordem="irParaOrdem"
       />
 
       <!-- ══════════════════════════════════════════════════════════════ -->

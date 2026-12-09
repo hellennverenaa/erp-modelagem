@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Plus,
   RefreshCw,
@@ -35,6 +35,7 @@ interface Toast {
 }
 
 // ─── Estado Reativo ────────────────────────────────────────────
+const route = useRoute()
 const router = useRouter()
 const ordens = ref<OrdemTeste[]>([])
 const modelos = computed<Modelo[]>(() => (configStore.modelos.value || []) as Modelo[])
@@ -359,6 +360,9 @@ function initWebSocket() {
 }
 
 onMounted(async () => {
+  if (typeof route.query.busca === 'string' && route.query.busca.trim()) {
+    searchQuery.value = route.query.busca.trim()
+  }
   await Promise.all([fetchOrdens(), fetchDropdownData()])
   initWebSocket()
 })

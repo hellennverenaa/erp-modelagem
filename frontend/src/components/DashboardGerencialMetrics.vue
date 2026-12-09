@@ -12,13 +12,18 @@ import {
   Timer
 } from '@lucide/vue'
 import type {
+  DashboardDetailModalPayload,
+  FpyInspecaoDetalhe,
   FpySetor,
   GargaloItem,
   KpiAData,
   KpiCData,
   KpiDData,
   LeadTimeItem,
-  RetrabalhoSetor
+  LeadTimeLoteDetalhe,
+  RetrabalhoCasoDetalhe,
+  RetrabalhoSetor,
+  WipOrdemItem
 } from '../types/dashboardGerencial'
 
 const props = defineProps<{
@@ -37,6 +42,7 @@ const FPY_META_PERCENTUAL = 95
 
 const emit = defineEmits<{
   (event: 'abrir-galeria', fotos: string[]): void
+  (event: 'abrir-detalhe', payload: DashboardDetailModalPayload): void
 }>()
 
 function toSafeNumber(value: unknown, fallback = 0): number {
@@ -79,40 +85,97 @@ const safeGrafico = computed<LeadTimeItem[]>(() => {
   return rawList
     .filter((item): item is LeadTimeItem => Boolean(item && typeof item === 'object'))
     .map(item => ({
+      ordemId: item?.ordemId ?? null,
       codigoBarras: String(item?.codigoBarras ?? ''),
       tipoLote: String(item?.tipoLote ?? ''),
       leadTimeHoras: toSafeNonNegative(item?.leadTimeHoras),
       modelo: String(item?.modelo ?? ''),
       marca: String(item?.marca ?? ''),
       marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
+      dataInicio: String(item?.dataInicio ?? ''),
+      status: item?.status ? String(item.status) : undefined,
+      etapaAtual: item?.etapaAtual ? String(item.etapaAtual) : undefined
+    }))
+})
+
+const safeOrdensAtivas = computed<WipOrdemItem[]>(() => {
+  const rawList = Array.isArray(props.kpiA?.ordensAtivas) ? props.kpiA.ordensAtivas : []
+  return rawList
+    .filter((item): item is WipOrdemItem => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      ordemId: String(item?.ordemId ?? `wip-${idx}`),
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
+      tipoLote: String(item?.tipoLote ?? 'LOTE_PRINCIPAL'),
+      setorAtual: String(item?.setorAtual ?? 'Aguardando entrada'),
+      status: String(item?.status ?? 'EM_ANDAMENTO'),
       dataInicio: String(item?.dataInicio ?? '')
     }))
 })
+
+function sanitizeLotesDetalhe(rawList: unknown): LeadTimeLoteDetalhe[] {
+  if (!Array.isArray(rawList)) return []
+  return rawList
+    .filter((item): item is LeadTimeLoteDetalhe => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      ordemId: String(item?.ordemId ?? `lote-${idx}`),
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
+      leadTimeHoras: toSafeNonNegative(item?.leadTimeHoras),
+      dataInicio: String(item?.dataInicio ?? ''),
+      dataFim: item?.dataFim ? String(item.dataFim) : null
+    }))
+}
+
+const safeLotesCaixaTeste = computed<LeadTimeLoteDetalhe[]>(() => sanitizeLotesDetalhe(props.kpiA?.lotesCaixaTeste))
+const safeLotesLotePrincipal = computed<LeadTimeLoteDetalhe[]>(() => sanitizeLotesDetalhe(props.kpiA?.lotesLotePrincipal))
 
 const safeKpiB = computed<GargaloItem[]>(() => {
   const rawList = Array.isArray(props.kpiB) ? props.kpiB : []
   return rawList
     .filter((item): item is GargaloItem => Boolean(item && typeof item === 'object'))
-    .map((item, idx) => ({
-      id: String(item?.id ?? `oc-${idx}`),
-      titulo: String(item?.titulo ?? 'Ocorrência sem título'),
-      descricao: String(item?.descricao ?? ''),
-      tipoOcorrencia: String(item?.tipoOcorrencia ?? ''),
-      gravidade: String(item?.gravidade ?? 'BAIXA'),
-      status: String(item?.status ?? ''),
-      dataOcorrencia: String(item?.dataOcorrencia ?? ''),
-      setorId: String(item?.setorId ?? ''),
-      setor: String(item?.setor ?? 'N/A'),
-      plantaId: item?.plantaId ?? null,
-      planta: String(item?.planta ?? 'N/A'),
-      reportadoPor: String(item?.reportadoPor ?? 'N/A'),
-      interrompeSla: Boolean(item?.interrompeSla),
-      pecasAfetadas: Array.isArray(item?.pecasAfetadas)
-        ? item.pecasAfetadas.filter((p): p is NonNullable<GargaloItem['pecasAfetadas']>[number] => Boolean(p && typeof p === 'object'))
-        : [],
-      totalFotos: toSafeNonNegative(item?.totalFotos),
-      fotos: Array.isArray(item?.fotos) ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0) : []
-    }))
+    .map((item, idx) => {
+      const fotos = Array.isArray(item?.fotos)
+        ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0)
+        : []
+      const anexos = Array.isArray(item?.anexos)
+        ? item.anexos.filter((f): f is string => typeof f === 'string' && f.length > 0)
+        : fotos
+      const setorNome = String(item?.setorNome ?? item?.setor ?? 'N/A')
+      const responsavelNome = String(item?.responsavelNome ?? item?.reportadoPor ?? 'N/A')
+      return {
+        id: String(item?.id ?? `oc-${idx}`),
+        ordemId: item?.ordemId ?? null,
+        ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+        modeloNome: String(item?.modeloNome ?? 'N/A'),
+        marcaNome: String(item?.marcaNome ?? 'N/A'),
+        titulo: String(item?.titulo ?? 'Ocorrência sem título'),
+        descricao: String(item?.descricao ?? ''),
+        tipoOcorrencia: String(item?.tipoOcorrencia ?? ''),
+        gravidade: String(item?.gravidade ?? 'BAIXA'),
+        status: String(item?.status ?? ''),
+        dataOcorrencia: String(item?.dataOcorrencia ?? ''),
+        criadoEm: String(item?.criadoEm ?? item?.dataOcorrencia ?? ''),
+        setorId: String(item?.setorId ?? ''),
+        setor: setorNome,
+        setorNome,
+        plantaId: item?.plantaId ?? null,
+        planta: String(item?.planta ?? 'N/A'),
+        reportadoPor: responsavelNome,
+        responsavelNome,
+        interrompeSla: Boolean(item?.interrompeSla),
+        pecasAfetadas: Array.isArray(item?.pecasAfetadas)
+          ? item.pecasAfetadas.filter((p): p is NonNullable<GargaloItem['pecasAfetadas']>[number] => Boolean(p && typeof p === 'object'))
+          : [],
+        totalFotos: toSafeNonNegative(item?.totalFotos),
+        fotos,
+        anexos
+      }
+    })
 })
 
 const safeKpiC = computed<KpiCData>(() => {
@@ -132,7 +195,23 @@ const safeKpiC = computed<KpiCData>(() => {
       fpyPercentual: Math.min(100, toSafeNonNegative(s?.fpyPercentual))
     }))
 
-  return { fpyGlobal, totalInspecoes, setores }
+  const rawInspecoes = Array.isArray(props.kpiC?.inspecoes) ? props.kpiC.inspecoes : []
+  const inspecoes: FpyInspecaoDetalhe[] = rawInspecoes
+    .filter((item): item is FpyInspecaoDetalhe => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item?.id ?? `insp-${idx}`),
+      ordemId: item?.ordemId ?? null,
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      setorId: String(item?.setorId ?? ''),
+      setorNome: String(item?.setorNome ?? 'N/A'),
+      resultado: String(item?.resultado ?? ''),
+      inspetoraNome: String(item?.inspetoraNome ?? 'N/A'),
+      dataInspecao: String(item?.dataInspecao ?? '')
+    }))
+
+  return { fpyGlobal, totalInspecoes, setores, inspecoes }
 })
 
 const safeKpiD = computed<KpiDData>(() => {
@@ -151,7 +230,25 @@ const safeKpiD = computed<KpiDData>(() => {
       percentualDoTotal: Math.min(100, toSafeNonNegative(d?.percentualDoTotal))
     }))
 
-  return { totalRetrabalhos, setores }
+  const rawCasos = Array.isArray(props.kpiD?.casos) ? props.kpiD.casos : []
+  const casos: RetrabalhoCasoDetalhe[] = rawCasos
+    .filter((item): item is RetrabalhoCasoDetalhe => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item?.id ?? `rt-${idx}`),
+      ordemId: item?.ordemId ?? null,
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      setorOrigemId: String(item?.setorOrigemId ?? ''),
+      setorOrigemNome: String(item?.setorOrigemNome ?? 'N/A'),
+      motivo: String(item?.motivo ?? 'Não especificado'),
+      pecaNome: String(item?.pecaNome ?? 'Lote geral'),
+      dataHora: String(item?.dataHora ?? ''),
+      tempoMin: item?.tempoMin === null || item?.tempoMin === undefined ? null : toSafeNonNegative(item.tempoMin),
+      status: String(item?.status ?? 'PENDENTE')
+    }))
+
+  return { totalRetrabalhos, setores, casos }
 })
 
 const leadTimeMaxValue = computed(() => {
@@ -226,6 +323,66 @@ const activeLeadTime = computed(() => {
 
 function togglePinPoint(index: number) {
   pinnedPointIndex.value = pinnedPointIndex.value === index ? null : index
+}
+
+function abrirDetalheWip() {
+  emit('abrir-detalhe', {
+    tipo: 'wip',
+    totalOrdensAtivas: safeTotalOrdensAtivas.value,
+    ordens: safeOrdensAtivas.value
+  })
+}
+
+function abrirDetalheCaixaTeste() {
+  emit('abrir-detalhe', {
+    tipo: 'lead_time_caixa_teste',
+    mediaHoras: safeMediaCaixaTeste.value,
+    lotes: safeLotesCaixaTeste.value
+  })
+}
+
+function abrirDetalheLotePrincipal() {
+  emit('abrir-detalhe', {
+    tipo: 'lead_time_lote_principal',
+    mediaHoras: safeMediaLotePrincipal.value,
+    lotes: safeLotesLotePrincipal.value
+  })
+}
+
+function abrirDetalheVariacao(index: number) {
+  togglePinPoint(index)
+  const item = safeGrafico.value[index]
+  if (!item) return
+  emit('abrir-detalhe', {
+    tipo: 'variacao_lead_time',
+    item
+  })
+}
+
+function abrirDetalheOcorrencia(oc: GargaloItem) {
+  emit('abrir-detalhe', {
+    tipo: 'ocorrencia',
+    ocorrencia: oc
+  })
+}
+
+function abrirDetalheFpy(setorFiltro: FpySetor | null = null) {
+  emit('abrir-detalhe', {
+    tipo: 'fpy',
+    fpyGlobal: safeKpiC.value.fpyGlobal,
+    totalInspecoes: safeKpiC.value.totalInspecoes,
+    setorFiltro,
+    inspecoes: safeKpiC.value.inspecoes ?? []
+  })
+}
+
+function abrirDetalheRetrabalho(setorFiltro: RetrabalhoSetor | null = null) {
+  emit('abrir-detalhe', {
+    tipo: 'retrabalho',
+    totalRetrabalhos: safeKpiD.value.totalRetrabalhos,
+    setorFiltro,
+    casos: safeKpiD.value.casos ?? []
+  })
 }
 
 function clearHoveredPoint(index: number) {
@@ -385,8 +542,13 @@ function classeGravidade(gravidade: string | null | undefined) {
     <div class="grid grid-cols-1 gap-3.5 md:col-span-2 md:grid-cols-3 lg:col-span-12">
       <!-- KPI 1: WIP Total -->
       <section
-        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        class="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
         aria-label="WIP Total"
+        role="button"
+        tabindex="0"
+        @click="abrirDetalheWip"
+        @keydown.enter.prevent="abrirDetalheWip"
+        @keydown.space.prevent="abrirDetalheWip"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
@@ -426,8 +588,13 @@ function classeGravidade(gravidade: string | null | undefined) {
 
       <!-- KPI 2: Lead Time Caixa Teste -->
       <section
-        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        class="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
         aria-label="Lead Time Caixa Teste"
+        role="button"
+        tabindex="0"
+        @click="abrirDetalheCaixaTeste"
+        @keydown.enter.prevent="abrirDetalheCaixaTeste"
+        @keydown.space.prevent="abrirDetalheCaixaTeste"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
@@ -463,8 +630,13 @@ function classeGravidade(gravidade: string | null | undefined) {
 
       <!-- KPI 3: Lead Time Lote Principal -->
       <section
-        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        class="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
         aria-label="Lead Time Lote Principal"
+        role="button"
+        tabindex="0"
+        @click="abrirDetalheLotePrincipal"
+        @keydown.enter.prevent="abrirDetalheLotePrincipal"
+        @keydown.space.prevent="abrirDetalheLotePrincipal"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
@@ -580,7 +752,7 @@ function classeGravidade(gravidade: string | null | undefined) {
                   @mouseleave="clearHoveredPoint(point.index)"
                   @focus="hoveredPointIndex = point.index"
                   @blur="clearHoveredPoint(point.index)"
-                  @click="togglePinPoint(point.index)"
+                  @click="abrirDetalheVariacao(point.index)"
                 >
                   <!-- Bar plot area (212px total: 60px top room + 152px plot height) -->
                   <div class="relative h-[212px] w-full shrink-0" aria-hidden="true">
@@ -637,8 +809,13 @@ function classeGravidade(gravidade: string | null | undefined) {
       <!-- Rodapé claro e limpo de detalhes -->
       <footer
         v-if="activeLeadTime"
-        class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700"
+        class="mt-3 flex cursor-pointer flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/40"
         aria-label="Detalhes do modelo selecionado"
+        role="button"
+        tabindex="0"
+        @click="emit('abrir-detalhe', { tipo: 'variacao_lead_time', item: activeLeadTime })"
+        @keydown.enter.prevent="emit('abrir-detalhe', { tipo: 'variacao_lead_time', item: activeLeadTime })"
+        @keydown.space.prevent="emit('abrir-detalhe', { tipo: 'variacao_lead_time', item: activeLeadTime })"
       >
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-700">Selecionado</span>
@@ -723,7 +900,12 @@ function classeGravidade(gravidade: string | null | undefined) {
             <article
               v-for="oc in safeKpiB"
               :key="oc.id"
-              class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] p-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+              class="cursor-pointer rounded-xl border border-slate-200/80 bg-[#f6f8fc] p-2.5 transition-all hover:border-blue-300 hover:bg-white hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+              role="button"
+              tabindex="0"
+              @click="abrirDetalheOcorrencia(oc)"
+              @keydown.enter.prevent="abrirDetalheOcorrencia(oc)"
+              @keydown.space.prevent="abrirDetalheOcorrencia(oc)"
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-1.5">
@@ -764,7 +946,7 @@ function classeGravidade(gravidade: string | null | undefined) {
                   v-if="(oc?.fotos?.length ?? 0) > 0"
                   type="button"
                   class="num-exec inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                  @click="emit('abrir-galeria', oc.fotos)"
+                  @click.stop="emit('abrir-galeria', oc.fotos)"
                   :aria-label="'Abrir ' + (oc.totalFotos || oc.fotos.length) + ' fotos da ocorrência'"
                   :title="'Abrir galeria · ' + (oc.totalFotos || oc.fotos.length) + ' fotos'"
                 >
@@ -780,8 +962,13 @@ function classeGravidade(gravidade: string | null | undefined) {
 
     <!-- ROW 3 LEFT (5 cols): First Pass Yield (FPY) -->
     <section
-      class="flex min-h-[315px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-1 lg:col-span-5"
+      class="flex min-h-[315px] cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:p-5 md:col-span-1 lg:col-span-5"
       aria-label="First Pass Yield"
+      role="button"
+      tabindex="0"
+      @click="abrirDetalheFpy()"
+      @keydown.enter.prevent="abrirDetalheFpy()"
+      @keydown.space.prevent="abrirDetalheFpy()"
     >
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
@@ -890,7 +1077,16 @@ function classeGravidade(gravidade: string | null | undefined) {
 
       <div class="border-t border-slate-100 pt-3">
         <div v-if="safeKpiC.setores.length > 0" class="max-h-28 space-y-2 overflow-y-auto pr-1">
-          <div v-for="item in safeKpiC.setores" :key="item.setorId || item.setor">
+          <div
+            v-for="item in safeKpiC.setores"
+            :key="item.setorId || item.setor"
+            class="cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-slate-50"
+            role="button"
+            tabindex="0"
+            @click.stop="abrirDetalheFpy(item)"
+            @keydown.enter.stop.prevent="abrirDetalheFpy(item)"
+            @keydown.space.stop.prevent="abrirDetalheFpy(item)"
+          >
             <div class="flex items-center justify-between gap-2 text-[11px]">
               <span class="truncate font-medium text-slate-700">{{ item.setor }} · {{ item.planta }}</span>
               <span class="num-exec shrink-0 font-semibold text-slate-900">
@@ -919,8 +1115,13 @@ function classeGravidade(gravidade: string | null | undefined) {
 
     <!-- ROW 3 RIGHT (7 cols): Distribuição dos retrabalhos por setor de origem -->
     <section
-      class="flex min-h-[315px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-1 lg:col-span-7"
+      class="flex min-h-[315px] cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:p-5 md:col-span-1 lg:col-span-7"
       aria-label="Distribuição dos retrabalhos por setor de origem"
+      role="button"
+      tabindex="0"
+      @click="abrirDetalheRetrabalho()"
+      @keydown.enter.prevent="abrirDetalheRetrabalho()"
+      @keydown.space.prevent="abrirDetalheRetrabalho()"
     >
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
@@ -968,7 +1169,12 @@ function classeGravidade(gravidade: string | null | undefined) {
         <div
           v-for="item in safeKpiD.setores"
           :key="item.setorId || item.setorOrigem"
-          class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3.5 py-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+          class="cursor-pointer rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3.5 py-2.5 transition-all hover:border-blue-300 hover:bg-white hover:shadow-sm"
+          role="button"
+          tabindex="0"
+          @click.stop="abrirDetalheRetrabalho(item)"
+          @keydown.enter.stop.prevent="abrirDetalheRetrabalho(item)"
+          @keydown.space.stop.prevent="abrirDetalheRetrabalho(item)"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold text-slate-900">
