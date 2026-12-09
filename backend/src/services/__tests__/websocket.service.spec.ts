@@ -114,6 +114,54 @@ describe('WebSocketService - Autenticação, Salas, Roteamento de Eventos e Redi
     expect(mockSocket.join).toHaveBeenCalledWith('planta:planta-1:screen:rastreamento');
   });
 
+  it('deve inscrever socket nas salas screen:ordens, screen:inspecao e screen:historico e rotear gargalo:update para screen:rastreamento', async () => {
+    webSocketService.init(httpServer);
+
+    const token = jwt.sign({ userId: 'usr-456', usuario: 'inspetor.dass' }, mockJwtSecret);
+    const mockSocket: any = {
+      id: 'sock-screens',
+      handshake: { auth: { token }, query: {}, headers: {} },
+      data: {},
+      join: vi.fn(),
+    };
+
+    (AppDataSource.getRepository as any).mockReturnValue({
+      findOne: vi.fn().mockResolvedValue({
+        id: 'usr-456',
+        usuario: 'inspetor.dass',
+        ativo: true,
+        plantaId: 'planta-1',
+        perfilId: 'perfil-insp',
+        perfil: { id: 'perfil-insp', nome: 'QUALIDADE', ativo: true },
+      }),
+    });
+    (rbacService.obterPermissoesGlobais as any).mockResolvedValue({
+      TELA_GESTAO_ORDENS: true,
+      TELA_INSPECAO_QUALIDADE: true,
+      TELA_HISTORICO_MOVIMENTACOES: true,
+    });
+
+    const next = vi.fn();
+    const middleware = (webSocketService as any).io._nsps.get('/')._fns[0];
+    await middleware(mockSocket, next);
+
+    expect(next).toHaveBeenCalledWith();
+    expect(mockSocket.join).toHaveBeenCalledWith('planta:planta-1:screen:ordens');
+    expect(mockSocket.join).toHaveBeenCalledWith('planta:planta-1:screen:inspecao');
+    expect(mockSocket.join).toHaveBeenCalledWith('planta:planta-1:screen:historico');
+
+    const mockEmitter = {
+      to: vi.fn().mockReturnThis(),
+      emit: vi.fn(),
+    };
+    (webSocketService as any).io.to = mockEmitter.to;
+    webSocketService.emit('gargalo:update', { action: 'create' }, 'planta-1');
+
+    expect(mockEmitter.to).toHaveBeenCalledWith('planta:planta-1:screen:rastreamento');
+    expect(mockEmitter.to).toHaveBeenCalledWith('planta:planta-1:screen:ordens');
+    expect(mockEmitter.to).toHaveBeenCalledWith('planta:planta-1:screen:historico');
+  });
+
   it('deve aceitar troca de planta via x-planta-id no handshake para ADMIN_GLOBAL quando planta está ativa, e rejeitar quando inativa', async () => {
     webSocketService.init(httpServer);
 

@@ -227,6 +227,12 @@ export class OrderStateMachine {
         usuarioId: contexto.usuarioId,
         timestamp: new Date().toISOString(),
       }, ordem.plantaId);
+      webSocketService.emit('dashboard:update', {
+        ordemId: ordem.id,
+        statusAnterior,
+        statusNovo: ordem.status,
+        acao,
+      }, ordem.plantaId);
 
       return ordemSalva;
     };

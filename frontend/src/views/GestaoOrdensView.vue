@@ -12,8 +12,8 @@ import {
   ChevronRight,
   ClipboardCheck,
 } from '@lucide/vue'
-import { io, type Socket } from 'socket.io-client'
-import api, { getApiOrigin, getApiSocketPath, getSelectedPlantaId } from '../api/axios'
+import api from '../api/axios'
+import { subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 import { configStore } from '../api/config.store'
 import { formatDate } from '../utils/date'
@@ -304,6 +304,13 @@ async function fetchOrdens() {
       totalItems.value = headerTotal ? Number(headerTotal) : ordens.value.length
       totalPages.value = Math.max(1, Math.ceil(totalItems.value / pageSize.value))
     }
+
+    if (hubOrdem.value) {
+      const atualizada = ordens.value.find((o) => o.id === hubOrdem.value?.id)
+      if (atualizada) {
+        hubOrdem.value = atualizada
+      }
+    }
   } catch (err: any) {
     if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
       return
@@ -328,7 +335,7 @@ async function fetchDropdownData() {
 }
 
 // ─── Lifecycle & WebSocket ─────────────────────────────────────
-let socket: Socket | null = null
+let unsubscribeSocket: (() => void) | null = null
 let wsRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 function scheduleSocketRefresh() {
@@ -340,23 +347,20 @@ function scheduleSocketRefresh() {
 }
 
 function initWebSocket() {
-  const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
-  if (!token) return
-  const plantaId = getSelectedPlantaId()
-
-  socket = io(getApiOrigin(), {
-    path: getApiSocketPath(),
-    transports: ['websocket', 'polling'],
-    reconnection: true,
-    reconnectionDelay: 1500,
-    reconnectionAttempts: 5,
-    withCredentials: true,
-    auth: plantaId ? { token, plantaId } : { token },
-  })
-
-  socket.on('ordem:status', scheduleSocketRefresh)
-  socket.on('ordem:atualizada', scheduleSocketRefresh)
-  socket.on('dossie:concluido', scheduleSocketRefresh)
+  unsubscribeSocket?.()
+  unsubscribeSocket = subscribeSocketEvents(
+    [
+      'ordem:status',
+      'ordem:atualizada',
+      'dossie:concluido',
+      'dossie:erro',
+      'rastreamento:atualizado',
+      'transferencia:realizada',
+      'transferencia:reaberta',
+      'gargalo:update',
+    ],
+    scheduleSocketRefresh,
+  )
 }
 
 onMounted(async () => {
@@ -373,10 +377,8 @@ onUnmounted(() => {
     clearTimeout(wsRefreshTimer)
     wsRefreshTimer = null
   }
-  if (socket) {
-    socket.disconnect()
-    socket = null
-  }
+  unsubscribeSocket?.()
+  unsubscribeSocket = null
 })
 </script>
 

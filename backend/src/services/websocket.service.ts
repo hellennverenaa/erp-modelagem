@@ -15,18 +15,18 @@ import { isAllowedOrigin } from '../config/cors';
 import { getRedisConfig } from '../config/redis';
 
 const ROOMS_BY_EVENT: Record<string, string[]> = {
-  'peca:avanco': ['screen:gerencial', 'screen:rastreamento'],
-  'rastreamento:atualizado': ['screen:gerencial', 'screen:rastreamento'],
-  'gargalo:update': ['screen:gerencial'],
-  'dashboard:update': ['screen:gerencial'],
-  'ordem:status': ['screen:gerencial', 'screen:rastreamento'],
-  'ordem:atualizada': ['screen:gerencial', 'screen:rastreamento'],
-  'transferencia:realizada': ['screen:gerencial', 'screen:rastreamento'],
-  'transferencia:reaberta': ['screen:gerencial', 'screen:rastreamento'],
-  'dossie:concluido': ['screen:gerencial', 'screen:rastreamento'],
-  'dossie:erro': ['screen:gerencial', 'screen:rastreamento'],
-  'etiquetas:concluida': ['screen:gerencial', 'screen:rastreamento'],
-  'etiquetas:erro': ['screen:gerencial', 'screen:rastreamento'],
+  'peca:avanco': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:inspecao', 'screen:historico'],
+  'rastreamento:atualizado': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:inspecao', 'screen:historico'],
+  'gargalo:update': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:historico'],
+  'dashboard:update': ['screen:gerencial', 'screen:inspecao', 'screen:historico'],
+  'ordem:status': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:inspecao', 'screen:historico'],
+  'ordem:atualizada': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:inspecao', 'screen:historico'],
+  'transferencia:realizada': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:inspecao', 'screen:historico'],
+  'transferencia:reaberta': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens', 'screen:inspecao', 'screen:historico'],
+  'dossie:concluido': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens'],
+  'dossie:erro': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens'],
+  'etiquetas:concluida': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens'],
+  'etiquetas:erro': ['screen:gerencial', 'screen:rastreamento', 'screen:ordens'],
 };
 
 function normalizePlantaId(value: unknown): string | null {
@@ -149,6 +149,9 @@ class WebSocketService {
           socket.join(`planta:${effectivePlantaId}`);
           if (permissions.TELA_TORRE_CONTROLE === true) socket.join(`planta:${effectivePlantaId}:screen:gerencial`);
           if (permissions.TELA_RASTREAMENTO === true) socket.join(`planta:${effectivePlantaId}:screen:rastreamento`);
+          if (permissions.TELA_GESTAO_ORDENS === true) socket.join(`planta:${effectivePlantaId}:screen:ordens`);
+          if (permissions.TELA_INSPECAO_QUALIDADE === true) socket.join(`planta:${effectivePlantaId}:screen:inspecao`);
+          if (permissions.TELA_HISTORICO_MOVIMENTACOES === true) socket.join(`planta:${effectivePlantaId}:screen:historico`);
         }
         next();
       } catch (err: any) {

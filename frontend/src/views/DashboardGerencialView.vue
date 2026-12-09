@@ -2,8 +2,8 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
-import { io } from 'socket.io-client'
-import api, { getApiOrigin, getApiSocketPath, getSelectedPlantaId } from '../api/axios'
+import api, { getApiOrigin } from '../api/axios'
+import { getProductionSocket, subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
@@ -26,7 +26,9 @@ const loading = ref(true)
 const fetchError = ref(false)
 const hasSuccessfulFetch = ref(false)
 const liveStatus = ref<'CONNECTED' | 'DISCONNECTED'>('DISCONNECTED')
-let socket: any = null
+let socket: ReturnType<typeof getProductionSocket> = null
+let unsubscribeSocketEvents: (() => void) | null = null
+let removeSocketStatusListeners: (() => void) | null = null
 
 const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 const filtros = ref({
@@ -346,35 +348,50 @@ function limparFiltros() {
 // WEBSOCKET (PRESERVADO 100%)
 // ==========================================
 function initWebSocket() {
-  const socketUrl = getApiOrigin()
-  const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
-  const plantaId = getSelectedPlantaId()
+  unsubscribeSocketEvents?.()
+  removeSocketStatusListeners?.()
 
-  socket = io(socketUrl, {
-    path: getApiSocketPath(),
-    transports: ['websocket', 'polling'],
-    reconnection: true,
-    reconnectionDelay: 1500,
-    withCredentials: true,
-    auth: plantaId ? { token, plantaId } : { token }
-  })
+  socket = getProductionSocket()
+  if (!socket) {
+    liveStatus.value = 'DISCONNECTED'
+    return
+  }
 
-  socket.on('connect', () => { liveStatus.value = 'CONNECTED' })
-  socket.on('disconnect', () => { liveStatus.value = 'DISCONNECTED' })
-  socket.on('connect_error', (err: any) => {
+  liveStatus.value = socket.connected ? 'CONNECTED' : 'DISCONNECTED'
+
+  const onConnect = () => { liveStatus.value = 'CONNECTED' }
+  const onDisconnect = () => { liveStatus.value = 'DISCONNECTED' }
+  const onConnectError = (err: any) => {
     if (err?.message?.includes('token') || err?.message === 'TOKEN_EXPIRED') {
       liveStatus.value = 'DISCONNECTED'
-      socket?.disconnect()
     }
-  })
+  }
+
+  socket.on('connect', onConnect)
+  socket.on('disconnect', onDisconnect)
+  socket.on('connect_error', onConnectError)
+
+  const currentSocket = socket
+  removeSocketStatusListeners = () => {
+    currentSocket.off('connect', onConnect)
+    currentSocket.off('disconnect', onDisconnect)
+    currentSocket.off('connect_error', onConnectError)
+  }
 
   const refreshEvents = [
-    'peca:avanco', 'rastreamento:atualizado',
-    'gargalo:update', 'ocorrencia:criada',
-    'ocorrencia:atualizada', 'ocorrencia:resolvida',
-    'dashboard:update'
+    'peca:avanco',
+    'rastreamento:atualizado',
+    'gargalo:update',
+    'ocorrencia:criada',
+    'ocorrencia:atualizada',
+    'ocorrencia:resolvida',
+    'dashboard:update',
+    'ordem:status',
+    'ordem:atualizada',
+    'transferencia:realizada',
+    'transferencia:reaberta',
   ]
-  refreshEvents.forEach(evt => socket.on(evt, scheduleWsRefresh))
+  unsubscribeSocketEvents = subscribeSocketEvents(refreshEvents, scheduleWsRefresh)
 }
 
 function scheduleWsRefresh() {
@@ -492,7 +509,10 @@ onUnmounted(() => {
   }
   kpiAbortController?.abort()
   kpiAbortController = null
-  socket?.disconnect()
+  unsubscribeSocketEvents?.()
+  unsubscribeSocketEvents = null
+  removeSocketStatusListeners?.()
+  removeSocketStatusListeners = null
 })
 </script>
 

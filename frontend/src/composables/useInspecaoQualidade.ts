@@ -1,6 +1,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { Html5Qrcode } from 'html5-qrcode'
 import api from '../api/axios'
+import { subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 
 export interface Setor {
@@ -564,12 +565,41 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     }
   }
 
+  let wsRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let unsubscribeSocket: (() => void) | null = null
+
+  function schedulePendentesRefresh() {
+    if (wsRefreshTimer) return
+    wsRefreshTimer = setTimeout(() => {
+      wsRefreshTimer = null
+      void carregarPendentes()
+    }, 400)
+  }
+
   onMounted(() => {
     carregarDadosIniciais()
+    unsubscribeSocket = subscribeSocketEvents(
+      [
+        'rastreamento:atualizado',
+        'peca:avanco',
+        'transferencia:realizada',
+        'transferencia:reaberta',
+        'ordem:status',
+        'ordem:atualizada',
+        'dashboard:update',
+      ],
+      schedulePendentesRefresh,
+    )
   })
 
   onUnmounted(() => {
     if (pendentesAbortController) pendentesAbortController.abort()
+    if (wsRefreshTimer) {
+      clearTimeout(wsRefreshTimer)
+      wsRefreshTimer = null
+    }
+    unsubscribeSocket?.()
+    unsubscribeSocket = null
     limparFotosEvidencias()
     for (const foto of fotosPendentes.value) URL.revokeObjectURL(foto.previewUrl)
     if (toastTimer) clearTimeout(toastTimer)

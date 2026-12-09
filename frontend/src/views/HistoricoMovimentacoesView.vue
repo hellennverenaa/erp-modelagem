@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Activity, ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue'
 import api from '../api/axios'
+import { subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
@@ -252,13 +253,43 @@ watch(
   },
 )
 
+let wsRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let unsubscribeSocket: (() => void) | null = null
+
+function scheduleHistoricoRefresh() {
+  if (wsRefreshTimer) return
+  wsRefreshTimer = setTimeout(() => {
+    wsRefreshTimer = null
+    void carregarEventos()
+  }, 500)
+}
+
 onMounted(async () => {
   await carregarOpcoes()
   await carregarEventos()
+  unsubscribeSocket = subscribeSocketEvents(
+    [
+      'peca:avanco',
+      'rastreamento:atualizado',
+      'gargalo:update',
+      'ordem:status',
+      'ordem:atualizada',
+      'transferencia:realizada',
+      'transferencia:reaberta',
+      'dashboard:update',
+    ],
+    scheduleHistoricoRefresh,
+  )
 })
 
 onUnmounted(() => {
   eventosAbortController?.abort()
+  if (wsRefreshTimer) {
+    clearTimeout(wsRefreshTimer)
+    wsRefreshTimer = null
+  }
+  unsubscribeSocket?.()
+  unsubscribeSocket = null
 })
 </script>
 
