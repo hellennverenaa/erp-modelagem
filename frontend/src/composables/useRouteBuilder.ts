@@ -311,13 +311,14 @@ export function useRouteBuilder(
 
   const setoresData = ref<any[]>([])
   const plantas = ref<any[]>([])
-  const selectedPlantaId = ref('')
-  const podeTrocarPlanta = computed(() => authStore.isAdminAutomacao.value)
   const plantaEfetivaId = computed(() =>
-    String(props.plantaId || selectedPlantaId.value || authStore.user.value?.plantaId || '').trim(),
+    String(props.plantaId || authStore.plantaAtivaId.value || '').trim(),
   )
   const plantaSelecionadaNome = computed(
-    () => plantas.value.find((planta) => planta.id === plantaEfetivaId.value)?.nome || 'planta pendente',
+    () =>
+      plantas.value.find((planta) => planta.id === plantaEfetivaId.value)?.nome ||
+      authStore.user.value?.plantaNome ||
+      'planta pendente',
   )
 
   const sectorSlaMap = ref<Record<string, number>>({})
@@ -357,7 +358,7 @@ export function useRouteBuilder(
   } | null>(null)
 
   function getPlantSetores() {
-    const targetPlantaId = plantaEfetivaId.value || selectedPlantaId.value
+    const targetPlantaId = plantaEfetivaId.value
     return setoresData.value.filter(
       (item) =>
         item.ativo !== false && (!targetPlantaId || item.plantaId === targetPlantaId),
@@ -385,7 +386,7 @@ export function useRouteBuilder(
     const s = getSetorByTipo(tipoValor, fallbackNome)
     if (!s && fallbackNome) {
       console.warn(
-        `[RouteBuilder] Setor '${fallbackNome}' (${tipoValor}) não encontrado no BD para a planta '${plantaEfetivaId.value || selectedPlantaId.value}'.`,
+        `[RouteBuilder] Setor '${fallbackNome}' (${tipoValor}) não encontrado no BD para a planta '${plantaEfetivaId.value}'.`,
       )
     }
     return s ? s.id : ''
@@ -562,19 +563,13 @@ export function useRouteBuilder(
       plantas.value = (plantasDataList || []).filter(
         (planta: any) => planta.ativo && (podeAcessarTodas || planta.id === plantaUsuario),
       )
-      if (!selectedPlantaId.value && plantas.value.length > 0) {
-        selectedPlantaId.value =
-          props.plantaId && plantas.value.some((p) => p.id === props.plantaId)
-            ? props.plantaId
-            : plantas.value[0].id
-      }
     } catch (err) {
       console.error('[RouteBuilder] Erro ao carregar setores:', err)
     }
   }
 
   function getId(nome: string): string {
-    const targetPlantaId = plantaEfetivaId.value || selectedPlantaId.value
+    const targetPlantaId = plantaEfetivaId.value
     const normalizedNome = nome.trim().toLowerCase()
     const s = setoresData.value.find(
       (item) =>
@@ -962,7 +957,7 @@ export function useRouteBuilder(
     }
     const plantaId = plantaEfetivaId.value
     if (!plantaId) {
-      showToast('Selecione a planta da rota.', 'error')
+      showToast('Nenhuma unidade ativa na sessão. Selecione uma unidade na barra lateral.', 'error')
       return
     }
     if (!UUID_REGEX.test(plantaId)) {
@@ -1617,14 +1612,11 @@ export function useRouteBuilder(
     },
   )
 
-  watch(
-    () => props.plantaId,
-    () => {
-      if (activeModeloId.value && setoresData.value.length > 0) {
-        void carregarRotaDoModelo(activeModeloId.value)
-      }
-    },
-  )
+  watch(plantaEfetivaId, () => {
+    if (activeModeloId.value && setoresData.value.length > 0) {
+      void carregarRotaDoModelo(activeModeloId.value)
+    }
+  })
 
   watch(
     () => props.autoEnableMaquinas,
@@ -1656,17 +1648,8 @@ export function useRouteBuilder(
     }
   })
 
-  watch(selectedPlantaId, () => {
-    if (!props.plantaId && selectedModeloId.value && setoresData.value.length > 0) {
-      void carregarRotaDoModelo(selectedModeloId.value)
-    }
-  })
-
   return {
     podeSalvarRota,
-    podeTrocarPlanta,
-    plantas,
-    selectedPlantaId,
     plantaEfetivaId,
     plantaSelecionadaNome,
     floatingAvailable,

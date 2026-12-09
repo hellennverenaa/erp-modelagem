@@ -17,7 +17,6 @@ import {
 } from '@lucide/vue'
 import api, { isTransientApiFailure } from '../../api/axios'
 import { authStore } from '../../api/auth.store'
-import type { Planta } from '../../api/config.store'
 import type { Marca } from '../../composables/useGestaoModelos'
 import { gerarUuidV4 } from '../../composables/useKioskQueue'
 import {
@@ -110,7 +109,6 @@ export interface FichaTecnicaImportResult {
 const props = defineProps<{
   modelValue: boolean
   marcas: Marca[]
-  plantas: Planta[]
 }>()
 
 const emit = defineEmits<{
@@ -130,7 +128,6 @@ const loadingImport = ref(false)
 const errorBanner = ref('')
 
 const preview = ref<FichaTecnicaPreviewResult | null>(null)
-const selectedPlantaId = ref('')
 const selectedMarcaId = ref('')
 const incluirPreFabricado = ref(false)
 const incluirVulcanizado = ref(false)
@@ -157,11 +154,7 @@ interface RotaEtapaAgrupada {
 let previewAbortController: AbortController | null = null
 let pendingIdempotencyKey: string | null = null
 
-const isAdminAutomacao = computed(() => authStore.isAdminAutomacao.value)
-const showPlantaSelector = computed(() => isAdminAutomacao.value && props.plantas.length > 1)
-const activePlantaId = computed(
-  () => selectedPlantaId.value || authStore.user.value?.plantaId || props.plantas[0]?.id || '',
-)
+const activePlantaId = computed(() => authStore.plantaAtivaId.value || '')
 
 const marcaSeraCriadaAutomaticamente = computed(() =>
   Boolean(preview.value?.marcaSeraCriadaAutomaticamente && preview.value?.marcaInferidaNome),
@@ -287,7 +280,6 @@ function resetState() {
   showPecasEditor.value = false
   showRotaEditor.value = false
   searchPeca.value = ''
-  selectedPlantaId.value = authStore.user.value?.plantaId || props.plantas[0]?.id || ''
 }
 
 watch(
@@ -617,21 +609,6 @@ async function handleConfirmImport(modoAtualizacao?: 'ATUALIZAR_PERMITIDOS') {
 
             <!-- PASSO 1: ARQUIVO DO ERP -->
             <template v-if="step === 1">
-              <div v-if="showPlantaSelector" class="space-y-1.5">
-                <label for="ft-planta-select" class="block text-xs font-semibold text-slate-700">
-                  Planta de Destino
-                </label>
-                <select
-                  id="ft-planta-select"
-                  v-model="selectedPlantaId"
-                  class="w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none"
-                >
-                  <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
-                    {{ planta.nome }}{{ planta.cidade ? ` — ${planta.cidade}` : '' }}
-                  </option>
-                </select>
-              </div>
-
               <div
                 class="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors"
                 :class="

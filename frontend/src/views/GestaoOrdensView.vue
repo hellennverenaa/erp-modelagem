@@ -26,7 +26,7 @@ import OrderHubModal from '../components/ordens/OrderHubModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
-import type { OrdemTeste, Modelo, Planta } from '../components/ordens/types'
+import type { OrdemTeste, Modelo } from '../components/ordens/types'
 
 interface Toast {
   id: number
@@ -38,7 +38,6 @@ interface Toast {
 const router = useRouter()
 const ordens = ref<OrdemTeste[]>([])
 const modelos = computed<Modelo[]>(() => (configStore.modelos.value || []) as Modelo[])
-const plantas = computed<Planta[]>(() => (configStore.plantas.value || []) as Planta[])
 
 const loading = ref(true)
 const searchQuery = ref('')
@@ -320,7 +319,6 @@ async function fetchDropdownData() {
   try {
     await Promise.all([
       configStore.getModelos(),
-      configStore.getPlantas(),
       configStore.getCatalogoModelos(),
     ])
   } catch {
@@ -610,7 +608,6 @@ onUnmounted(() => {
     <OrderCreateModal
       v-model="showModal"
       :modelos="modelos"
-      :plantas="plantas"
       @created="onOrdemCreated"
       @success="msg => addToast('success', msg)"
       @error="msg => addToast('error', msg)"

@@ -17,7 +17,6 @@ const {
   podeCriarPcp,
   podeConfigurarModelagem,
   podeAdministrarModelos,
-  podeTrocarPlanta,
   temAcessoAosDoisFluxos,
   activeMode,
   currentStep,
@@ -32,7 +31,6 @@ const {
   errorOrdem,
   errorModelagem,
   marcas,
-  plantasPermitidas,
   modelosDisponiveis,
   ordensPendentes,
   selectedExistingModelId,
@@ -154,8 +152,6 @@ onMounted(carregarDadosIniciais)
             v-model:formModelo="formModelo"
             v-model:formOrdem="formOrdem"
             :errorOrdem="errorOrdem"
-            :plantasPermitidas="plantasPermitidas"
-            :podeTrocarPlanta="podeTrocarPlanta"
             :modeloPecasResumo="modeloPecasResumo"
             :modeloRotaResumo="modeloRotaResumo"
             :loadingResumoModelo="loadingResumoModelo"
@@ -193,7 +189,6 @@ onMounted(carregarDadosIniciais)
       v-if="podeAdministrarModelos"
       v-model="showImportModal"
       :marcas="marcas"
-      :plantas="plantasPermitidas"
       @imported="handleFichaTecnicaImported"
       @use-existing-model="usarModeloExistenteDaImportacao"
       @error="(msg) => toast('error', msg)"

@@ -147,7 +147,6 @@ export function useWizardCriacaoTeste() {
   const podeAdministrarModelos = computed(
     () => authStore.isAdminAutomacao.value || authStore.hasPermission('ADMINISTRAR_MODELOS'),
   )
-  const podeTrocarPlanta = computed(() => authStore.isAdminAutomacao.value)
   const temAcessoAosDoisFluxos = computed(() => podeCriarPcp.value && podeConfigurarModelagem.value)
 
   const activeMode = ref<'pcp' | 'modelagem'>(podeCriarPcp.value ? 'pcp' : 'modelagem')
@@ -163,7 +162,6 @@ export function useWizardCriacaoTeste() {
   const errorModelagem = ref('')
 
   const marcas = ref<Marca[]>([])
-  const plantas = ref<Planta[]>([])
   const modelosDisponiveis = ref<Modelo[]>([])
   const ordensPendentes = ref<OrdemTeste[]>([])
   const selectedExistingModelId = ref('')
@@ -204,12 +202,7 @@ export function useWizardCriacaoTeste() {
 
   let pendingOrdemIdempotencyKey: string | null = null
 
-  const plantaUsuarioId = computed(() => authStore.user.value?.plantaId || '')
-  const plantasPermitidas = computed(() =>
-    plantas.value.filter(
-      (planta) => authStore.isAdminAutomacao.value || planta.id === plantaUsuarioId.value,
-    ),
-  )
+  const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 
   const resumoSubsetoresCorte = computed<Array<{ id: string; label: string; count: number }>>(() => {
     const labelPorId = new Map(maquinasCorte.value.map((m) => [m.id, m.label || m.valor]))
@@ -351,16 +344,7 @@ export function useWizardCriacaoTeste() {
           marcas.value = (data as any) || []
         })(),
       )
-      tarefas.push(
-        (async () => {
-          const data = await configStore.getPlantas()
-          plantas.value = (data as any) || []
-          const primeira = plantasPermitidas.value[0]
-          if (!formOrdem.value.plantaId) {
-            formOrdem.value.plantaId = plantaUsuarioId.value || primeira?.id || ''
-          }
-        })(),
-      )
+      formOrdem.value.plantaId = plantaAtivaId.value
       tarefas.push(carregarModelosDisponiveis())
     }
     if (podeConfigurarModelagem.value) tarefas.push(carregarOrdensPendentes())
@@ -395,9 +379,7 @@ export function useWizardCriacaoTeste() {
       )
     }
     await Promise.all(tasks)
-    if (result.plantaId && (podeTrocarPlanta.value || !formOrdem.value.plantaId)) {
-      formOrdem.value.plantaId = result.plantaId
-    }
+    formOrdem.value.plantaId = plantaAtivaId.value
     selectedExistingModelId.value = result.modelo.id
     await selecionarModeloExistente()
     if (activeModelId.value === result.modelo.id && currentStep.value !== 2) {
@@ -420,7 +402,7 @@ export function useWizardCriacaoTeste() {
     loadingModelo.value = true
     loadingResumoModelo.value = true
     try {
-      const targetPlantaId = formOrdem.value.plantaId || plantaUsuarioId.value || plantasPermitidas.value[0]?.id || ''
+      const targetPlantaId = plantaAtivaId.value
       const [modeloRes, maquinasRes, rotaRes] = await Promise.all([
         api.get<Modelo>(`/admin/modelos/${selectedExistingModelId.value}`),
         configStore.getMaquinasCorte().catch(() => [] as MaquinaOpcao[]),
@@ -487,8 +469,10 @@ export function useWizardCriacaoTeste() {
       currentStep.value = 1
       return
     }
-    if (!formOrdem.value.plantaId) {
-      errorOrdem.value = 'Selecione a planta que receberá o teste.'
+    const plantaId = plantaAtivaId.value
+    formOrdem.value.plantaId = plantaId
+    if (!plantaId) {
+      errorOrdem.value = 'Nenhuma unidade ativa identificada na sessão.'
       return
     }
     if (!formModelo.value.dataCorte) {
@@ -956,7 +940,7 @@ export function useWizardCriacaoTeste() {
     modeloPecasResumo.value = []
     modeloRotaResumo.value = []
     formOrdem.value = {
-      plantaId: plantaUsuarioId.value || plantasPermitidas.value[0]?.id || '',
+      plantaId: plantaAtivaId.value,
       permitirAvancoParcial: false,
       observacoes: '',
     }
@@ -990,7 +974,6 @@ export function useWizardCriacaoTeste() {
     podeCriarPcp,
     podeConfigurarModelagem,
     podeAdministrarModelos,
-    podeTrocarPlanta,
     temAcessoAosDoisFluxos,
     activeMode,
     currentStep,
@@ -1005,7 +988,6 @@ export function useWizardCriacaoTeste() {
     errorOrdem,
     errorModelagem,
     marcas,
-    plantasPermitidas,
     modelosDisponiveis,
     ordensPendentes,
     selectedExistingModelId,

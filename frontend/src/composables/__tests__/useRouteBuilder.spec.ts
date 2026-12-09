@@ -13,6 +13,7 @@ const {
   apiPutMock,
   hasPermissionMock,
   isAdminAutomacaoMock,
+  plantaAtivaIdMock,
   userRefMock,
   getSetoresMock,
   getPlantasMock,
@@ -21,6 +22,7 @@ const {
   apiPutMock: vi.fn(),
   hasPermissionMock: vi.fn(),
   isAdminAutomacaoMock: { value: false },
+  plantaAtivaIdMock: { value: '11111111-1111-4111-8111-111111111111' as string | null },
   userRefMock: {
     value: {
       id: 'user-1',
@@ -42,6 +44,7 @@ vi.mock('../../api/axios', () => ({
 vi.mock('../../api/auth.store', () => ({
   authStore: {
     user: userRefMock,
+    plantaAtivaId: plantaAtivaIdMock,
     isAdminAutomacao: isAdminAutomacaoMock,
     hasPermission: hasPermissionMock,
   },
@@ -251,6 +254,7 @@ describe('useRouteBuilder', () => {
     apiGetMock.mockReset()
     apiPutMock.mockReset()
     isAdminAutomacaoMock.value = false
+    plantaAtivaIdMock.value = PLANTA_1_ID
     userRefMock.value = {
       id: 'user-1',
       plantaId: PLANTA_1_ID,
@@ -615,5 +619,27 @@ describe('useRouteBuilder', () => {
     activeUnmount = mountedAdmin.unmount
     await flushPromises()
     expect(mountedAdmin.builder.podeSalvarRota.value).toBe(true)
+  })
+
+  it('vincula plantaEfetivaId exclusivamente a authStore.plantaAtivaId sem fallback para plantas[0]', async () => {
+    const PLANTA_2_ID = '22222222-2222-4222-8222-222222222222'
+    getPlantasMock.mockResolvedValue([
+      { id: PLANTA_1_ID, nome: 'Santo Estêvão', ativo: true },
+      { id: PLANTA_2_ID, nome: 'Itaberaba', ativo: true },
+    ])
+
+    plantaAtivaIdMock.value = null
+    const mountedSemPlanta = mountRouteBuilder()
+    await flushPromises()
+    expect(mountedSemPlanta.builder.plantaEfetivaId.value).toBe('')
+    mountedSemPlanta.unmount()
+
+    isAdminAutomacaoMock.value = true
+    plantaAtivaIdMock.value = PLANTA_2_ID
+    const mountedPlanta2 = mountRouteBuilder()
+    activeUnmount = mountedPlanta2.unmount
+    await flushPromises()
+    expect(mountedPlanta2.builder.plantaEfetivaId.value).toBe(PLANTA_2_ID)
+    expect(mountedPlanta2.builder.plantaSelecionadaNome.value).toBe('Itaberaba')
   })
 })

@@ -13,12 +13,11 @@ import {
 import api from '../../api/axios'
 import { authStore } from '../../api/auth.store'
 import { toDateInputValue } from '../../utils/date'
-import type { Modelo, Planta } from './types'
+import type { Modelo } from './types'
 
 const props = defineProps<{
   modelValue: boolean
   modelos: Modelo[]
-  plantas: Planta[]
 }>()
 
 const emit = defineEmits<{
@@ -30,7 +29,6 @@ const emit = defineEmits<{
 
 const form = ref({
   modeloId: '',
-  plantaId: '',
   dataCorte: '',
   permitirAvancoParcial: false,
   observacoes: '',
@@ -43,8 +41,7 @@ const resumoPecas = ref<Array<{ id: string; numero: string; nome: string }>>([])
 const resumoRota = ref<Array<{ setorId: string; setorNome: string; ordem: number; slaAlvoMin: number }>>([])
 let resumoAbortController: AbortController | null = null
 
-const isAdminAutomacao = computed(() => authStore.isAdminAutomacao.value)
-const plantaUsuarioId = computed(() => authStore.user.value?.plantaId || '')
+const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 
 function formatSla(min: number): string {
   const safe = Math.max(1, Math.round(min || 1))
@@ -66,7 +63,7 @@ async function carregarResumoModelo(modeloId: string) {
   loadingResumo.value = true
 
   try {
-    const plantaId = form.value.plantaId || plantaUsuarioId.value || props.plantas[0]?.id || ''
+    const plantaId = plantaAtivaId.value
     const [modeloRes, rotaRes] = await Promise.all([
       api.get(`/admin/modelos/${modeloId}`, { signal: controller.signal }),
       plantaId
@@ -114,7 +111,6 @@ watch(
     if (isOpen) {
       form.value = {
         modeloId: '',
-        plantaId: plantaUsuarioId.value || props.plantas[0]?.id || '',
         dataCorte: '',
         permitirAvancoParcial: false,
         observacoes: '',
@@ -149,18 +145,23 @@ async function handleCreateOrdem() {
   formErrors.value = {}
 
   if (!form.value.modeloId) formErrors.value.modeloId = 'Selecione um modelo.'
-  if (!form.value.plantaId) formErrors.value.plantaId = 'Selecione uma planta.'
   if (!form.value.dataCorte) {
     formErrors.value.dataCorte = 'Informe a previsão de corte do modelo.'
   }
 
   if (Object.keys(formErrors.value).length > 0) return
 
+  const plantaId = plantaAtivaId.value
+  if (!plantaId) {
+    emit('error', 'Nenhuma unidade ativa identificada na sessão.')
+    return
+  }
+
   loadingCreate.value = true
   try {
     await api.post('/ordens-teste/wizard/ordem', {
       modeloId: form.value.modeloId,
-      plantaId: form.value.plantaId,
+      plantaId,
       dataCorte: form.value.dataCorte,
       permitirAvancoParcial: Boolean(form.value.permitirAvancoParcial),
       observacoes: form.value.observacoes || null,
@@ -292,31 +293,6 @@ async function handleCreateOrdem() {
               <span v-if="formErrors.dataCorte" class="form-error" role="alert">
                 <AlertCircle :size="12" aria-hidden="true" />
                 {{ formErrors.dataCorte }}
-              </span>
-            </div>
-
-            <!-- Planta (apenas ADMIN_AUTOMACAO) -->
-            <div v-if="isAdminAutomacao" class="form-field">
-              <label for="sel-planta" class="form-label">
-                Planta Industrial <span class="required-star" aria-hidden="true">*</span>
-              </label>
-              <div class="select-wrap">
-                <select
-                  id="sel-planta"
-                  v-model="form.plantaId"
-                  class="form-select"
-                  :class="{ 'form-select--error': formErrors.plantaId }"
-                >
-                  <option value="" disabled>Selecione uma planta...</option>
-                  <option v-for="p in plantas" :key="p.id" :value="p.id">
-                    {{ p.nome }}<template v-if="p.cidade"> — {{ p.cidade }}{{ p.estado ? `/${p.estado}` : '' }}</template>
-                  </option>
-                </select>
-                <ChevronDown :size="14" class="select-chevron" aria-hidden="true" />
-              </div>
-              <span v-if="formErrors.plantaId" class="form-error" role="alert">
-                <AlertCircle :size="12" aria-hidden="true" />
-                {{ formErrors.plantaId }}
               </span>
             </div>
 

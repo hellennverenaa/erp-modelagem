@@ -26,8 +26,8 @@ const hasSuccessfulFetch = ref(false)
 const liveStatus = ref<'CONNECTED' | 'DISCONNECTED'>('DISCONNECTED')
 let socket: any = null
 
+const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 const filtros = ref({
-  plantaId: '',
   setorId: '',
   dataInicio: '',
   dataFim: ''
@@ -42,13 +42,12 @@ const opcoesFiltro = ref<DashboardFilterOptions>({
   setores: []
 })
 const setoresDisponiveis = computed(() => opcoesFiltro.value.setores.filter(
-  setor => !filtros.value.plantaId || setor.plantaId === filtros.value.plantaId
+  setor => !plantaAtivaId.value || setor.plantaId === plantaAtivaId.value
 ))
 const periodoInvalido = computed(() => Boolean(
   filtros.value.dataInicio && filtros.value.dataFim && filtros.value.dataInicio > filtros.value.dataFim
 ))
 const quantidadeFiltrosAtivos = computed(() => [
-  opcoesFiltro.value.acessoTodasPlantas && filtros.value.plantaId,
   filtros.value.setorId,
   filtros.value.dataInicio,
   filtros.value.dataFim
@@ -177,7 +176,7 @@ async function fetchKpis() {
 
   try {
     const params: Record<string, string> = {}
-    if (opcoesFiltro.value.acessoTodasPlantas && filtros.value.plantaId) params.plantaId = filtros.value.plantaId
+    if (plantaAtivaId.value) params.plantaId = plantaAtivaId.value
     if (filtros.value.setorId) params.setorId = filtros.value.setorId
     if (filtros.value.dataInicio) params.dataInicio = filtros.value.dataInicio
     if (filtros.value.dataFim) params.dataFim = filtros.value.dataFim
@@ -263,14 +262,8 @@ async function fetchKpis() {
   }
 }
 
-function atualizarSetorSelecionado() {
-  if (filtros.value.setorId && !setoresDisponiveis.value.some(setor => setor.id === filtros.value.setorId)) {
-    filtros.value.setorId = ''
-  }
-}
-
 function limparFiltros() {
-  filtros.value = { plantaId: '', setorId: '', dataInicio: '', dataFim: '' }
+  filtros.value = { setorId: '', dataInicio: '', dataFim: '' }
   fetchKpis()
 }
 
@@ -497,21 +490,7 @@ onUnmounted(() => {
       id="dashboard-filtros-opcoes"
       class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
     >
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
-        <label v-if="authStore.isAdminAutomacao.value && opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-xs font-medium text-slate-600">
-          Planta
-          <select
-            v-model="filtros.plantaId"
-            class="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-            @change="atualizarSetorSelecionado"
-          >
-            <option value="">Todas as plantas</option>
-            <option v-for="planta in opcoesFiltro.plantas" :key="planta.id" :value="planta.id">
-              {{ planta.nome }}{{ planta.ativo ? '' : ' (inativa)' }}
-            </option>
-          </select>
-        </label>
-
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
         <label class="flex flex-col gap-1 text-xs font-medium text-slate-600">
           Setor
           <select
@@ -525,7 +504,7 @@ onUnmounted(() => {
               Nenhum setor disponível
             </option>
             <option v-for="setor in setoresDisponiveis" :key="setor.id" :value="setor.id">
-              {{ setor.nome }}{{ opcoesFiltro.acessoTodasPlantas && !filtros.plantaId ? ` — ${setor.planta}` : '' }}{{ setor.ativo ? '' : ' (inativo)' }}
+              {{ setor.nome }}{{ setor.ativo ? '' : ' (inativo)' }}
             </option>
           </select>
         </label>

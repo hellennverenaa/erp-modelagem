@@ -30,9 +30,6 @@ const emit = defineEmits<{
 
 const {
   podeSalvarRota,
-  podeTrocarPlanta,
-  plantas,
-  selectedPlantaId,
   plantaEfetivaId,
   plantaSelecionadaNome,
   floatingAvailable,
@@ -220,22 +217,6 @@ defineExpose({
           Buscando...
         </span>
       </div>
-      <template v-if="podeTrocarPlanta">
-        <label for="planta-select" class="field-label" style="font-weight: 800; color: #475569">
-          Planta da Rota *
-        </label>
-        <select
-          id="planta-select"
-          v-model="selectedPlantaId"
-          class="field-input"
-          style="padding: 0.625rem 0.875rem"
-        >
-          <option value="">-- Selecione a planta --</option>
-          <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
-            {{ planta.nome }}
-          </option>
-        </select>
-      </template>
     </div>
 
     <!-- ══ BLOCKED OVERLAY ══════════════════════════════════════════════ -->
@@ -261,7 +242,11 @@ defineExpose({
         Aguardando Seleção de Modelo
       </span>
       <span style="font-size: 0.8125rem; color: #64748b">
-        Selecione o modelo e a planta para habilitar o Construtor de Rota de Produção.
+        {{
+          !plantaEfetivaId
+            ? 'Selecione uma unidade ativa na barra lateral para habilitar o Construtor de Rota de Produção.'
+            : 'Selecione o modelo para habilitar o Construtor de Rota de Produção.'
+        }}
       </span>
     </div>
 

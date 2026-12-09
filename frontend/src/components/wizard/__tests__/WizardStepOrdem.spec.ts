@@ -6,11 +6,9 @@ import type {
   FormOrdemState,
   ModeloPecaResumo,
   ModeloRotaEtapaResumo,
-  Planta,
 } from '../../../composables/useWizardCriacaoTeste'
 
 function mountStepOrdem(overrides: {
-  podeTrocarPlanta?: boolean
   modeloPecasResumo?: ModeloPecaResumo[]
   modeloRotaResumo?: ModeloRotaEtapaResumo[]
 } = {}) {
@@ -30,11 +28,6 @@ function mountStepOrdem(overrides: {
       permitirAvancoParcial: false,
       observacoes: '',
     } as FormOrdemState,
-    plantasPermitidas: [
-      { id: 'planta-1', nome: 'Santo Estêvão', cidade: 'Santo Estêvão' },
-      { id: 'planta-2', nome: 'Itaberaba', cidade: 'Itaberaba' },
-    ] as Planta[],
-    podeTrocarPlanta: overrides.podeTrocarPlanta ?? false,
     modeloPecasResumo:
       overrides.modeloPecasResumo ??
       Array.from({ length: 32 }, (_, idx) => ({
@@ -71,8 +64,6 @@ function mountStepOrdem(overrides: {
         v-model:formModelo="state.formModelo"
         v-model:formOrdem="state.formOrdem"
         :errorOrdem="state.errorOrdem"
-        :plantasPermitidas="state.plantasPermitidas"
-        :podeTrocarPlanta="state.podeTrocarPlanta"
         :modeloPecasResumo="state.modeloPecasResumo"
         :modeloRotaResumo="state.modeloRotaResumo"
         :loadingResumoModelo="state.loadingResumoModelo"
@@ -107,7 +98,7 @@ describe('WizardStepOrdem (Passo 2 PCP ultra-limpo)', () => {
   })
 
   it('exibe instrução direta, card de resumo compacto e previsão de corte sem listas de peças, setores ou inputs de SLA', () => {
-    const mounted = mountStepOrdem({ podeTrocarPlanta: false })
+    const mounted = mountStepOrdem()
     cleanup = mounted.unmount
 
     const text = mounted.container.textContent || ''
@@ -128,12 +119,10 @@ describe('WizardStepOrdem (Passo 2 PCP ultra-limpo)', () => {
     expect(text).not.toContain('Setor 1')
   })
 
-  it('exibe o campo Planta apenas quando podeTrocarPlanta for true (ADMIN_AUTOMACAO)', () => {
-    const mounted = mountStepOrdem({ podeTrocarPlanta: true })
+  it('nunca renderiza o campo select de Planta na tela operacional', () => {
+    const mounted = mountStepOrdem()
     cleanup = mounted.unmount
 
-    const plantaSelect = mounted.container.querySelector('#plantaId') as HTMLSelectElement
-    expect(plantaSelect).toBeTruthy()
-    expect(plantaSelect.options.length).toBe(3)
+    expect(mounted.container.querySelector('#plantaId')).toBeNull()
   })
 })

@@ -6,15 +6,12 @@ import type {
   FormOrdemState,
   ModeloPecaResumo,
   ModeloRotaEtapaResumo,
-  Planta,
 } from '../../composables/useWizardCriacaoTeste'
 
 const props = defineProps<{
   errorOrdem: string
   formModelo: FormModeloState
   formOrdem: FormOrdemState
-  plantasPermitidas: Planta[]
-  podeTrocarPlanta: boolean
   modeloPecasResumo: ModeloPecaResumo[]
   modeloRotaResumo: ModeloRotaEtapaResumo[]
   loadingResumoModelo: boolean
@@ -43,10 +40,6 @@ const resumoSelo = computed(() => {
 
 function updateDataCorte(value: string) {
   emit('update:formModelo', { ...props.formModelo, dataCorte: value })
-}
-
-function updatePlanta(value: string) {
-  emit('update:formOrdem', { ...props.formOrdem, plantaId: value })
 }
 </script>
 
@@ -93,24 +86,6 @@ function updatePlanta(value: string) {
           />
           <span class="field-hint">Data prevista para o modelo estar pronto para corte.</span>
         </div>
-
-        <div v-if="podeTrocarPlanta" class="form-group">
-          <label for="plantaId" class="form-label">
-            Planta <span class="required">*</span>
-          </label>
-          <select
-            id="plantaId"
-            :value="formOrdem.plantaId"
-            class="form-select form-input--comfortable"
-            required
-            @change="updatePlanta(($event.target as HTMLSelectElement).value)"
-          >
-            <option value="">Selecione a planta</option>
-            <option v-for="planta in plantasPermitidas" :key="planta.id" :value="planta.id">
-              {{ planta.nome }} {{ planta.cidade ? `(${planta.cidade})` : '' }}
-            </option>
-          </select>
-        </div>
       </div>
 
       <div class="wiz-footer-actions">
@@ -145,9 +120,9 @@ function updatePlanta(value: string) {
 .form-group { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
 .form-label { display: flex; align-items: center; gap: .4rem; color: #1e293b; font-size: .82rem; font-weight: 750; }
 .required { color: #dc2626; }
-.form-input, .form-select { width: 100%; border: 1px solid #cbd5e1; border-radius: .65rem; padding: .65rem .85rem; background: #fff; color: #0f172a; font: inherit; font-size: .88rem; outline: none; transition: border-color .15s, box-shadow .15s; }
+.form-input { width: 100%; border: 1px solid #cbd5e1; border-radius: .65rem; padding: .65rem .85rem; background: #fff; color: #0f172a; font: inherit; font-size: .88rem; outline: none; transition: border-color .15s, box-shadow .15s; }
 .form-input--comfortable { min-height: 2.95rem; }
-.form-input:focus, .form-select:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.form-input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .field-hint { color: #64748b; font-size: .75rem; line-height: 1.4; }
 .wiz-footer-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: .5rem; padding-top: 1.15rem; border-top: 1px solid #e2e8f0; }
 .btn-primary, .btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.65rem; border-radius: .5rem; padding: .65rem 1rem; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }

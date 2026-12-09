@@ -5,7 +5,10 @@ import FichaTecnicaImportModal, {
   type FichaTecnicaPreviewResult,
 } from '../FichaTecnicaImportModal.vue'
 
-const mockPost = vi.fn()
+const { mockPost, isAdminAutomacaoMock } = vi.hoisted(() => ({
+  mockPost: vi.fn(),
+  isAdminAutomacaoMock: { value: false },
+}))
 
 vi.mock('../../../api/axios', () => ({
   default: {
@@ -16,7 +19,8 @@ vi.mock('../../../api/axios', () => ({
 
 vi.mock('../../../api/auth.store', () => ({
   authStore: {
-    isAdminAutomacao: { value: false },
+    isAdminAutomacao: isAdminAutomacaoMock,
+    plantaAtivaId: { value: 'planta-1' },
     user: { value: { plantaId: 'planta-1' } },
   },
 }))
@@ -28,10 +32,6 @@ vi.mock('../../../composables/useKioskQueue', () => ({
 const marcasMock = [
   { id: 'marca-1', nome: 'Nike', ativo: true },
   { id: 'marca-2', nome: 'Adidas', ativo: true },
-]
-
-const plantasMock = [
-  { id: 'planta-1', nome: 'Planta Matriz', cidade: 'Ivoti', ativo: true },
 ]
 
 function makeEtapa(
@@ -131,7 +131,6 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
   const state = reactive({
     modelValue: true,
     marcas: marcasMock,
-    plantas: plantasMock,
     ...extraProps,
   })
 
@@ -151,7 +150,6 @@ function mountModal(extraProps: Record<string, unknown> = {}) {
       <FichaTecnicaImportModal
         :model-value="state.modelValue"
         :marcas="state.marcas"
-        :plantas="state.plantas"
         @update:model-value="onUpdate"
         @imported="onImported"
         @use-existing-model="onUseExistingModel"
@@ -193,6 +191,7 @@ describe('FichaTecnicaImportModal', () => {
 
   beforeEach(() => {
     mockPost.mockReset()
+    isAdminAutomacaoMock.value = false
   })
 
   afterEach(() => {
@@ -202,11 +201,13 @@ describe('FichaTecnicaImportModal', () => {
   })
 
   it('exibe Corte Automático sem listar Corte Lectra e mantém seções recolhidas por padrão', async () => {
+    isAdminAutomacaoMock.value = true
     mockPost.mockResolvedValueOnce({ data: buildPreview() })
     const mounted = mountModal()
     cleanup = mounted.unmount
 
     expect(document.body.textContent).toContain('Passo 1 de 2')
+    expect(document.body.querySelector('#ft-planta-select')).toBeNull()
     await uploadCsvFile()
 
     const text = document.body.textContent || ''

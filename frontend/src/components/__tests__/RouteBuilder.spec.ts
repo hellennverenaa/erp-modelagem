@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import RouteBuilder from '../RouteBuilder.vue'
 
-const { apiGetMock, apiPutMock, hasPermissionMock, getSetoresMock, getPlantasMock } = vi.hoisted(
+const { apiGetMock, apiPutMock, hasPermissionMock, getSetoresMock, getPlantasMock, isAdminAutomacaoMock } = vi.hoisted(
   () => ({
     apiGetMock: vi.fn(),
     apiPutMock: vi.fn(),
     hasPermissionMock: vi.fn(),
     getSetoresMock: vi.fn(),
     getPlantasMock: vi.fn(),
+    isAdminAutomacaoMock: { value: false },
   }),
 )
 
@@ -25,7 +26,8 @@ const MODELO_1_ID = 'aaaa1111-1111-4111-8111-111111111111'
 vi.mock('../../api/auth.store', () => ({
   authStore: {
     user: { value: { id: 'user-1', plantaId: '11111111-1111-4111-8111-111111111111', setorId: '22222222-2222-4222-8222-222222222222' } },
-    isAdminAutomacao: { value: false },
+    plantaAtivaId: { value: '11111111-1111-4111-8111-111111111111' },
+    isAdminAutomacao: isAdminAutomacaoMock,
     hasPermission: hasPermissionMock,
   },
 }))
@@ -63,6 +65,7 @@ describe('RouteBuilder.vue - Modais de confirmação', () => {
   beforeEach(() => {
     apiGetMock.mockReset()
     apiPutMock.mockReset()
+    isAdminAutomacaoMock.value = false
     hasPermissionMock.mockReturnValue(true)
     getSetoresMock.mockResolvedValue(SETORES_PLANTA_1)
     getPlantasMock.mockResolvedValue([{ id: PLANTA_1_ID, nome: 'Santo Estêvão', ativo: true }])
@@ -223,5 +226,18 @@ describe('RouteBuilder.vue - Modais de confirmação', () => {
 
     expect(container.querySelector('[role="dialog"]')).toBeNull()
     expect(container.textContent).toContain('Rota redefinida para o layout padrão.')
+  })
+
+  it('não renderiza campo PLANTA DA ROTA mesmo para ADMIN_AUTOMACAO', async () => {
+    isAdminAutomacaoMock.value = true
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = createApp(RouteBuilder)
+    app.mount(container)
+    await flushPromises()
+
+    expect(container.querySelector('#modelo-select')).toBeTruthy()
+    expect(container.querySelector('#planta-select')).toBeNull()
+    expect(container.textContent).not.toContain('Planta da Rota')
   })
 })

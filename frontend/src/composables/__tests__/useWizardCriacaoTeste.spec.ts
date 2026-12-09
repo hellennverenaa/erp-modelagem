@@ -7,6 +7,7 @@ const {
   apiPutMock,
   hasPermissionMock,
   isAdminAutomacaoMock,
+  plantaAtivaIdMock,
   getModelosMock,
   getMaquinasCorteMock,
   getSetoresMock,
@@ -17,6 +18,7 @@ const {
   apiPutMock: vi.fn(),
   hasPermissionMock: vi.fn(),
   isAdminAutomacaoMock: { value: false },
+  plantaAtivaIdMock: { value: 'planta-1' as string | null },
   getModelosMock: vi.fn(),
   getMaquinasCorteMock: vi.fn(),
   getSetoresMock: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock('../../api/axios', () => ({
 vi.mock('../../api/auth.store', () => ({
   authStore: {
     user: { value: { id: 'user-1', plantaId: 'planta-1', setorId: 'setor-1' } },
+    plantaAtivaId: plantaAtivaIdMock,
     isAdminAutomacao: isAdminAutomacaoMock,
     hasPermission: hasPermissionMock,
   },
@@ -67,6 +70,7 @@ describe('useWizardCriacaoTeste', () => {
     getMaquinasCorteMock.mockReset().mockResolvedValue([])
     getSetoresMock.mockReset().mockResolvedValue([])
     isAdminAutomacaoMock.value = false
+    plantaAtivaIdMock.value = 'planta-1'
     hasPermissionMock.mockImplementation((perm: string) =>
       [
         'EDITAR_TELA_NOVA_ORDEM_TESTE',
@@ -268,17 +272,30 @@ describe('useWizardCriacaoTeste', () => {
     expect(wizard.selectedOrder.value).toBeNull()
   })
 
-  it('isola plantas permitidas para usuário comum e libera todas apenas para ADMIN_AUTOMACAO', async () => {
-    const wizardComum = useWizardCriacaoTeste()
-    await wizardComum.carregarDadosIniciais()
-    expect(wizardComum.podeTrocarPlanta.value).toBe(false)
-    expect(wizardComum.plantasPermitidas.value.map((p) => p.id)).toEqual(['planta-1'])
+  it('vincula formOrdem.plantaId e submitOrdem exclusivamente a authStore.plantaAtivaId sem fallback para plantas[0]', async () => {
+    plantaAtivaIdMock.value = 'planta-2'
+    const wizard = useWizardCriacaoTeste()
+    await wizard.carregarDadosIniciais()
+    expect(wizard.formOrdem.value.plantaId).toBe('planta-2')
 
-    isAdminAutomacaoMock.value = true
-    const wizardAdmin = useWizardCriacaoTeste()
-    await wizardAdmin.carregarDadosIniciais()
-    expect(wizardAdmin.podeTrocarPlanta.value).toBe(true)
-    expect(wizardAdmin.plantasPermitidas.value.map((p) => p.id)).toEqual(['planta-1', 'planta-2'])
+    wizard.activeModelId.value = 'modelo-1'
+    wizard.formModelo.value.dataCorte = '2026-12-10'
+    apiPostMock.mockResolvedValueOnce({
+      data: {
+        ordem: { id: 'ordem-2', codigoBarras: 'OT-002', status: 'AGUARDANDO_MODELAGEM', possuiCaixaTeste: null },
+      },
+    })
+    await wizard.submitOrdem()
+    expect(apiPostMock).toHaveBeenCalledWith(
+      '/ordens-teste/wizard/ordem',
+      expect.objectContaining({ plantaId: 'planta-2' }),
+      expect.any(Object),
+    )
+
+    plantaAtivaIdMock.value = null
+    const wizardSemPlanta = useWizardCriacaoTeste()
+    wizardSemPlanta.iniciarNovaOrdem()
+    expect(wizardSemPlanta.formOrdem.value.plantaId).toBe('')
   })
 
   it('abre modal de importação CTORE002 carregando máquinas apenas com ADMINISTRAR_MODELOS ou ADMIN_AUTOMACAO', async () => {
