@@ -98,6 +98,7 @@ export interface FichaTecnicaImportResult {
     marcaNome: string
   }
   marcaCriadaAutomaticamente?: boolean
+  marcaReativadaAutomaticamente?: boolean
   slasConfiguradosNaImportacao?: boolean
   plantaId: string
   totalPecas: number

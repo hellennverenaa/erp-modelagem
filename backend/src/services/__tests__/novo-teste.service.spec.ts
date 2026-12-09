@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { finalizarNovoTeste, NovoTesteServiceError } from '../novo-teste.service';
 import { AppDataSource } from '../../config/database';
 import { Marca } from '../../entities/Marca';
-import { Modelo } from '../../entities/Modelo';
+import { Modelo, ModeloStatus } from '../../entities/Modelo';
 import { Planta } from '../../entities/Planta';
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
@@ -31,6 +31,13 @@ vi.mock('../ticket-setor.service', () => ({
 
 vi.mock('../auditoria.service', () => ({
   registrarAuditoria: vi.fn(),
+}));
+
+vi.mock('../cache.service', () => ({
+  cacheService: {
+    del: vi.fn().mockResolvedValue(undefined),
+    delByPattern: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 describe('NovoTesteService - finalizarNovoTeste', () => {
@@ -300,6 +307,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
         dataCorte: null,
         mfmReferenciaUrl: null,
         fichaTecnicaUrl: null,
+        status: ModeloStatus.EM_TESTE,
         ativo: true,
       });
 

@@ -440,4 +440,28 @@ describe('useGestaoModelos', () => {
 
     unmount()
   })
+
+  it('calcula KPIs apenas sobre modelos ativos (exclui ativo === false)', async () => {
+    getCatalogoModelosMock.mockResolvedValueOnce([
+      ...modelosFixture,
+      {
+        ...modelosFixture[0],
+        id: 'mod-inativo',
+        status: 'EM_TESTE',
+        ativo: false,
+      },
+    ])
+
+    const { gm, unmount } = mountGestaoModelos()
+    await flushPromises()
+
+    expect(gm.stats.value).toEqual({
+      total: 3,
+      emTeste: 1,
+      liberados: 1,
+      cadastrados: 1,
+    })
+
+    unmount()
+  })
 })

@@ -26,7 +26,7 @@ export class AdminModelosService {
     plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<Modelo> {
-    return runWithPostCommit(async (manager) => {
+    return runWithPostCommit(async (manager, onCommit) => {
       const marca = await manager.getRepository(Marca).findOne({ where: { id: input.marcaId, plantaId, ativo: true } });
       if (!marca) {
         throw new AdminModeloError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
@@ -67,6 +67,10 @@ export class AdminModelosService {
           dataCorte: modelo.dataCorte,
           ativo: modelo.ativo,
         },
+      });
+
+      onCommit(async () => {
+        await cacheService.del(`modelos:ativos:${plantaId}`);
       });
 
       return modelo;
@@ -232,10 +236,13 @@ export class AdminModelosService {
       await lockModelConfiguration(manager, modeloId);
       const modelo = await manager.getRepository(Modelo).findOne({
         where: { id: modeloId, plantaId },
-        select: { id: true, plantaId: true },
+        select: { id: true, plantaId: true, ativo: true },
       });
       if (!modelo) {
         throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
+      }
+      if (!modelo.ativo) {
+        throw new AdminModeloError(409, 'MODELO_INATIVO', 'Não é permitido alterar peças de um modelo inativo.');
       }
       const ordem = await manager.getRepository(OrdemTeste).findOne({
         where: { modeloId: modelo.id, plantaId },

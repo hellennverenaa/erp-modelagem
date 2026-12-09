@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppDataSource } from '../../config/database';
 import { AuditLog } from '../../entities/AuditLog';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { Modelo } from '../../entities/Modelo';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Peca } from '../../entities/Peca';
 import { Planta } from '../../entities/Planta';
@@ -240,6 +241,11 @@ function createInMemoryManager(possuiCaixaTesteInicial: boolean | null = null) {
               };
             }),
           })),
+        };
+      }
+      if (entity === Modelo) {
+        return {
+          update: vi.fn().mockResolvedValue({ affected: 1 }),
         };
       }
       if (entity === AuditLog) {

@@ -114,7 +114,7 @@ export class AdminEstruturaService {
       return salvo;
     });
 
-    await cacheService.delByPattern('rota:*');
+    await cacheService.delByPattern(`rota:*:${atualizado.plantaId}`);
     return atualizado;
   }
 

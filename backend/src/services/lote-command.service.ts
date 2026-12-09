@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
-import { Modelo } from '../entities/Modelo';
+import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { Planta } from '../entities/Planta';
 import { RotaModelo, TipoExecucao } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
@@ -169,6 +169,14 @@ export class LoteCommandService {
 
     return runWithPostCommit(async (manager, onCommit) => {
       await lockModelConfiguration(manager, params.modeloId);
+      const modeloRepo = manager.getRepository(Modelo);
+      const modelo = await modeloRepo.findOne({
+        where: { id: params.modeloId, plantaId: params.plantaId, ativo: true },
+      });
+      if (!modelo || !modelo.ativo || modelo.plantaId !== params.plantaId) {
+        throw new LoteCommandError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado ou inativo.');
+      }
+
       const loteRepo = manager.getRepository(OrdemTeste);
       const ordemExistente = await loteRepo.findOne({ where: { modeloId: params.modeloId } });
       if (ordemExistente) {
@@ -226,6 +234,8 @@ export class LoteCommandService {
       });
 
       const ordemSalva = await loteRepo.save(lote);
+      modelo.status = ModeloStatus.EM_TESTE;
+      await modeloRepo.save(modelo);
       await garantirTicketsSetorDaOrdem(manager, ordemSalva);
 
       onCommit(() => {
@@ -306,8 +316,33 @@ export class LoteCommandService {
     if (permitirAvancoParcial !== undefined) lote.permitirAvancoParcial = permitirAvancoParcial;
     if (observacoes !== undefined) lote.observacoes = observacoes;
 
-    lote = await loteRepo.save(lote);
-    return lote;
+    const loteParaSalvar = lote;
+    const loteAtualizado = await AppDataSource.transaction(async (manager) => {
+      const saved = await manager.getRepository(OrdemTeste).save(loteParaSalvar);
+      if (status !== undefined || liberadoProducao !== undefined) {
+        let novoModeloStatus: ModeloStatus | null = null;
+        if (
+          status === OrdemTesteStatus.LIBERADO_PRODUCAO ||
+          status === OrdemTesteStatus.APROVADO ||
+          status === OrdemTesteStatus.APROVACAO_CONCESSAO
+        ) {
+          novoModeloStatus = ModeloStatus.LIBERADO;
+        } else if (status === OrdemTesteStatus.REPROVADO) {
+          novoModeloStatus = ModeloStatus.NAO_LIBERADO;
+        } else if (liberadoProducao === true || status !== undefined) {
+          novoModeloStatus = ModeloStatus.EM_TESTE;
+        }
+
+        if (novoModeloStatus) {
+          await manager.getRepository(Modelo).update(
+            { id: saved.modeloId, plantaId: saved.plantaId },
+            { status: novoModeloStatus },
+          );
+        }
+      }
+      return saved;
+    });
+    return loteAtualizado;
   }
 
   public async atualizarManutencaoLote(params: {
@@ -585,8 +620,10 @@ export class LoteCommandService {
         await lockModelConfiguration(manager, dados.modeloId);
 
         const modeloRepo = manager.getRepository(Modelo);
-        const modelo = await modeloRepo.findOne({ where: { id: dados.modeloId, ativo: true } });
-        if (!modelo) {
+        const modelo = await modeloRepo.findOne({
+          where: { id: dados.modeloId, plantaId: dados.plantaId, ativo: true },
+        });
+        if (!modelo || !modelo.ativo || modelo.plantaId !== dados.plantaId) {
           throw new LoteCommandError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado ou inativo.');
         }
 
@@ -616,6 +653,7 @@ export class LoteCommandService {
         if (dados.dataCorte) {
           const dataCorteAnterior = modelo.dataCorte;
           modelo.dataCorte = previsaoCorte;
+          modelo.status = ModeloStatus.EM_TESTE;
           await modeloRepo.save(modelo);
           if (dataCorteAnterior?.getTime() !== previsaoCorte?.getTime()) {
             await registrarAuditoria(manager, {
@@ -629,6 +667,9 @@ export class LoteCommandService {
               dadosNovos: { dataCorte: previsaoCorte },
             });
           }
+        } else {
+          modelo.status = ModeloStatus.EM_TESTE;
+          await modeloRepo.save(modelo);
         }
 
         const slaCorteModelo =
@@ -732,8 +773,8 @@ export class LoteCommandService {
       await repo.save(ordem);
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${ordem.modeloId}`);
-        await cacheService.delByPattern(`rota:${ordem.modeloId}:*`);
+        await cacheService.del(`pecas:modelo:${ordem.plantaId}:${ordem.modeloId}`);
+        await cacheService.delByPattern(`rota:${ordem.modeloId}:${ordem.plantaId}*`);
       });
 
       return { ordem, pecas };
@@ -791,7 +832,7 @@ export class LoteCommandService {
       }
 
       const pecaRepo = manager.getRepository(Peca);
-      const pecasAtuais = await pecaRepo.find({ where: { modeloId: atual.modeloId } });
+      const pecasAtuais = await pecaRepo.find({ where: { modeloId: atual.modeloId, plantaId: atual.plantaId } });
       if (pecasAtuais.length === 0) {
         throw new LoteCommandError(
           400,
@@ -823,6 +864,7 @@ export class LoteCommandService {
           .createQueryBuilder('opcao')
           .innerJoin('opcao.categoria', 'categoria')
           .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+          .andWhere('opcao.plantaId = :plantaId', { plantaId: atual.plantaId })
           .andWhere('opcao.ativo = TRUE')
           .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
           .andWhere('categoria.ativo = TRUE')
@@ -932,6 +974,10 @@ export class LoteCommandService {
       atual.liberadoProducao = true;
 
       const ordemSalva = await repo.save(atual);
+      await manager.getRepository(Modelo).update(
+        { id: atual.modeloId, plantaId: atual.plantaId },
+        { status: ModeloStatus.EM_TESTE },
+      );
       await garantirTicketsSetorDaOrdem(manager, ordemSalva);
 
       await registrarAuditoria(manager, {
@@ -956,8 +1002,8 @@ export class LoteCommandService {
       });
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${atual.modeloId}`);
-        await cacheService.delByPattern(`rota:${atual.modeloId}:*`);
+        await cacheService.del(`pecas:modelo:${atual.plantaId}:${atual.modeloId}`);
+        await cacheService.delByPattern(`rota:${atual.modeloId}:${atual.plantaId}*`);
         webSocketService.emit('dashboard:update', { action: 'ordem:modelagem_finalizada', ordemTesteId: ordemSalva.id }, ordemSalva.plantaId);
       });
 
@@ -992,6 +1038,7 @@ export class LoteCommandService {
       .createQueryBuilder('opcao')
       .innerJoin('opcao.categoria', 'categoria')
       .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+      .andWhere('opcao.plantaId = :plantaId', { plantaId: atual.plantaId })
       .andWhere('opcao.ativo = TRUE')
       .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
       .andWhere('categoria.ativo = TRUE')
@@ -1011,6 +1058,7 @@ export class LoteCommandService {
         .createQueryBuilder('opcao')
         .innerJoin('opcao.categoria', 'categoria')
         .where('opcao.ativo = TRUE')
+        .andWhere('opcao.plantaId = :plantaId', { plantaId: atual.plantaId })
         .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
         .andWhere('categoria.ativo = TRUE')
         .getMany(),

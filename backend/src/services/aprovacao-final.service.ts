@@ -3,6 +3,7 @@ import { AprovacaoFinal, ResultadoAprovacao, TipoAprovacao } from '../entities/A
 import { Divergencia } from '../entities/Divergencia';
 import { DossieModelo, DossieStatus } from '../entities/DossieModelo';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { Peca } from '../entities/Peca';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { Retrabalho } from '../entities/Retrabalho';
@@ -100,6 +101,10 @@ export class AprovacaoFinalService {
         ordem.dataFimReal = agora;
         ordem.status = novoStatus;
         const ordemSalva = await ordemRepo.save(ordem);
+        await manager.getRepository(Modelo).update(
+          { id: ordem.modeloId, plantaId: ordem.plantaId },
+          { status: ModeloStatus.LIBERADO },
+        );
 
         const dossieRepo = manager.getRepository(DossieModelo);
         let dossie = await dossieRepo.findOne({ where: { ordemTesteId: ordem.id } });
@@ -301,6 +306,10 @@ export class AprovacaoFinalService {
       ordem.liberadoProducao = false;
       ordem.dataFimReal = null;
       const ordemSalva = await ordemRepo.save(ordem);
+      await manager.getRepository(Modelo).update(
+        { id: ordem.modeloId, plantaId: ordem.plantaId },
+        { status: ModeloStatus.NAO_LIBERADO },
+      );
 
       await registrarAuditoria(manager, {
         usuarioId: input.usuarioId,

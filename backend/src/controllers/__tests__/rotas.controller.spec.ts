@@ -214,6 +214,7 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
       nome: 'Tênis Runner',
       codigoProduto: 'RUN-01',
       slaCorteAutomaticoMin: 60,
+      ativo: true,
     };
 
     const ordemAguardando = {
@@ -380,6 +381,7 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
       nome: 'Tênis Runner',
       codigoProduto: 'RUN-01',
       slaCorteAutomaticoMin: 1440,
+      ativo: true,
     };
     const ordemAguardando = {
       id: '77777777-7777-4777-8777-777777777701',
@@ -434,7 +436,7 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
         }),
       };
       const txOrdemRepo = {
-        find: vi.fn().mockResolvedValue([ordemAguardando, ordemEmCorte]),
+        find: vi.fn().mockResolvedValue([ordemAguardando]),
         save: vi.fn(async (items: any) => items),
       };
       const txConfigOpcaoRepo = {
@@ -494,7 +496,8 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
     expect(ordemAguardando.slasPorSetor.CORTE_AUTOMATICO).toBe(15);
     expect(ordemAguardando.slasPorSetor.CORTE_AUTOMATICO_PENDENTE).toBeUndefined();
     expect(ordemAguardando.slasPorSetor[SETOR_COSTURA]).toBe(5);
-    expect(ordemEmCorte.slasPorSetor[SETOR_MONTAGEM]).toBe(30);
+    // Ordem já em produção (EM_CORTE) permanece protegida contra sobrescrita de SLA
+    expect(ordemEmCorte.slasPorSetor[SETOR_MONTAGEM]).toBe(1440);
 
     const getReq = {
       user: { userId: USER_ID, perfilNome: 'MODELISTA', plantaId: PLANTA_ID },
@@ -546,6 +549,7 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
       nome: 'Tênis Runner',
       codigoProduto: 'RUN-01',
       slaCorteAutomaticoMin: null as number | null,
+      ativo: true,
     };
     const pecas = [
       { id: 'p-1', modeloId: MODELO_ID, setorCorteOpcaoId: CORTE_OPT_LECTRA, nome: 'Gáspea', codigoBarras: 'G1', descricao: null, catalogoPecaId: null, setorCorteOpcao: { id: CORTE_OPT_LECTRA, valor: 'LECTRA', label: 'Corte Lectra' } },
@@ -662,6 +666,40 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
           [SETOR_LAB]: 60,
         }),
       }),
+    );
+  });
+
+  it('PUT /api/rotas/:modeloId rejeita com 409 MODELO_INATIVO quando o modelo estiver inativo', async () => {
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: unknown) => {
+      if (entity === Modelo) {
+        return {
+          findOne: vi.fn().mockResolvedValue({
+            id: MODELO_ID,
+            nome: 'Tênis Inativo',
+            codigoProduto: 'INAT-01',
+            ativo: false,
+          }),
+        } as never;
+      }
+      throw new Error(`Unexpected repo: ${(entity as { name?: string })?.name}`);
+    });
+
+    const controller = new RotasController();
+    const req = {
+      user: { userId: USER_ID, perfilNome: 'MODELISTA', plantaId: PLANTA_ID },
+      params: { modeloId: MODELO_ID },
+      body: {
+        plantaId: PLANTA_ID,
+        rota: [{ setorId: SETOR_COSTURA, ordem: 1 }],
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.salvarRota(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'MODELO_INATIVO' }),
     );
   });
 });

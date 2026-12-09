@@ -97,6 +97,9 @@ export class RotasController {
       if (!modelo) {
         return res.status(404).json({ error: 'Modelo não encontrado.', code: 'MODELO_NOT_FOUND' });
       }
+      if (!modelo.ativo) {
+        return res.status(409).json({ error: 'Não é permitido alterar a rota de um modelo inativo.', code: 'MODELO_INATIVO' });
+      }
 
       // Validação de existência dos setores (Prevenção de FK Constraint Error)
       const setorIdsPayload = Array.from(new Set(rota.map(r => r.setorId)));
@@ -123,7 +126,7 @@ export class RotasController {
       const resultado = await AppDataSource.transaction(async (transactionalEntityManager) => {
         await lockModelConfiguration(transactionalEntityManager, modeloId);
         const rotaRepo = transactionalEntityManager.getRepository(RotaModelo);
-        const pecas = await transactionalEntityManager.getRepository(Peca).find({ where: { modeloId } });
+        const pecas = await transactionalEntityManager.getRepository(Peca).find({ where: { modeloId, plantaId } });
         const normalized = await normalizeRouteStagesForModel(transactionalEntityManager, {
           rota,
           pecas,
@@ -192,7 +195,7 @@ export class RotasController {
           where: {
             modeloId,
             plantaId,
-            status: Not(In(STATUS_FINAIS_ORDEM)),
+            status: OrdemTesteStatus.AGUARDANDO_MODELAGEM,
           },
           order: { createdAt: 'DESC' },
         });
@@ -209,9 +212,7 @@ export class RotasController {
             ordemAtiva.slasPorSetor = mergedSlas;
           }
           await ordemRepo.save(ordensAtivas);
-          ordemSincronizadaId =
-            ordensAtivas.find((o) => o.status === OrdemTesteStatus.AGUARDANDO_MODELAGEM)?.id ??
-            ordensAtivas[0].id;
+          ordemSincronizadaId = ordensAtivas[0].id;
         }
 
         const nomeSetorPorId = new Map(normalized.setoresPlanta.map((setor) => [setor.id, setor.nome]));
@@ -365,7 +366,7 @@ export class RotasController {
 
         const tipoOpcaoIds = [...new Set(setoresPlanta.map((s) => s.tipoOpcaoId).filter(Boolean))];
         const opcoesTipo = tipoOpcaoIds.length > 0
-          ? await AppDataSource.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds) } })
+          ? await AppDataSource.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds), plantaId: effectivePlantaId } })
           : [];
         const opcaoPorId = new Map(opcoesTipo.map((o) => [o.id, o]));
 

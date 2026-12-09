@@ -248,6 +248,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
           else dbState.modelos.push(m);
           return m;
         }),
+        update: vi.fn(async () => ({ affected: 1 })),
       };
       let pecaSeq = 0;
       const pecaRepo = {
@@ -550,8 +551,8 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
     expect(etapasCorteSnapshot.every((e) => e.tipoExecucao === TipoExecucao.PARALELO)).toBe(true);
     expect(ordemLiberada.rotaSnapshot?.slasPorSetor).toEqual(ordemLiberada.slasPorSetor);
     expect(garantirTicketsSetorDaOrdem).toHaveBeenCalledWith(manager, ordemLiberada);
-    expect(cacheService.del).toHaveBeenCalledWith(`pecas:modelo:${importado.modelo.id}`);
-    expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:${importado.modelo.id}:*`);
+    expect(cacheService.del).toHaveBeenCalledWith(`pecas:modelo:${PLANTA_SEST}:${importado.modelo.id}`);
+    expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:${importado.modelo.id}:${PLANTA_SEST}*`);
     expect(webSocketService.emit).toHaveBeenCalledWith('dashboard:update', {
       action: 'ordem:modelagem_finalizada',
       ordemTesteId: ordemLiberada.id,
@@ -657,6 +658,9 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
               return items;
             }),
           };
+        }
+        if (entity === Modelo) {
+          return { update: vi.fn(async () => ({ affected: 1 })) };
         }
         throw new Error(`Unexpected repo: ${entity?.name}`);
       }),
@@ -869,6 +873,9 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
             }),
           };
         }
+        if (entity === Modelo) {
+          return { update: vi.fn(async () => ({ affected: 1 })) };
+        }
         throw new Error(`Unexpected repo: ${entity?.name}`);
       }),
     };
@@ -968,6 +975,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
               dbState.modelos.push(m);
               return m;
             }),
+            update: vi.fn(async () => ({ affected: 1 })),
           };
         }
         if (entity === CatalogoPeca) return { find: vi.fn(async () => [CAT_PECA_026, CAT_PECA_027]) };
@@ -1175,6 +1183,7 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
               dbState.modelos.push(m);
               return m;
             }),
+            update: vi.fn(async () => ({ affected: 1 })),
           };
         }
         if (entity === CatalogoPeca) {
@@ -1496,6 +1505,9 @@ describe('Fluxo Conectado PCP (CTORE002) → Modelagem (conclusão em lote)', ()
               return items;
             }),
           };
+        }
+        if (entity === Modelo) {
+          return { update: vi.fn(async () => ({ affected: 1 })) };
         }
         throw new Error(`Unexpected repo: ${entity?.name}`);
       }),

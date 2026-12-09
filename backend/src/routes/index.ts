@@ -46,11 +46,11 @@ router.use('/ocorrencias', verificaToken, exigirPermissao('TELA_BIPAGEM'), ocorr
 router.use('/dossies', verificaToken, exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']), dossieRoutes);
 router.use('/configuracoes', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
-  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
+  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC', 'TELA_CATALOGO_MODELOS',
 ]), configuracoesRoutes);
 router.use('/config', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
-  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
+  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC', 'TELA_CATALOGO_MODELOS',
 ]), configuracoesRoutes);
 router.use('/dashboard', verificaToken, exigirPermissao('TELA_TORRE_CONTROLE'), dashboardRoutes);
 router.use('/admin', verificaToken, adminRoutes);

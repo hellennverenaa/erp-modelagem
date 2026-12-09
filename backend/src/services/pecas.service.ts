@@ -5,6 +5,7 @@ import { OrdemTeste } from '../entities/OrdemTeste';
 import { CatalogoPeca } from '../entities/CatalogoPeca';
 import { saveModelPieces } from './model-pieces.service';
 import { lockModelConfiguration } from './route-integrity.service';
+import { STATUS_FINAIS_ORDEM } from './lote-query.service';
 import { registrarAuditoria, ContextoAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 import { runWithPostCommit } from '../utils/post-commit';
@@ -62,10 +63,13 @@ export class PecasService {
 
       const modelo = await manager.getRepository(Modelo).findOne({
         where: { id: modeloId, plantaId },
-        select: { id: true, plantaId: true },
+        select: { id: true, plantaId: true, ativo: true },
       });
       if (!modelo) {
         throw new PecasServiceError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
+      }
+      if (!modelo.ativo) {
+        throw new PecasServiceError(409, 'MODELO_INATIVO', 'Não é permitido alterar peças de um modelo inativo.');
       }
 
       const ordem = await manager.getRepository(OrdemTeste).findOne({
@@ -227,6 +231,29 @@ export class PecasService {
 
       const pecaAtualizada = await repo.save(atual);
 
+      if (pecaAtualizada.nome !== dadosAnteriores.nome || pecaAtualizada.descricao !== dadosAnteriores.descricao) {
+        await manager
+          .getRepository(Peca)
+          .createQueryBuilder()
+          .update(Peca)
+          .set({
+            nome: pecaAtualizada.nome.slice(0, 150),
+            descricao: pecaAtualizada.descricao ?? null,
+          })
+          .where('catalogo_peca_id = :catalogoPecaId', { catalogoPecaId: pecaAtualizada.id })
+          .andWhere('planta_id = :plantaId', { plantaId })
+          .andWhere(
+            `NOT EXISTS (
+              SELECT 1 FROM erp_modelagem.ordens_teste ot
+              WHERE ot.modelo_id = pecas.modelo_id
+                AND ot.planta_id = :plantaId
+                AND ot.status NOT IN (:...statusFinais)
+            )`,
+            { plantaId, statusFinais: STATUS_FINAIS_ORDEM },
+          )
+          .execute();
+      }
+
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
         plantaId,
@@ -245,6 +272,8 @@ export class PecasService {
 
       onCommit(async () => {
         await cacheService.delByPattern(`catalogo_pecas:lista:${plantaId}:*`);
+        await cacheService.delByPattern(`pecas:modelo:${plantaId}:*`);
+        await cacheService.delByPattern(`rota:*:${plantaId}`);
       });
 
       return pecaAtualizada;
@@ -265,6 +294,23 @@ export class PecasService {
 
       if (!atual.ativo) {
         return atual;
+      }
+
+      const modelosAtivosVinculados = await manager
+        .getRepository(Peca)
+        .createQueryBuilder('peca')
+        .innerJoin('peca.modelo', 'modelo')
+        .where('peca.catalogoPecaId = :catalogoPecaId', { catalogoPecaId: atual.id })
+        .andWhere('peca.plantaId = :plantaId', { plantaId })
+        .andWhere('modelo.ativo = true')
+        .getCount();
+
+      if (modelosAtivosVinculados > 0) {
+        throw new PecasServiceError(
+          409,
+          'PECA_CATALOGO_IN_USE',
+          'Não é possível inativar esta peça pois existem modelos ativos vinculados a ela.',
+        );
       }
 
       const dadosAnteriores = {

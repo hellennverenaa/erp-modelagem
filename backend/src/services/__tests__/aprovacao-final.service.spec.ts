@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TrackingStateMachine } from '../tracking-state-machine.service';
 import { AprovacaoFinalService } from '../aprovacao-final.service';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
+import { Modelo, ModeloStatus } from '../../entities/Modelo';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
 import { AprovacaoFinal, ResultadoAprovacao } from '../../entities/AprovacaoFinal';
 import { DossieModelo, DossieStatus } from '../../entities/DossieModelo';
@@ -147,9 +148,14 @@ describe('Ciclo Final da Ordem de Teste', () => {
         save: vi.fn().mockImplementation(async (d) => d),
       };
 
+      const modeloRepo = {
+        update: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+
       (globalThis as any).__TEST_MANAGER__ = {
         getRepository: vi.fn((entity) => {
           if (entity === OrdemTeste) return ordemRepo;
+          if (entity === Modelo) return modeloRepo;
           if (entity === AprovacaoFinal) return aprovacaoRepo;
           if (entity === DossieModelo) return dossieRepo;
           return {};
@@ -170,6 +176,10 @@ describe('Ciclo Final da Ordem de Teste', () => {
 
       expect(resultado.ordem.liberadoProducao).toBe(true);
       expect(resultado.ordem.status).toBe(OrdemTesteStatus.LIBERADO_PRODUCAO);
+      expect(modeloRepo.update).toHaveBeenCalledWith(
+        { id: 'modelo-1', plantaId: 'planta-1' },
+        { status: ModeloStatus.LIBERADO },
+      );
       expect(resultado.ordem.dataFimReal).toBeInstanceOf(Date);
       expect(resultado.dossie?.status).toBe(DossieStatus.GERANDO);
       expect(triggerSpy).toHaveBeenCalledWith('dos-1', expect.objectContaining({ ordemTesteId: 'ordem-10' }));
@@ -222,9 +232,14 @@ describe('Ciclo Final da Ordem de Teste', () => {
         save: vi.fn().mockImplementation(async (d) => d),
       };
 
+      const modeloRepo = {
+        update: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+
       (globalThis as any).__TEST_MANAGER__ = {
         getRepository: vi.fn((entity) => {
           if (entity === OrdemTeste) return ordemRepo;
+          if (entity === Modelo) return modeloRepo;
           if (entity === AprovacaoFinal) return aprovacaoRepo;
           if (entity === Setor) return setorRepo;
           if (entity === Rastreamento) return rastreamentoRepo;

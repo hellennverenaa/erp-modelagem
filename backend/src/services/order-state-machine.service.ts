@@ -1,6 +1,7 @@
 import { EntityManager } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
+import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { TransicaoFluxo } from '../entities/TransicaoFluxo';
 import { Checklist, ChecklistStatus } from '../entities/Checklist';
 import { Divergencia } from '../entities/Divergencia';
@@ -200,6 +201,23 @@ export class OrderStateMachine {
       }
 
       const ordemSalva = await ordemRepo.save(ordem);
+
+      let novoModeloStatus: ModeloStatus | null = null;
+      if (
+        statusDestino === OrdemTesteStatus.LIBERADO_PRODUCAO ||
+        statusDestino === OrdemTesteStatus.APROVADO ||
+        statusDestino === OrdemTesteStatus.APROVACAO_CONCESSAO
+      ) {
+        novoModeloStatus = ModeloStatus.LIBERADO;
+      } else if (statusDestino === OrdemTesteStatus.REPROVADO) {
+        novoModeloStatus = ModeloStatus.NAO_LIBERADO;
+      }
+      if (novoModeloStatus) {
+        await manager.getRepository(Modelo).update(
+          { id: ordem.modeloId, plantaId: ordem.plantaId },
+          { status: novoModeloStatus },
+        );
+      }
 
       webSocketService.emit('ordem:status', {
         ordemId: ordem.id,

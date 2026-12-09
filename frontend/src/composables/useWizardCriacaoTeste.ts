@@ -370,10 +370,10 @@ export function useWizardCriacaoTeste() {
   async function handleFichaTecnicaImported(result: FichaTecnicaImportResult) {
     configStore.invalidateModelos()
     const tasks: Promise<unknown>[] = [carregarModelosDisponiveis()]
-    if (result.marcaCriadaAutomaticamente) {
+    if (result.marcaCriadaAutomaticamente || result.marcaReativadaAutomaticamente) {
       configStore.invalidateMarcas()
       tasks.push(
-        configStore.getMarcas().then((data) => {
+        configStore.getMarcas(true).then((data) => {
           marcas.value = (data as any) || []
         }),
       )
@@ -879,6 +879,7 @@ export function useWizardCriacaoTeste() {
         },
       }
       selectedOrder.value = null
+      configStore.invalidateModelos()
       await carregarOrdensPendentes()
       toast('success', 'Vínculos salvos e ordem liberada para produção.')
     } catch (error: any) {

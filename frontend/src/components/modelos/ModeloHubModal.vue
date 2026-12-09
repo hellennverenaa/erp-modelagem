@@ -46,6 +46,7 @@ const pecasCountLabel = computed(() => {
   return `${total} peça${total !== 1 ? 's' : ''}`
 })
 
+const isInativo = computed(() => props.modelo?.ativo === false)
 const hasAnyAction = computed(() => props.podeEditarCatalogo || props.podeAcessarRotas)
 
 function fechar() {
@@ -54,6 +55,7 @@ function fechar() {
 
 function acionar(evento: 'editar-pecas' | 'abrir-rota' | 'editar-dados' | 'toggle-ativo') {
   if (!props.modelo || props.busy) return
+  if (isInativo.value && (evento === 'editar-pecas' || evento === 'abrir-rota')) return
   const target = props.modelo
   fechar()
   if (evento === 'editar-pecas') emit('editar-pecas', target)
@@ -128,7 +130,7 @@ onBeforeUnmount(() => {
               v-if="podeEditarCatalogo"
               type="button"
               class="hub-action"
-              :disabled="busy"
+              :disabled="busy || isInativo"
               @click="acionar('editar-pecas')"
             >
               <div class="hub-action-icon" aria-hidden="true">
@@ -136,7 +138,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="hub-action-text">
                 <strong>Editar Peças</strong>
-                <span>Vincular peças do catálogo e definir setores de corte</span>
+                <span>{{ isInativo ? 'Reative o modelo para editar peças' : 'Vincular peças do catálogo e definir setores de corte' }}</span>
               </div>
               <ChevronRight :size="16" class="hub-action-arrow" aria-hidden="true" />
             </button>
@@ -145,7 +147,7 @@ onBeforeUnmount(() => {
               v-if="podeAcessarRotas"
               type="button"
               class="hub-action"
-              :disabled="busy"
+              :disabled="busy || isInativo"
               @click="acionar('abrir-rota')"
             >
               <div class="hub-action-icon" aria-hidden="true">
@@ -153,7 +155,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="hub-action-text">
                 <strong>Abrir Construtor de Rota</strong>
-                <span>Configurar fluxo de setores e SLAs deste modelo</span>
+                <span>{{ isInativo ? 'Reative o modelo para editar a rota' : 'Configurar fluxo de setores e SLAs deste modelo' }}</span>
               </div>
               <ChevronRight :size="16" class="hub-action-arrow" aria-hidden="true" />
             </button>

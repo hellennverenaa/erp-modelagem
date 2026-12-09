@@ -163,6 +163,7 @@ export interface FichaTecnicaImportResult {
     marcaNome: string;
   };
   marcaCriadaAutomaticamente: boolean;
+  marcaReativadaAutomaticamente: boolean;
   slasConfiguradosNaImportacao: boolean;
   plantaId: string;
   totalPecas: number;
@@ -991,6 +992,7 @@ export class FichaTecnicaImportService {
         .createQueryBuilder('opcao')
         .innerJoin('opcao.categoria', 'categoria')
         .where('categoria.slug = :slug', { slug: 'setor_tipo' })
+        .andWhere('opcao.plantaId = :plantaId', { plantaId })
         .andWhere('opcao.ativo = TRUE')
         .andWhere('categoria.ativo = TRUE')
         .getMany(),
@@ -1317,7 +1319,7 @@ export class FichaTecnicaImportService {
     input: ImportarFichaTecnicaPreviaInput,
     nomeModelo: string,
     auditoria: ContextoAuditoria,
-  ): Promise<{ marca: Marca; marcaCriadaAutomaticamente: boolean }> {
+  ): Promise<{ marca: Marca; marcaCriadaAutomaticamente: boolean; marcaReativadaAutomaticamente: boolean }> {
     const marcaRepo = manager.getRepository(Marca);
 
     if (input.marcaId) {
@@ -1328,7 +1330,7 @@ export class FichaTecnicaImportService {
       if (!explicit) {
         throw new FichaTecnicaImportError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
       }
-      return { marca: explicit, marcaCriadaAutomaticamente: false };
+      return { marca: explicit, marcaCriadaAutomaticamente: false, marcaReativadaAutomaticamente: false };
     }
 
     const nomeCandidatoRaw =
@@ -1360,9 +1362,9 @@ export class FichaTecnicaImportService {
           dadosAnteriores: { ativo: false },
           dadosNovos: { id: reativada.id, nome: reativada.nome, ativo: true, origem: 'IMPORTACAO_FICHA_TECNICA' },
         });
-        return { marca: reativada, marcaCriadaAutomaticamente: false };
+        return { marca: reativada, marcaCriadaAutomaticamente: false, marcaReativadaAutomaticamente: true };
       }
-      return { marca: existente, marcaCriadaAutomaticamente: false };
+      return { marca: existente, marcaCriadaAutomaticamente: false, marcaReativadaAutomaticamente: false };
     }
 
     const novaMarca = await marcaRepo.save(
@@ -1389,7 +1391,7 @@ export class FichaTecnicaImportService {
       },
     });
 
-    return { marca: novaMarca, marcaCriadaAutomaticamente: true };
+    return { marca: novaMarca, marcaCriadaAutomaticamente: true, marcaReativadaAutomaticamente: false };
   }
 
   private async resolveDefaultCutSlaFromPlant(manager: EntityManager, plantaId: string): Promise<number> {
@@ -1403,6 +1405,7 @@ export class FichaTecnicaImportService {
         .createQueryBuilder('opcao')
         .innerJoin('opcao.categoria', 'categoria')
         .where('categoria.slug = :slug', { slug: 'setor_tipo' })
+        .andWhere('opcao.plantaId = :plantaId', { plantaId })
         .andWhere('opcao.ativo = TRUE')
         .andWhere('categoria.ativo = TRUE')
         .getMany(),
@@ -1478,7 +1481,7 @@ export class FichaTecnicaImportService {
       );
     }
 
-    const { marca, marcaCriadaAutomaticamente } = await this.resolverOuCriarMarcaNaTransacao(
+    const { marca, marcaCriadaAutomaticamente, marcaReativadaAutomaticamente } = await this.resolverOuCriarMarcaNaTransacao(
       manager,
       input,
       nomeModelo,
@@ -1659,6 +1662,7 @@ export class FichaTecnicaImportService {
         marcaNome: marca.nome,
       },
       marcaCriadaAutomaticamente,
+      marcaReativadaAutomaticamente,
       slasConfiguradosNaImportacao:
         rotasSalvas.length > 0 && rotasSalvas.every((r) => Number(r.slaAlvoMin) > 0),
       plantaId: input.plantaId,
@@ -1700,7 +1704,9 @@ export class FichaTecnicaImportService {
     }
 
     const modeloRepo = manager.getRepository(Modelo);
-    const pecasExistentes = await manager.getRepository(Peca).find({ where: { modeloId: existente.id } });
+    const pecasExistentes = await manager.getRepository(Peca).find({
+      where: { modeloId: existente.id, plantaId: input.plantaId },
+    });
     const marca = await manager.getRepository(Marca).findOne({
       where: { id: existente.marcaId },
       select: { id: true, nome: true },
@@ -1741,6 +1747,7 @@ export class FichaTecnicaImportService {
       .createQueryBuilder('opcao')
       .innerJoin('opcao.categoria', 'categoria')
       .where('opcao.ativo = TRUE')
+      .andWhere('opcao.plantaId = :plantaId', { plantaId: input.plantaId })
       .andWhere('categoria.slug = :slug', { slug: 'setor_tipo' })
       .andWhere('categoria.ativo = TRUE')
       .getMany();
@@ -1940,6 +1947,7 @@ export class FichaTecnicaImportService {
         marcaNome: marca?.nome ?? '',
       },
       marcaCriadaAutomaticamente: false,
+      marcaReativadaAutomaticamente: false,
       slasConfiguradosNaImportacao:
         rotasSalvas.length > 0 && rotasSalvas.every((r) => Number(r.slaAlvoMin) > 0),
       plantaId: input.plantaId,

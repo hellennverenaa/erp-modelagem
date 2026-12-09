@@ -4,6 +4,7 @@ import { PecasService } from '../pecas.service';
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { Modelo } from '../../entities/Modelo';
 import { OrdemTeste } from '../../entities/OrdemTeste';
+import { Peca } from '../../entities/Peca';
 import { AuditLog } from '../../entities/AuditLog';
 import { cacheService } from '../cache.service';
 import * as routeIntegrity from '../route-integrity.service';
@@ -36,7 +37,7 @@ describe('PecasService', () => {
     const events: string[] = [];
     const managerMock: any = {
       getRepository: vi.fn((entity: any) => {
-        if (entity === Modelo) return { findOne: vi.fn().mockResolvedValue({ id: 'mod-1' }) };
+        if (entity === Modelo) return { findOne: vi.fn().mockResolvedValue({ id: 'mod-1', ativo: true }) };
         if (entity === OrdemTeste) return { findOne: vi.fn().mockResolvedValue(null) };
         throw new Error(`Repositório não mockado: ${entity?.name}`);
       }),
@@ -90,5 +91,91 @@ describe('PecasService', () => {
     ).rejects.toThrow('Constraint error');
 
     expect(cacheService.delByPattern).not.toHaveBeenCalled();
+  });
+
+  it('rejeita salvarPecasDoModelo com 409 MODELO_INATIVO quando modelo estiver inativo', async () => {
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === Modelo) return { findOne: vi.fn().mockResolvedValue({ id: 'mod-1', plantaId: 'planta-1', ativo: false }) };
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    };
+    vi.spyOn(routeIntegrity, 'lockModelConfiguration').mockResolvedValue(undefined);
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+
+    await expect(
+      service.salvarPecasDoModelo('mod-1', [{ catalogoPecaId: 'cat-1', setorCorteOpcaoId: 'opt-1' }], 'planta-1', {
+        usuarioId: 'usr-1',
+        plantaId: 'planta-1',
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'MODELO_INATIVO' });
+  });
+
+  it('bloqueia inativarPecaCatalogo com 409 PECA_CATALOGO_IN_USE quando há modelos ativos vinculados', async () => {
+    const pecaQb: any = {
+      innerJoin: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      getCount: vi.fn().mockResolvedValue(2),
+    };
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === CatalogoPeca) {
+          return { findOne: vi.fn().mockResolvedValue({ id: 'cat-1', plantaId: 'planta-1', numero: '10', nome: 'CABEDAL', ativo: true }) };
+        }
+        if (entity === Peca) return { createQueryBuilder: vi.fn().mockReturnValue(pecaQb) };
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    };
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+
+    await expect(
+      service.inativarPecaCatalogo('cat-1', 'planta-1', { usuarioId: 'usr-1', plantaId: 'planta-1' }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'PECA_CATALOGO_IN_USE' });
+  });
+
+  it('propaga nome/descricao em atualizarPecaCatalogo para modelos sem ordem em andamento e invalida caches', async () => {
+    const updateQb: any = {
+      update: vi.fn().mockReturnThis(),
+      set: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      execute: vi.fn().mockResolvedValue({ affected: 1 }),
+    };
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === CatalogoPeca) {
+          return {
+            findOne: vi.fn().mockResolvedValue({
+              id: 'cat-1',
+              plantaId: 'planta-1',
+              numero: '10',
+              nome: 'CABEDAL ANTIGO',
+              codigoOriginal: null,
+              descricao: 'Desc antiga',
+              ativo: true,
+            }),
+            save: vi.fn(async (d: any) => d),
+          };
+        }
+        if (entity === Peca) return { createQueryBuilder: vi.fn().mockReturnValue(updateQb) };
+        if (entity === AuditLog) return { create: vi.fn((d: any) => d), save: vi.fn(async (d: any) => d) };
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    };
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+
+    await service.atualizarPecaCatalogo(
+      'cat-1',
+      { nome: 'Cabedal Novo', descricao: 'Desc nova' },
+      'planta-1',
+      { usuarioId: 'usr-1', plantaId: 'planta-1' },
+    );
+
+    expect(updateQb.set).toHaveBeenCalledWith({ nome: 'CABEDAL NOVO', descricao: 'Desc nova' });
+    expect(updateQb.execute).toHaveBeenCalled();
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('catalogo_pecas:lista:planta-1:*');
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('pecas:modelo:planta-1:*');
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:*:planta-1');
   });
 });

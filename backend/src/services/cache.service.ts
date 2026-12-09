@@ -75,14 +75,29 @@ export class CacheService {
         count: 100,
       });
 
-      stream.on('data', async (keys: string[]) => {
-        if (keys.length > 0) {
-          const pipeline = client.pipeline();
-          keys.forEach((k) => pipeline.del(k));
-          await pipeline.exec().catch((err) => {
-            logger.warn({ err: err.message }, '[CacheService] Erro ao executar pipeline de deleção por padrão.');
-          });
-        }
+      const pendingDeletes: Promise<unknown>[] = [];
+
+      await new Promise<void>((resolve) => {
+        stream.on('data', (keys: string[]) => {
+          if (keys.length > 0) {
+            const pipeline = client.pipeline();
+            keys.forEach((k) => pipeline.del(k));
+            pendingDeletes.push(
+              pipeline.exec().catch((err) => {
+                logger.warn({ err: err.message }, '[CacheService] Erro ao executar pipeline de deleção por padrão.');
+              }),
+            );
+          }
+        });
+
+        stream.on('end', () => {
+          void Promise.allSettled(pendingDeletes).then(() => resolve());
+        });
+
+        stream.on('error', (err: Error) => {
+          logger.warn({ err: err.message, pattern }, '[CacheService] Erro durante scanStream de deleção por padrão.');
+          void Promise.allSettled(pendingDeletes).then(() => resolve());
+        });
       });
     } catch (error: any) {
       logger.warn({ err: error.message, pattern }, '[CacheService] Falha ao remover chaves por padrão do Redis.');

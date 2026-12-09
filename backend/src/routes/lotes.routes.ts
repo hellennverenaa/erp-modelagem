@@ -8,6 +8,7 @@ import {
 } from '../middlewares/rbac.middleware';
 import { verificaToken } from '../middlewares/auth.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware';
 import {
   codigoBarrasTicketParamSchema,
   createLoteBodySchema,
@@ -49,6 +50,7 @@ const lotesController = new LotesController();
 router.post(
   '/wizard/ordem',
   exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'),
+  idempotencyMiddleware(),
   validateRequest({ body: criarOrdemPcpBodySchema }),
   lotesController.criarOrdemPcp,
 );

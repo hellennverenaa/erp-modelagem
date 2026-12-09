@@ -55,7 +55,7 @@ router.post(
 
 router.get(
   '/',
-  exigirAlgumaPermissao(['TELA_CATALOGO_PECAS', 'TELA_NOVA_ORDEM_TESTE']),
+  exigirAlgumaPermissao(['TELA_CATALOGO_PECAS', 'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE']),
   validateRequest({ query: listarCatalogoQuerySchema }),
   pecasController.getCatalogoPecas,
 );

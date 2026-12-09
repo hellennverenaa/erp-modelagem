@@ -135,11 +135,11 @@ export async function normalizeRouteStagesForModel(
 
   const [tiposSetor, opcoesCorte] = await Promise.all([
     tipoOpcaoIds.length > 0
-      ? manager.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds) } })
+      ? manager.getRepository(ConfigOpcao).find({ where: { id: In(tipoOpcaoIds), plantaId } })
       : Promise.resolve([]),
     pecaOpcaoIds.length > 0
       ? manager.getRepository(ConfigOpcao).find({
-          where: { id: In(pecaOpcaoIds), ativo: true },
+          where: { id: In(pecaOpcaoIds), plantaId, ativo: true },
           relations: { categoria: true },
         })
       : Promise.resolve([]),
@@ -338,7 +338,7 @@ export async function validateRouteIntegrity(
   }
   const opcaoIds = [...new Set(pecas.map((peca) => peca.setorCorteOpcaoId).filter((id): id is string => Boolean(id)))];
   const opcoes = await manager.getRepository(ConfigOpcao).find({
-    where: { id: In(opcaoIds), ativo: true },
+    where: plantaId ? { id: In(opcaoIds), plantaId, ativo: true } : { id: In(opcaoIds), ativo: true },
     relations: { categoria: true },
   });
   if (opcoes.length !== opcaoIds.length || opcoes.some((opcao) => opcao.categoria.slug !== 'subsetor_corte' || !opcao.categoria.ativo)) {
@@ -363,8 +363,9 @@ export async function validateRouteIntegrity(
   if (plantas.size !== 1 || (plantaId && !plantas.has(plantaId))) {
     throw new RouteIntegrityError('Todos os setores da rota devem pertencer à planta da ordem.', 'ROUTE_PLANT_MISMATCH');
   }
+  const tipoIds = [...new Set(setores.map((setor) => setor.tipoOpcaoId))];
   const tipos = await manager.getRepository(ConfigOpcao).find({
-    where: { id: In([...new Set(setores.map((setor) => setor.tipoOpcaoId))]) },
+    where: plantaId ? { id: In(tipoIds), plantaId } : { id: In(tipoIds) },
   });
   const tipoPorId = new Map(tipos.map((tipo) => [tipo.id, tipo.valor]));
   const tiposDaRota = new Set(setores.map((setor) => tipoPorId.get(setor.tipoOpcaoId)));
@@ -454,7 +455,9 @@ export async function validatePersistedModelRoute(
   versao?: number | null,
 ): Promise<void> {
   const { etapas: rota } = await getPersistedModelRoute(manager, modeloId, plantaId, versao);
-  const pecas = await manager.getRepository(Peca).find({ where: { modeloId } });
+  const pecas = await manager.getRepository(Peca).find({
+    where: plantaId ? { modeloId, plantaId } : { modeloId },
+  });
   await validateRouteIntegrity(manager, rota, pecas, plantaId, {
     allowLegacyConditionalSectors: versao !== undefined && versao !== null,
   });
@@ -509,7 +512,9 @@ export async function resolveEffectiveOrderRoute(
     ordem.plantaId,
     ordem.rotaVersao,
   );
-  const pecas = await manager.getRepository(Peca).find({ where: { modeloId: ordem.modeloId } });
+  const pecas = await manager.getRepository(Peca).find({
+    where: { modeloId: ordem.modeloId, plantaId: ordem.plantaId },
+  });
 
   await validateRouteIntegrity(manager, etapas, pecas, ordem.plantaId, {
     allowLegacyConditionalSectors: ordem.rotaVersao !== undefined && ordem.rotaVersao !== null,
@@ -600,7 +605,7 @@ export async function setorPertenceARotaOuCorte(
   }
 
   const pecas = pecasCarregadas ?? await manager.getRepository(Peca).find({
-    where: { modeloId: ordem.modeloId },
+    where: { modeloId: ordem.modeloId, plantaId: ordem.plantaId },
   });
   if (pecas.length === 0) {
     return false;

@@ -4,6 +4,7 @@ import { transicoesFluxoController } from '../controllers/transicoes-fluxo.contr
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao, exigirAdminAutomacao, exigirPermissao } from '../middlewares/rbac.middleware';
 import { uploadCsv } from '../middlewares/upload.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware';
 import {
   adminIdParamSchema,
   adminPerfilIdParamSchema,
@@ -274,7 +275,7 @@ router.patch(
 router.get(
   '/config-opcoes',
   exigirAlgumaPermissao([
-    'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+    'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM', 'TELA_CATALOGO_MODELOS',
   ]),
   validateRequest({ query: configOpcoesQuerySchema }),
   adminController.getConfigOpcoes,
@@ -765,6 +766,7 @@ router.post(
 router.post(
   '/modelos/importar-ficha-tecnica',
   exigirAlgumaPermissaoOuAdminAutomacao(['ADMINISTRAR_MODELOS']),
+  idempotencyMiddleware(),
   handleCsvUpload(true),
   (req, res) => adminController.importarFichaTecnica(req, res),
 );

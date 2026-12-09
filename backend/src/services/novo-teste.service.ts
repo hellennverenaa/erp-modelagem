@@ -1,9 +1,8 @@
 import { In } from 'typeorm';
-import { AppDataSource } from '../config/database';
 import { CatalogoPeca } from '../entities/CatalogoPeca';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Marca } from '../entities/Marca';
-import { Modelo } from '../entities/Modelo';
+import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { Planta } from '../entities/Planta';
@@ -14,6 +13,8 @@ import { FinalizarNovoTesteInput } from '../schemas/novo-teste.schema';
 import { validateRouteIntegrity } from './route-integrity.service';
 import { registrarAuditoria } from './auditoria.service';
 import { resolveSectorSla } from './setor.service';
+import { cacheService } from './cache.service';
+import { runWithPostCommit } from '../utils/post-commit';
 
 export class NovoTesteServiceError extends Error {
   constructor(
@@ -28,7 +29,7 @@ export class NovoTesteServiceError extends Error {
 }
 
 export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuarioId: string, ipAddress?: string | null) {
-  return AppDataSource.transaction(async (manager) => {
+  return runWithPostCommit(async (manager, onCommit) => {
     const marca = await manager.getRepository(Marca).findOne({
       where: { id: input.modelo.marcaId, plantaId: input.ordem.plantaId, ativo: true },
     });
@@ -111,6 +112,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       dataCorte: null,
       mfmReferenciaUrl: null,
       fichaTecnicaUrl: null,
+      status: ModeloStatus.EM_TESTE,
       ativo: true,
     }));
 
@@ -226,6 +228,12 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
     }));
 
     await garantirTicketsSetorDaOrdem(manager, ordem);
+
+    onCommit(async () => {
+      await cacheService.del(`modelos:ativos:${input.ordem.plantaId}`);
+      await cacheService.del(`pecas:modelo:${input.ordem.plantaId}:${modelo.id}`);
+      await cacheService.del(`rota:${modelo.id}:${input.ordem.plantaId}`);
+    });
 
     return { modelo, ordem, totalPecas: pecas.length, totalEtapasRota: rota.length };
   });

@@ -135,12 +135,15 @@ export function useGestaoModelos() {
   const podeEditarCatalogo = computed(() => authStore.hasPermission('EDITAR_TELA_CATALOGO_MODELOS'))
   const podeAcessarRotas = computed(() => authStore.hasPermission('TELA_CONSTRUTOR_ROTA'))
 
-  const stats = computed(() => ({
-    total: modelos.value.length,
-    emTeste: modelos.value.filter((m) => m.status === 'EM_TESTE').length,
-    liberados: modelos.value.filter((m) => m.status === 'LIBERADO').length,
-    cadastrados: modelos.value.filter((m) => m.status === 'CADASTRADO').length,
-  }))
+  const stats = computed(() => {
+    const ativos = modelos.value.filter((m) => m.ativo !== false)
+    return {
+      total: ativos.length,
+      emTeste: ativos.filter((m) => m.status === 'EM_TESTE').length,
+      liberados: ativos.filter((m) => m.status === 'LIBERADO').length,
+      cadastrados: ativos.filter((m) => m.status === 'CADASTRADO').length,
+    }
+  })
 
   const filteredCatalogo = computed(() => {
     const q = searchPecaText.value.trim().toLowerCase()
