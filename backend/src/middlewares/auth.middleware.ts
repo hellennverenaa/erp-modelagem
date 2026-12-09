@@ -120,6 +120,14 @@ export async function verificaToken(req: Request, res: Response, next: NextFunct
       return;
     }
 
+    if (!userLocal.plantaId || !String(userLocal.plantaId).trim()) {
+      res.status(403).json({
+        error: 'Usuário sem planta de lotação associada.',
+        code: 'FORBIDDEN_PLANT_SCOPE',
+      });
+      return;
+    }
+
     const perfilNomeEfetivo = userLocal.perfil?.nome || decoded.perfilNome || '';
     const ehMultiPlanta = isMultiPlantaAdmin({
       perfilNome: perfilNomeEfetivo,

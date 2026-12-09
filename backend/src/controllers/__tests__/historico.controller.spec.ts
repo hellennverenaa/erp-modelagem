@@ -80,26 +80,35 @@ describe('HistoricoController', () => {
     expect(buscarMovimentacoes).not.toHaveBeenCalled();
   });
 
-  it('permite consulta global quando o perfil é ADMIN_AUTOMACAO', async () => {
+  it('isola consulta de ADMIN_AUTOMACAO pela unidade selecionada na sessão e bloqueia se plantaId estiver ausente', async () => {
     vi.mocked(buscarMovimentacoes).mockResolvedValue({
       itens: [], pagina: 1, limite: 25, total: 0, totalPaginas: 0,
     });
     const controller = new HistoricoController();
-    const req = {
-      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
+    const plantaAdmin = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const reqComPlanta = {
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: plantaAdmin },
       query: {},
     } as unknown as Request;
     const res = criarResponseMock();
 
-    await controller.getMovimentacoes(req, res);
+    await controller.getMovimentacoes(reqComPlanta, res);
 
     expect(buscarMovimentacoes).toHaveBeenCalledWith(
-      { acessoTodasPlantas: true, plantaId: null },
+      { acessoTodasPlantas: false, plantaId: plantaAdmin },
       { pagina: 1, limite: 25 },
     );
     expect(res.json).toHaveBeenCalledWith({
       itens: [], pagina: 1, limite: 25, total: 0, totalPaginas: 0,
     });
+
+    const reqSemPlanta = {
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
+      query: {},
+    } as unknown as Request;
+    const resSemPlanta = criarResponseMock();
+    await controller.getMovimentacoes(reqSemPlanta, resSemPlanta);
+    expect(resSemPlanta.status).toHaveBeenCalledWith(403);
   });
 
   it('repassa filtro modulo e exporta CSV respeitando o escopo da planta', async () => {

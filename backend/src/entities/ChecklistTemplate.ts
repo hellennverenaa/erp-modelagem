@@ -7,16 +7,26 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Modelo } from './Modelo';
 import { Marca } from './Marca';
 import { ChecklistTemplateItem } from './ChecklistTemplateItem';
 import { Checklist } from './Checklist';
+import { Planta } from './Planta';
 
 @Entity({ name: 'checklist_templates' })
+@Index('idx_checklist_templates_planta', ['plantaId'])
 export class ChecklistTemplate {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   // Modelo associado (Opcional. Se nulo, o template aplica-se a toda a Marca)
   @ManyToOne(() => Modelo, { nullable: true, onDelete: 'CASCADE' })

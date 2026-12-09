@@ -19,7 +19,6 @@ import { Setor } from '../entities/Setor';
 import { logger } from '../config/logger';
 import {
   assertPlantaAccess,
-  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
@@ -36,14 +35,11 @@ export class ConfiguracoesController {
         return res.status(400).json({ error: 'Parâmetros de filtro inválidos', detalhes: parsedQuery.error.format() });
       }
 
-      const scopedPlantaId = req.user
-        ? resolvePlantaScope(req, typeof req.query.plantaId === 'string' ? req.query.plantaId : undefined)
-        : null;
-      const acessoTodasPlantas = isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader && !req.query.plantaId;
+      const scopedPlantaId = req.user ? resolvePlantaScope(req) : null;
 
       const configuracoes = await configuracoesService.listar(parsedQuery.data, {
         plantaId: scopedPlantaId,
-        acessoTodasPlantas,
+        acessoTodasPlantas: false,
       });
       return res.json(configuracoes);
     } catch (error) {
@@ -123,7 +119,7 @@ export class ConfiguracoesController {
           plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
         },
-        req.user ? { plantaId, acessoTodasPlantas: isMultiPlantaAdmin(req.user) } : undefined,
+        req.user ? { plantaId, acessoTodasPlantas: false } : undefined,
       );
 
       return res.json({
@@ -156,10 +152,9 @@ export class ConfiguracoesController {
     try {
       const chave = String(req.params.chave);
       const plantaId = req.user ? resolvePlantaScope(req) : null;
-      const acessoTodasPlantas = isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader;
       const historico = await configuracoesService.obterHistorico(
         chave,
-        req.user ? { plantaId, acessoTodasPlantas } : undefined,
+        req.user ? { plantaId, acessoTodasPlantas: false } : undefined,
       );
       return res.json(historico);
     } catch (error) {
@@ -182,10 +177,9 @@ export class ConfiguracoesController {
     try {
       const limite = Number(req.query.limite) || 50;
       const plantaId = req.user ? resolvePlantaScope(req) : null;
-      const acessoTodasPlantas = isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader;
       const historico = await configuracoesService.listarHistoricoRecente(
         limite,
-        req.user ? { plantaId, acessoTodasPlantas } : undefined,
+        req.user ? { plantaId, acessoTodasPlantas: false } : undefined,
       );
       return res.json(historico);
     } catch (error) {
@@ -203,9 +197,13 @@ export class ConfiguracoesController {
    */
   public async getCategorias(req: Request, res: Response): Promise<Response> {
     try {
-      const categorias = await configuracoesService.listarCategoriasComOpcoes();
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const categorias = await configuracoesService.listarCategoriasComOpcoes(plantaId);
       return res.json(categorias);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[ConfiguracoesController] Erro ao obter categorias e opções:');
       return res.status(500).json({ error: 'Erro ao listar categorias auxiliares.' });
     }
@@ -309,19 +307,27 @@ export class ConfiguracoesController {
   public async getOpcoesPorCategoria(req: Request, res: Response): Promise<Response> {
     try {
       const { categoria } = req.params;
+      const plantaId = req.user ? resolvePlantaScope(req) : null;
       const repo = AppDataSource.getRepository(ConfigOpcao);
 
-      const opcoes = await repo
+      const qb = repo
         .createQueryBuilder('o')
         .innerJoin('o.categoria', 'c')
         .where('c.slug = :categoria', { categoria })
         .andWhere('c.ativo = true')
-        .andWhere('o.ativo = true')
-        .orderBy('o.ordem', 'ASC')
-        .getMany();
+        .andWhere('o.ativo = true');
+
+      if (plantaId) {
+        qb.andWhere('o.plantaId = :plantaId', { plantaId });
+      }
+
+      const opcoes = await qb.orderBy('o.ordem', 'ASC').getMany();
 
       return res.json(opcoes);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[ConfiguracoesController] Erro ao buscar opções por categoria:');
       return res.status(500).json({ error: 'Erro ao buscar opções por categoria.' });
     }

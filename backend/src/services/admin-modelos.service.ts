@@ -23,15 +23,16 @@ export class AdminModeloError extends Error {
 export class AdminModelosService {
   public async criarModeloRascunho(
     input: { marcaId: string; codigoProduto: string; nome: string; dataCorte?: string | null },
+    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<Modelo> {
     return runWithPostCommit(async (manager) => {
-      const marca = await manager.getRepository(Marca).findOne({ where: { id: input.marcaId, ativo: true } });
+      const marca = await manager.getRepository(Marca).findOne({ where: { id: input.marcaId, plantaId, ativo: true } });
       if (!marca) {
         throw new AdminModeloError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
       }
       const existe = await manager.getRepository(Modelo).findOne({
-        where: { codigoProduto: input.codigoProduto },
+        where: { codigoProduto: input.codigoProduto, plantaId },
         select: { id: true },
       });
       if (existe) {
@@ -40,6 +41,7 @@ export class AdminModelosService {
 
       const modeloRepo = manager.getRepository(Modelo);
       const modelo = await modeloRepo.save(modeloRepo.create({
+        plantaId,
         marcaId: input.marcaId,
         codigoProduto: input.codigoProduto,
         nome: input.nome,
@@ -52,7 +54,7 @@ export class AdminModelosService {
 
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'MODELO_CRIADO',
         entidadeTipo: 'modelos',
@@ -74,17 +76,18 @@ export class AdminModelosService {
   public async atualizarPrevisaoCorteModelo(
     modeloId: string,
     dataCorteInput: string,
+    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<Modelo> {
     return runWithPostCommit(async (manager) => {
       await lockModelConfiguration(manager, modeloId);
       const repo = manager.getRepository(Modelo);
-      const atual = await repo.findOne({ where: { id: modeloId, ativo: true } });
+      const atual = await repo.findOne({ where: { id: modeloId, plantaId, ativo: true } });
       if (!atual) {
         throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado ou inativo.');
       }
       const ordem = await manager.getRepository(OrdemTeste).findOne({
-        where: { modeloId: atual.id },
+        where: { modeloId: atual.id, plantaId },
         select: { id: true },
       });
       if (ordem) {
@@ -103,7 +106,7 @@ export class AdminModelosService {
       if (dataCorteAnterior?.getTime() !== novaDataCorte?.getTime()) {
         await registrarAuditoria(manager, {
           usuarioId: auditoria.usuarioId ?? null,
-          plantaId: null,
+          plantaId,
           ipAddress: auditoria.ipAddress ?? null,
           acao: 'MODELO_PREVISAO_CORTE_ALTERADA',
           entidadeTipo: 'modelos',
@@ -117,28 +120,30 @@ export class AdminModelosService {
     });
   }
 
-  public async listarModelosDisponiveis(): Promise<Modelo[]> {
+  public async listarModelosDisponiveis(plantaId: string): Promise<Modelo[]> {
     return AppDataSource.getRepository(Modelo)
       .createQueryBuilder('m')
       .where('m.ativo = :ativo', { ativo: true })
-      .andWhere('NOT EXISTS (SELECT 1 FROM erp_modelagem.ordens_teste ot WHERE ot.modelo_id = m.id)')
+      .andWhere('m.plantaId = :plantaId', { plantaId })
+      .andWhere('NOT EXISTS (SELECT 1 FROM erp_modelagem.ordens_teste ot WHERE ot.modelo_id = m.id AND ot.planta_id = :plantaId)', { plantaId })
       .leftJoinAndSelect('m.marca', 'marca')
       .orderBy('m.nome', 'ASC')
       .getMany();
   }
 
-  public async listarTodosModelos(): Promise<Modelo[]> {
+  public async listarTodosModelos(plantaId: string): Promise<Modelo[]> {
     return AppDataSource.getRepository(Modelo)
       .createQueryBuilder('m')
+      .where('m.plantaId = :plantaId', { plantaId })
       .leftJoinAndSelect('m.marca', 'marca')
       .leftJoinAndSelect('m.pecas', 'pecas')
       .orderBy('m.nome', 'ASC')
       .getMany();
   }
 
-  public async buscarModeloPorId(id: string): Promise<Modelo> {
+  public async buscarModeloPorId(id: string, plantaId: string): Promise<Modelo> {
     const modelo = await AppDataSource.getRepository(Modelo).findOne({
-      where: { id },
+      where: { id, plantaId },
       relations: { marca: true, pecas: { setorCorteOpcao: true, catalogoPeca: true }, rotas: { setor: true, planta: true } },
     });
     if (!modelo) {
@@ -157,21 +162,23 @@ export class AdminModelosService {
       fichaTecnicaUrl?: string | null;
       pecas: ModelPieceInput[];
     },
+    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<Modelo> {
     return runWithPostCommit(async (manager, onCommit) => {
-      const marca = await manager.getRepository(Marca).findOne({ where: { id: input.marcaId, ativo: true } });
+      const marca = await manager.getRepository(Marca).findOne({ where: { id: input.marcaId, plantaId, ativo: true } });
       if (!marca) {
         throw new AdminModeloError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
       }
 
-      const existe = await manager.getRepository(Modelo).findOne({ where: { codigoProduto: input.codigoProduto } });
+      const existe = await manager.getRepository(Modelo).findOne({ where: { codigoProduto: input.codigoProduto, plantaId } });
       if (existe) {
         throw new AdminModeloError(409, 'MODELO_DUPLICATE_CODE', 'Já existe um modelo com este código de produto.');
       }
 
       const modeloRepo = manager.getRepository(Modelo);
       const modelo = await modeloRepo.save(modeloRepo.create({
+        plantaId,
         marcaId: input.marcaId,
         codigoProduto: input.codigoProduto,
         nome: input.nome,
@@ -182,10 +189,10 @@ export class AdminModelosService {
         ativo: true,
       }));
 
-      const pecasSalvas = await saveModelPieces(manager, modelo.id, input.pecas);
+      const pecasSalvas = await saveModelPieces(manager, modelo.id, input.pecas, undefined, plantaId);
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'MODELO_CRIADO',
         entidadeTipo: 'modelos',
@@ -207,7 +214,8 @@ export class AdminModelosService {
       });
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${modelo.id}`);
+        await cacheService.del(`pecas:modelo:${plantaId}:${modelo.id}`);
+        await cacheService.del(`modelos:ativos:${plantaId}`);
       });
 
       return modelo;
@@ -217,19 +225,20 @@ export class AdminModelosService {
   public async atualizarPecasModelo(
     modeloId: string,
     pecas: ModelPieceInput[],
+    plantaId: string,
     auditoria: ContextoAuditoria,
   ) {
     return runWithPostCommit(async (manager, onCommit) => {
       await lockModelConfiguration(manager, modeloId);
       const modelo = await manager.getRepository(Modelo).findOne({
-        where: { id: modeloId },
-        select: { id: true },
+        where: { id: modeloId, plantaId },
+        select: { id: true, plantaId: true },
       });
       if (!modelo) {
         throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
       }
       const ordem = await manager.getRepository(OrdemTeste).findOne({
-        where: { modeloId: modelo.id },
+        where: { modeloId: modelo.id, plantaId },
         select: { id: true },
       });
       if (ordem) {
@@ -240,11 +249,11 @@ export class AdminModelosService {
         );
       }
 
-      const result = await saveModelPieces(manager, modelo.id, pecas, auditoria);
+      const result = await saveModelPieces(manager, modelo.id, pecas, { ...auditoria, plantaId }, plantaId);
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${modelo.id}`);
-        await cacheService.delByPattern(`rota:${modelo.id}:*`);
+        await cacheService.del(`pecas:modelo:${plantaId}:${modelo.id}`);
+        await cacheService.delByPattern(`rota:${modelo.id}:${plantaId}*`);
       });
 
       return result;
@@ -260,19 +269,20 @@ export class AdminModelosService {
       dataCorte?: string | null;
       ativo?: boolean;
     },
+    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<Modelo> {
     return runWithPostCommit(async (manager, onCommit) => {
       await lockModelConfiguration(manager, modeloId);
       const repo = manager.getRepository(Modelo);
-      const atual = await repo.findOne({ where: { id: modeloId } });
+      const atual = await repo.findOne({ where: { id: modeloId, plantaId } });
       if (!atual) {
         throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
       }
 
       if (input.marcaId && input.marcaId !== atual.marcaId) {
         const marca = await manager.getRepository(Marca).findOne({
-          where: { id: input.marcaId, ativo: true },
+          where: { id: input.marcaId, plantaId, ativo: true },
         });
         if (!marca) {
           throw new AdminModeloError(404, 'MARCA_NOT_FOUND', 'Marca não encontrada ou inativa.');
@@ -281,7 +291,7 @@ export class AdminModelosService {
 
       if (input.codigoProduto && input.codigoProduto !== atual.codigoProduto) {
         const duplicado = await repo.findOne({
-          where: { codigoProduto: input.codigoProduto },
+          where: { codigoProduto: input.codigoProduto, plantaId },
           select: { id: true },
         });
         if (duplicado && duplicado.id !== modeloId) {
@@ -311,7 +321,7 @@ export class AdminModelosService {
 
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'MODELO_ATUALIZADO',
         entidadeTipo: 'modelos',
@@ -327,8 +337,9 @@ export class AdminModelosService {
       });
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${atualizado.id}`);
-        await cacheService.delByPattern(`rota:${atualizado.id}:*`);
+        await cacheService.del(`pecas:modelo:${plantaId}:${atualizado.id}`);
+        await cacheService.del(`modelos:ativos:${plantaId}`);
+        await cacheService.delByPattern(`rota:${atualizado.id}:${plantaId}*`);
       });
 
       return atualizado;
@@ -337,12 +348,13 @@ export class AdminModelosService {
 
   public async inativarModelo(
     modeloId: string,
+    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<Modelo> {
     return runWithPostCommit(async (manager, onCommit) => {
       await lockModelConfiguration(manager, modeloId);
       const repo = manager.getRepository(Modelo);
-      const atual = await repo.findOne({ where: { id: modeloId } });
+      const atual = await repo.findOne({ where: { id: modeloId, plantaId } });
       if (!atual) {
         throw new AdminModeloError(404, 'MODELO_NOT_FOUND', 'Modelo não encontrado.');
       }
@@ -363,7 +375,7 @@ export class AdminModelosService {
 
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'MODELO_INATIVADO',
         entidadeTipo: 'modelos',
@@ -375,8 +387,9 @@ export class AdminModelosService {
       });
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${inativado.id}`);
-        await cacheService.delByPattern(`rota:${inativado.id}:*`);
+        await cacheService.del(`pecas:modelo:${plantaId}:${inativado.id}`);
+        await cacheService.del(`modelos:ativos:${plantaId}`);
+        await cacheService.delByPattern(`rota:${inativado.id}:${plantaId}*`);
       });
 
       return inativado;

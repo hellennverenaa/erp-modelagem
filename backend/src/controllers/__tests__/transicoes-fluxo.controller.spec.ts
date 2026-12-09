@@ -32,6 +32,7 @@ describe('TransicoesFluxoController — criarTransicao e excluirTransicao', () =
       findOne: vi.fn().mockResolvedValue(null),
       createQueryBuilder: vi.fn(() => ({
         select: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
         getRawOne: vi.fn().mockResolvedValue({ maxOrdem: 20 }),
       })),
       create: vi.fn((data: any) => ({ ...data, id: '11111111-1111-4111-8111-111111111111' })),
@@ -107,6 +108,10 @@ describe('TransicoesFluxoController — criarTransicao e excluirTransicao', () =
         statusOrigem: 'EM_CORTE',
         statusDestino: 'INSPECAO_QUALIDADE',
         acaoNecessaria: 'CONCLUIR_CORTE',
+      },
+      user: {
+        userId: '22222222-2222-4222-8222-222222222222',
+        plantaId: '33333333-3333-4333-8333-333333333333',
       },
     } as unknown as Request;
     const res = criarResponseMock();
@@ -205,7 +210,13 @@ describe('TransicoesFluxoController — criarTransicao e excluirTransicao', () =
     };
     vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
 
-    const req = { params: { id } } as unknown as Request;
+    const req = {
+      params: { id },
+      user: {
+        userId: '22222222-2222-4222-8222-222222222222',
+        plantaId: '33333333-3333-4333-8333-333333333333',
+      },
+    } as unknown as Request;
     const res = criarResponseMock();
 
     await controller.excluirTransicao(req, res);

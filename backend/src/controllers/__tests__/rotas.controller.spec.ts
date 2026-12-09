@@ -351,7 +351,8 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
       entidadeId: MODELO_ID,
     });
     expect(cacheService.del).toHaveBeenCalledWith(`rota:${MODELO_ID}:${PLANTA_ID}`);
-    expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:${MODELO_ID}:*`);
+    expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:${MODELO_ID}:${PLANTA_ID}*`);
+    expect(cacheService.del).toHaveBeenCalledWith(`modelos:ativos:${PLANTA_ID}`);
   });
 
   it('PUT seguido de GET preserva SLAs customizados em minutos e sincroniza múltiplas ordens ativas', async () => {

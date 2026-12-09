@@ -5,16 +5,27 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  ManyToOne,
+  JoinColumn,
   Index,
 } from 'typeorm';
 import { uuidv7 } from 'uuidv7';
+import { Planta } from './Planta';
 
 @Entity({ name: 'transicoes_fluxo' })
+@Index('idx_transicoes_fluxo_planta_origem_destino', ['plantaId', 'statusOrigem', 'statusDestino'])
 @Index('idx_transicoes_origem_destino', ['statusOrigem', 'statusDestino'])
 @Index('idx_transicoes_acao', ['acaoNecessaria'])
 export class TransicaoFluxo {
   @PrimaryColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   @BeforeInsert()
   generateId() {

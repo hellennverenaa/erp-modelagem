@@ -37,34 +37,41 @@ export class MarcaService {
   }
 
   /**
-   * Lista marcas cadastradas.
+   * Lista marcas cadastradas na unidade informada.
    */
-  public static async listarMarcas(apenasAtivas = false): Promise<Marca[]> {
+  public static async listarMarcas(plantaId: string, apenasAtivas = false): Promise<Marca[]> {
     const marcaRepo = AppDataSource.getRepository(Marca);
     return await marcaRepo.find({
-      where: apenasAtivas ? { ativo: true } : {},
+      where: apenasAtivas ? { plantaId, ativo: true } : { plantaId },
       order: { nome: 'ASC' },
     });
   }
 
   /**
-   * Cria uma nova marca com verificação case-insensitive de duplicidade.
+   * Cria uma nova marca com verificação case-insensitive de duplicidade na unidade.
    */
-  public static async criarMarca(nomeRaw: string, auditoria?: ContextoAuditoria): Promise<Marca> {
+  public static async criarMarca(
+    nomeRaw: string,
+    plantaId: string,
+    auditoria?: ContextoAuditoria,
+  ): Promise<Marca> {
     const nome = this.normalizarNome(nomeRaw);
     const marcaRepo = AppDataSource.getRepository(Marca);
-    const existentes = await marcaRepo.find({ select: { id: true, nome: true } });
+    const existentes = await marcaRepo.find({
+      where: { plantaId },
+      select: { id: true, nome: true },
+    });
 
     if (existentes.some((m) => this.nomesIguais(m.nome, nome))) {
       throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
     }
 
-    const marca = marcaRepo.create({ nome, ativo: true });
+    const marca = marcaRepo.create({ nome, plantaId, ativo: true });
     return await AppDataSource.transaction(async (manager) => {
       const salva = await manager.getRepository(Marca).save(marca);
       await registrarAuditoria(manager, {
         usuarioId: auditoria?.usuarioId ?? null,
-        plantaId: auditoria?.plantaId ?? null,
+        plantaId: auditoria?.plantaId ?? plantaId,
         ipAddress: auditoria?.ipAddress ?? null,
         acao: 'MARCA_CRIADA',
         entidadeTipo: 'marcas',
@@ -81,15 +88,16 @@ export class MarcaService {
   }
 
   /**
-   * Atualiza dados de uma marca existente (nome ou ativação).
+   * Atualiza dados de uma marca existente (nome ou ativação) dentro da unidade.
    */
   public static async atualizarMarca(
     id: string,
     dados: { nome?: string; ativo?: boolean },
+    plantaId: string,
     auditoria?: ContextoAuditoria,
   ): Promise<Marca> {
     const marcaRepo = AppDataSource.getRepository(Marca);
-    const marca = await marcaRepo.findOne({ where: { id } });
+    const marca = await marcaRepo.findOne({ where: { id, plantaId } });
     if (!marca) {
       throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
     }
@@ -98,7 +106,10 @@ export class MarcaService {
 
     if (dados.nome !== undefined) {
       const nome = this.normalizarNome(dados.nome);
-      const existentes = await marcaRepo.find({ select: { id: true, nome: true } });
+      const existentes = await marcaRepo.find({
+        where: { plantaId },
+        select: { id: true, nome: true },
+      });
       if (existentes.some((outra) => outra.id !== marca.id && this.nomesIguais(outra.nome, nome))) {
         throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
       }
@@ -117,7 +128,7 @@ export class MarcaService {
         const inativada = dados.ativo === false && dadosAnteriores.ativo;
         await registrarAuditoria(manager, {
           usuarioId: auditoria?.usuarioId ?? null,
-          plantaId: auditoria?.plantaId ?? null,
+          plantaId: auditoria?.plantaId ?? plantaId,
           ipAddress: auditoria?.ipAddress ?? null,
           acao: inativada ? 'MARCA_INATIVADA' : 'MARCA_ATUALIZADA',
           entidadeTipo: 'marcas',
@@ -136,16 +147,17 @@ export class MarcaService {
   }
 
   /**
-   * Exclui uma marca caso não possua modelos ou templates ativos vinculados.
+   * Exclui uma marca da unidade caso não possua modelos ou templates ativos vinculados.
    * Modelos/templates inativos sem ordens de teste ou histórico são limpos em transação antes da exclusão.
    */
   public static async excluirMarca(
     id: string,
+    plantaId: string,
     auditoria?: ContextoAuditoria,
   ): Promise<{ id: string; nome: string }> {
     return await AppDataSource.transaction(async (manager) => {
       const marcaRepo = manager.getRepository(Marca);
-      const marca = await marcaRepo.findOne({ where: { id } });
+      const marca = await marcaRepo.findOne({ where: { id, plantaId } });
       if (!marca) {
         throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
       }
@@ -154,8 +166,8 @@ export class MarcaService {
       const templateRepo = manager.getRepository(ChecklistTemplate);
 
       const [modelosAtivos, templatesAtivos] = await Promise.all([
-        modeloRepo.count({ where: { marcaId: id, ativo: true } }),
-        templateRepo.count({ where: { marcaId: id, ativo: true } }),
+        modeloRepo.count({ where: { marcaId: id, plantaId, ativo: true } }),
+        templateRepo.count({ where: { marcaId: id, plantaId, ativo: true } }),
       ]);
 
       if (modelosAtivos > 0) {
@@ -278,7 +290,7 @@ export class MarcaService {
 
       await registrarAuditoria(manager, {
         usuarioId: auditoria?.usuarioId ?? null,
-        plantaId: auditoria?.plantaId ?? null,
+        plantaId: auditoria?.plantaId ?? plantaId,
         ipAddress: auditoria?.ipAddress ?? null,
         acao: 'MARCA_EXCLUIDA',
         entidadeTipo: 'marcas',

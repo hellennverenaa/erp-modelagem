@@ -196,7 +196,7 @@ class WebSocketService {
       return;
     }
 
-    this.io.emit(event, data);
+    logger.warn({ event }, '[WebSocket] Evento sem plantaId ignorado para preservar isolamento estrito entre unidades.');
   }
 
   public emitToPlanta(plantaId: string, event: string, data: any): void {

@@ -8,7 +8,6 @@ import { Anexo } from '../entities/Anexo';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
 import {
-  isMultiPlantaAdmin,
   PlantaScopeError,
   PlantaScopeUser,
   resolvePlantaScopeFromUser,
@@ -65,19 +64,10 @@ function aplicarFiltroPeriodo(
 export class DashboardKpiService {
   public async resolverEscopoPlantas(
     user: PlantaScopeUser | undefined,
-    plantaIdSolicitada?: string,
+    _plantaIdSolicitada?: string,
   ): Promise<EscopoPlantasDashboard> {
-    const acessoTodasPlantas = isMultiPlantaAdmin(user);
-    const plantaId = resolvePlantaScopeFromUser(user, plantaIdSolicitada);
-
-    if (acessoTodasPlantas && plantaIdSolicitada) {
-      const planta = await AppDataSource.getRepository(Planta).findOneBy({ id: plantaIdSolicitada });
-      if (!planta) {
-        throw new DashboardRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
-      }
-    }
-
-    return { acessoTodasPlantas, plantaId };
+    const plantaId = resolvePlantaScopeFromUser(user);
+    return { acessoTodasPlantas: false, plantaId };
   }
 
   public async validarSetorNoEscopo(setorId: string | undefined, escopo: EscopoPlantasDashboard): Promise<void> {

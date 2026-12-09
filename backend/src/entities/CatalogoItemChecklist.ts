@@ -7,14 +7,24 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { ConfigOpcao } from './ConfigOpcao';
+import { Planta } from './Planta';
 import { uuidv7 } from 'uuidv7';
 
 @Entity({ name: 'catalogo_itens_checklist', schema: 'erp_modelagem' })
+@Index('idx_catalogo_itens_checklist_planta_setor', ['plantaId', 'setorTipoOpcaoId'])
 export class CatalogoItemChecklist {
   @PrimaryColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   @BeforeInsert()
   generateId() {

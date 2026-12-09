@@ -63,11 +63,14 @@ export class OrderStateMachine {
    */
   public async listarProximasTransicoes(
     statusAtual: string,
-    manager: EntityManager = this.defaultManager
+    manager: EntityManager = this.defaultManager,
+    plantaId?: string,
   ): Promise<TransicaoFluxo[]> {
     const repo = manager.getRepository(TransicaoFluxo);
     return repo.find({
-      where: { statusOrigem: statusAtual, ativo: true },
+      where: plantaId
+        ? { statusOrigem: statusAtual, ativo: true, plantaId }
+        : { statusOrigem: statusAtual, ativo: true },
       order: { ordem: 'ASC' },
     });
   }
@@ -79,13 +82,18 @@ export class OrderStateMachine {
     statusOrigem: string,
     statusDestino: string,
     acao?: string,
-    manager: EntityManager = this.defaultManager
+    manager: EntityManager = this.defaultManager,
+    plantaId?: string,
   ): Promise<TransicaoFluxo | null> {
     const repo = manager.getRepository(TransicaoFluxo);
     const qb = repo.createQueryBuilder('t')
       .where('t.statusOrigem = :statusOrigem', { statusOrigem })
       .andWhere('t.statusDestino = :statusDestino', { statusDestino })
       .andWhere('t.ativo = true');
+
+    if (plantaId) {
+      qb.andWhere('t.plantaId = :plantaId', { plantaId });
+    }
 
     if (acao) {
       qb.andWhere('t.acaoNecessaria = :acao', { acao });
@@ -104,7 +112,13 @@ export class OrderStateMachine {
     contexto: ContextoTransicao,
     manager: EntityManager = this.defaultManager
   ): Promise<TransicaoFluxo> {
-    const transicao = await this.obterTransicao(ordem.status, statusDestino, acao, manager);
+    const transicao = await this.obterTransicao(
+      ordem.status,
+      statusDestino,
+      acao,
+      manager,
+      ordem.plantaId || undefined,
+    );
 
     if (!transicao) {
       throw new TransicaoInvalidaError(ordem.status, statusDestino, acao);

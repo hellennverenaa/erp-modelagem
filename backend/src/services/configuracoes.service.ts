@@ -108,10 +108,7 @@ export class ConfiguracoesService {
           throw new PlantaScopeError('Acesso negado: setor pertence a outra unidade.');
         }
       }
-      qb.andWhere(
-        "(c.escopo = 'global' OR (c.escopo = 'planta' AND c.escopoId = :plantaId) OR (c.escopo = 'setor' AND c.escopoId IN (SELECT s.id FROM setores s WHERE s.planta_id = :plantaId)))",
-        { plantaId: scope.plantaId },
-      );
+      qb.andWhere('c.plantaId = :plantaId', { plantaId: scope.plantaId });
     }
 
     if (filtros.apenasAtivos !== false) {
@@ -148,7 +145,13 @@ export class ConfiguracoesService {
     // 1. Tenta escopo de Setor específico se informado
     if (escopo?.setorId) {
       const configSetor = await this.configRepo.findOne({
-        where: { chave: chaveNormalizada, escopo: 'setor', escopoId: escopo.setorId, ativo: true },
+        where: {
+          chave: chaveNormalizada,
+          escopo: 'setor',
+          escopoId: escopo.setorId,
+          ...(escopo.plantaId ? { plantaId: escopo.plantaId } : {}),
+          ativo: true,
+        },
       });
       if (configSetor) return configSetor;
     }
@@ -156,14 +159,19 @@ export class ConfiguracoesService {
     // 2. Tenta escopo de Planta específica se informado
     if (escopo?.plantaId) {
       const configPlanta = await this.configRepo.findOne({
-        where: { chave: chaveNormalizada, escopo: 'planta', escopoId: escopo.plantaId, ativo: true },
+        where: { chave: chaveNormalizada, escopo: 'planta', escopoId: escopo.plantaId, plantaId: escopo.plantaId, ativo: true },
       });
       if (configPlanta) return configPlanta;
     }
 
-    // 3. Fallback para escopo Global
+    // 3. Fallback para escopo Global dentro da mesma planta
     const configGlobal = await this.configRepo.findOne({
-      where: { chave: chaveNormalizada, escopo: 'global', ativo: true },
+      where: {
+        chave: chaveNormalizada,
+        escopo: 'global',
+        ...(escopo?.plantaId ? { plantaId: escopo.plantaId } : {}),
+        ativo: true,
+      },
     });
 
     if (!configGlobal) {
@@ -226,7 +234,9 @@ export class ConfiguracoesService {
   ): Promise<ConfiguracaoSistema> {
     const chaveNormalizada = chave.trim().toUpperCase();
 
-    const config = await this.configRepo.findOne({ where: { chave: chaveNormalizada } });
+    const config = await this.configRepo.findOne({
+      where: scope?.plantaId ? { chave: chaveNormalizada, plantaId: scope.plantaId } : { chave: chaveNormalizada },
+    });
     if (!config) {
       throw new ConfiguracaoNaoEncontradaError(chaveNormalizada);
     }
@@ -315,7 +325,9 @@ export class ConfiguracoesService {
 
     const isUuid = /^[0-9a-f-]{36}$/i.test(configuracaoIdOuChave);
     const config = await this.configRepo.findOne({
-      where: isUuid ? { id: configuracaoIdOuChave } : { chave: configuracaoIdOuChave.trim().toUpperCase() },
+      where: isUuid
+        ? { id: configuracaoIdOuChave, ...(scope?.plantaId ? { plantaId: scope.plantaId } : {}) }
+        : { chave: configuracaoIdOuChave.trim().toUpperCase(), ...(scope?.plantaId ? { plantaId: scope.plantaId } : {}) },
       select: { id: true, escopo: true, escopoId: true },
     });
     if (!config) throw new ConfiguracaoNaoEncontradaError(configuracaoIdOuChave);
@@ -357,20 +369,25 @@ export class ConfiguracoesService {
       if (!scope.plantaId) {
         throw new PlantaScopeError('Usuário sem planta associada.');
       }
-      qb.andWhere(
-        "(c.escopo = 'global' OR (c.escopo = 'planta' AND c.escopoId = :plantaId) OR (c.escopo = 'setor' AND c.escopoId IN (SELECT s.id FROM setores s WHERE s.planta_id = :plantaId)))",
-        { plantaId: scope.plantaId },
-      );
+      qb.andWhere('c.plantaId = :plantaId', { plantaId: scope.plantaId });
     }
 
     return qb.getMany();
   }
 
   /**
-   * Lista todas as categorias e suas respectivas opções ativas/inativas.
+   * Lista todas as categorias e suas respectivas opções ativas/inativas da unidade.
    */
-  public async listarCategoriasComOpcoes(): Promise<ConfigCategoria[]> {
+  public async listarCategoriasComOpcoes(plantaId?: string | null): Promise<ConfigCategoria[]> {
     const catRepo = AppDataSource.getRepository(ConfigCategoria);
+    if (plantaId) {
+      return catRepo
+        .createQueryBuilder('cat')
+        .leftJoinAndSelect('cat.opcoes', 'op', 'op.plantaId = :plantaId', { plantaId })
+        .orderBy('cat.nomeExibicao', 'ASC')
+        .addOrderBy('op.ordem', 'ASC')
+        .getMany();
+    }
     return catRepo.find({
       relations: { opcoes: true },
       order: {
@@ -380,7 +397,7 @@ export class ConfiguracoesService {
   }
 
   /**
-   * Cria uma nova opção de configuração vinculada a uma categoria.
+   * Cria uma nova opção de configuração vinculada a uma categoria na unidade.
    */
   public async criarOpcao(
     categoriaIdOuSlug: string,
@@ -399,9 +416,15 @@ export class ConfiguracoesService {
       throw new Error(`Categoria '${categoriaIdOuSlug}' não encontrada.`);
     }
 
-    const ordem = dados.ordem ?? ((await opcaoRepo.count({ where: { categoriaId: categoria.id } })) + 1);
+    const plantaId = auditoria?.plantaId ?? undefined;
+    const ordem =
+      dados.ordem ??
+      ((await opcaoRepo.count({
+        where: plantaId ? { categoriaId: categoria.id, plantaId } : { categoriaId: categoria.id },
+      })) + 1);
 
     const novaOpcao = opcaoRepo.create({
+      ...(plantaId ? { plantaId } : {}),
       categoriaId: categoria.id,
       valor: dados.valor.trim(),
       label: dados.label.trim(),
@@ -442,7 +465,9 @@ export class ConfiguracoesService {
     auditoria?: ContextoAuditoria,
   ): Promise<ConfigOpcao> {
     const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
-    const opcao = await opcaoRepo.findOne({ where: { id } });
+    const opcao = await opcaoRepo.findOne({
+      where: auditoria?.plantaId ? { id, plantaId: auditoria.plantaId } : { id },
+    });
     if (!opcao) {
       throw new Error(`Opção com ID '${id}' não encontrada.`);
     }
@@ -499,7 +524,7 @@ export class ConfiguracoesService {
     return AppDataSource.transaction(async (manager) => {
       const opcaoRepo = manager.getRepository(ConfigOpcao);
       const opcao = await opcaoRepo.findOne({
-        where: { id },
+        where: auditoria?.plantaId ? { id, plantaId: auditoria.plantaId } : { id },
         relations: { categoria: true },
       });
 

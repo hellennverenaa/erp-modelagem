@@ -3,7 +3,6 @@ import { ZodError } from 'zod';
 import { perfilPossuiPermissao } from '../services/rbac.service';
 import {
   assertPlantaAccess,
-  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
@@ -53,8 +52,8 @@ function responderErroValidacao(res: Response, error: ZodError, fallbackField: s
   });
 }
 
-function possuiAcessoTodasPlantas(req: Request): Promise<boolean> {
-  return Promise.resolve(isMultiPlantaAdmin(req.user));
+function possuiAcessoTodasPlantas(_req: Request): Promise<boolean> {
+  return Promise.resolve(false);
 }
 
 export class LotesController {
@@ -206,7 +205,7 @@ export class LotesController {
       const query =
         (res.locals?.validated?.query as ListarLotesQuery | undefined) ??
         listarLotesQuerySchema.parse(req.query ?? {});
-      const acessoTodasPlantas = isMultiPlantaAdmin(req.user);
+      const acessoTodasPlantas = false;
       const plantaUsuarioId = resolvePlantaScope(req, query.plantaId);
       const page = query.page;
       const limit = query.limit;
@@ -253,7 +252,7 @@ export class LotesController {
       const query =
         (res.locals?.validated?.query as ListarLotesRastreamentoTvQuery | undefined) ??
         listarLotesRastreamentoTvQuerySchema.parse(req.query ?? {});
-      const acessoTodasPlantas = isMultiPlantaAdmin(req.user);
+      const acessoTodasPlantas = false;
       const plantaUsuarioId = resolvePlantaScope(req, query.plantaId);
 
       const resultado = await loteQueryService.listarLotesRastreamentoTv({

@@ -448,6 +448,7 @@ API REST para rastreamento de testes de produção calçadista.
           properties: {
             usuario: { type: 'string', minLength: 1, maxLength: 100, example: 'admin.erp' },
             senha: { type: 'string', minLength: 1, maxLength: 255, example: 'SenhaSegura123!' },
+            unidade: { type: 'string', minLength: 1, maxLength: 20, example: 'SEST' },
           },
         },
         AuthValidarCrachaInput: {

@@ -235,7 +235,7 @@ describe('WebSocketService - Autenticação, Salas, Roteamento de Eventos e Redi
     expect(mockEmitter.emit).not.toHaveBeenCalled();
   });
 
-  it('deve emitir globalmente quando o evento não possuir salas mapeadas', () => {
+  it('deve bloquear emissão global quando o evento não possuir plantaId nem salas mapeadas', () => {
     webSocketService.init(httpServer);
 
     const mockEmit = vi.fn();
@@ -243,7 +243,7 @@ describe('WebSocketService - Autenticação, Salas, Roteamento de Eventos e Redi
 
     webSocketService.emit('evento:customizado', { info: 123 });
 
-    expect(mockEmit).toHaveBeenCalledWith('evento:customizado', { info: 123 });
+    expect(mockEmit).not.toHaveBeenCalled();
   });
 
   it('deve direcionar evento exclusivamente para a sala do usuário em emitToUser', () => {

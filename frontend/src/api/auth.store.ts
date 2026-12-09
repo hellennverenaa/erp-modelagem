@@ -21,6 +21,8 @@ export interface UsuarioLogado {
   acessoMultiPlanta?: boolean
   setorId?: string | null
   plantaId?: string | null
+  plantaCodigo?: string | null
+  plantaNome?: string | null
 }
 
 const token = ref<string | null>(localStorage.getItem('erp_token'))
@@ -135,7 +137,10 @@ function login(newToken: string, userData: UsuarioLogado) {
   user.value = userData
   storeAccessToken(newToken)
   localStorage.setItem('erp_user', JSON.stringify(userData))
-  if (!isMultiPlanta.value) {
+  if (isMultiPlanta.value && userData.plantaId) {
+    setSelectedPlantaId(userData.plantaId)
+    selectedPlantaId.value = userData.plantaId
+  } else {
     setSelectedPlantaId(null)
     selectedPlantaId.value = null
   }

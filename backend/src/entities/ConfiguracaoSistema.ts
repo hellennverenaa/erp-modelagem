@@ -13,16 +13,26 @@ import {
 import { uuidv7 } from 'uuidv7';
 import { Usuario } from './Usuario';
 import { ConfiguracaoHistorico } from './ConfiguracaoHistorico';
+import { Planta } from './Planta';
 
 export type TipoConfiguracao = 'string' | 'number' | 'boolean' | 'json';
 export type EscopoConfiguracao = 'global' | 'planta' | 'setor';
 
 @Entity({ name: 'configuracoes_sistema', schema: 'erp_modelagem' })
+@Index('uq_configuracoes_sistema_planta_chave', ['plantaId', 'chave'], { unique: true })
+@Index('idx_configuracoes_sistema_planta_categoria', ['plantaId', 'categoria', 'ativo'])
 @Index(['categoria', 'ativo'])
 @Index(['escopo', 'escopoId'])
 export class ConfiguracaoSistema {
   @PrimaryColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   @BeforeInsert()
   generateId() {
@@ -31,8 +41,8 @@ export class ConfiguracaoSistema {
     }
   }
 
-  // Chave identificadora única em caixa alta (ex: 'SLA_PADRAO_SETOR_MINUTOS', 'QUALIDADE_CHECKLIST_BLOQUEANTE')
-  @Column({ type: 'varchar', length: 100, unique: true })
+  // Chave identificadora única em caixa alta por planta (ex: 'SLA_PADRAO_SETOR_MINUTOS')
+  @Column({ type: 'varchar', length: 100 })
   chave: string;
 
   // Categoria de agrupamento (ex: 'geral', 'producao', 'qualidade', 'sla', 'etiquetas', 'integracoes')

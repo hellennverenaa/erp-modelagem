@@ -755,8 +755,9 @@ describe('FichaTecnicaImportService (CTORE002)', () => {
     expect(txState.savedRotas.find((r: RotaModelo) => r.setorId === 's-cost')?.slaAlvoMin).toBe(5);
     expect(txState.savedAuditLogs).toHaveLength(1);
     expect(txState.savedAuditLogs[0].acao).toBe('MODELO_FICHA_TECNICA_IMPORTADA');
-    expect(cacheService.del).toHaveBeenCalledWith('pecas:modelo:mod-exist-1');
-    expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:mod-exist-1:*');
+    expect(cacheService.del).toHaveBeenCalledWith(`pecas:modelo:${PLANTA_SEST}:mod-exist-1`);
+    expect(cacheService.del).toHaveBeenCalledWith(`modelos:ativos:${PLANTA_SEST}`);
+    expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:mod-exist-1:${PLANTA_SEST}*`);
   });
 
   it('infere marca não cadastrada em CTO_NOMEPRODUTO e cria automaticamente na confirmação com AuditLog', async () => {

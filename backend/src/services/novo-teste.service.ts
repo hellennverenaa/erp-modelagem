@@ -30,14 +30,14 @@ export class NovoTesteServiceError extends Error {
 export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuarioId: string, ipAddress?: string | null) {
   return AppDataSource.transaction(async (manager) => {
     const marca = await manager.getRepository(Marca).findOne({
-      where: { id: input.modelo.marcaId, ativo: true },
+      where: { id: input.modelo.marcaId, plantaId: input.ordem.plantaId, ativo: true },
     });
     if (!marca) {
       throw new NovoTesteServiceError('Marca não encontrada ou inativa.', 404, 'MARCA_NOT_FOUND');
     }
 
     const modeloExistente = await manager.getRepository(Modelo).findOne({
-      where: { codigoProduto: input.modelo.codigoProduto },
+      where: { codigoProduto: input.modelo.codigoProduto, plantaId: input.ordem.plantaId },
       select: { id: true },
     });
     if (modeloExistente) {
@@ -58,7 +58,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
 
     const catalogoIds = input.pecas.map((peca) => peca.catalogoPecaId);
     const catalogoPecas = await manager.getRepository(CatalogoPeca).find({
-      where: { id: In(catalogoIds), ativo: true },
+      where: { id: In(catalogoIds), plantaId: input.ordem.plantaId, ativo: true },
     });
     if (catalogoPecas.length !== catalogoIds.length) {
       throw new NovoTesteServiceError(
@@ -73,6 +73,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       .createQueryBuilder('opcao')
       .innerJoin('opcao.categoria', 'categoria')
       .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+      .andWhere('opcao.plantaId = :plantaId', { plantaId: input.ordem.plantaId })
       .andWhere('opcao.ativo = TRUE')
       .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
       .andWhere('categoria.ativo = TRUE')
@@ -87,7 +88,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
 
     const setorIds = [...new Set(input.rota.map((etapa) => etapa.setorId))];
     const setores = await manager.getRepository(Setor).find({
-      where: { id: In(setorIds), ativo: true },
+      where: { id: In(setorIds), plantaId: input.ordem.plantaId, ativo: true },
       select: { id: true, nome: true, slaPadraoMin: true },
     });
     if (setores.length !== setorIds.length) {
@@ -102,6 +103,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
 
     const modeloRepo = manager.getRepository(Modelo);
     const modelo = await modeloRepo.save(modeloRepo.create({
+      plantaId: input.ordem.plantaId,
       marcaId: input.modelo.marcaId,
       codigoProduto: input.modelo.codigoProduto,
       nome: input.modelo.nome,
@@ -124,6 +126,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
         );
       }
       return pecasRepo.create({
+        plantaId: input.ordem.plantaId,
         modeloId: modelo.id,
         catalogoPecaId: item.catalogoPecaId,
         nome: itemCatalogo.nome,

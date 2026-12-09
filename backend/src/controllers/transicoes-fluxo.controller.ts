@@ -53,7 +53,11 @@ export class TransicoesFluxoController {
 
       assertPlantaAccess(req, ordem.plantaId);
 
-      const transicoes = await orderStateMachine.listarProximasTransicoes(ordem.status);
+      const transicoes = await orderStateMachine.listarProximasTransicoes(
+        ordem.status,
+        undefined,
+        ordem.plantaId,
+      );
 
       return res.json({
         ordemId: ordem.id,
@@ -182,12 +186,17 @@ export class TransicoesFluxoController {
    */
   public listarTodasTransicoes = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const plantaId = resolvePlantaScope(req);
       const transicaoRepo = AppDataSource.getRepository(TransicaoFluxo);
       const transicoes = await transicaoRepo.find({
+        where: { plantaId },
         order: { ordem: 'ASC', statusOrigem: 'ASC' },
       });
       return res.json(transicoes);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[TransicoesFluxoController.listarTodasTransicoes] Erro:');
       return res.status(500).json({ error: 'Erro ao listar transições de fluxo.' });
     }
@@ -215,14 +224,14 @@ export class TransicoesFluxoController {
       const setorTipo = payload.setorTipo ? normalizarCodigo(payload.setorTipo) : null;
       const descricao = payload.descricao?.trim() || null;
 
-      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const plantaId = resolvePlantaScope(req);
       const ipAddress = req.ip || req.socket?.remoteAddress || null;
 
       const resultado = await AppDataSource.transaction(async (manager) => {
         const transicaoRepo = manager.getRepository(TransicaoFluxo);
 
         const existente = await transicaoRepo.findOne({
-          where: { statusOrigem, statusDestino, acaoNecessaria },
+          where: { plantaId, statusOrigem, statusDestino, acaoNecessaria },
           select: { id: true },
         });
         if (existente) {
@@ -234,11 +243,13 @@ export class TransicoesFluxoController {
           const rawMax = await transicaoRepo
             .createQueryBuilder('t')
             .select('COALESCE(MAX(t.ordem), 0)', 'maxOrdem')
+            .where('t.plantaId = :plantaId', { plantaId })
             .getRawOne<{ maxOrdem?: string | number }>();
           ordemFinal = Number(rawMax?.maxOrdem ?? 0) + 1;
         }
 
         const nova = transicaoRepo.create({
+          plantaId,
           statusOrigem,
           statusDestino,
           acaoNecessaria,
@@ -318,12 +329,12 @@ export class TransicoesFluxoController {
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
 
-      const plantaId = req.user ? resolvePlantaScope(req) : null;
+      const plantaId = resolvePlantaScope(req);
       const ipAddress = req.ip || req.socket?.remoteAddress || null;
 
       const excluida = await AppDataSource.transaction(async (manager) => {
         const transicaoRepo = manager.getRepository(TransicaoFluxo);
-        const transicao = await transicaoRepo.findOne({ where: { id } });
+        const transicao = await transicaoRepo.findOne({ where: { id, plantaId } });
 
         if (!transicao) {
           return null;
@@ -402,8 +413,9 @@ export class TransicoesFluxoController {
         (res.locals?.validated?.body as AtualizarTransicaoBody | undefined) ??
         atualizarTransicaoBodySchema.parse(req.body ?? {});
 
+      const plantaId = resolvePlantaScope(req);
       const transicaoRepo = AppDataSource.getRepository(TransicaoFluxo);
-      const transicao = await transicaoRepo.findOne({ where: { id } });
+      const transicao = await transicaoRepo.findOne({ where: { id, plantaId } });
 
       if (!transicao) {
         return res.status(404).json({ error: 'Transição de fluxo não encontrada.' });

@@ -5,13 +5,25 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
+  ManyToOne,
+  JoinColumn,
+  Index,
 } from 'typeorm';
 import { Modelo } from './Modelo';
+import { Planta } from './Planta';
 
 @Entity({ name: 'marcas' })
+@Index('idx_marcas_planta_ativo', ['plantaId', 'ativo'])
 export class Marca {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   @Column({ type: 'varchar', length: 100 })
   nome: string;

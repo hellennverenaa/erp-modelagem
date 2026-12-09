@@ -118,19 +118,24 @@ export class AdminEstruturaService {
     return atualizado;
   }
 
-  public async listarConfigOpcoes(categoria?: string): Promise<ConfigOpcao[]> {
+  public async listarConfigOpcoes(categoria?: string, plantaId?: string | null): Promise<ConfigOpcao[]> {
     const configOpcaoRepo = AppDataSource.getRepository(ConfigOpcao);
     if (categoria) {
-      return configOpcaoRepo
+      const qb = configOpcaoRepo
         .createQueryBuilder('co')
         .innerJoin('co.categoria', 'cat')
         .where('cat.slug = :categoria', { categoria })
         .andWhere('cat.ativo = true')
-        .andWhere('co.ativo = true')
-        .orderBy('co.ordem', 'ASC')
-        .getMany();
+        .andWhere('co.ativo = true');
+      if (plantaId) {
+        qb.andWhere('co.plantaId = :plantaId', { plantaId });
+      }
+      return qb.orderBy('co.ordem', 'ASC').getMany();
     }
-    return configOpcaoRepo.find({ where: { ativo: true }, order: { ordem: 'ASC' } });
+    return configOpcaoRepo.find({
+      where: plantaId ? { ativo: true, plantaId } : { ativo: true },
+      order: { ordem: 'ASC' },
+    });
   }
 
   public async listarPlantas(incluirInativas: boolean, plantaId?: string | null): Promise<Planta[]> {
@@ -155,8 +160,8 @@ export class AdminEstruturaService {
     if (!planta) {
       throw new AdminEstruturaError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada');
     }
-    if (scope) {
-      assertPlantaScopeMatch(scope.plantaId, planta.id, Boolean(scope.isAdminAutomacao));
+    if (scope && !scope.isAdminAutomacao) {
+      assertPlantaScopeMatch(scope.plantaId, planta.id);
     }
 
     const dadosAnteriores = {

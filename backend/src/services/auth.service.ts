@@ -8,6 +8,34 @@ import { obterPermissoesGlobais, usuarioPodeInterromperSla } from './rbac.servic
 import { Planta } from '../entities/Planta';
 import { logger } from '../config/logger';
 import { garantirSetoresOperacionaisPlantas } from './setor.service';
+import { isMultiPlantaAdmin } from '../middlewares/planta-scope';
+
+const LEGACY_UNIT_CODE = 'SEST';
+const HIDDEN_UNIT_CODES = new Set(['IVT']);
+const EXTERNAL_BLOCKED_CODES = new Set([
+  'REGISTRATION_PENDING',
+  'REGISTRATION_REJECTED',
+  'PASSWORD_CHANGE_REQUIRED',
+]);
+
+export function normalizarCodigoUnidade(value?: string | null): string {
+  return String(value ?? '').trim().toUpperCase();
+}
+
+export function ehUnidadeLegada(unidade?: string | null): boolean {
+  return normalizarCodigoUnidade(unidade || LEGACY_UNIT_CODE) === LEGACY_UNIT_CODE;
+}
+
+export interface UnidadeDisponivel {
+  id: string;
+  codigo: string;
+  nome: string;
+}
+
+export interface UnidadesDisponiveisResult {
+  unidades: UnidadeDisponivel[];
+  externalCatalogUnavailable: boolean;
+}
 
 export interface SsoLoginResult {
   token: string;
@@ -27,8 +55,11 @@ export interface SsoLoginResult {
     perfilNome: string | null;
     permissoes: Record<string, boolean>;
     podeInterromperSla: boolean;
+    acessoMultiPlanta: boolean;
     setorId: string | null;
     plantaId: string;
+    plantaCodigo: string | null;
+    plantaNome: string | null;
     gestorId: string | null;
     ultimoAcesso: string | undefined;
     createdAt: string;
@@ -102,47 +133,155 @@ export class AuthService {
     return this.filtrarCookiesSessao(headers?.['set-cookie']);
   }
 
+  private static extrairCodigosExternos(payload: unknown): Set<string> {
+    const source = Array.isArray(payload)
+      ? payload
+      : (payload as any)?.items ?? (payload as any)?.data?.items ?? (payload as any)?.data ?? [];
+
+    if (!Array.isArray(source)) return new Set();
+
+    const codes = new Set<string>();
+    for (const item of source) {
+      if (typeof item === 'string') {
+        const code = normalizarCodigoUnidade(item);
+        if (code) codes.add(code);
+        continue;
+      }
+      if (item && typeof item === 'object') {
+        const raw = (item as any).codigo ?? (item as any).code ?? (item as any).unidade;
+        const code = normalizarCodigoUnidade(raw);
+        if (code) codes.add(code);
+      }
+    }
+    return codes;
+  }
+
   /**
-   * Realiza a chamada HTTP Axios para o serviço de autenticação legado dass_auth_service.
-   * Aplica diretrizes de api-security-best-practices (não logar credenciais em texto claro)
-   * e debug_issue (instrumentação detalhada inspecionando error.response.data e error.message).
-   * 
-   * Repassa as credenciais ao serviço legado e falha de forma explícita quando ele
-   * estiver indisponível. Não emite sessões locais de fallback.
+   * Lista as unidades disponíveis para login interseccionando as plantas ativas no ERP
+   * com o catálogo externo do DASS Identidades (mantendo SEST sempre disponível quando ativa).
    */
-  public static async autenticarLegado(
-    usuario: string,
-    senha: string,
-  ): Promise<{ data: any; setCookies: string[] }> {
-    const authServiceUrl = this.getAuthServiceUrl();
+  public static async listarUnidadesDisponiveis(): Promise<UnidadesDisponiveisResult> {
+    if (!AppDataSource.isInitialized) {
+      throw new AuthError(
+        'Banco de dados indisponível. Aguarde a inicialização do backend e tente novamente.',
+        503,
+        'DATABASE_UNAVAILABLE',
+      );
+    }
+
+    const plantaRepository = AppDataSource.getRepository(Planta);
+    const plantasAtivas = await plantaRepository.find({
+      where: { ativo: true },
+      select: { id: true, codigo: true, nome: true },
+    });
+
+    const unidadesLocais: UnidadeDisponivel[] = [];
+    for (const planta of plantasAtivas) {
+      const codigo = normalizarCodigoUnidade(planta.codigo);
+      if (!codigo || HIDDEN_UNIT_CODES.has(codigo)) continue;
+      unidadesLocais.push({
+        id: planta.id,
+        codigo,
+        nome: planta.nome,
+      });
+    }
+
+    let externalCodes = new Set<string>();
+    let externalCatalogUnavailable = false;
 
     try {
-      const response = await axios.post(
-        `${authServiceUrl}/auth/login`,
-        { usuario, senha },
-        { timeout: 5000 }
+      const authServiceUrl = this.getAuthServiceUrl();
+      const response = await axios.get(`${authServiceUrl}/auth/external/units`, {
+        timeout: 5000,
+      });
+      externalCodes = this.extrairCodigosExternos(response.data);
+    } catch (error: any) {
+      externalCatalogUnavailable = true;
+      logger.warn(
+        { err: error?.message || error },
+        '[AuthService] Catálogo externo de unidades indisponível; mantendo apenas unidade SEST.',
       );
+    }
 
-      logger.info('[AuthService] Autenticação concluída pelo serviço legado.');
+    const unidades = unidadesLocais
+      .filter((unidade) => ehUnidadeLegada(unidade.codigo) || externalCodes.has(unidade.codigo))
+      .sort((a, b) => {
+        if (ehUnidadeLegada(a.codigo) && !ehUnidadeLegada(b.codigo)) return -1;
+        if (!ehUnidadeLegada(a.codigo) && ehUnidadeLegada(b.codigo)) return 1;
+        return a.nome.localeCompare(b.nome, 'pt-BR');
+      });
+
+    return { unidades, externalCatalogUnavailable };
+  }
+
+  /**
+   * Realiza a chamada HTTP Axios para o serviço de autenticação dass_auth_service
+   * (Portal Unix para SEST ou DASS Identidades para demais unidades), sem fallback entre domínios.
+   */
+  public static async autenticar(
+    usuario: string,
+    senha: string,
+    unidade: string = LEGACY_UNIT_CODE,
+  ): Promise<{ data: any; setCookies: string[] }> {
+    const authServiceUrl = this.getAuthServiceUrl();
+    const unidadeNormalizada = normalizarCodigoUnidade(unidade) || LEGACY_UNIT_CODE;
+    const isLegado = ehUnidadeLegada(unidadeNormalizada);
+    const endpoint = isLegado
+      ? `${authServiceUrl}/auth/login`
+      : `${authServiceUrl}/auth/external/login`;
+    const payload = isLegado
+      ? { usuario, senha }
+      : { unidade: unidadeNormalizada, usuario, senha };
+
+    try {
+      const response = await axios.post(endpoint, payload, { timeout: 5000 });
+
+      logger.info(
+        { unidade: unidadeNormalizada, dominio: isLegado ? 'LEGADO' : 'EXTERNO' },
+        '[AuthService] Autenticação concluída pelo serviço oficial.',
+      );
       return {
         data: response.data,
         setCookies: this.extrairCookiesSessao(response.headers),
       };
     } catch (error: any) {
-      const axiosError = error as AxiosError;
+      const axiosError = error as AxiosError<any>;
       const status = axiosError.response?.status;
+      const responseCode = axiosError.response?.data?.code;
+      const responseMessage = axiosError.response?.data?.message;
       const isTimeout = axiosError.code === 'ECONNABORTED' || axiosError.message?.includes('timeout');
 
       logger.error({
+        unidade: unidadeNormalizada,
         status: status || null,
-        code: axiosError.code || null,
-      }, '[AuthService] Falha na comunicação com o serviço legado.');
+        code: responseCode || axiosError.code || null,
+      }, '[AuthService] Falha na comunicação com o serviço de autenticação.');
+
+      if (!isLegado && status === 403 && typeof responseCode === 'string' && EXTERNAL_BLOCKED_CODES.has(responseCode)) {
+        throw new AuthError(
+          responseMessage || 'Acesso bloqueado no DASS Identidades.',
+          403,
+          responseCode,
+        );
+      }
+
+      if (status === 429) {
+        throw new AuthError(
+          responseMessage || 'Muitas tentativas de login. Tente novamente mais tarde.',
+          429,
+          typeof responseCode === 'string' ? responseCode : 'AUTHENTICATION_RATE_LIMITED',
+        );
+      }
 
       if (status === 401 || status === 403) {
         throw new AuthError(
-          'Credenciais inválidas.',
+          isLegado
+            ? 'Credenciais inválidas.'
+            : (responseMessage || 'Usuário, unidade ou senha incorretos.'),
           401,
-          'AUTH_UNAUTHORIZED'
+          isLegado
+            ? 'AUTH_UNAUTHORIZED'
+            : (typeof responseCode === 'string' ? responseCode : 'INVALID_CREDENTIALS'),
         );
       }
 
@@ -150,16 +289,26 @@ export class AuthService {
         throw new AuthError(
           'Serviço de autenticação temporariamente indisponível.',
           503,
-          'AUTH_SERVICE_UNAVAILABLE'
+          'AUTH_SERVICE_UNAVAILABLE',
         );
       }
 
       throw new AuthError(
         'Erro de comunicação com o serviço de autenticação legado.',
         502,
-        'AUTH_COMMUNICATION_ERROR'
+        'AUTH_COMMUNICATION_ERROR',
       );
     }
+  }
+
+  /**
+   * Compatibilidade legada: autentica via Portal Unix (SEST).
+   */
+  public static async autenticarLegado(
+    usuario: string,
+    senha: string,
+  ): Promise<{ data: any; setCookies: string[] }> {
+    return this.autenticar(usuario, senha, LEGACY_UNIT_CODE);
   }
 
   public static async renovarSessaoLegada(
@@ -271,10 +420,14 @@ export class AuthService {
   }
 
   /**
-   * Processa o login completo por meio do serviço legado Unix,
-   * decodifica o JWT, normaliza chaves de crachá/RFID e efetua o Upsert no banco PostgreSQL.
+   * Processa o login completo por meio do dass_auth_service (Unix ou DASS Identidades),
+   * decodifica o JWT, normaliza chaves de crachá/RFID, resolve a planta da unidade e efetua o Upsert no PostgreSQL.
    */
-  public static async processarLogin(usuario: string, senha: string): Promise<SsoLoginResult> {
+  public static async processarLogin(
+    usuario: string,
+    senha: string,
+    unidade?: string,
+  ): Promise<SsoLoginResult> {
     if (!AppDataSource.isInitialized) {
       throw new AuthError(
         'Banco de dados indisponível. Aguarde a inicialização do backend e tente novamente.',
@@ -283,14 +436,17 @@ export class AuthService {
       );
     }
 
-    // 1. Autentica no serviço legado
-    const { data: legacyResponse, setCookies } = await this.autenticarLegado(usuario, senha);
+    // 1. Autentica no serviço oficial (SEST -> /auth/login; outras unidades -> /auth/external/login)
+    const unidadeSolicitada = unidade ? normalizarCodigoUnidade(unidade) : '';
+    const { data: legacyResponse, setCookies } = unidadeSolicitada
+      ? await this.autenticar(usuario, senha, unidadeSolicitada)
+      : await this.autenticarLegado(usuario, senha);
 
     const usuarioRepository = AppDataSource.getRepository(Usuario);
     const perfilRepository = AppDataSource.getRepository(Perfil);
     const plantaRepository = AppDataSource.getRepository(Planta);
 
-    // ═══ FLUXO COM RESPOSTA DO SERVIÇO LEGADO ═══
+    // ═══ FLUXO COM RESPOSTA DO SERVIÇO DE AUTENTICAÇÃO ═══
     // 2. Extração dinâmica do token suportando diferentes aninhamentos de payload
     const token =
       legacyResponse?.data?.token ||
@@ -306,7 +462,7 @@ export class AuthService {
       );
     }
 
-    // 3. Validar a assinatura e decodificar as claims do token JWT Unix.
+    // 3. Validar a assinatura e decodificar as claims do token JWT.
     let decoded: any;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET || '', { clockTolerance: 120 });
@@ -324,6 +480,9 @@ export class AuthService {
       decoded?.usuario || legacyResponse?.data?.usuario || usuario
     ).trim().toLowerCase();
     const unixFuncao = decoded?.funcao || 'Operador';
+    const authOrigin = String(decoded?.origem || decoded?.authOrigin || 'LEGADO').trim().toUpperCase();
+    const unidadeToken = normalizarCodigoUnidade(decoded?.unidade);
+    const unidadeEfetiva = unidadeSolicitada || unidadeToken;
 
     // 4. Extração agnóstica das chaves duplas de crachá (RFID e Código de Barras)
     const rawRfid =
@@ -362,9 +521,11 @@ export class AuthService {
     const unixRfid = rawRfid ? Usuario.normalizarCodigoCrachao(String(rawRfid)) || null : null;
     const unixBarcode = rawBarcode ? Usuario.normalizarCodigoCrachao(String(rawBarcode)) || null : null;
 
-    // 5. Busca e-mail complementar no legado caso haja matrícula nas claims
-    let unixEmail: string | null = null;
-    if (decoded?.matricula) {
+    // 5. Busca e-mail complementar no legado apenas para contas Unix com matrícula
+    let unixEmail: string | null = typeof decoded?.email === 'string' && decoded.email.trim()
+      ? decoded.email.trim()
+      : null;
+    if (!unixEmail && decoded?.matricula && authOrigin !== 'EXTERNO') {
       unixEmail = await this.buscarEmailLegado(decoded.matricula);
     }
 
@@ -380,6 +541,27 @@ export class AuthService {
       throw new AuthError('Usuário inativo.', 403, 'AUTH_USER_INACTIVE');
     }
 
+    const resolverPlantaPorUnidade = async (): Promise<Planta | null> => {
+      if (unidadeEfetiva) {
+        const plantaPorCodigo = await plantaRepository.findOne({
+          where: { codigo: unidadeEfetiva, ativo: true },
+        });
+        if (plantaPorCodigo) return plantaPorCodigo;
+
+        if (unidadeSolicitada && !ehUnidadeLegada(unidadeSolicitada)) {
+          throw new AuthError(
+            'Unidade inexistente ou inativa no ERP.',
+            403,
+            'PLANTA_INATIVA_OU_INEXISTENTE',
+          );
+        }
+      }
+
+      return plantaRepository.findOne({ where: { ativo: true } });
+    };
+
+    let plantaSessao: Planta | null = null;
+
     if (userLocal) {
       if (ehUsuarioAdminAutomacao(unixUsuario)) {
         const perfilAdminAutomacao = await perfilRepository.findOne({
@@ -388,6 +570,27 @@ export class AuthService {
         if (perfilAdminAutomacao) {
           userLocal.perfil = perfilAdminAutomacao;
           userLocal.perfilId = perfilAdminAutomacao.id;
+        }
+      }
+
+      const ehMultiPlanta = isMultiPlantaAdmin({
+        perfilNome: userLocal.perfil?.nome,
+        usuario: userLocal.usuario,
+      });
+
+      if (unidadeSolicitada && unidadeToken && unidadeSolicitada !== unidadeToken && !ehMultiPlanta) {
+        throw new AuthError(
+          'Acesso negado para a unidade selecionada.',
+          403,
+          'FORBIDDEN_PLANT_SCOPE',
+        );
+      }
+
+      if (unidadeEfetiva) {
+        plantaSessao = await resolverPlantaPorUnidade();
+        if (!ehMultiPlanta && plantaSessao && userLocal.plantaId !== plantaSessao.id) {
+          userLocal.planta = plantaSessao;
+          userLocal.plantaId = plantaSessao.id;
         }
       }
 
@@ -412,7 +615,7 @@ export class AuthService {
       const nomePerfilInicial = ehUsuarioAdminAutomacao(unixUsuario)
         ? PERFIL_ADMIN_AUTOMACAO
         : 'VISUALIZADOR';
-      let perfil = await perfilRepository.findOne({ where: { nome: nomePerfilInicial, ativo: true } });
+      const perfil = await perfilRepository.findOne({ where: { nome: nomePerfilInicial, ativo: true } });
       if (!perfil) {
         throw new AuthError(
           nomePerfilInicial === PERFIL_ADMIN_AUTOMACAO
@@ -423,9 +626,22 @@ export class AuthService {
         );
       }
 
-      let planta = await plantaRepository.findOne({ where: { ativo: true } });
+      const ehMultiPlantaNovo = isMultiPlantaAdmin({
+        perfilNome: perfil.nome,
+        usuario: unixUsuario,
+      });
+      if (unidadeSolicitada && unidadeToken && unidadeSolicitada !== unidadeToken && !ehMultiPlantaNovo) {
+        throw new AuthError(
+          'Acesso negado para a unidade selecionada.',
+          403,
+          'FORBIDDEN_PLANT_SCOPE',
+        );
+      }
+
+      let planta = await resolverPlantaPorUnidade();
       if (!planta) {
         planta = plantaRepository.create({
+          codigo: LEGACY_UNIT_CODE,
           nome: 'Planta Padrão',
           endereco: 'Endereço Padrão',
           cidade: 'Cidade Padrão',
@@ -435,6 +651,7 @@ export class AuthService {
         planta = await plantaRepository.save(planta);
         await garantirSetoresOperacionaisPlantas(AppDataSource.manager, planta.id);
       }
+      plantaSessao = planta;
 
       userLocal = usuarioRepository.create({
         usuario: unixUsuario,
@@ -448,6 +665,7 @@ export class AuthService {
         senhaHash: 'EXTERNAL_AUTH_ONLY',
         perfil,
         planta,
+        plantaId: planta.id,
         ativo: true,
         ultimoAcesso: new Date()
       });
@@ -458,6 +676,12 @@ export class AuthService {
     if (!userLocal.perfil || !userLocal.perfil.ativo) {
       throw new AuthError('O perfil de acesso deste usuário está inativo.', 403, 'AUTH_PROFILE_INACTIVE');
     }
+
+    const acessoMultiPlanta = isMultiPlantaAdmin({
+      perfilNome: userLocal.perfil?.nome,
+      usuario: userLocal.usuario,
+    });
+    const plantaIdEfetiva = plantaSessao?.id || userLocal.plantaId;
 
     const permissoes = await obterPermissoesGlobais(userLocal.perfilId);
     const podeInterromperSla = await usuarioPodeInterromperSla(
@@ -484,8 +708,11 @@ export class AuthService {
         perfilNome: userLocal.perfil?.nome || null,
         permissoes,
         podeInterromperSla,
+        acessoMultiPlanta,
         setorId: userLocal.setorId,
-        plantaId: userLocal.plantaId,
+        plantaId: plantaIdEfetiva,
+        plantaCodigo: plantaSessao?.codigo || unidadeEfetiva || null,
+        plantaNome: plantaSessao?.nome || null,
         gestorId: userLocal.gestorId,
         ultimoAcesso: userLocal.ultimoAcesso?.toISOString(),
         createdAt: userLocal.createdAt.toISOString(),

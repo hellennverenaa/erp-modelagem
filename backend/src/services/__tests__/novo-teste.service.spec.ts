@@ -292,6 +292,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
       );
 
       expect(mockModeloRepo.create).toHaveBeenCalledWith({
+        plantaId: baseInput.ordem.plantaId,
         marcaId: baseInput.modelo.marcaId,
         codigoProduto: 'PROD-2026-001',
         nome: 'Tênis Runner Pro',

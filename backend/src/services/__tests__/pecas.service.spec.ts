@@ -59,13 +59,14 @@ describe('PecasService', () => {
         { catalogoPecaId: 'cat-1', setorCorteOpcaoId: 'opt-1' },
         { catalogoPecaId: 'cat-2', setorCorteOpcaoId: 'opt-2' },
       ],
-      { usuarioId: 'usr-1', plantaId: null, ipAddress: '127.0.0.1' },
+      'planta-1',
+      { usuarioId: 'usr-1', plantaId: 'planta-1', ipAddress: '127.0.0.1' },
     );
 
     expect(result).toHaveLength(1);
     expect(events).toEqual(['commit', 'cache-del']);
-    expect(cacheService.del).toHaveBeenCalledWith('pecas:modelo:mod-1');
-    expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:mod-1:*');
+    expect(cacheService.del).toHaveBeenCalledWith('pecas:modelo:planta-1:mod-1');
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:mod-1:planta-1*');
   });
 
   it('não invalida cache quando criação de peça do catálogo falha na transação', async () => {
@@ -85,7 +86,7 @@ describe('PecasService', () => {
     vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
 
     await expect(
-      service.criarPecaCatalogo({ numero: '10', nome: 'Cabedal' }, { usuarioId: 'usr-1' }),
+      service.criarPecaCatalogo({ numero: '10', nome: 'Cabedal' }, 'planta-1', { usuarioId: 'usr-1', plantaId: 'planta-1' }),
     ).rejects.toThrow('Constraint error');
 
     expect(cacheService.delByPattern).not.toHaveBeenCalled();

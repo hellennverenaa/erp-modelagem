@@ -5,13 +5,26 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  ManyToOne,
+  JoinColumn,
+  Index,
 } from 'typeorm';
 import { uuidv7 } from 'uuidv7';
+import { Planta } from './Planta';
 
 @Entity({ name: 'catalogo_pecas', schema: 'erp_modelagem' })
+@Index('uq_catalogo_pecas_planta_numero', ['plantaId', 'numero'], { unique: true })
+@Index('idx_catalogo_pecas_planta_ativo', ['plantaId', 'ativo'])
 export class CatalogoPeca {
   @PrimaryColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   @BeforeInsert()
   generateId() {
@@ -21,7 +34,7 @@ export class CatalogoPeca {
   }
 
   // Número identificador da peça técnica (ex: "026", "620")
-  @Column({ type: 'varchar', length: 50, unique: true })
+  @Column({ type: 'varchar', length: 50 })
   numero: string;
 
   // Nome padronizado da peça (ex: "GÁSPEA", "BIQUEIRA", "VISTA")

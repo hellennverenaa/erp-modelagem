@@ -121,6 +121,7 @@ describe('authStore', () => {
 
     expect(authStore.isMultiPlanta.value).toBe(true)
     expect(authStore.plantaAtivaId.value).toBe('planta-1')
+    expect(localStorage.getItem('erp_planta_id')).toBe('planta-1')
     const initialVersion = authStore.plantaSwitchVersion.value
 
     authStore.setPlantaAtiva('planta-2')

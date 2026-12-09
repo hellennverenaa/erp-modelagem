@@ -90,6 +90,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
     };
 
     mockPlantaRepo = {
+      find: vi.fn(),
       findOne: vi.fn(),
       create: vi.fn((data: any) => ({ id: 'planta-default-uuid', ...data })),
       save: vi.fn((data: any) => Promise.resolve({ id: 'planta-default-uuid', ...data })),
@@ -478,6 +479,248 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
       expect(result.usuario.perfilNome).toBe(PERFIL_ADMIN_AUTOMACAO);
       expect(result.usuario.podeInterromperSla).toBe(true);
       expect(result.usuario.rfid).toBe('RFID-AUTO-01');
+    });
+  });
+
+  describe('autenticação multi-unidade e catálogo de unidades', () => {
+    it('deve chamar /auth/login quando a unidade for SEST', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-sest' } },
+        headers: {},
+      });
+
+      await AuthService.autenticar('operador1', 'senha123', 'sest');
+
+      expect(axios.post).toHaveBeenCalledWith(
+        'https://auth.dass.internal/auth/login',
+        { usuario: 'operador1', senha: 'senha123' },
+        { timeout: 5000 },
+      );
+    });
+
+    it('deve chamar /auth/external/login com unidade normalizada para unidades diferentes de SEST (ex: VDC)', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-vdc' } },
+        headers: {
+          'set-cookie': ['token=jwt-vdc; Path=/; HttpOnly', 'refreshToken=ref-vdc; Path=/; HttpOnly'],
+        },
+      });
+
+      const result = await AuthService.autenticar('joao.vdc', 'senha123', ' vdc ');
+
+      expect(axios.post).toHaveBeenCalledWith(
+        'https://auth.dass.internal/auth/external/login',
+        { unidade: 'VDC', usuario: 'joao.vdc', senha: 'senha123' },
+        { timeout: 5000 },
+      );
+      expect(result.setCookies).toEqual([
+        'token=jwt-vdc; Path=/; HttpOnly',
+        'refreshToken=ref-vdc; Path=/; HttpOnly',
+      ]);
+    });
+
+    it.each([
+      ['REGISTRATION_PENDING'],
+      ['REGISTRATION_REJECTED'],
+      ['PASSWORD_CHANGE_REQUIRED'],
+    ])('deve preservar código 403 %s retornado pelo DASS Identidades', async (code) => {
+      (axios.post as any).mockRejectedValueOnce({
+        response: {
+          status: 403,
+          data: { code, message: `Mensagem ${code}` },
+        },
+      });
+
+      await expect(AuthService.autenticar('joao.vdc', 'senha123', 'VDC')).rejects.toMatchObject({
+        statusCode: 403,
+        code,
+      });
+    });
+
+    it('deve preservar código 429 AUTHENTICATION_RATE_LIMITED quando houver bloqueio por tentativas', async () => {
+      (axios.post as any).mockRejectedValueOnce({
+        response: {
+          status: 429,
+          data: { code: 'AUTHENTICATION_RATE_LIMITED', message: 'Muitas tentativas.' },
+        },
+      });
+
+      await expect(AuthService.autenticar('joao.vdc', 'senha123', 'VDC')).rejects.toMatchObject({
+        statusCode: 429,
+        code: 'AUTHENTICATION_RATE_LIMITED',
+      });
+    });
+
+    it('deve vincular usuário externo autenticado em VDC à Planta VDC (plantaId correto na sessão)', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-vdc-user' } },
+        headers: {},
+      });
+      (jwt.verify as any).mockReturnValueOnce({
+        usuario: 'maria.vdc',
+        nome: 'Maria VDC',
+        funcao: 'Modelista',
+        unidade: 'VDC',
+        origem: 'EXTERNO',
+      });
+
+      const plantaVdc = { id: 'planta-vdc-uuid', codigo: 'VDC', nome: 'Vitória da Conquista', ativo: true };
+      mockQueryBuilder.getOne.mockResolvedValueOnce(null);
+      mockPerfilRepo.findOne.mockResolvedValueOnce({
+        id: 'perfil-vis-id',
+        nome: 'VISUALIZADOR',
+        ativo: true,
+      });
+      mockPlantaRepo.findOne.mockResolvedValueOnce(plantaVdc);
+
+      const result = await AuthService.processarLogin('maria.vdc', 'senha123', 'VDC');
+
+      expect(mockPlantaRepo.findOne).toHaveBeenCalledWith({
+        where: { codigo: 'VDC', ativo: true },
+      });
+      expect(mockUsuarioRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          usuario: 'maria.vdc',
+          planta: plantaVdc,
+          plantaId: 'planta-vdc-uuid',
+        }),
+      );
+      expect(result.usuario.plantaId).toBe('planta-vdc-uuid');
+      expect(result.usuario.plantaCodigo).toBe('VDC');
+      expect(result.usuario.plantaNome).toBe('Vitória da Conquista');
+      expect(axios.get).not.toHaveBeenCalled();
+    });
+
+    it('deve bloquear login com 403 PLANTA_INATIVA_OU_INEXISTENTE se unidade externa não estiver ativa em plantas', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-vdc-user' } },
+        headers: {},
+      });
+      (jwt.verify as any).mockReturnValueOnce({
+        usuario: 'maria.vdc',
+        nome: 'Maria VDC',
+        unidade: 'VDC',
+        origem: 'EXTERNO',
+      });
+      mockQueryBuilder.getOne.mockResolvedValueOnce(null);
+      mockPerfilRepo.findOne.mockResolvedValueOnce({
+        id: 'perfil-vis-id',
+        nome: 'VISUALIZADOR',
+        ativo: true,
+      });
+      mockPlantaRepo.findOne.mockResolvedValueOnce(null);
+
+      await expect(AuthService.processarLogin('maria.vdc', 'senha123', 'VDC')).rejects.toMatchObject({
+        statusCode: 403,
+        code: 'PLANTA_INATIVA_OU_INEXISTENTE',
+      });
+    });
+
+    it('deve bloquear com 403 FORBIDDEN_PLANT_SCOPE se usuário comum tentar autenticar em unidade diferente da claim do JWT', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-sest-user' } },
+        headers: {},
+      });
+      (jwt.verify as any).mockReturnValueOnce({
+        usuario: 'operador.vdc',
+        nome: 'Operador VDC',
+        unidade: 'SEST',
+        origem: 'EXTERNO',
+      });
+      mockQueryBuilder.getOne.mockResolvedValueOnce({
+        id: 'usr-vdc',
+        usuario: 'operador.vdc',
+        ativo: true,
+        perfilId: 'perf-op',
+        plantaId: 'planta-vdc-uuid',
+        perfil: { id: 'perf-op', nome: 'OPERADOR', ativo: true },
+      });
+
+      await expect(AuthService.processarLogin('operador.vdc', 'senha123', 'VDC')).rejects.toMatchObject({
+        statusCode: 403,
+        code: 'FORBIDDEN_PLANT_SCOPE',
+      });
+    });
+
+    it('deve permitir ADMIN_GLOBAL autenticar com unidade escolhida e vincular plantaId da sessão', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-admin-vdc' } },
+        headers: {},
+      });
+      (jwt.verify as any).mockReturnValueOnce({
+        usuario: 'admin.global',
+        nome: 'Admin Global',
+        unidade: 'SEST',
+        origem: 'LEGADO',
+      });
+      const plantaVdc = { id: 'planta-vdc-uuid', codigo: 'VDC', nome: 'Vitória da Conquista', ativo: true };
+      const adminUser = {
+        id: 'usr-admin',
+        usuario: 'admin.global',
+        nomeCompleto: 'Admin Global',
+        cargo: 'Admin',
+        email: null,
+        rfid: null,
+        codigoBarrasCracha: null,
+        codigoCrachao: null,
+        codigoCracha: null,
+        ativo: true,
+        perfilId: 'perf-global',
+        plantaId: 'planta-sest-uuid',
+        setorId: null,
+        gestorId: null,
+        perfil: { id: 'perf-global', nome: 'ADMIN_GLOBAL', ativo: true },
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      };
+      mockQueryBuilder.getOne.mockResolvedValueOnce(adminUser);
+      mockPlantaRepo.findOne.mockResolvedValueOnce(plantaVdc);
+      mockUsuarioRepo.findOne.mockResolvedValueOnce(adminUser);
+
+      const result = await AuthService.processarLogin('admin.global', 'senha123', 'VDC');
+
+      expect(result.usuario.acessoMultiPlanta).toBe(true);
+      expect(result.usuario.plantaId).toBe('planta-vdc-uuid');
+      expect(result.usuario.plantaCodigo).toBe('VDC');
+    });
+
+    it('deve interseccionar plantas ativas com /auth/external/units, ocultar IVT e ordenar SEST primeiro', async () => {
+      mockPlantaRepo.find.mockResolvedValueOnce([
+        { id: 'p-vdc', codigo: 'VDC', nome: 'Vitória da Conquista' },
+        { id: 'p-sest', codigo: 'SEST', nome: 'Santo Estêvão' },
+        { id: 'p-ivt', codigo: 'IVT', nome: 'Ivoti' },
+        { id: 'p-saj', codigo: 'SAJ', nome: 'Santo Antônio de Jesus' },
+      ]);
+      (axios.get as any).mockResolvedValueOnce({
+        data: { items: [{ codigo: 'VDC' }, { codigo: 'IVT' }] },
+      });
+
+      const result = await AuthService.listarUnidadesDisponiveis();
+
+      expect(axios.get).toHaveBeenCalledWith(
+        'https://auth.dass.internal/auth/external/units',
+        { timeout: 5000 },
+      );
+      expect(result.externalCatalogUnavailable).toBe(false);
+      expect(result.unidades).toEqual([
+        { id: 'p-sest', codigo: 'SEST', nome: 'Santo Estêvão' },
+        { id: 'p-vdc', codigo: 'VDC', nome: 'Vitória da Conquista' },
+      ]);
+    });
+
+    it('deve manter SEST disponível quando /auth/external/units falhar', async () => {
+      mockPlantaRepo.find.mockResolvedValueOnce([
+        { id: 'p-vdc', codigo: 'VDC', nome: 'Vitória da Conquista' },
+        { id: 'p-sest', codigo: 'SEST', nome: 'Santo Estêvão' },
+      ]);
+      (axios.get as any).mockRejectedValueOnce(new Error('Network error'));
+
+      const result = await AuthService.listarUnidadesDisponiveis();
+
+      expect(result.externalCatalogUnavailable).toBe(true);
+      expect(result.unidades).toEqual([
+        { id: 'p-sest', codigo: 'SEST', nome: 'Santo Estêvão' },
+      ]);
     });
   });
 

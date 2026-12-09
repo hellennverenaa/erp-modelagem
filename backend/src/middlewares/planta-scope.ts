@@ -45,17 +45,13 @@ export function isMultiPlantaAdmin(user?: PlantaScopeUser | null): boolean {
 
 export function resolvePlantaScopeFromUser(
   user?: PlantaScopeUser | null,
-  requestedPlantaId?: string | null,
-): string | null {
+  _requestedPlantaId?: string | null,
+): string {
   if (!user) {
     throw new PlantaScopeError('Usuário não autenticado.', 401, 'AUTH_UNAUTHENTICATED');
   }
 
   const userPlantaId = normalizePlantaId(user.plantaId ?? user.planta_id);
-
-  if (isMultiPlantaAdmin(user)) {
-    return normalizePlantaId(requestedPlantaId) ?? userPlantaId ?? null;
-  }
 
   if (!userPlantaId) {
     throw new PlantaScopeError(
@@ -65,14 +61,14 @@ export function resolvePlantaScopeFromUser(
     );
   }
 
-  // Para qualquer usuário comum, ignora qualquer plantaId enviado e força req.user.plantaId.
+  // Isolamento estrito: mesmo admins operam exclusivamente na unidade efetiva da requisição (req.user.plantaId).
   return userPlantaId;
 }
 
 export function resolvePlantaScope(
   req: Pick<Request, 'user'>,
   requestedPlantaId?: string | null,
-): string | null {
+): string {
   return resolvePlantaScopeFromUser(req.user, requestedPlantaId);
 }
 
@@ -90,10 +86,6 @@ export function assertPlantaAccess(
     throw new PlantaScopeError('Usuário não autenticado.', 401, 'AUTH_UNAUTHENTICATED');
   }
 
-  if (isMultiPlantaAdmin(user)) {
-    return;
-  }
-
   const userPlantaId = normalizePlantaId(user.plantaId ?? user.planta_id);
   const targetPlantaId = normalizePlantaId(resourcePlantaId);
 
@@ -109,13 +101,9 @@ export function assertPlantaAccess(
 export function assertPlantaScopeMatch(
   scopedPlantaId: string | null | undefined,
   resourcePlantaId: string | null | undefined,
-  isGlobalAdmin = false,
+  _isGlobalAdmin = false,
   message?: string,
 ): void {
-  if (isGlobalAdmin) {
-    return;
-  }
-
   const expectedPlantaId = normalizePlantaId(scopedPlantaId);
   const targetPlantaId = normalizePlantaId(resourcePlantaId);
 

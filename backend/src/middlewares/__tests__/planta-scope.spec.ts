@@ -127,7 +127,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       );
     });
 
-    it('permite ao ADMIN_AUTOMACAO consultar outra unidade opcionalmente, com fallback para req.user.plantaId', () => {
+    it('força req.user.plantaId para ADMIN_AUTOMACAO e rejeita plantaId vazio com 403', () => {
       const req = {
         user: {
           userId: 'usr-auto',
@@ -139,12 +139,14 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       } as Pick<Request, 'user'>;
 
       expect(isAdminAutomacao(req.user)).toBe(true);
-      expect(resolvePlantaScope(req, PLANTA_ITABUNA)).toBe(PLANTA_ITABUNA);
+      expect(resolvePlantaScope(req, PLANTA_ITABUNA)).toBe(PLANTA_SEST);
       expect(resolvePlantaScope(req)).toBe(PLANTA_SEST);
-      expect(resolvePlantaScope({ user: { ...req.user, plantaId: '' } as Request['user'] })).toBeNull();
+      expect(() =>
+        resolvePlantaScope({ user: { ...req.user, plantaId: '' } as Request['user'] }),
+      ).toThrow(expect.objectContaining({ statusCode: 403, code: FORBIDDEN_PLANT_SCOPE_CODE }));
     });
 
-    it('bloqueia acesso direto a recurso de outra planta com 403 FORBIDDEN_PLANT_SCOPE para usuário SEST', () => {
+    it('bloqueia acesso direto a recurso de outra planta com 403 FORBIDDEN_PLANT_SCOPE mesmo para ADMIN_AUTOMACAO', () => {
       const reqSest = {
         user: {
           userId: 'usr-sest',
@@ -165,7 +167,9 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
           plantaId: PLANTA_SEST,
         },
       } as Pick<Request, 'user'>;
-      expect(() => assertPlantaAccess(reqAdmin, PLANTA_ITABUNA)).not.toThrow();
+      expect(() => assertPlantaAccess(reqAdmin, PLANTA_ITABUNA)).toThrow(
+        expect.objectContaining({ statusCode: 403, code: FORBIDDEN_PLANT_SCOPE_CODE }),
+      );
     });
   });
 
@@ -289,7 +293,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       );
     });
 
-    it('AdminController.getUsuarios força filtro da planta SEST para usuário comum e permite troca de planta para ADMIN_AUTOMACAO', async () => {
+    it('AdminController.getUsuarios força filtro da planta ativa da sessão tanto para usuário comum quanto para ADMIN_AUTOMACAO', async () => {
       const findUsuariosMock = vi.fn().mockResolvedValue([]);
       vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
         if (entity === Usuario) return { find: findUsuariosMock } as any;
@@ -319,17 +323,17 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
         }),
       );
 
-      // ADMIN_AUTOMACAO consultando colaboradores de Itabuna -> permitido
+      // ADMIN_AUTOMACAO com unidade Itabuna selecionada via x-planta-id (req.user.plantaId) -> filtrado estritamente para Itabuna
       findUsuariosMock.mockClear();
       const reqAdmin = {
         user: {
           userId: 'usr-auto',
           perfilId: 'p-auto',
           perfilNome: PERFIL_ADMIN_AUTOMACAO,
-          plantaId: PLANTA_SEST,
+          plantaId: PLANTA_ITABUNA,
           usuario: 'hellen.magalhaes',
         },
-        query: { plantaId: PLANTA_ITABUNA },
+        query: { plantaId: PLANTA_SEST },
       } as unknown as Request;
       const resAdmin = criarResponseMock();
 
@@ -450,7 +454,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       );
     });
 
-    it('isMultiPlantaAdmin reconhece ADMIN_GLOBAL e permite resolver planta solicitada', () => {
+    it('isMultiPlantaAdmin reconhece ADMIN_GLOBAL e resolvePlantaScope sempre retorna req.user.plantaId', () => {
       const req = {
         user: {
           userId: 'usr-global',
@@ -461,7 +465,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       } as Pick<Request, 'user'>;
 
       expect(isMultiPlantaAdmin(req.user)).toBe(true);
-      expect(resolvePlantaScope(req, PLANTA_ITABUNA)).toBe(PLANTA_ITABUNA);
+      expect(resolvePlantaScope(req, PLANTA_ITABUNA)).toBe(PLANTA_SEST);
     });
 
     it('ConfiguracoesController.getConfiguracaoPorChave bloqueia consulta por setorId de outra planta com 403', async () => {

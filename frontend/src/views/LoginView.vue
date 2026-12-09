@@ -1,33 +1,147 @@
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { LogIn, User, Lock, AlertCircle, Loader2 } from '@lucide/vue'
+import {
+  AlertCircle,
+  Building2,
+  ChevronDown,
+  ExternalLink,
+  Loader2,
+  Lock,
+  LogIn,
+  User,
+} from '@lucide/vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
+import {
+  DEFAULT_DASS_IDENTITIES_URL,
+  DEFAULT_PORTAL_UNIX_URL,
+  externalLoginMessage,
+  getLoginPresentation,
+  isLegacyUnit,
+  normalizeUnitCode,
+  type LoginUnitOption,
+} from '../services/loginFlow'
 
 const router = useRouter()
 
+const portalUnixUrl = import.meta.env.VITE_PORTAL_UNIX_URL || DEFAULT_PORTAL_UNIX_URL
+const dassIdentitiesUrl = import.meta.env.VITE_DASS_IDENTITIES_URL || DEFAULT_DASS_IDENTITIES_URL
+const lastUnitStorageKey = 'erp_modelagem_selected_unit'
+
 const form = reactive({ usuario: '', senha: '' })
 const loading = ref(false)
+const unitsLoading = ref(true)
 const errorMsg = ref('')
+const errorCode = ref('')
+const units = ref<LoginUnitOption[]>([])
+const selectedUnit = ref('')
+const externalCatalogUnavailable = ref(false)
+const unitCatalogUnavailable = ref(false)
+
+function loadLastUnit(): string {
+  try {
+    return localStorage.getItem(lastUnitStorageKey) || ''
+  } catch {
+    return ''
+  }
+}
+
+function rememberLastUnit(unitCode: string): void {
+  if (!unitCode) return
+  try {
+    localStorage.setItem(lastUnitStorageKey, unitCode)
+  } catch {
+    // A indisponibilidade do armazenamento local não deve impedir o login.
+  }
+}
+
+const presentation = computed(() =>
+  getLoginPresentation(selectedUnit.value, {
+    portalUnixUrl,
+    dassIdentitiesUrl,
+  }),
+)
+
+const registrationUrl = computed(() => presentation.value.registrationUrl)
+const recoveryUrl = computed(() => presentation.value.recoveryUrl)
+
+watch(selectedUnit, (newVal) => {
+  if (newVal) {
+    rememberLastUnit(newVal)
+  }
+})
+
+onMounted(async () => {
+  try {
+    const { data } = await api.get<{
+      unidades?: LoginUnitOption[]
+      externalCatalogUnavailable?: boolean
+    }>('/auth/unidades', { skipPlantaContext: true })
+
+    const loadedUnits = Array.isArray(data?.unidades)
+      ? data.unidades
+          .map((unit) => ({
+            ...unit,
+            codigo: normalizeUnitCode(unit.codigo),
+          }))
+          .filter((unit) => Boolean(unit.codigo))
+      : []
+
+    units.value = loadedUnits
+    externalCatalogUnavailable.value = Boolean(data?.externalCatalogUnavailable)
+
+    const lastUnit = normalizeUnitCode(loadLastUnit())
+    selectedUnit.value = loadedUnits.some((unit) => unit.codigo === lastUnit)
+      ? lastUnit
+      : loadedUnits.find((unit) => isLegacyUnit(unit.codigo))?.codigo ||
+        loadedUnits[0]?.codigo ||
+        ''
+
+    if (loadedUnits.length === 0) {
+      errorMsg.value = 'Nenhuma unidade está disponível para acesso.'
+    }
+  } catch {
+    unitCatalogUnavailable.value = true
+    units.value = []
+    selectedUnit.value = ''
+    errorMsg.value = 'Não foi possível carregar as unidades. O login está indisponível.'
+  } finally {
+    unitsLoading.value = false
+  }
+})
 
 async function handleLogin() {
+  errorMsg.value = ''
+  errorCode.value = ''
+
+  if (!selectedUnit.value) {
+    errorMsg.value = 'Selecione uma unidade para continuar.'
+    return
+  }
+
   if (!form.usuario.trim() || !form.senha.trim()) {
-    errorMsg.value = 'Preencha o usuario e a senha para continuar.'
+    errorMsg.value = `Preencha o ${presentation.value.usernameLabel.toLowerCase()} e a senha para continuar.`
     return
   }
 
   loading.value = true
-  errorMsg.value = ''
 
   try {
-    const { data } = await api.post('/auth/login', {
-      usuario: form.usuario,
-      senha: form.senha,
-    })
+    const { data } = await api.post(
+      '/auth/login',
+      {
+        unidade: selectedUnit.value,
+        usuario: form.usuario.trim(),
+        senha: form.senha,
+      },
+      { skipPlantaContext: true },
+    )
 
     const token = data.token
-    if (!token) throw new Error('Token nao retornado pelo servidor.')
+    if (!token) throw new Error('Token não retornado pelo servidor.')
+
+    rememberLastUnit(selectedUnit.value)
 
     if (data.usuario) {
       authStore.login(token, data.usuario)
@@ -36,14 +150,24 @@ async function handleLogin() {
     router.push({ name: 'dashboard' })
   } catch (err: any) {
     const status = err?.response?.status
-    if (status === 401) {
-      errorMsg.value = 'Credenciais invalidas. Verifique seu usuario e senha.'
+    const code = err?.response?.data?.code || ''
+    const backendMessage = err?.response?.data?.error || err?.response?.data?.message
+    errorCode.value = code
+
+    const knownExternalMessage = !presentation.value.legacy ? externalLoginMessage(code) : null
+    if (knownExternalMessage) {
+      errorMsg.value = knownExternalMessage
+    } else if (status === 401 || status === 403) {
+      errorMsg.value =
+        backendMessage || 'Credenciais inválidas. Verifique sua unidade, usuário e senha.'
     } else if (status === 429) {
-      errorMsg.value = 'Muitas tentativas de acesso. Aguarde alguns minutos.'
+      errorMsg.value = backendMessage || 'Muitas tentativas de acesso. Aguarde alguns minutos.'
     } else if (status >= 500) {
-      errorMsg.value = 'Servico indisponivel. Tente novamente mais tarde.'
+      errorMsg.value = backendMessage || 'Serviço indisponível. Tente novamente mais tarde.'
+    } else if (backendMessage) {
+      errorMsg.value = backendMessage
     } else {
-      errorMsg.value = 'Nao foi possivel conectar ao servidor de autenticacao.'
+      errorMsg.value = 'Não foi possível conectar ao servidor de autenticação.'
     }
   } finally {
     loading.value = false
@@ -72,21 +196,65 @@ async function handleLogin() {
 
           <div class="card-heading">
             <h2 class="card-title">Acesso ao Sistema</h2>
-            <p class="card-desc">Insira suas credenciais do PORTAL UNIX</p>
+            <p class="card-desc">{{ presentation.cardDescription }}</p>
           </div>
 
           <!-- Error -->
           <Transition name="error-fade">
             <div v-if="errorMsg" class="error-banner" role="alert" aria-live="assertive">
               <AlertCircle :size="18" class="error-icon" aria-hidden="true" />
-              <span class="error-text">{{ errorMsg }}</span>
+              <span class="error-text">
+                {{ errorMsg }}
+                <a
+                  v-if="errorCode === 'PASSWORD_CHANGE_REQUIRED'"
+                  :href="recoveryUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Alterar senha no DASS Identidades
+                </a>
+                <a
+                  v-if="errorCode === 'REGISTRATION_PENDING' || errorCode === 'REGISTRATION_REJECTED'"
+                  :href="recoveryUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Consultar cadastro no DASS Identidades
+                </a>
+              </span>
             </div>
           </Transition>
 
           <!-- Form -->
-          <form @submit.prevent="handleLogin" class="login-form" novalidate>
+          <form @submit.prevent="handleLogin" class="login-form" :aria-busy="loading" novalidate>
             <div class="field-group">
-              <label for="usuario" class="field-label">Usuario</label>
+              <label for="unidade" class="field-label">Unidade</label>
+              <div class="input-wrapper">
+                <Building2 :size="16" class="input-icon" aria-hidden="true" />
+                <select
+                  id="unidade"
+                  v-model="selectedUnit"
+                  class="field-input field-select"
+                  :disabled="loading || unitsLoading || units.length === 0"
+                  required
+                >
+                  <option value="" disabled>
+                    {{ unitsLoading ? 'Carregando unidades...' : 'Selecione uma unidade' }}
+                  </option>
+                  <option v-for="unit in units" :key="unit.codigo" :value="unit.codigo">
+                    {{ unit.codigo }} — {{ unit.nome }}
+                  </option>
+                </select>
+                <ChevronDown :size="16" class="select-chevron" aria-hidden="true" />
+              </div>
+            </div>
+
+            <p v-if="externalCatalogUnavailable && !unitCatalogUnavailable" class="card-desc">
+              As unidades externas não puderam ser carregadas. O acesso SEST pelo Portal Unix continua disponível.
+            </p>
+
+            <div class="field-group">
+              <label for="usuario" class="field-label">{{ presentation.usernameLabel }}</label>
               <div class="input-wrapper">
                 <User :size="16" class="input-icon" aria-hidden="true" />
                 <input
@@ -96,7 +264,8 @@ async function handleLogin() {
                   autocomplete="username"
                   spellcheck="false"
                   autocapitalize="off"
-                  placeholder="Ex: JOAO.SILVA"
+                  :placeholder="presentation.usernamePlaceholder"
+                  :aria-label="presentation.usernameLabel"
                   class="field-input"
                   :disabled="loading"
                   required
@@ -113,7 +282,8 @@ async function handleLogin() {
                   v-model="form.senha"
                   type="password"
                   autocomplete="current-password"
-                  placeholder="Sua senha de rede"
+                  placeholder="••••••••"
+                  aria-label="Senha"
                   class="field-input"
                   :disabled="loading"
                   required
@@ -123,8 +293,8 @@ async function handleLogin() {
 
             <button
               type="submit"
-              class="btn-submit"
-              :disabled="loading"
+              class="btn-submit bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+              :disabled="loading || unitsLoading || units.length === 0"
               :aria-busy="loading"
             >
               <Loader2 v-if="loading" :size="18" class="btn-spinner" aria-hidden="true" />
@@ -132,6 +302,33 @@ async function handleLogin() {
               <span>{{ loading ? 'Autenticando...' : 'Entrar' }}</span>
             </button>
           </form>
+
+          <div class="login-links">
+            <span>
+              {{
+                presentation.legacy
+                  ? 'Esqueceu sua senha ou precisa de uma nova conta?'
+                  : 'Gerencie seu cadastro ou recupere sua senha no DASS Identidades.'
+              }}
+            </span>
+            <a :href="registrationUrl" target="_blank" rel="noopener noreferrer">
+              {{
+                presentation.legacy
+                  ? 'Gerenciar acesso no Portal Unix'
+                  : 'Criar cadastro no DASS Identidades'
+              }}
+              <ExternalLink :size="14" aria-hidden="true" />
+            </a>
+            <a
+              v-if="!presentation.legacy"
+              :href="recoveryUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Recuperar senha
+              <ExternalLink :size="14" aria-hidden="true" />
+            </a>
+          </div>
         </div>
       </div>
 
@@ -206,12 +403,13 @@ async function handleLogin() {
 .brand-logo {
   width: 2.5rem;
   height: 2.5rem;
-  background: linear-gradient(135deg, #0f172a 0%, #1e40af 100%);
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 16px rgba(30, 64, 175, 0.3);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.12);
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -243,13 +441,11 @@ async function handleLogin() {
 
 @media (min-width: 1536px) {
   .brand-logo { width: 3.4rem; height: 3.4rem; border-radius: 0.9rem; }
-  .logo-mark { width: 2.2rem; height: 2.2rem; }
   .brand-name { font-size: 1.5rem; }
   .brand-subtitle { font-size: 0.7rem; }
 }
 @media (min-width: 2560px) {
   .brand-logo { width: 4.6rem; height: 4.6rem; border-radius: 1rem; }
-  .logo-mark { width: 3rem; height: 3rem; }
   .brand-name { font-size: 2.1rem; }
   .brand-subtitle { font-size: 0.95rem; }
 }
@@ -374,7 +570,7 @@ async function handleLogin() {
   transition: color 0.15s ease;
 }
 
-.input-wrapper:focus-within .input-icon { color: #1e40af; }
+.input-wrapper:focus-within .input-icon { color: #2563eb; }
 
 .field-input {
   width: 100%;
@@ -395,12 +591,23 @@ async function handleLogin() {
     background 0.15s ease;
 }
 
+.field-select {
+  padding-right: 2.5rem;
+}
+
+.select-chevron {
+  position: absolute;
+  right: 0.875rem;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
 .field-input::placeholder { color: #94a3b8; font-weight: 400; }
 
 .field-input:focus {
-  border-color: #1e40af;
+  border-color: #2563eb;
   background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.12);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
 }
 
 .field-input:disabled {
@@ -415,6 +622,7 @@ async function handleLogin() {
     padding: 0.85rem 1rem 0.85rem 3rem;
     border-radius: 0.7rem;
   }
+  .field-select { padding-right: 2.75rem; }
   .input-icon { left: 1.125rem; }
 }
 @media (min-width: 2560px) {
@@ -423,11 +631,12 @@ async function handleLogin() {
     padding: 1.1rem 1.1rem 1.1rem 3.6rem;
     border-radius: 0.85rem;
   }
+  .field-select { padding-right: 3.25rem; }
   .input-icon { left: 1.375rem; }
 }
 
 /* ==============================
-   SUBMIT BUTTON
+   SUBMIT BUTTON (ERP Modelagem Primary Blue)
 ============================== */
 .btn-submit {
   display: flex;
@@ -441,21 +650,21 @@ async function handleLogin() {
   font-family: inherit;
   letter-spacing: 0.01em;
   color: #ffffff;
-  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #1e40af 100%);
+  background-color: #2563eb;
   border: none;
-  border-radius: 0.625rem;
+  border-radius: 0.5rem;
   cursor: pointer;
   margin-top: 0.5rem;
   will-change: transform;
   transition:
-    opacity 0.15s ease,
+    background-color 0.15s ease,
     box-shadow 0.2s ease,
     transform 0.1s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .btn-submit:hover:not(:disabled) {
-  opacity: 0.92;
-  box-shadow: 0 8px 24px rgba(30, 64, 175, 0.35);
+  background-color: #1d4ed8;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.28);
   transform: translateY(-1px);
 }
 
@@ -465,7 +674,7 @@ async function handleLogin() {
 }
 
 .btn-submit:focus-visible {
-  outline: 3px solid #1e40af;
+  outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
 
@@ -484,21 +693,47 @@ async function handleLogin() {
   .btn-submit {
     font-size: 1rem;
     padding: 0.95rem 1.5rem;
-    border-radius: 0.7rem;
   }
 }
 @media (min-width: 2560px) {
   .btn-submit {
     font-size: 1.3rem;
     padding: 1.2rem 2rem;
-    border-radius: 0.85rem;
     gap: 0.65rem;
   }
 }
 
 /* ==============================
-   FOOTER
+   LINKS & FOOTER
 ============================== */
+.login-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 0.85rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid #e2e8f0;
+  color: #64748b;
+  font-size: 0.7rem;
+  text-align: center;
+}
+
+.login-links a,
+.error-text a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.login-links a:hover,
+.error-text a:hover {
+  color: #1d4ed8;
+}
+
 .login-footer {
   display: flex;
   align-items: center;
@@ -509,8 +744,6 @@ async function handleLogin() {
   letter-spacing: 0.05em;
   text-transform: none;
 }
-
-.footer-sep { color: #cbd5e1; }
 
 @media (min-width: 2560px) {
   .login-footer { font-size: 0.875rem; gap: 0.8rem; }

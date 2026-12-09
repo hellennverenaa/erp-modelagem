@@ -98,17 +98,21 @@ function responderErroValidacao(res: Response, error: ZodError, fallbackField: s
 export class AdminController {
   public async createModeloRascunho(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const body =
         (res.locals?.validated?.body as CreateModeloRascunhoBody | undefined) ??
         createModeloRascunhoBodySchema.parse(req.body ?? {});
 
-      const modelo = await adminModelosService.criarModeloRascunho(body, {
+      const modelo = await adminModelosService.criarModeloRascunho(body, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.status(201).json({ message: 'Modelo cadastrado. A ordem pode ser criada pelo PCP.', modelo });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminModeloError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
@@ -123,6 +127,7 @@ export class AdminController {
 
   public async updatePrevisaoCorteModelo(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
@@ -130,13 +135,16 @@ export class AdminController {
         (res.locals?.validated?.body as UpdatePrevisaoCorteBody | undefined) ??
         updatePrevisaoCorteBodySchema.parse(req.body ?? {});
 
-      const modelo = await adminModelosService.atualizarPrevisaoCorteModelo(id, dataCorte, {
+      const modelo = await adminModelosService.atualizarPrevisaoCorteModelo(id, dataCorte, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.json({ message: 'Previsão de corte atualizada.', modelo });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminModeloError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
@@ -223,13 +231,10 @@ export class AdminController {
 
   public async getSetores(req: Request, res: Response): Promise<Response> {
     try {
-      const { incluirInativos, plantaId } =
+      const { incluirInativos } =
         (res.locals?.validated?.query as ListarSetoresQuery | undefined) ??
         listarSetoresQuerySchema.parse(req.query ?? {});
-      const scopedPlantaId =
-        isMultiPlantaAdmin(req.user) && Boolean(incluirInativos) && !plantaId && !req.user?.plantaContextoHeader
-          ? null
-          : resolvePlantaScope(req, plantaId);
+      const scopedPlantaId = resolvePlantaScope(req);
       return res.json(await adminEstruturaService.listarSetores(Boolean(incluirInativos), scopedPlantaId));
     } catch (error) {
       if (error instanceof PlantaScopeError) {
@@ -256,7 +261,7 @@ export class AdminController {
         body,
         {
           plantaId: scopedPlantaId,
-          isAdminAutomacao: isMultiPlantaAdmin(req.user),
+          isAdminAutomacao: false,
         },
         {
           usuarioId: req.user?.userId ?? null,
@@ -281,8 +286,12 @@ export class AdminController {
       const { categoria } =
         (res.locals?.validated?.query as ConfigOpcoesQuery | undefined) ??
         configOpcoesQuerySchema.parse(req.query ?? {});
-      return res.json(await adminEstruturaService.listarConfigOpcoes(categoria));
+      const plantaId = resolvePlantaScope(req);
+      return res.json(await adminEstruturaService.listarConfigOpcoes(categoria, plantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar config_opcoes:');
       return res.status(500).json({ error: 'Erro ao listar opções de configuração' });
@@ -291,8 +300,12 @@ export class AdminController {
 
   public async getModelos(req: Request, res: Response): Promise<Response> {
     try {
-      return res.json(await adminModelosService.listarModelosDisponiveis());
+      const plantaId = resolvePlantaScope(req);
+      return res.json(await adminModelosService.listarModelosDisponiveis(plantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar modelos disponíveis:');
       return res.status(500).json({ error: 'Erro ao listar modelos' });
     }
@@ -300,8 +313,12 @@ export class AdminController {
 
   public async getAllModelos(req: Request, res: Response): Promise<Response> {
     try {
-      return res.json(await adminModelosService.listarTodosModelos());
+      const plantaId = resolvePlantaScope(req);
+      return res.json(await adminModelosService.listarTodosModelos(plantaId));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar catálogo de modelos:');
       return res.status(500).json({ error: 'Erro ao listar catálogo de modelos' });
     }
@@ -309,11 +326,15 @@ export class AdminController {
 
   public async getModeloPorId(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
-      return res.json(await adminModelosService.buscarModeloPorId(id));
+      return res.json(await adminModelosService.buscarModeloPorId(id, plantaId));
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao buscar modelo por identificador:');
@@ -323,6 +344,7 @@ export class AdminController {
 
   public async createModelo(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const body =
         (res.locals?.validated?.body as CreateModeloBody | undefined) ??
         createModeloBodySchema.parse(req.body ?? {});
@@ -332,14 +354,18 @@ export class AdminController {
           ...body,
           pecas: body.pecas as ModelPieceInput[],
         },
+        plantaId,
         {
           usuarioId: req.user?.userId ?? null,
-          plantaId: null,
+          plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
         },
       );
       return res.status(201).json({ message: 'Modelo criado com sucesso.', modelo: saved });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
@@ -350,6 +376,7 @@ export class AdminController {
 
   public async atualizarPecasModelo(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
@@ -357,13 +384,16 @@ export class AdminController {
         (res.locals?.validated?.body as AtualizarPecasModeloBody | undefined) ??
         atualizarPecasModeloBodySchema.parse(req.body ?? {});
 
-      const pecas = await adminModelosService.atualizarPecasModelo(id, body.pecas, {
+      const pecas = await adminModelosService.atualizarPecasModelo(id, body.pecas, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.json({ message: 'Peças do modelo atualizadas com sucesso.', pecas });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof ModelPiecesError) return res.status(400).json({ error: error.message, code: error.code });
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
@@ -374,6 +404,7 @@ export class AdminController {
 
   public async updateModelo(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
@@ -381,13 +412,16 @@ export class AdminController {
         (res.locals?.validated?.body as UpdateModeloBody | undefined) ??
         updateModeloBodySchema.parse(req.body ?? {});
 
-      const modelo = await adminModelosService.atualizarModelo(id, body, {
+      const modelo = await adminModelosService.atualizarModelo(id, body, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.json({ message: 'Modelo atualizado com sucesso.', modelo });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar modelo:');
@@ -397,17 +431,21 @@ export class AdminController {
 
   public async inativarModelo(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
 
-      const modelo = await adminModelosService.inativarModelo(id, {
+      const modelo = await adminModelosService.inativarModelo(id, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.json({ message: 'Modelo inativado com sucesso.', modelo });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof AdminModeloError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao inativar modelo:');
@@ -532,8 +570,12 @@ export class AdminController {
 
   public async getMarcas(req: Request, res: Response): Promise<Response> {
     try {
-      return res.json(await MarcaService.listarMarcas(true));
+      const plantaId = resolvePlantaScope(req);
+      return res.json(await MarcaService.listarMarcas(plantaId, true));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar marcas:');
       return res.status(500).json({ error: 'Erro ao listar marcas' });
     }
@@ -541,8 +583,12 @@ export class AdminController {
 
   public async getTodasMarcas(req: Request, res: Response): Promise<Response> {
     try {
-      return res.json(await MarcaService.listarMarcas(false));
+      const plantaId = resolvePlantaScope(req);
+      return res.json(await MarcaService.listarMarcas(plantaId, false));
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar marcas para administração:');
       return res.status(500).json({ error: 'Erro ao carregar marcas.' });
     }
@@ -550,18 +596,22 @@ export class AdminController {
 
   public async createMarca(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const body =
         (res.locals?.validated?.body as CreateMarcaBody | undefined) ??
         createMarcaBodySchema.parse(req.body ?? {});
 
       return res.status(201).json(
-        await MarcaService.criarMarca(body.nome, {
+        await MarcaService.criarMarca(body.nome, plantaId, {
           usuarioId: req.user?.userId ?? null,
-          plantaId: null,
+          plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
         }),
       );
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao criar marca:');
@@ -571,6 +621,7 @@ export class AdminController {
 
   public async updateMarca(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
@@ -579,13 +630,16 @@ export class AdminController {
         updateMarcaBodySchema.parse(req.body ?? {});
 
       return res.json(
-        await MarcaService.atualizarMarca(id, body, {
+        await MarcaService.atualizarMarca(id, body, plantaId, {
           usuarioId: req.user?.userId ?? null,
-          plantaId: null,
+          plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
         }),
       );
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao atualizar marca:');
@@ -595,18 +649,22 @@ export class AdminController {
 
   public async deleteMarca(req: Request, res: Response): Promise<Response> {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});
 
-      const marca = await MarcaService.excluirMarca(id, {
+      const marca = await MarcaService.excluirMarca(id, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
 
       return res.json({ mensagem: 'Marca excluída com sucesso.', marca });
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ZodError) return responderErroValidacao(res, error, 'params');
       if (error instanceof MarcaServiceError) return res.status(error.statusCode).json({ error: error.message, code: error.code });
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao excluir marca:');
@@ -717,10 +775,7 @@ export class AdminController {
       const { offset, limit } =
         (res.locals?.validated?.query as AuditoriaRbacQuery | undefined) ??
         auditoriaRbacQuerySchema.parse(req.query ?? {});
-      const scopedPlantaId =
-        isMultiPlantaAdmin(req.user) && !req.user?.plantaContextoHeader
-          ? null
-          : resolvePlantaScope(req);
+      const scopedPlantaId = resolvePlantaScope(req);
       return res.json(await adminEstruturaService.listarAuditoriaRbac(offset, limit, scopedPlantaId));
     } catch (error) {
       if (error instanceof PlantaScopeError) {

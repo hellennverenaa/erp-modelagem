@@ -243,11 +243,17 @@ describe('Inspeções - Contrato de Anexos, Autorização, Multipart e Limpeza',
     expect(listOther.value).toHaveLength(0);
   });
 
-  it('permite listagem sem planta quando perfil é ADMIN_AUTOMACAO', async () => {
-    const res = await dispatchRouteRequest('GET', {
+  it('bloqueia listagem sem planta mesmo para ADMIN_AUTOMACAO (403 FORBIDDEN_PLANT_SCOPE) e permite com plantaId da unidade', async () => {
+    const resSemPlanta = await dispatchRouteRequest('GET', {
       currentUser: { ...defaultUser, perfilNome: 'ADMIN_AUTOMACAO', plantaId: undefined },
     });
-    expect(res.status).toBe(200);
+    expect(resSemPlanta.status).toBe(403);
+    expect(resSemPlanta.value.code).toBe('FORBIDDEN_PLANT_SCOPE');
+
+    const resComPlanta = await dispatchRouteRequest('GET', {
+      currentUser: { ...defaultUser, perfilNome: 'ADMIN_AUTOMACAO', plantaId: 'plant' },
+    });
+    expect(resComPlanta.status).toBe(200);
     expect(lastLookup.where).toEqual({ id: inspectionId });
   });
 

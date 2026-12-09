@@ -31,19 +31,23 @@ import {
 } from '../schemas/rotas.schema';
 
 export class RotasController {
-  /** Lista modelos ativos para configuração de rotas, mesmo que já tenham ordem. */
-  public listarModelos = async (_req: Request, res: Response): Promise<Response> => {
+  /** Lista modelos ativos da unidade para configuração de rotas, mesmo que já tenham ordem. */
+  public listarModelos = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const modelos = await cacheService.remember('modelos:ativos', 900, async () => {
+      const plantaId = resolvePlantaScope(req);
+      const modelos = await cacheService.remember(`modelos:ativos:${plantaId}`, 900, async () => {
         return await AppDataSource.getRepository(Modelo).find({
           select: { id: true, nome: true, codigoProduto: true },
-          where: { ativo: true },
+          where: { ativo: true, plantaId },
           order: { nome: 'ASC' },
         });
       });
       return res.json(modelos);
     } catch (error) {
-      logger.error({ err: error, requestId: _req.requestId }, '[RotasController.listarModelos] Erro ao listar modelos:');
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[RotasController.listarModelos] Erro ao listar modelos:');
       return res.status(500).json({
         error: 'Erro ao listar modelos para construção de rotas.',
         code: 'MODEL_ROUTE_LIST_FAILED',
@@ -89,7 +93,7 @@ export class RotasController {
       assertPlantaAccess(req, plantaId, 'Não é permitido editar a rota de outra planta.');
       resolvePlantaScope(req, plantaId);
       const modeloRepo = AppDataSource.getRepository(Modelo);
-      const modelo = await modeloRepo.findOne({ where: { id: modeloId } });
+      const modelo = await modeloRepo.findOne({ where: { id: modeloId, plantaId } });
       if (!modelo) {
         return res.status(404).json({ error: 'Modelo não encontrado.', code: 'MODELO_NOT_FOUND' });
       }
@@ -262,8 +266,8 @@ export class RotasController {
       });
 
       await cacheService.del(`rota:${modeloId}:${plantaId}`);
-      await cacheService.delByPattern(`rota:${modeloId}:*`);
-      await cacheService.del('modelos:ativos');
+      await cacheService.delByPattern(`rota:${modeloId}:${plantaId}*`);
+      await cacheService.del(`modelos:ativos:${plantaId}`);
 
       return res.status(200).json({
         message: 'Rota de produção salva com sucesso.',
@@ -336,7 +340,7 @@ export class RotasController {
             order: { ordem: 'ASC' },
           }),
           AppDataSource.getRepository(Modelo).findOne({
-            where: { id: modeloId },
+            where: { id: modeloId, plantaId: effectivePlantaId },
             select: { id: true, nome: true, codigoProduto: true, slaCorteAutomaticoMin: true },
           }),
           AppDataSource.getRepository(OrdemTeste).findOne({
@@ -349,7 +353,7 @@ export class RotasController {
             order: { createdAt: 'DESC' },
           }),
           AppDataSource.getRepository(Peca).find({
-            where: { modeloId },
+            where: { modeloId, plantaId: effectivePlantaId },
             relations: { setorCorteOpcao: true },
             order: { nome: 'ASC' },
           }),

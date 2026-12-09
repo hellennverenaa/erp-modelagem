@@ -172,7 +172,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     });
 
     const req = {
-      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: 'planta-1' },
       query: {},
     } as unknown as Request;
 
@@ -186,7 +186,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     const [sqlExecutado, paramsExecutados] = vi.mocked(AppDataSource.query).mock.calls[0];
     expect(String(sqlExecutado)).toContain('COUNT(DISTINCT id)::int AS total_ordens_ativas');
     expect(String(sqlExecutado)).toContain('WHEN o.permitir_avanco_parcial THEN');
-    expect(paramsExecutados).toEqual(['REPROVADO']);
+    expect(paramsExecutados).toEqual(['REPROVADO', 'planta-1']);
 
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -276,7 +276,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     });
 
     const req = {
-      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId: null },
+      user: { perfilId: 'perfil-admin', perfilNome: 'ADMIN_AUTOMACAO', plantaId },
       query: {
         plantaId,
         setorId,

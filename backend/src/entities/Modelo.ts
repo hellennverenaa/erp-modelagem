@@ -7,11 +7,13 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Marca } from './Marca';
 import { Peca } from './Peca';
 import { RotaModelo } from './RotaModelo';
 import { OrdemTeste } from './OrdemTeste';
+import { Planta } from './Planta';
 
 export enum ModeloStatus {
   CADASTRADO   = 'CADASTRADO',
@@ -21,9 +23,18 @@ export enum ModeloStatus {
 }
 
 @Entity({ name: 'modelos' })
+@Index('uq_modelos_planta_codigo_produto', ['plantaId', 'codigoProduto'], { unique: true })
+@Index('idx_modelos_planta_ativo', ['plantaId', 'ativo'])
 export class Modelo {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   // Marca proprietária deste modelo
   @ManyToOne(() => Marca, (marca) => marca.modelos, { nullable: false, onDelete: 'RESTRICT' })

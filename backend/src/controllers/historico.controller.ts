@@ -2,14 +2,12 @@ import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger';
 import {
-  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
 import {
   buscarMovimentacoes,
   buscarOpcoesHistorico,
-  buscarPlantaHistorico,
   buscarSetorHistorico,
   CategoriaHistorico,
   EscopoHistorico,
@@ -35,15 +33,9 @@ class HistoricoRequestError extends Error {
 }
 
 export class HistoricoController {
-  private async resolverEscopo(req: Request, plantaIdSolicitada?: string): Promise<EscopoHistorico> {
-    const acessoTodasPlantas = isMultiPlantaAdmin(req.user);
-    const plantaId = resolvePlantaScope(req, plantaIdSolicitada);
-
-    if (acessoTodasPlantas && plantaIdSolicitada && !await buscarPlantaHistorico(plantaIdSolicitada)) {
-      throw new HistoricoRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
-    }
-
-    return { acessoTodasPlantas, plantaId };
+  private async resolverEscopo(req: Request, _plantaIdSolicitada?: string): Promise<EscopoHistorico> {
+    const plantaId = resolvePlantaScope(req);
+    return { acessoTodasPlantas: false, plantaId };
   }
 
   private responderErro(error: unknown, res: Response, contexto: string): Response {

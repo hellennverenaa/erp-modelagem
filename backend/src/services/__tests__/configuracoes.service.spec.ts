@@ -115,7 +115,7 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       expect(res).toEqual(mockSetor);
       expect(mockConfigRepo.findOne).toHaveBeenCalledWith({
-        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'setor', escopoId: 'setor-corte-id', ativo: true },
+        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'setor', escopoId: 'setor-corte-id', plantaId: 'planta-1', ativo: true },
       });
     });
 
@@ -142,7 +142,7 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       expect(res).toEqual(mockGlobal);
       expect(mockConfigRepo.findOne).toHaveBeenCalledWith({
-        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'global', ativo: true },
+        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'global', plantaId: 'p1', ativo: true },
       });
     });
 
@@ -375,6 +375,7 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       expect(mockOpcaoRepo.create).toHaveBeenCalledWith({
         categoriaId: 'cat-uuid-1',
+        plantaId: 'planta-1',
         valor: 'NOVA_MAQUINA',
         label: 'Nova Máquina',
         ordem: 3,

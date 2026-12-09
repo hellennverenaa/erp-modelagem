@@ -16,6 +16,17 @@ export function getSelectedPlantaId(): string | null {
   }
 }
 
+function getStoredUserPlantaId(): string | null {
+  try {
+    const raw = localStorage.getItem('erp_user')
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return typeof parsed?.plantaId === 'string' && parsed.plantaId.trim() ? parsed.plantaId.trim() : null
+  } catch {
+    return null
+  }
+}
+
 export function setSelectedPlantaId(plantaId: string | null): void {
   try {
     const normalized = plantaId?.trim() || ''
@@ -166,7 +177,7 @@ api.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${token}`
   }
   if (!config.skipPlantaContext) {
-    const plantaId = getSelectedPlantaId()
+    const plantaId = getSelectedPlantaId() || getStoredUserPlantaId()
     if (plantaId) {
       config.headers['x-planta-id'] = plantaId
     }

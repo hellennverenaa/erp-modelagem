@@ -69,7 +69,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
     it('deve impedir cadastro de marca duplicada ignorando caixa e espaços', async () => {
       mockMarcaRepo.find.mockResolvedValueOnce([{ id: 'm-1', nome: 'NIKE' }]);
 
-      await expect(MarcaService.criarMarca('   nike   '))
+      await expect(MarcaService.criarMarca('   nike   ', 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
     });
@@ -77,7 +77,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
     it('deve cadastrar nova marca quando nome for inédito e gravar AuditLog', async () => {
       mockMarcaRepo.find.mockResolvedValueOnce([{ id: 'm-1', nome: 'NIKE' }]);
 
-      const nova = await MarcaService.criarMarca('Adidas', { usuarioId: 'usr-admin', plantaId: null });
+      const nova = await MarcaService.criarMarca('Adidas', 'planta-1', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
       expect(nova.nome).toBe('Adidas');
       expect(nova.ativo).toBe(true);
       expect(mockAuditRepo.save).toHaveBeenCalledWith(
@@ -95,7 +95,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
     it('deve retornar 404 para marca inexistente', async () => {
       mockMarcaRepo.findOne.mockResolvedValueOnce(null);
 
-      await expect(MarcaService.atualizarMarca('marca-inexistente', { nome: 'Nova' }))
+      await expect(MarcaService.atualizarMarca('marca-inexistente', { nome: 'Nova' }, 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND'));
     });
@@ -107,7 +107,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         { id: 'm-2', nome: 'Olympikus' },
       ]);
 
-      await expect(MarcaService.atualizarMarca('m-1', { nome: 'Olympikus' }))
+      await expect(MarcaService.atualizarMarca('m-1', { nome: 'Olympikus' }, 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
     });
@@ -118,7 +118,8 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
       const atualizada = await MarcaService.atualizarMarca(
         'm-1',
         { ativo: false },
-        { usuarioId: 'usr-admin', plantaId: null },
+        'planta-1',
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
       );
 
       expect(atualizada.ativo).toBe(false);
@@ -145,7 +146,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         }),
       );
 
-      await expect(MarcaService.excluirMarca('m-inexistente'))
+      await expect(MarcaService.excluirMarca('m-inexistente', 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND'));
     });
@@ -166,7 +167,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         }),
       );
 
-      await expect(MarcaService.excluirMarca('m-1'))
+      await expect(MarcaService.excluirMarca('m-1', 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError(
           'Existem 2 modelos ativos usando esta marca. Inative-a ou altere os modelos antes de excluir.',
@@ -204,7 +205,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         }),
       );
 
-      await expect(MarcaService.excluirMarca('m-1'))
+      await expect(MarcaService.excluirMarca('m-1', 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError(
           'Existe 1 ordem de teste ativa vinculada a modelos desta marca. Conclua a ordem ou inative a marca.',
@@ -254,7 +255,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         }),
       );
 
-      const res = await MarcaService.excluirMarca('m-1', { usuarioId: 'usr-admin', plantaId: null });
+      const res = await MarcaService.excluirMarca('m-1', 'planta-1', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
 
       expect(res).toEqual({ id: 'm-1', nome: 'Umbro' });
       expect(mockPecaRepo.delete).toHaveBeenCalled();
@@ -296,7 +297,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         }),
       );
 
-      const res = await MarcaService.excluirMarca('m-1', { usuarioId: 'usr-admin', plantaId: null });
+      const res = await MarcaService.excluirMarca('m-1', 'planta-1', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
 
       expect(res).toEqual({ id: 'm-1', nome: 'Umbro' });
       expect(mockMarcaRepo.delete).toHaveBeenCalledWith({ id: 'm-1' });

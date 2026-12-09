@@ -645,9 +645,9 @@ export class FichaTecnicaImportService {
       );
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${resultado.modelo.id}`);
-        await cacheService.delByPattern(`rota:${resultado.modelo.id}:*`);
-        await cacheService.del('modelos:ativos');
+        await cacheService.del(`pecas:modelo:${input.plantaId}:${resultado.modelo.id}`);
+        await cacheService.delByPattern(`rota:${resultado.modelo.id}:${input.plantaId}*`);
+        await cacheService.del(`modelos:ativos:${input.plantaId}`);
       });
 
       return resultado;
@@ -665,9 +665,9 @@ export class FichaTecnicaImportService {
       const resultado = await this.persistImportTransaction(manager, input, auditoria, []);
 
       onCommit(async () => {
-        await cacheService.del(`pecas:modelo:${resultado.modelo.id}`);
-        await cacheService.delByPattern(`rota:${resultado.modelo.id}:*`);
-        await cacheService.del('modelos:ativos');
+        await cacheService.del(`pecas:modelo:${input.plantaId}:${resultado.modelo.id}`);
+        await cacheService.delByPattern(`rota:${resultado.modelo.id}:${input.plantaId}*`);
+        await cacheService.del(`modelos:ativos:${input.plantaId}`);
       });
 
       return resultado;
@@ -708,10 +708,10 @@ export class FichaTecnicaImportService {
 
     const [modeloExistente, marcaResolvida] = await Promise.all([
       manager.getRepository(Modelo).findOne({
-        where: { codigoProduto },
+        where: { codigoProduto, plantaId: options.plantaId },
         relations: { marca: true },
       }),
-      this.resolveMarca(manager, nome, options.marcaId),
+      this.resolveMarca(manager, nome, options.plantaId, options.marcaId),
     ]);
 
     const modeloJaExiste = Boolean(modeloExistente);
@@ -787,6 +787,7 @@ export class FichaTecnicaImportService {
       .createQueryBuilder('opcao')
       .innerJoin('opcao.categoria', 'categoria')
       .where('opcao.ativo = TRUE')
+      .andWhere('opcao.plantaId = :plantaId', { plantaId: options.plantaId })
       .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
       .andWhere('categoria.ativo = TRUE')
       .orderBy('opcao.ordem', 'ASC')
@@ -806,7 +807,7 @@ export class FichaTecnicaImportService {
     const catalogoPecas =
       numericVariants.length > 0
         ? await manager.getRepository(CatalogoPeca).find({
-            where: { ativo: true, numero: In(numericVariants) },
+            where: { ativo: true, plantaId: options.plantaId, numero: In(numericVariants) },
           })
         : [];
 
@@ -896,18 +897,19 @@ export class FichaTecnicaImportService {
   private async resolveMarca(
     manager: EntityManager,
     nomeProduto: string,
+    plantaId: string,
     marcaIdOverride?: string,
   ): Promise<Marca | null> {
     const marcaRepo = manager.getRepository(Marca);
     if (marcaIdOverride) {
-      const explicit = await marcaRepo.findOne({ where: { id: marcaIdOverride, ativo: true } });
+      const explicit = await marcaRepo.findOne({ where: { id: marcaIdOverride, plantaId, ativo: true } });
       if (!explicit) {
         throw new FichaTecnicaImportError(404, 'MARCA_NOT_FOUND', 'Marca informada não encontrada ou inativa.');
       }
       return explicit;
     }
 
-    const marcasAtivas = await marcaRepo.find({ where: { ativo: true } });
+    const marcasAtivas = await marcaRepo.find({ where: { plantaId, ativo: true } });
     return inferirMarca(nomeProduto, marcasAtivas);
   }
 
@@ -1320,7 +1322,7 @@ export class FichaTecnicaImportService {
 
     if (input.marcaId) {
       const explicit = await marcaRepo.findOne({
-        where: { id: input.marcaId, ativo: true },
+        where: { id: input.marcaId, plantaId: input.plantaId, ativo: true },
         select: { id: true, nome: true },
       });
       if (!explicit) {
@@ -1340,7 +1342,7 @@ export class FichaTecnicaImportService {
       );
     }
 
-    const marcasExistentes = await marcaRepo.find();
+    const marcasExistentes = await marcaRepo.find({ where: { plantaId: input.plantaId } });
     const nomeNorm = normalizeText(nomeCandidato);
     const existente = marcasExistentes.find((m) => normalizeText(m.nome) === nomeNorm);
 
@@ -1365,6 +1367,7 @@ export class FichaTecnicaImportService {
 
     const novaMarca = await marcaRepo.save(
       marcaRepo.create({
+        plantaId: input.plantaId,
         nome: nomeCandidato,
         ativo: true,
       }),
@@ -1449,7 +1452,7 @@ export class FichaTecnicaImportService {
     }
 
     const modeloRepo = manager.getRepository(Modelo);
-    const existente = await modeloRepo.findOne({ where: { codigoProduto } });
+    const existente = await modeloRepo.findOne({ where: { codigoProduto, plantaId: input.plantaId } });
 
     if (existente) {
       if (input.modoAtualizacao !== 'ATUALIZAR_PERMITIDOS') {
@@ -1498,13 +1501,14 @@ export class FichaTecnicaImportService {
     const setorIds = [...new Set(etapasReais.map((r) => r.setorId))];
 
     const [catalogoPecas, opcoesCorte, setores] = await Promise.all([
-      manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), ativo: true } }),
+      manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), plantaId: input.plantaId, ativo: true } }),
       opcoesCorteIds.length > 0
         ? manager
             .getRepository(ConfigOpcao)
             .createQueryBuilder('opcao')
             .innerJoin('opcao.categoria', 'categoria')
             .where('opcao.ativo = TRUE')
+            .andWhere('opcao.plantaId = :plantaId', { plantaId: input.plantaId })
             .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
             .andWhere('categoria.ativo = TRUE')
             .andWhere('opcao.id IN (:...opcoesCorteIds)', { opcoesCorteIds })
@@ -1549,6 +1553,7 @@ export class FichaTecnicaImportService {
 
     const modelo = await modeloRepo.save(
       modeloRepo.create({
+        plantaId: input.plantaId,
         marcaId: marca.id,
         codigoProduto: codigoProduto.slice(0, 50),
         nome: nomeModelo.slice(0, 150),
@@ -1566,7 +1571,7 @@ export class FichaTecnicaImportService {
 
     const pecasParaSalvar: Peca[] = input.pecas.map((item) => {
       const cat = catalogoPorId.get(item.catalogoPecaId)!;
-      const entidade = pecaRepo.create({ modeloId: modelo.id });
+      const entidade = pecaRepo.create({ modeloId: modelo.id, plantaId: input.plantaId });
       entidade.catalogoPecaId = cat.id;
       entidade.nome = cat.nome.slice(0, 150);
       entidade.descricao = item.descricao !== undefined ? item.descricao : cat.descricao;
