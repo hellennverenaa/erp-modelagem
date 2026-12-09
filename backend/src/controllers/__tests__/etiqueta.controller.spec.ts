@@ -5,7 +5,8 @@ import { OrdemTeste } from '../../entities/OrdemTeste';
 import { TipoLote } from '../../entities/Rastreamento';
 import { TicketSetor } from '../../entities/TicketSetor';
 import { EtiquetaService } from '../../services/etiqueta.service';
-import { gerarTicketsSetor, montarEtiquetasCorte } from '../etiqueta.controller';
+import { gerarTicketsSetor, montarEtiquetasCorte, downloadJobEtiqueta, imprimirEtiquetas } from '../etiqueta.controller';
+import { documentosQueueService } from '../../queues/documentos.queue';
 import * as ordemPecasService from '../../services/ordem-pecas.service';
 import * as ticketSetorService from '../../services/ticket-setor.service';
 
@@ -346,5 +347,73 @@ describe('EtiquetaController - Geração Rápida de Tickets LOTE_PRINCIPAL', () 
         }),
       ]),
     );
+  });
+
+  it('downloadJobEtiqueta retorna 404 quando status ou plantaId está ausente (mesmo para ADMIN_GLOBAL) e 403 cross-planta', async () => {
+    vi.spyOn(documentosQueueService, 'obterStatusJob').mockResolvedValueOnce(null as any);
+    const reqSemStatus: any = {
+      user: { userId: 'usr-admin', perfilNome: 'ADMIN_GLOBAL', acessoTodasPlantas: true, plantaId: 'planta-1' },
+      params: { jobId: 'job-123' },
+    };
+    const res404 = createMockRes();
+    await downloadJobEtiqueta(reqSemStatus, res404);
+    expect(res404.statusCode).toBe(404);
+
+    vi.spyOn(documentosQueueService, 'obterStatusJob').mockResolvedValueOnce({
+      jobId: 'job-123',
+      status: 'completed',
+      plantaId: 'planta-2',
+    } as any);
+    const reqCrossPlanta: any = {
+      user: { userId: 'usr-1', perfilNome: 'OPERADOR', acessoTodasPlantas: false, plantaId: 'planta-1' },
+      params: { jobId: 'job-123' },
+    };
+    const res403 = createMockRes();
+    await downloadJobEtiqueta(reqCrossPlanta, res403);
+    expect(res403.statusCode).toBe(403);
+  });
+
+  it('imprimirEtiquetas bloqueia 403 quando ordemTeste pertence a outra planta', async () => {
+    (AppDataSource.getRepository as any).mockImplementation((entity: any) => {
+      if (entity === OrdemTeste) {
+        return {
+          find: vi.fn().mockResolvedValue([
+            { id: 'ord-outra', codigoBarras: 'OP-OUTRA', plantaId: 'planta-2' },
+          ]),
+        };
+      }
+      if (entity === TicketSetor) {
+        return { find: vi.fn().mockResolvedValue([]) };
+      }
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const req: any = {
+      user: { userId: 'usr-1', plantaId: 'planta-1', acessoTodasPlantas: false },
+      body: {
+        etiquetas: [
+          {
+            codigoPeca: 'P-1',
+            tamanho: '40',
+            quantidade: 1,
+            modelo: 'Runner',
+            versao: 'V1',
+            produtoDescricao: 'Tênis',
+            ordemTeste: 'OP-OUTRA',
+            pacote: '1',
+            documento: 'DOC-1',
+            semana: 'S40',
+            material: 'Couro',
+            itens: '1',
+            talao: '1',
+            codigoBarras: 'OP-OUTRA',
+          },
+        ],
+      },
+    };
+    const res = createMockRes();
+    await imprimirEtiquetas(req, res);
+
+    expect(res.statusCode).toBe(403);
   });
 });

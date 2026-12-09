@@ -19,6 +19,8 @@ import { logger } from '../config/logger';
  * @param acao - A ação a verificar (ex: 'BIPAR_ENTRADA', 'BIPAR_SAIDA')
  * @param setorSource - De onde extrair o setorId: 'body' | 'params' | 'query'
  */
+const ACOES_BYPASS_ADMINISTRAR_BIPAGEM = new Set(['BIPAR_ENTRADA', 'BIPAR_SAIDA']);
+
 export function verificarPermissaoSetor(
   acao: string,
   setorSource: 'body' | 'params' | 'query' = 'body'
@@ -43,7 +45,10 @@ export function verificarPermissaoSetor(
     try {
       const perfilPermissaoRepo = AppDataSource.getRepository(PerfilPermissao);
 
-      if (await perfilPossuiPermissao(user.perfilId, 'ADMINISTRAR_BIPAGEM')) {
+      if (
+        ACOES_BYPASS_ADMINISTRAR_BIPAGEM.has(acao) &&
+        (await perfilPossuiPermissao(user.perfilId, 'ADMINISTRAR_BIPAGEM'))
+      ) {
         next();
         return;
       }

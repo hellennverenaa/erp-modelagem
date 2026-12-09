@@ -5,11 +5,12 @@ import path from 'path';
 import fs from 'fs';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { Setor } from '../entities/Setor';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { TipoLote } from '../entities/Rastreamento';
 import { TicketSetor } from '../entities/TicketSetor';
 import { EtiquetaService, EtiquetaDTO } from '../services/etiqueta.service';
-import { assertPlantaAccess, isMultiPlantaAdmin, PlantaScopeError } from '../middlewares/planta-scope';
+import { assertPlantaAccess, PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 import { mapearSubsetoresParaTiposDeSetor } from '../services/ordem-pecas.service';
 import { logger } from '../config/logger';
@@ -220,6 +221,79 @@ export const imprimirEtiquetas = async (req: Request, res: Response): Promise<Re
       });
     }
 
+    resolvePlantaScope(req);
+
+    let setorPlantaId: string | null = null;
+    if (parsedBody.data.setorId) {
+      const setor = await AppDataSource.getRepository(Setor).findOne({
+        where: { id: parsedBody.data.setorId },
+        select: { id: true, plantaId: true },
+      });
+      if (!setor) {
+        return res.status(404).json({ error: 'Setor não encontrado.', code: 'SETOR_NOT_FOUND' });
+      }
+      assertPlantaAccess(req, setor.plantaId, 'O setor informado pertence a outra unidade.');
+      setorPlantaId = setor.plantaId;
+    }
+
+    const codigosOrdens = [
+      ...new Set(
+        parsedBody.data.etiquetas
+          .map((e) => e.ordemTeste.trim())
+          .filter(Boolean),
+      ),
+    ];
+    const codigosBarras = [
+      ...new Set(
+        parsedBody.data.etiquetas
+          .map((e) => e.codigoBarras.trim())
+          .filter(Boolean),
+      ),
+    ];
+
+    const ordensEncontradas = codigosOrdens.length > 0
+      ? await AppDataSource.getRepository(OrdemTeste).find({
+          where: { codigoBarras: In(codigosOrdens) },
+          select: { id: true, codigoBarras: true, plantaId: true },
+        })
+      : [];
+    const ordensPorCodigo = new Map(
+      ordensEncontradas.map((o) => [o.codigoBarras.trim().toUpperCase(), o]),
+    );
+
+    for (const codigoOrdem of codigosOrdens) {
+      const ordem = ordensPorCodigo.get(codigoOrdem.toUpperCase());
+      if (!ordem) {
+        return res.status(404).json({
+          error: `Ordem de teste '${codigoOrdem}' não encontrada.`,
+          code: 'ORDEM_NOT_FOUND',
+        });
+      }
+      assertPlantaAccess(req, ordem.plantaId, 'Uma ou mais etiquetas pertencem a ordens de outra unidade.');
+      if (setorPlantaId && ordem.plantaId !== setorPlantaId) {
+        throw new PlantaScopeError('Uma ou mais etiquetas pertencem a ordens de outra unidade.');
+      }
+    }
+
+    if (codigosBarras.length > 0) {
+      const tickets = await AppDataSource.getRepository(TicketSetor).find({
+        where: { codigoBarras: In(codigosBarras.map((c) => c.toUpperCase())) },
+        relations: { ordemTeste: true },
+      });
+      for (const ticket of tickets) {
+        if (ticket.ordemTeste) {
+          assertPlantaAccess(
+            req,
+            ticket.ordemTeste.plantaId,
+            'Um ou mais tickets de etiqueta pertencem a outra unidade.',
+          );
+          if (setorPlantaId && ticket.ordemTeste.plantaId !== setorPlantaId) {
+            throw new PlantaScopeError('Um ou mais tickets de etiqueta pertencem a outra unidade.');
+          }
+        }
+      }
+    }
+
     const pdfBuffer = await EtiquetaService.gerarPdfEtiquetas(parsedBody.data.etiquetas);
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -228,6 +302,9 @@ export const imprimirEtiquetas = async (req: Request, res: Response): Promise<Re
 
     return res.status(200).send(pdfBuffer);
   } catch (error: any) {
+    if (error instanceof PlantaScopeError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     logger.error({ err: error, requestId: req.requestId, body: req.body }, '[EtiquetaController] Falha ao processar impressao de etiquetas:');
     return res.status(500).json({
       error: 'Erro interno ao gerar etiquetas em PDF.',
@@ -623,14 +700,13 @@ export const downloadJobEtiqueta = async (req: Request, res: Response): Promise<
       (res.locals?.validated?.params as EtiquetaJobIdParam | undefined) ??
       etiquetaJobIdParamSchema.parse(req.params ?? {});
     const status = await documentosQueueService.obterStatusJob(jobId);
-    if (status?.plantaId) {
-      assertPlantaAccess(req, status.plantaId);
-    } else if (!status && !isMultiPlantaAdmin(req.user)) {
+    if (!status?.plantaId) {
       return res.status(404).json({
         error: 'Job de renderização não encontrado.',
         code: 'JOB_NOT_FOUND',
       });
     }
+    assertPlantaAccess(req, status.plantaId);
     const filePath = path.join(uploadDir, `etiquetas_${jobId}.pdf`);
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({

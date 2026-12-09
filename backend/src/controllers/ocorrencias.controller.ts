@@ -30,6 +30,7 @@ import {
 } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import { registrarAuditoria } from '../services/auditoria.service';
+import { toUsuarioResumoDTO } from '../utils/usuario-dto';
 import {
   CriarOcorrenciaBody,
   criarOcorrenciaBodySchema,
@@ -213,31 +214,6 @@ export class OcorrenciasController {
         });
       }
 
-      // Integracao com Seguranca RFID
-      if (data.codigoCrachao) {
-        const usuarioRepo = AppDataSource.getRepository(Usuario);
-        const crachaoNormalizado = Usuario.normalizarCodigoCrachao(data.codigoCrachao);
-        
-        // Busca híbrida cobrindo todas as possíveis colunas físicas
-        const operadorReal = await usuarioRepo.findOne({
-          where: [
-            { codigoCracha: crachaoNormalizado },
-            { rfid: crachaoNormalizado },
-            { codigoCrachao: crachaoNormalizado },
-            { codigoBarrasCracha: crachaoNormalizado }
-          ]
-        });
-        
-        if (!operadorReal) {
-          await limparArquivoUpload();
-          return res.status(404).json({
-            error: 'Crachá não cadastrado no sistema.',
-            code: 'CRACHA_NAO_ENCONTRADO'
-          });
-        }
-        operadorId = operadorReal.id;
-      }
-
       const otRepo = AppDataSource.getRepository(OrdemTeste);
       const ot = await otRepo.findOneBy({ id: data.ordemTesteId });
       if (!ot) {
@@ -249,6 +225,35 @@ export class OcorrenciasController {
         return res.status(409).json({ error: 'A ordem aguarda a configuração da Modelagem e não pode receber eventos de produção.', code: 'MODELAGEM_REQUIRED' });
       }
       assertPlantaAccess(req, ot.plantaId, 'O usuário não tem acesso à planta desta ordem de teste.');
+
+      // Integracao com Seguranca RFID (com isolamento estrito de planta e usuário ativo)
+      if (data.codigoCrachao) {
+        const usuarioRepo = AppDataSource.getRepository(Usuario);
+        const crachaoNormalizado = Usuario.normalizarCodigoCrachao(data.codigoCrachao);
+
+        const operadorReal = await usuarioRepo.findOne({
+          where: [
+            { codigoCracha: crachaoNormalizado, ativo: true },
+            { rfid: crachaoNormalizado, ativo: true },
+            { codigoCrachao: crachaoNormalizado, ativo: true },
+            { codigoBarrasCracha: crachaoNormalizado, ativo: true },
+          ],
+          select: { id: true, plantaId: true, ativo: true },
+        });
+
+        if (!operadorReal || operadorReal.ativo === false) {
+          await limparArquivoUpload();
+          return res.status(404).json({
+            error: 'Crachá não cadastrado ou operador inativo no sistema.',
+            code: 'CRACHA_NAO_ENCONTRADO',
+          });
+        }
+        if (operadorReal.plantaId !== ot.plantaId) {
+          await limparArquivoUpload();
+          throw new PlantaScopeError('O crachá informado pertence a um operador de outra unidade.');
+        }
+        operadorId = operadorReal.id;
+      }
 
       let rastreamentoIdEfetivo: string | null = data.rastreamentoId || null;
       let rastreamentoCreatedAt: Date | null = null;
@@ -449,7 +454,12 @@ export class OcorrenciasController {
         },
         order: { dataOcorrencia: 'DESC' }
       });
-      return res.json(ocorrencias);
+      return res.json(
+        ocorrencias.map((oc) => ({
+          ...oc,
+          reportadoPor: toUsuarioResumoDTO(oc.reportadoPor),
+        })),
+      );
     } catch (error: any) {
       if (error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });

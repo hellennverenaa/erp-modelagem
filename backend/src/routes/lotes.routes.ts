@@ -241,7 +241,7 @@ router.get(
  */
 router.get(
   '/tickets-setor/codigo/:codigoBarras',
-  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  exigirAlgumaPermissao(['TELA_BIPAGEM', 'EDITAR_TELA_BIPAGEM']),
   validateRequest({ params: codigoBarrasTicketParamSchema }),
   lotesController.getTicketSetorPorCodigo,
 );
@@ -268,8 +268,10 @@ router.get(
 router.get(
   '/:id/tickets-setor',
   exigirAlgumaPermissao([
+    'TELA_GESTAO_ORDENS',
     'EDITAR_TELA_GESTAO_ORDENS',
     'EDITAR_TELA_NOVA_ORDEM_TESTE',
+    'TELA_BIPAGEM',
     'EDITAR_TELA_BIPAGEM',
   ]),
   validateRequest({ params: loteIdParamSchema }),

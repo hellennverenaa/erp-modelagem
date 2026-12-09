@@ -163,6 +163,8 @@ describe('Regressão — Isolamento Total por Unidade (ADMIN_AUTOMACAO SEST -> I
 
     const ordemQb: any = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       take: vi.fn().mockReturnThis(),

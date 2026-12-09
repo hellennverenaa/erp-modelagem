@@ -13,6 +13,7 @@ import {
   PlantaScopeError,
 } from '../middlewares/planta-scope';
 import { CORTE_AUTOMATICO_SLA_KEY } from './ficha-tecnica-import.service';
+import { sanitizeRastreamentoUsuarios, toUsuarioResumoDTO } from '../utils/usuario-dto';
 
 function resolveOrderSlas(lote: OrdemTeste): Record<string, number> | null {
   const slas = lote.slasPorSetor ? { ...lote.slasPorSetor } : null;
@@ -88,7 +89,8 @@ export class LoteQueryService {
       .leftJoinAndSelect('ordem.modelo', 'modelo')
       .leftJoinAndSelect('modelo.marca', 'marca')
       .leftJoinAndSelect('ordem.planta', 'planta')
-      .leftJoinAndSelect('ordem.criadoPor', 'criadoPor');
+      .leftJoin('ordem.criadoPor', 'criadoPor')
+      .addSelect(['criadoPor.id', 'criadoPor.nomeCompleto', 'criadoPor.usuario']);
 
     if (params.plantaUsuarioId) {
       queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
@@ -144,11 +146,23 @@ export class LoteQueryService {
               order: { ordem: 'ASC' },
             })
           : Promise.resolve([]),
-        AppDataSource.getRepository(Rastreamento).find({
-          where: { ordemTesteId: In(ordemIds) },
-          relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
-          order: { dataEntrada: 'ASC' },
-        }),
+        AppDataSource.getRepository(Rastreamento)
+          .createQueryBuilder('r')
+          .leftJoinAndSelect('r.setor', 'setor')
+          .leftJoinAndSelect('r.estacao', 'estacao')
+          .leftJoin('r.operadorEntrada', 'operadorEntrada')
+          .leftJoin('r.operadorSaida', 'operadorSaida')
+          .addSelect([
+            'operadorEntrada.id',
+            'operadorEntrada.nomeCompleto',
+            'operadorEntrada.usuario',
+            'operadorSaida.id',
+            'operadorSaida.nomeCompleto',
+            'operadorSaida.usuario',
+          ])
+          .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
+          .orderBy('r.dataEntrada', 'ASC')
+          .getMany(),
         AppDataSource.getRepository(DossieModelo).find({
           where: { ordemTesteId: In(ordemIds) },
           select: { id: true, ordemTesteId: true, status: true, geradoEm: true, tamanhoBytes: true },
@@ -190,7 +204,10 @@ export class LoteQueryService {
       }
 
       for (const lote of lotes) {
-        lote.rastreamentos = rastPorOrdem.get(lote.id) ?? [];
+        lote.rastreamentos = (rastPorOrdem.get(lote.id) ?? []).map((rast) =>
+          sanitizeRastreamentoUsuarios(rast),
+        );
+        (lote as any).criadoPor = toUsuarioResumoDTO(lote.criadoPor);
         const dossieOrdem = dossiePorOrdem.get(lote.id);
         const apOrdem = aprovacaoPorOrdem.get(lote.id);
         (lote as any).dossie = dossieOrdem
@@ -207,13 +224,7 @@ export class LoteQueryService {
               resultado: apOrdem.resultado,
               justificativa: apOrdem.justificativa,
               dataAprovacao: apOrdem.dataAprovacao,
-              aprovador: apOrdem.aprovador
-                ? {
-                    id: apOrdem.aprovador.id,
-                    nomeCompleto: apOrdem.aprovador.nomeCompleto,
-                    usuario: apOrdem.aprovador.usuario,
-                  }
-                : null,
+              aprovador: toUsuarioResumoDTO(apOrdem.aprovador),
             }
           : null;
         if (lote.modelo) {
@@ -450,6 +461,7 @@ export class LoteQueryService {
 
     return {
       ...lote,
+      criadoPor: toUsuarioResumoDTO(lote.criadoPor),
       slasPorSetor: resolveOrderSlas(lote),
       auditLogs: auditLogs.map(formatarAuditLogLote),
       dossie: dossieOrdem
@@ -466,13 +478,7 @@ export class LoteQueryService {
             resultado: aprovacaoOrdem.resultado,
             justificativa: aprovacaoOrdem.justificativa,
             dataAprovacao: aprovacaoOrdem.dataAprovacao,
-            aprovador: aprovacaoOrdem.aprovador
-              ? {
-                  id: aprovacaoOrdem.aprovador.id,
-                  nomeCompleto: aprovacaoOrdem.aprovador.nomeCompleto,
-                  usuario: aprovacaoOrdem.aprovador.usuario,
-                }
-              : null,
+            aprovador: toUsuarioResumoDTO(aprovacaoOrdem.aprovador),
           }
         : null,
     };

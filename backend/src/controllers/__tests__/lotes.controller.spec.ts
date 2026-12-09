@@ -50,6 +50,8 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
 
     const ordemQbMock: any = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       skip: vi.fn().mockReturnThis(),
@@ -67,10 +69,18 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
         { id: 'r-outra', modeloId: 'mod-1', plantaId: 'planta-2', versao: 2, ordem: 1 },
       ]),
     };
-    const rastRepoMock = {
-      find: vi.fn().mockResolvedValue([
+    const rastQbMock = {
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([
         { id: 'rast-1', ordemTesteId: 'ord-1', setorId: 'set-1', tipoLote: TipoLote.LOTE_PRINCIPAL },
       ]),
+    };
+    const rastRepoMock = {
+      createQueryBuilder: vi.fn(() => rastQbMock),
     };
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
@@ -93,14 +103,15 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
     await controller.getLotes(req, res);
 
     const joins = ordemQbMock.leftJoinAndSelect.mock.calls.map((c: any[]) => c[0]);
-    expect(joins).toEqual(['ordem.modelo', 'modelo.marca', 'ordem.planta', 'ordem.criadoPor']);
+    expect(joins).toEqual(['ordem.modelo', 'modelo.marca', 'ordem.planta']);
+    expect(ordemQbMock.leftJoin).toHaveBeenCalledWith('ordem.criadoPor', 'criadoPor');
     expect(joins).not.toContain('modelo.pecas');
     expect(joins).not.toContain('modelo.rotas');
     expect(joins).not.toContain('ordem.rastreamentos');
 
     expect(pecaRepoMock.find).toHaveBeenCalledTimes(1);
     expect(rotaRepoMock.find).toHaveBeenCalledTimes(1);
-    expect(rastRepoMock.find).toHaveBeenCalledTimes(1);
+    expect(rastRepoMock.createQueryBuilder).toHaveBeenCalledTimes(1);
 
     expect(res.setHeader).toHaveBeenCalledWith('X-Total-Count', 1);
     expect(res.json).toHaveBeenCalledWith(
