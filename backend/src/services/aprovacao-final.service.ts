@@ -20,6 +20,7 @@ import { TrackingDomainError } from './tracking-state-machine.service';
 import { webSocketService } from './websocket.service';
 import { runWithPostCommit } from '../utils/post-commit';
 import { logger } from '../config/logger';
+import { toUsuarioResumoDTO } from '../utils/usuario-dto';
 
 export interface RegistrarVereditoFinalInput {
   ordemTesteId: string;
@@ -289,17 +290,35 @@ export class AprovacaoFinalService {
         }),
       );
 
+      const etapasRotaOrdenadas = [...etapasRota].sort((a, b) => a.ordem - b.ordem);
+      const etapaDestino = etapasRotaOrdenadas.find((e) => e.setorId === setorDestino.id);
+      const setoresParaReabrir = [
+        ...new Set([
+          setorDestino.id,
+          ...(etapaDestino
+            ? etapasRotaOrdenadas
+                .filter((e) => e.ordem > etapaDestino.ordem)
+                .map((e) => e.setorId)
+            : etapasRotaOrdenadas.map((e) => e.setorId)),
+        ]),
+      ];
+
+      const pecaIdRastreamento =
+        input.pecaId && ultimoConcluido?.pecaId ? input.pecaId : null;
+
       await rastreamentoRepo.save(
-        rastreamentoRepo.create({
-          ordemTesteId: ordem.id,
-          plantaId: ordem.plantaId,
-          setorId: setorDestino.id,
-          pecaId: input.pecaId ?? null,
-          status: RastreamentoStatus.EM_RETRABALHO,
-          tipoLote: TipoLote.LOTE_PRINCIPAL,
-          dataEntrada: null,
-          operadorEntradaId: null,
-        }),
+        setoresParaReabrir.map((setorIdEtapa) =>
+          rastreamentoRepo.create({
+            ordemTesteId: ordem.id,
+            plantaId: ordem.plantaId,
+            setorId: setorIdEtapa,
+            pecaId: pecaIdRastreamento,
+            status: RastreamentoStatus.EM_RETRABALHO,
+            tipoLote: TipoLote.LOTE_PRINCIPAL,
+            dataEntrada: null,
+            operadorEntradaId: null,
+          }),
+        ),
       );
 
       ordem.status = OrdemTesteStatus.EM_RETRABALHO;
@@ -404,11 +423,16 @@ export class AprovacaoFinalService {
       assertPlantaAccess(user, ordem.plantaId);
     }
 
-    return AppDataSource.getRepository(AprovacaoFinal).find({
+    const aprovacoes = await AppDataSource.getRepository(AprovacaoFinal).find({
       where: { ordemTesteId },
       relations: { aprovador: true },
       order: { dataAprovacao: 'DESC', createdAt: 'DESC' },
     });
+
+    return aprovacoes.map((ap) => ({
+      ...ap,
+      aprovador: toUsuarioResumoDTO(ap.aprovador),
+    }));
   }
 }
 

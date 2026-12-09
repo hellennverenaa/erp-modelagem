@@ -272,13 +272,20 @@ describe('Ciclo Final da Ordem de Teste', () => {
       expect(resultado.ordem.status).toBe(OrdemTesteStatus.EM_RETRABALHO);
       expect(resultado.ordem.liberadoProducao).toBe(false);
       expect(resultado.retrabalho?.setorDestinoId).toBe('setor-costura');
-      expect(rastreamentoRepo.save).toHaveBeenCalledWith(
+      expect(rastreamentoRepo.save).toHaveBeenCalledWith([
         expect.objectContaining({
           setorId: 'setor-costura',
+          pecaId: null,
           status: RastreamentoStatus.EM_RETRABALHO,
           tipoLote: TipoLote.LOTE_PRINCIPAL,
         }),
-      );
+        expect.objectContaining({
+          setorId: 'setor-lab',
+          pecaId: null,
+          status: RastreamentoStatus.EM_RETRABALHO,
+          tipoLote: TipoLote.LOTE_PRINCIPAL,
+        }),
+      ]);
       expect(auditSpy).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ acao: 'RETRABALHO_REGISTRADO', entidadeId: 'ret-1' }),

@@ -6,8 +6,10 @@ import {
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Setor } from '../../entities/Setor';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
 import { Divergencia } from '../../entities/Divergencia';
-import { Inspecao } from '../../entities/Inspecao';
+import { Inspecao, ResultadoInspecao } from '../../entities/Inspecao';
+import { TransicaoFluxo } from '../../entities/TransicaoFluxo';
 import { OcorrenciaProducao } from '../../entities/OcorrenciaProducao';
 import { AuditLog } from '../../entities/AuditLog';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
@@ -30,6 +32,8 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
   let mockOrdemRepo: any;
   let mockSetorRepo: any;
   let mockConfigOpcaoRepo: any;
+  let mockConfiguracaoRepo: any;
+  let mockTransicaoFluxoRepo: any;
   let mockDivergenciaRepo: any;
   let mockInspecaoRepo: any;
   let mockOcorrenciaRepo: any;
@@ -44,9 +48,29 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
     mockTicketRepo = { findOne: vi.fn() };
     mockOrdemRepo = { findOne: vi.fn(), save: vi.fn((data: any) => Promise.resolve(data)) };
     mockSetorRepo = { findOne: vi.fn() };
-    mockConfigOpcaoRepo = { findOne: vi.fn().mockResolvedValue({ id: 'opt-cat-a', valor: 'APOIO' }) };
+    mockConfigOpcaoRepo = {
+      findOne: vi.fn().mockResolvedValue({ id: 'opt-cat-a', valor: 'APOIO' }),
+      find: vi.fn().mockImplementation(async (opts: any) => {
+        const current = await mockConfigOpcaoRepo.findOne(opts);
+        return current ? [current] : [];
+      }),
+    };
+    mockConfiguracaoRepo = {
+      find: vi.fn().mockResolvedValue([
+        { chave: 'QUALIDADE_CHECKLIST_BLOQUEANTE', escopo: 'global', valorJson: true, ativo: true },
+      ]),
+    };
+    mockTransicaoFluxoRepo = {
+      find: vi.fn().mockResolvedValue([]),
+    };
     mockDivergenciaRepo = { findOne: vi.fn().mockResolvedValue(null) };
-    mockInspecaoRepo = { findOne: vi.fn().mockResolvedValue({ id: 'insp-aprovada-1' }) };
+    mockInspecaoRepo = {
+      findOne: vi.fn().mockResolvedValue({
+        id: 'insp-aprovada-1',
+        resultado: ResultadoInspecao.APROVADO,
+        dataInspecao: new Date('2099-01-01T00:00:00Z'),
+      }),
+    };
     mockOcorrenciaQb = {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
@@ -77,6 +101,8 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
         if (entity === OrdemTeste) return mockOrdemRepo;
         if (entity === Setor) return mockSetorRepo;
         if (entity === ConfigOpcao) return mockConfigOpcaoRepo;
+        if (entity === ConfiguracaoSistema) return mockConfiguracaoRepo;
+        if (entity === TransicaoFluxo) return mockTransicaoFluxoRepo;
         if (entity === Divergencia) return mockDivergenciaRepo;
         if (entity === Inspecao) return mockInspecaoRepo;
         if (entity === OcorrenciaProducao) return mockOcorrenciaRepo;
@@ -392,7 +418,11 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
     setupOrdemETicket();
     mockSetorRepo.findOne.mockResolvedValue({ id: 'setor-a', nome: 'Costura', tipoOpcaoId: 'opt-costura' });
     mockConfigOpcaoRepo.findOne.mockResolvedValue({ id: 'opt-costura', valor: 'COSTURA' });
-    mockInspecaoRepo.findOne.mockResolvedValue({ id: 'insp-ok-1' });
+    mockInspecaoRepo.findOne.mockResolvedValue({
+      id: 'insp-ok-1',
+      resultado: ResultadoInspecao.APROVADO,
+      dataInspecao: new Date('2099-01-01T00:00:00Z'),
+    });
 
     const entrada = new Date(Date.now() - 60 * 60_000);
     const pausaInicio = new Date(entrada.getTime() + 10 * 60_000);
@@ -451,7 +481,11 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
     setupOrdemETicket({}, { setorId: 'setor-b' });
     mockSetorRepo.findOne.mockResolvedValue({ id: 'setor-b', nome: 'Costura', tipoOpcaoId: 'opt-costura' });
     mockConfigOpcaoRepo.findOne.mockResolvedValue({ id: 'opt-costura', valor: 'COSTURA' });
-    mockInspecaoRepo.findOne.mockResolvedValue({ id: 'insp-final-1' });
+    mockInspecaoRepo.findOne.mockResolvedValue({
+      id: 'insp-final-1',
+      resultado: ResultadoInspecao.APROVADO,
+      dataInspecao: new Date('2099-01-01T00:00:00Z'),
+    });
 
     const rastUltimo: any = {
       id: 'r-b',
@@ -744,5 +778,97 @@ describe('TransferenciaFluxoService - Avanço Parcial e Fechamento Encadeado (TA
     expect(res.origemEncerrada).toBe(true);
     expect(mockInspecaoRepo.findOne).not.toHaveBeenCalled();
     expect(rastOrigem.inspecaoSaidaId).toBeNull();
+  });
+
+  it('deve bloquear encerramento quando a última inspeção cronológica for REPROVADO mesmo existindo APROVADO anterior', async () => {
+    setupOrdemETicket();
+    mockSetorRepo.findOne.mockResolvedValue({ id: 'setor-a', nome: 'Costura', tipoOpcaoId: 'opt-costura' });
+    mockConfigOpcaoRepo.findOne.mockResolvedValue({ id: 'opt-costura', valor: 'COSTURA' });
+    mockInspecaoRepo.findOne.mockResolvedValue({
+      id: 'insp-reprovada-recente',
+      resultado: ResultadoInspecao.REPROVADO,
+      dataInspecao: new Date('2026-11-17T10:00:00Z'),
+    });
+
+    const rastOrigem: any = {
+      id: 'r-a',
+      ordemTesteId: 'ord-1',
+      setorId: 'setor-a',
+      dataEntrada: new Date('2026-11-17T08:00:00Z'),
+      dataSaida: null,
+      status: RastreamentoStatus.EM_PROCESSO,
+    };
+    const rastDestino: any = {
+      id: 'r-b',
+      ordemTesteId: 'ord-1',
+      setorId: 'setor-b',
+      dataEntrada: new Date('2026-11-17T08:30:00Z'),
+      status: RastreamentoStatus.EM_PROCESSO,
+    };
+
+    mockRastreamentoRepo.findOne
+      .mockResolvedValueOnce(rastOrigem)
+      .mockResolvedValueOnce(rastDestino);
+
+    await expect(
+      service.processarTransferencia(
+        {
+          codigoTicket: 'TCK-B',
+          tipoLote: TipoLote.LOTE_PRINCIPAL,
+          declaracao: DeclaracaoTransferencia.FINAL,
+          operadorId: 'usr-1',
+        },
+        mockManager,
+      ),
+    ).rejects.toMatchObject({
+      code: 'INSPECAO_OBRIGATORIA_PENDENTE',
+      statusCode: 409,
+    });
+  });
+
+  it('deve bloquear encerramento quando inspeção APROVADO for anterior à dataEntrada do ciclo atual (retrabalho)', async () => {
+    setupOrdemETicket();
+    mockSetorRepo.findOne.mockResolvedValue({ id: 'setor-a', nome: 'Costura', tipoOpcaoId: 'opt-costura' });
+    mockConfigOpcaoRepo.findOne.mockResolvedValue({ id: 'opt-costura', valor: 'COSTURA' });
+    mockInspecaoRepo.findOne.mockResolvedValue({
+      id: 'insp-antiga',
+      resultado: ResultadoInspecao.APROVADO,
+      dataInspecao: new Date('2026-11-17T07:00:00Z'),
+    });
+
+    const rastOrigem: any = {
+      id: 'r-a',
+      ordemTesteId: 'ord-1',
+      setorId: 'setor-a',
+      dataEntrada: new Date('2026-11-17T09:00:00Z'),
+      dataSaida: null,
+      status: RastreamentoStatus.EM_RETRABALHO,
+    };
+    const rastDestino: any = {
+      id: 'r-b',
+      ordemTesteId: 'ord-1',
+      setorId: 'setor-b',
+      dataEntrada: new Date('2026-11-17T09:30:00Z'),
+      status: RastreamentoStatus.EM_PROCESSO,
+    };
+
+    mockRastreamentoRepo.findOne
+      .mockResolvedValueOnce(rastOrigem)
+      .mockResolvedValueOnce(rastDestino);
+
+    await expect(
+      service.processarTransferencia(
+        {
+          codigoTicket: 'TCK-B',
+          tipoLote: TipoLote.LOTE_PRINCIPAL,
+          declaracao: DeclaracaoTransferencia.FINAL,
+          operadorId: 'usr-1',
+        },
+        mockManager,
+      ),
+    ).rejects.toMatchObject({
+      code: 'INSPECAO_OBRIGATORIA_PENDENTE',
+      statusCode: 409,
+    });
   });
 });

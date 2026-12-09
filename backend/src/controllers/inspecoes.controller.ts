@@ -27,6 +27,7 @@ import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
 import { registrarAuditoria } from '../services/auditoria.service';
+import { toUsuarioResumoDTO } from '../utils/usuario-dto';
 import {
   CreateInspecaoBody,
   createInspecaoBodySchema,
@@ -312,32 +313,35 @@ export class InspecoesController {
         }
       }
 
-      const chavesAdicionadas = new Set<string>();
-      const pendentes = rastreamentos.filter((r) => {
+      const ultimoRastreamentoPorEtapa = new Map<string, Rastreamento>();
+      for (const r of rastreamentos) {
+        const chave = `${r.ordemTesteId}_${r.setorId}_${r.tipoLote}`;
+        const atual = ultimoRastreamentoPorEtapa.get(chave);
+        if (!atual) {
+          ultimoRastreamentoPorEtapa.set(chave, r);
+          continue;
+        }
+        const tempoR = new Date(r.dataSaida ?? r.dataEntrada ?? r.createdAt ?? 0).getTime();
+        const tempoAtual = new Date(atual.dataSaida ?? atual.dataEntrada ?? atual.createdAt ?? 0).getTime();
+        if (tempoR > tempoAtual || (tempoR === tempoAtual && r.id > atual.id)) {
+          ultimoRastreamentoPorEtapa.set(chave, r);
+        }
+      }
+
+      const pendentes = Array.from(ultimoRastreamentoPorEtapa.values()).filter((r) => {
         if (!r.setor?.ativo || !setoresExigemQualidade.has(r.setorId)) {
           return false;
         }
 
         const chave = `${r.ordemTesteId}_${r.setorId}_${r.tipoLote}`;
-        if (chavesAdicionadas.has(chave)) {
-          return false;
-        }
-
         const ultimaInspecao = ultimaInspecaoPorEtapa.get(chave);
         if (ultimaInspecao) {
-          if (
-            ultimaInspecao.resultado === ResultadoInspecao.APROVADO ||
-            ultimaInspecao.resultado === ResultadoInspecao.APROVADO_CONCESSAO
-          ) {
-            return false;
-          }
           const referenciaData = r.dataSaida ?? r.dataEntrada;
-          if (referenciaData && new Date(ultimaInspecao.dataInspecao).getTime() >= new Date(referenciaData).getTime()) {
+          if (!referenciaData || new Date(ultimaInspecao.dataInspecao).getTime() >= new Date(referenciaData).getTime()) {
             return false;
           }
         }
 
-        chavesAdicionadas.add(chave);
         return true;
       });
 
@@ -964,19 +968,40 @@ export class InspecoesController {
    */
   public getDivergencias = async (req: Request, res: Response): Promise<Response> => {
     try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Usuário não autenticado.', code: 'AUTH_UNAUTHENTICATED' });
+      }
+
       const scopedPlantaId = resolvePlantaScope(
         req,
         typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
       );
+      const querySetorId = typeof req.query?.setorId === 'string' ? req.query.setorId : undefined;
+      const escopoSetores = await resolverEscopoSetoresInspecao(req.user, querySetorId);
+
+      if (escopoSetores.setoresPermitidos !== null && escopoSetores.setoresPermitidos.length === 0) {
+        return res.json([]);
+      }
+
       const divergenciaRepo = AppDataSource.getRepository(Divergencia);
       const divergencias = await divergenciaRepo.find({
-        where: scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : undefined,
+        where: {
+          ...(scopedPlantaId ? { ordemTeste: { plantaId: scopedPlantaId } } : {}),
+          ...(escopoSetores.setoresPermitidos !== null
+            ? { setorId: In(escopoSetores.setoresPermitidos) }
+            : {}),
+        },
         relations: { inspecao: true, peca: true, setor: true, reportadoPor: true },
-        order: { createdAt: 'DESC' }
+        order: { createdAt: 'DESC' },
       });
-      return res.json(divergencias);
+      return res.json(
+        divergencias.map((div) => ({
+          ...div,
+          reportadoPor: toUsuarioResumoDTO(div.reportadoPor),
+        })),
+      );
     } catch (error) {
-      if (error instanceof PlantaScopeError) {
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId }, '[InspecoesController] Erro ao buscar divergências:');
@@ -1025,6 +1050,7 @@ export class InspecoesController {
       }
       const ordemPlantaId = inspecao.ordemTeste?.plantaId ?? inspecao.setor?.plantaId;
       assertPlantaAccess(req, ordemPlantaId);
+      await resolverEscopoSetoresInspecao(req.user, inspecao.setorId);
 
       const setorDestino = await AppDataSource.getRepository(Setor).findOne({
         where: { id: setorDestinoId, ativo: true },
@@ -1037,30 +1063,68 @@ export class InspecoesController {
         throw new PlantaScopeError('O setor de destino pertence a outra unidade.');
       }
 
-      // Executa lógica transacional
+      // Executa lógica transacional com lock pessimista na OrdemTeste
       const retrabalhoSalvo = await AppDataSource.transaction(async (transactionalEntityManager) => {
+        const ot = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
+          where: { id: inspecao.ordemTesteId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!ot) {
+          throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
+        }
+
+        let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
+        try {
+          const rotaEfetiva = await resolveEffectiveOrderRoute(transactionalEntityManager, ot);
+          etapasRota = rotaEfetiva.etapas;
+        } catch (error) {
+          if (error instanceof RouteIntegrityError) {
+            throw new TrackingDomainError(
+              `A ordem não possui rota válida para retrabalho: ${error.message}`,
+              'ROTA_INVALIDA',
+              409,
+            );
+          }
+          throw error;
+        }
+
+        if (!await setorPertenceARotaOuCorte(transactionalEntityManager, ot, setorDestinoId, etapasRota)) {
+          throw new TrackingDomainError(
+            'O setor de destino do retrabalho não pertence à rota efetiva desta ordem.',
+            'ROTA_INVALIDA',
+            403,
+          );
+        }
+
+        const activeRast = await transactionalEntityManager.findOne(Rastreamento, {
+          where: {
+            ordemTesteId: inspecao.ordemTesteId,
+            setorId: inspecao.setorId,
+            tipoLote: inspecao.tipoLote,
+          },
+          order: { id: 'DESC' },
+        });
+
         // Busca a divergência existente ou cria
         const divergenciaRepo = transactionalEntityManager.getRepository(Divergencia);
         let divergencia = await divergenciaRepo.findOne({ where: { inspecaoId } });
 
         if (!divergencia) {
-          const activeRast = await transactionalEntityManager.findOne(Rastreamento, {
-            where: { ordemTesteId: inspecao.ordemTesteId, setorId: inspecao.setorId }
-          });
           let pecaId = activeRast?.pecaId || null;
 
-            const ot = await transactionalEntityManager.findOne(OrdemTeste, {
-              where: { id: inspecao.ordemTesteId }
+          if (!pecaId) {
+            const firstPeca = await transactionalEntityManager.findOne(Peca, {
+              where: { modeloId: ot.modeloId },
             });
-            if (ot) {
-              const firstPeca = await transactionalEntityManager.findOne(Peca, {
-                where: { modeloId: ot.modeloId }
-              });
-              pecaId = firstPeca?.id || null;
-            }
+            pecaId = firstPeca?.id || null;
+          }
 
           if (!pecaId) {
-            throw new Error('Não foi possível identificar uma peça correspondente para associar à divergência.');
+            throw new TrackingDomainError(
+              'Não foi possível identificar uma peça correspondente para associar à divergência.',
+              'PECA_OBRIGATORIA_RETRABALHO',
+              409,
+            );
           }
 
           divergencia = divergenciaRepo.create({
@@ -1088,9 +1152,29 @@ export class InspecoesController {
         retrabalho.status = 'PENDENTE';
 
         const savedRetrabalho = await transactionalEntityManager.save(Retrabalho, retrabalho);
+
+        if (activeRast && activeRast.status === RastreamentoStatus.EM_PROCESSO && activeRast.dataSaida === null) {
+          activeRast.status = RastreamentoStatus.EM_RETRABALHO;
+          await transactionalEntityManager.save(Rastreamento, activeRast);
+        }
+
+        const rastreamentoRepo = transactionalEntityManager.getRepository(Rastreamento);
+        await rastreamentoRepo.save(
+          rastreamentoRepo.create({
+            ordemTesteId: inspecao.ordemTesteId,
+            plantaId: ot.plantaId,
+            setorId: setorDestinoId,
+            pecaId: activeRast?.pecaId ?? null,
+            status: RastreamentoStatus.EM_RETRABALHO,
+            tipoLote: inspecao.tipoLote,
+            dataEntrada: null,
+            operadorEntradaId: null,
+          }),
+        );
+
         await registrarAuditoria(transactionalEntityManager, {
           usuarioId: req.user!.userId,
-          plantaId: ordemPlantaId ?? null,
+          plantaId: ot.plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
           acao: 'RETRABALHO_REGISTRADO',
           entidadeTipo: 'retrabalhos',
@@ -1108,13 +1192,23 @@ export class InspecoesController {
       });
 
       webSocketService.emit('dashboard:update', {}, ordemPlantaId);
+      webSocketService.emit('rastreamento:atualizado', {
+        action: 'retrabalho',
+        data: {
+          ordemTesteId: inspecao.ordemTesteId,
+          plantaId: ordemPlantaId,
+          setorId: setorDestinoId,
+          tipoLote: inspecao.tipoLote,
+          retrabalhoId: retrabalhoSalvo.id,
+        },
+      }, ordemPlantaId);
       return res.status(201).json({
         message: 'Retrabalho cirúrgico aberto com sucesso.',
         retrabalho: retrabalhoSalvo
       });
 
     } catch (error: any) {
-      if (error instanceof PlantaScopeError) {
+      if (error instanceof PlantaScopeError || error instanceof TrackingDomainError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[InspecoesController] Erro ao criar retrabalho:');

@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
+import { TipoLote } from '../entities/Rastreamento';
 import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
 import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { FechamentoEncadeadoBloqueadoError } from '../services/transferencia-fluxo.service';
@@ -15,7 +15,6 @@ const biparEntradaSchema = z.object({
   ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
   setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
   tipoLote: z.nativeEnum(TipoLote),
-  status: z.nativeEnum(RastreamentoStatus).optional(),
   operadorId: z.string().uuid({ message: 'operadorId deve ser um UUID válido.' }).optional().nullable(),
   operadorEntradaId: z.string().uuid({ message: 'operadorEntradaId deve ser um UUID válido.' }).optional().nullable(),
   codigoCrachao: z.string().optional().nullable(),
@@ -109,7 +108,7 @@ export class RastreamentosController {
       });
     }
 
-    const { ordemTesteId, setorId, tipoLote, pecaId, estacaoId, codigoCrachao, codigoTicket, status } = parseResult.data;
+    const { ordemTesteId, setorId, tipoLote, pecaId, estacaoId, codigoCrachao, codigoTicket } = parseResult.data;
     let operadorId = req.user?.userId;
     if (!operadorId) {
       return res.status(401).json({ error: 'Usuário não autenticado.', code: 'UNAUTHENTICATED' });
@@ -119,18 +118,14 @@ export class RastreamentosController {
     if (localOperadorId) operadorId = localOperadorId;
 
     try {
-      if (codigoCrachao) {
-        operadorId = await rastreamentoOperacaoService.resolverOperadorPorCracha(codigoCrachao);
-      }
-
       const { salvoPopulado, statusHttp } = await rastreamentoOperacaoService.executarBipagemEntrada({
         ordemTesteId,
         setorId,
         tipoLote,
-        status,
         pecaId,
         estacaoId,
         codigoTicket,
+        codigoCrachao,
         operadorId,
         user: req.user,
       });
@@ -165,10 +160,6 @@ export class RastreamentosController {
     if (localOperadorId) operadorId = localOperadorId;
 
     try {
-      if (codigoCrachao) {
-        operadorId = await rastreamentoOperacaoService.resolverOperadorPorCracha(codigoCrachao);
-      }
-
       const {
         atualizadoPopulado,
         sla,
@@ -181,6 +172,7 @@ export class RastreamentosController {
         tipoLote,
         pecaId,
         codigoTicket,
+        codigoCrachao,
         operadorId,
         user: req.user,
       });

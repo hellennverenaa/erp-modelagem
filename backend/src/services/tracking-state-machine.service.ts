@@ -13,6 +13,7 @@ import { TransicaoFluxo } from '../entities/TransicaoFluxo';
 import { getPersistedModelRoute, validatePersistedModelRoute, RouteIntegrityError } from './route-integrity.service';
 import { getTipoSetorIdsCorteDaOrdem } from './ordem-pecas.service';
 import { registrarAuditoria } from './auditoria.service';
+import { sanitizeRastreamentoUsuarios } from '../utils/usuario-dto';
 
 export const SETORES_HANDOFF_AUTOMATICO_VALORES = [
   'ALMOXARIFADO_MODELAGEM',
@@ -339,8 +340,18 @@ export class TrackingStateMachine {
           tipoLote: dto.tipoLote,
           ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
         },
-        select: { id: true, setorId: true, status: true, dataSaida: true },
+        order: { id: 'DESC' },
+        select: { id: true, setorId: true, status: true, dataEntrada: true, dataSaida: true },
       });
+
+      const ultimaEntradaConcluidaPorSetor = new Map<string, Date>();
+      for (const r of rastreamentosConcluidos) {
+        if (r.status === RastreamentoStatus.CONCLUIDO && r.dataSaida && !ultimaEntradaConcluidaPorSetor.has(r.setorId)) {
+          if (r.dataEntrada) {
+            ultimaEntradaConcluidaPorSetor.set(r.setorId, new Date(r.dataEntrada));
+          }
+        }
+      }
 
       const setoresConcluidos = new Set(
         rastreamentosConcluidos
@@ -420,19 +431,30 @@ export class TrackingStateMachine {
             select: { id: true, setorId: true, resultado: true, dataInspecao: true, createdAt: true },
           });
 
-          const ultimaInspecaoPorSetor = new Map<string, ResultadoInspecao>();
+          const ultimaInspecaoPorSetor = new Map<string, { resultado: ResultadoInspecao; data: Date }>();
           for (const insp of inspecoesAnteriores) {
             if (!ultimaInspecaoPorSetor.has(insp.setorId)) {
-              ultimaInspecaoPorSetor.set(insp.setorId, insp.resultado);
+              ultimaInspecaoPorSetor.set(insp.setorId, {
+                resultado: insp.resultado,
+                data: new Date(insp.dataInspecao ?? insp.createdAt),
+              });
             }
           }
 
           const etapaSemAprovacao = etapasComQualidade.find((e) => {
-            const ultimoResultado = ultimaInspecaoPorSetor.get(e.setorId);
-            return (
-              ultimoResultado !== ResultadoInspecao.APROVADO &&
-              ultimoResultado !== ResultadoInspecao.APROVADO_CONCESSAO
-            );
+            const ultimaInspecao = ultimaInspecaoPorSetor.get(e.setorId);
+            if (!ultimaInspecao) return true;
+            if (
+              ultimaInspecao.resultado !== ResultadoInspecao.APROVADO &&
+              ultimaInspecao.resultado !== ResultadoInspecao.APROVADO_CONCESSAO
+            ) {
+              return true;
+            }
+            const dataEntradaEtapa = ultimaEntradaConcluidaPorSetor.get(e.setorId);
+            if (dataEntradaEtapa && ultimaInspecao.data.getTime() < dataEntradaEtapa.getTime()) {
+              return true;
+            }
+            return false;
           });
 
           if (etapaSemAprovacao) {
@@ -621,57 +643,36 @@ export class TrackingStateMachine {
 
     let inspecaoSaidaId: string | null = null;
     if (exigeQualidadeSetor) {
-      // Categoria B: Gate Obrigatório
+      // Categoria B: Gate Obrigatório — avalia sempre a última inspeção cronológica
       const inspecaoRepo = manager.getRepository(Inspecao);
-      const inspecaoAprovada = await inspecaoRepo.findOne({
-        where: [
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.SAIDA_SETOR,
-            resultado: ResultadoInspecao.APROVADO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.SAIDA_SETOR,
-            resultado: ResultadoInspecao.APROVADO_CONCESSAO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO,
-            resultado: ResultadoInspecao.APROVADO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO,
-            resultado: ResultadoInspecao.APROVADO_CONCESSAO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO_APOIO,
-            resultado: ResultadoInspecao.APROVADO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO_APOIO,
-            resultado: ResultadoInspecao.APROVADO_CONCESSAO,
-          },
-        ],
+      const ultimaInspecao = await inspecaoRepo.findOne({
+        where: {
+          ordemTesteId: dto.ordemTesteId,
+          setorId: dto.setorId,
+          tipoLote: dto.tipoLote,
+          tipoInspecao: In([
+            TipoInspecao.SAIDA_SETOR,
+            TipoInspecao.LABORATORIO,
+            TipoInspecao.LABORATORIO_APOIO,
+          ]),
+        },
+        order: { dataInspecao: 'DESC', createdAt: 'DESC' },
       });
 
-      if (inspecaoAprovada) {
-        inspecaoSaidaId = inspecaoAprovada.id;
+      const dataInspecaoMs = ultimaInspecao
+        ? new Date(ultimaInspecao.dataInspecao ?? ultimaInspecao.createdAt).getTime()
+        : 0;
+      const dataEntradaMs = rastreamento.dataEntrada
+        ? new Date(rastreamento.dataEntrada).getTime()
+        : 0;
+
+      if (
+        ultimaInspecao &&
+        (ultimaInspecao.resultado === ResultadoInspecao.APROVADO ||
+          ultimaInspecao.resultado === ResultadoInspecao.APROVADO_CONCESSAO) &&
+        (!rastreamento.dataEntrada || dataInspecaoMs >= dataEntradaMs)
+      ) {
+        inspecaoSaidaId = ultimaInspecao.id;
       }
     }
 
@@ -813,12 +814,25 @@ export class TrackingStateMachine {
         });
 
         const salvo = await rastreamentoRepo.save(proximo);
-        const populado = await rastreamentoRepo.findOne({
-          where: { id: salvo.id },
-          relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
-        }) || salvo;
+        const populadoRaw =
+          (await rastreamentoRepo
+            .createQueryBuilder('r')
+            .leftJoinAndSelect('r.setor', 'setor')
+            .leftJoinAndSelect('r.estacao', 'estacao')
+            .leftJoin('r.operadorEntrada', 'operadorEntrada')
+            .leftJoin('r.operadorSaida', 'operadorSaida')
+            .addSelect([
+              'operadorEntrada.id',
+              'operadorEntrada.nomeCompleto',
+              'operadorEntrada.usuario',
+              'operadorSaida.id',
+              'operadorSaida.nomeCompleto',
+              'operadorSaida.usuario',
+            ])
+            .where('r.id = :id', { id: salvo.id })
+            .getOne()) || salvo;
 
-        proximosRastreamentos.push(populado);
+        proximosRastreamentos.push(sanitizeRastreamentoUsuarios(populadoRaw));
       }
     }
 
