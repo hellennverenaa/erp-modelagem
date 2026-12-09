@@ -194,6 +194,7 @@ async function fetchKpis() {
         leadTimeHoras: g.leadTimeHoras ?? 0,
         modelo: g.modelo ?? '',
         marca: g.marca ?? '',
+        marcaCorHex: g.marcaCorHex ?? null,
         dataInicio: g.dataInicio ?? ''
       }))
     }

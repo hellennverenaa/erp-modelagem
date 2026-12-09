@@ -112,6 +112,7 @@ describe('DashboardGerencialMetrics', () => {
           leadTimeHoras: 120,
           modelo: 'Modelo Integração Esportiva Pro',
           marca: 'Nike',
+          marcaCorHex: '#ef4444',
           dataInicio: '2026-11-28T10:00:00Z',
         },
         {
@@ -120,6 +121,7 @@ describe('DashboardGerencialMetrics', () => {
           leadTimeHoras: 9000,
           modelo: 'Fila Kr6 Speed Edition Modelo Nome Longo Completo',
           marca: 'Fila',
+          marcaCorHex: '#2563eb',
           dataInicio: '2026-11-01T08:00:00Z',
         },
         {
@@ -128,6 +130,7 @@ describe('DashboardGerencialMetrics', () => {
           leadTimeHoras: 0,
           modelo: 'Classic Trail Zero',
           marca: 'Outra',
+          marcaCorHex: null,
           dataInicio: '2026-11-25T14:30:00Z',
         },
       ],
@@ -205,13 +208,29 @@ describe('DashboardGerencialMetrics', () => {
     expect(botoesColunas.length).toBe(3)
 
     // Cada coluna vertical possui o ícone do tênis e o nome do modelo com line-clamp-2
-    const shoeIcons = container.querySelectorAll('ul[aria-label="Lead time por modelo"] .leadtime-shoe-icon')
+    const shoeIcons = container.querySelectorAll('ul[aria-label="Lead time por modelo"] .leadtime-shoe-icon') as NodeListOf<HTMLElement>
     expect(shoeIcons.length).toBe(3)
+    expect(shoeIcons[0]?.style.color).toBe('#ef4444')
+    expect(shoeIcons[1]?.style.color).toBe('#2563eb')
+    expect(shoeIcons[2]?.style.color).toBe('#64748b')
     expect(botoesColunas[0]?.querySelector('p.line-clamp-2')).not.toBeNull()
+
+    // Legenda superior reflete dinamicamente as marcas retornadas no gráfico
+    const legendaContainer = container.querySelector('[aria-label="Legenda por marca"]')
+    expect(legendaContainer?.textContent).toContain('Nike')
+    expect(legendaContainer?.textContent).toContain('Fila')
+    expect(legendaContainer?.textContent).toContain('Outra')
+    const legendaSwatches = legendaContainer?.querySelectorAll('span.rounded-sm') as NodeListOf<HTMLElement>
+    expect(legendaSwatches[0]?.style.backgroundColor).toBe('#ef4444')
+    expect(legendaSwatches[1]?.style.backgroundColor).toBe('#2563eb')
+    expect(legendaSwatches[2]?.style.backgroundColor).toBe('#64748b')
 
     // Escala suavizada mantém barra de 120h visível (>= 12%) mesmo diante do outlier de 9.000h
     const barras = container.querySelectorAll('ul[aria-label="Lead time por modelo"] .leadtime-bar') as NodeListOf<HTMLElement>
     expect(barras.length).toBe(3)
+    expect(barras[0]?.style.background).toContain('#ef4444')
+    expect(barras[1]?.style.background).toContain('#2563eb')
+    expect(barras[2]?.style.background).toContain('#64748b')
     const altura120h = Number.parseFloat(barras[0]?.style.height || '0')
     const altura9000h = Number.parseFloat(barras[1]?.style.height || '0')
     const altura0h = Number.parseFloat(barras[2]?.style.height || '0')

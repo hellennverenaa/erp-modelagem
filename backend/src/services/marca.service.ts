@@ -28,12 +28,28 @@ export class MarcaServiceError extends Error {
 }
 
 export class MarcaService {
+  private static readonly HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+
   public static normalizarNome(nome: string): string {
     return nome.trim().replace(/\s+/g, ' ');
   }
 
   public static nomesIguais(a: string, b: string): boolean {
     return this.normalizarNome(a).toLocaleLowerCase('pt-BR') === this.normalizarNome(b).toLocaleLowerCase('pt-BR');
+  }
+
+  public static normalizarCorHex(corHex?: string | null): string | null {
+    if (corHex === undefined || corHex === null) return null;
+    const trimmed = corHex.trim();
+    if (trimmed === '') return null;
+    if (!this.HEX_COLOR_REGEX.test(trimmed)) {
+      throw new MarcaServiceError(
+        'Informe uma cor hexadecimal válida no formato #RRGGBB.',
+        400,
+        'MARCA_INVALID_COLOR',
+      );
+    }
+    return trimmed.toLowerCase();
   }
 
   /**
@@ -54,8 +70,10 @@ export class MarcaService {
     nomeRaw: string,
     plantaId: string,
     auditoria?: ContextoAuditoria,
+    corHexRaw?: string | null,
   ): Promise<Marca> {
     const nome = this.normalizarNome(nomeRaw);
+    const corHex = this.normalizarCorHex(corHexRaw);
     return await AppDataSource.transaction(async (manager) => {
       const marcaRepo = manager.getRepository(Marca);
       const existentes = await marcaRepo.find({
@@ -67,7 +85,7 @@ export class MarcaService {
         throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
       }
 
-      const marca = marcaRepo.create({ nome, plantaId, ativo: true });
+      const marca = marcaRepo.create({ nome, plantaId, corHex, ativo: true });
       let salva: Marca;
       try {
         salva = await marcaRepo.save(marca);
@@ -89,6 +107,7 @@ export class MarcaService {
         dadosAnteriores: null,
         dadosNovos: {
           nome: salva.nome,
+          corHex: salva.corHex ?? null,
           ativo: salva.ativo,
           descricao: `Marca "${salva.nome}" cadastrada.`,
         },
@@ -98,11 +117,11 @@ export class MarcaService {
   }
 
   /**
-   * Atualiza dados de uma marca existente (nome ou ativação) dentro da unidade.
+   * Atualiza dados de uma marca existente (nome, cor ou ativação) dentro da unidade.
    */
   public static async atualizarMarca(
     id: string,
-    dados: { nome?: string; ativo?: boolean },
+    dados: { nome?: string; ativo?: boolean; corHex?: string | null },
     plantaId: string,
     auditoria?: ContextoAuditoria,
   ): Promise<Marca> {
@@ -113,7 +132,11 @@ export class MarcaService {
         throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
       }
 
-      const dadosAnteriores = { nome: marca.nome, ativo: marca.ativo };
+      const dadosAnteriores = {
+        nome: marca.nome,
+        corHex: marca.corHex ?? null,
+        ativo: marca.ativo,
+      };
 
       if (dados.nome !== undefined) {
         const nome = this.normalizarNome(dados.nome);
@@ -127,11 +150,19 @@ export class MarcaService {
         marca.nome = nome;
       }
 
+      if (dados.corHex !== undefined) {
+        marca.corHex = this.normalizarCorHex(dados.corHex);
+      }
+
       if (dados.ativo !== undefined) {
         marca.ativo = dados.ativo;
       }
 
-      const dadosNovos = { nome: marca.nome, ativo: marca.ativo };
+      const dadosNovos = {
+        nome: marca.nome,
+        corHex: marca.corHex ?? null,
+        ativo: marca.ativo,
+      };
 
       let salva: Marca;
       try {

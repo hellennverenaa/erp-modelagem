@@ -8,6 +8,7 @@ import type {
   SetorItem,
 } from '../../api/configuracoes-sistema.service'
 import { initSlaDraft, type UnidadeSla } from '../../composables/useConfiguracoesSistema'
+import BrandColorPicker from '../common/BrandColorPicker.vue'
 
 export type ItemActionTarget =
   | { kind: 'planta'; item: PlantaItem }
@@ -29,7 +30,7 @@ const props = defineProps<{
   ) => Promise<{ ok: boolean; error?: string }>
   onSaveMarca: (
     marca: MarcaItem,
-    payload: { nome?: string; ativo?: boolean },
+    payload: { nome?: string; corHex?: string | null; ativo?: boolean },
   ) => Promise<{ ok: boolean; error?: string }>
   onDeleteMarca: (marca: MarcaItem) => Promise<{ ok: boolean; error?: string }>
   onSaveOpcao: (
@@ -56,6 +57,7 @@ const setorSlaValor = ref(8)
 const setorSlaUnidade = ref<UnidadeSla>('h')
 
 const marcaNome = ref('')
+const marcaCorHex = ref<string | null>(null)
 
 const opcaoLabel = ref('')
 const opcaoOrdem = ref(0)
@@ -78,6 +80,7 @@ watch(
       setorSlaUnidade.value = draft.unidade
     } else if (t.kind === 'marca') {
       marcaNome.value = t.item.nome
+      marcaCorHex.value = t.item.corHex ?? null
     } else if (t.kind === 'opcao') {
       opcaoLabel.value = t.item.label
       opcaoOrdem.value = t.item.ordem
@@ -157,7 +160,10 @@ async function salvarAlteracoes() {
       errorMsg.value = 'Informe o nome da marca.'
       return
     }
-    const res = await props.onSaveMarca(props.target.item, { nome })
+    const res = await props.onSaveMarca(props.target.item, {
+      nome,
+      corHex: marcaCorHex.value,
+    })
     if (res.ok) emit('close')
     else errorMsg.value = res.error || 'Erro ao salvar marca.'
     return
@@ -430,6 +436,14 @@ async function executarExclusao() {
                     maxlength="100"
                     class="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600"
                     :disabled="!podeEditar || busy"
+                  />
+                </div>
+                <div class="flex flex-col gap-1.5">
+                  <span class="text-xs font-semibold text-slate-700">Cor no Dashboard</span>
+                  <BrandColorPicker
+                    v-model="marcaCorHex"
+                    :disabled="!podeEditar || busy"
+                    id-prefix="modal-marca-cor"
                   />
                 </div>
               </template>

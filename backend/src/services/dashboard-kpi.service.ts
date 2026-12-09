@@ -183,7 +183,8 @@ export class DashboardKpiService {
           o.data_inicio,
           o.permitir_avanco_parcial,
           m.nome AS modelo_nome,
-          ma.nome AS marca_nome
+          ma.nome AS marca_nome,
+          ma.cor_hex AS marca_cor_hex
         FROM ordens_teste o
         LEFT JOIN modelos m ON m.id = o.modelo_id
         LEFT JOIN marcas ma ON ma.id = m.marca_id
@@ -197,6 +198,7 @@ export class DashboardKpiService {
           o.data_inicio,
           COALESCE(o.modelo_nome, 'N/A') AS modelo,
           COALESCE(o.marca_nome, 'N/A') AS marca,
+          o.marca_cor_hex,
           CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END AS tipo_lote,
           CASE
             WHEN o.permitir_avanco_parcial THEN
@@ -223,6 +225,7 @@ export class DashboardKpiService {
           o.permitir_avanco_parcial,
           o.modelo_nome,
           o.marca_nome,
+          o.marca_cor_hex,
           CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END
       ),
       resumo_wip AS (
@@ -249,6 +252,7 @@ export class DashboardKpiService {
           ROUND((total_min / 60.0)::numeric, 2)::float AS lead_time_horas,
           modelo,
           marca,
+          marca_cor_hex,
           data_inicio
         FROM lead_time_por_lote
         WHERE tipo_lote = 'LOTE_PRINCIPAL'
@@ -261,6 +265,7 @@ export class DashboardKpiService {
           lead_time_horas AS "leadTimeHoras",
           modelo,
           marca,
+          marca_cor_hex AS "marcaCorHex",
           data_inicio AS "dataInicio"
         FROM lp_mais_recente_por_modelo
         ORDER BY lead_time_horas DESC, data_inicio DESC

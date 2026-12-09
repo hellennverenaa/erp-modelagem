@@ -253,7 +253,7 @@ describe('ConfiguracoesSistemaView', () => {
       if (url === '/configuracoes/historico') return Promise.resolve({ data: [] })
       if (url === '/admin/marcas/gerenciamento') {
         return Promise.resolve({
-          data: [{ id: 'm1', nome: 'Marca Alpha', ativo: true }],
+          data: [{ id: 'm1', nome: 'Marca Alpha', corHex: '#0f766e', ativo: true }],
         })
       }
       return Promise.resolve({ data: [] })
@@ -597,10 +597,13 @@ describe('ConfiguracoesSistemaView', () => {
     expect(container.textContent).toContain('Marca Alpha')
 
     const marcaRow = container.querySelector('table.data-table tbody tr') as HTMLTableRowElement
+    const marcaDot = marcaRow.querySelector('span.rounded-full') as HTMLElement | null
+    expect(marcaDot?.style.backgroundColor).toBe('#0f766e')
     marcaRow.click()
     await flushPromises()
     const marcaModal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Marca"]')
     expect(marcaModal).toBeTruthy()
+    expect(marcaModal!.querySelector('input[type="color"]')).toBeTruthy()
 
     apiDeleteMock.mockRejectedValueOnce({
       response: { status: 409, data: { error: 'Existem 2 modelos ativos usando esta marca.' } },

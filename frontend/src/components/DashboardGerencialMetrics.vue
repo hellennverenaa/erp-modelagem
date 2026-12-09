@@ -84,6 +84,7 @@ const safeGrafico = computed<LeadTimeItem[]>(() => {
       leadTimeHoras: toSafeNonNegative(item?.leadTimeHoras),
       modelo: String(item?.modelo ?? ''),
       marca: String(item?.marca ?? ''),
+      marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
       dataInicio: String(item?.dataInicio ?? '')
     }))
 })
@@ -170,8 +171,8 @@ const leadTimeChartItems = computed(() => {
       item,
       index,
       altura,
-      cor: corMarca(item.marca),
-      gradiente: gradienteMarca(item.marca)
+      cor: resolverCorMarca(item.marcaCorHex),
+      gradiente: gradienteMarcaCor(item.marcaCorHex)
     }
   })
 })
@@ -233,11 +234,39 @@ function clearHoveredPoint(index: number) {
   }
 }
 
-const legendasMarcas = [
-  { label: 'Nike', cor: '#DC2626' },
-  { label: 'Fila', cor: '#2563EB' },
-  { label: 'Outras marcas', cor: '#64748B' }
-] as const
+const FALLBACK_MARCA_COR = '#64748b'
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/
+
+function resolverCorMarca(corHex: string | null | undefined): string {
+  const normalized = (corHex ?? '').trim()
+  return HEX_COLOR_REGEX.test(normalized) ? normalized.toLowerCase() : FALLBACK_MARCA_COR
+}
+
+function escurecerHex(hex: string, fator = 0.22): string {
+  const clean = hex.replace('#', '')
+  const r = Math.max(0, Math.round(Number.parseInt(clean.slice(0, 2), 16) * (1 - fator)))
+  const g = Math.max(0, Math.round(Number.parseInt(clean.slice(2, 4), 16) * (1 - fator)))
+  const b = Math.max(0, Math.round(Number.parseInt(clean.slice(4, 6), 16) * (1 - fator)))
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`
+}
+
+function gradienteMarcaCor(corHex: string | null | undefined): string {
+  const base = resolverCorMarca(corHex)
+  const escura = escurecerHex(base)
+  return `linear-gradient(180deg, ${base} 0%, ${escura} 100%)`
+}
+
+const legendasMarcas = computed(() => {
+  const seen = new Map<string, { label: string; cor: string }>()
+  for (const item of safeGrafico.value) {
+    const label = item.marca?.trim() || 'Sem marca'
+    const key = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
+    if (!seen.has(key)) {
+      seen.set(key, { label, cor: resolverCorMarca(item.marcaCorHex) })
+    }
+  }
+  return Array.from(seen.values())
+})
 
 const fpySemDados = computed(() => safeKpiC.value.fpyGlobal === null && safeKpiC.value.totalInspecoes === 0)
 
@@ -250,20 +279,6 @@ function larguraLeadTime(value: number | null | undefined) {
 
 function rotuloLeadTime(value: number | null | undefined) {
   return leadTimeNumberFormatter.format(toSafeNonNegative(value)) + 'h'
-}
-
-function corMarca(marca: string | null | undefined) {
-  const nome = (marca ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
-  if (nome.includes('NIKE')) return '#DC2626'
-  if (nome.includes('FILA')) return '#2563EB'
-  return '#64748B'
-}
-
-function gradienteMarca(marca: string | null | undefined) {
-  const nome = (marca ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
-  if (nome.includes('NIKE')) return 'linear-gradient(180deg, #EF4444 0%, #B91C1C 100%)'
-  if (nome.includes('FILA')) return 'linear-gradient(180deg, #3B82F6 0%, #1D4ED8 100%)'
-  return 'linear-gradient(180deg, #64748B 0%, #475569 100%)'
 }
 
 function rotuloTipoLote(tipoLote: string | null | undefined) {
@@ -506,7 +521,11 @@ function classeGravidade(gravidade: string | null | undefined) {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <div class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3 py-1.5" aria-label="Legenda por marca">
+          <div
+            v-if="legendasMarcas.length > 0"
+            class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3 py-1.5"
+            aria-label="Legenda por marca"
+          >
             <span
               v-for="legenda in legendasMarcas"
               :key="legenda.label"
@@ -628,7 +647,7 @@ function classeGravidade(gravidade: string | null | undefined) {
             v-if="activeLeadTime.marca"
             class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600"
           >
-            <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: corMarca(activeLeadTime.marca) }" aria-hidden="true"></span>
+            <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: resolverCorMarca(activeLeadTime.marcaCorHex) }" aria-hidden="true"></span>
             {{ activeLeadTime.marca }}
           </span>
           <span class="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">

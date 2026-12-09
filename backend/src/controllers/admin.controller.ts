@@ -618,11 +618,16 @@ export class AdminController {
         createMarcaBodySchema.parse(req.body ?? {});
 
       return res.status(201).json(
-        await MarcaService.criarMarca(body.nome, plantaId, {
-          usuarioId: req.user?.userId ?? null,
+        await MarcaService.criarMarca(
+          body.nome,
           plantaId,
-          ipAddress: req.ip || req.socket.remoteAddress || null,
-        }),
+          {
+            usuarioId: req.user?.userId ?? null,
+            plantaId,
+            ipAddress: req.ip || req.socket.remoteAddress || null,
+          },
+          body.corHex,
+        ),
       );
     } catch (error: any) {
       if (error instanceof PlantaScopeError) {

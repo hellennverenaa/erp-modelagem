@@ -981,7 +981,7 @@ export function useConfiguracoesSistema() {
 
   async function salvarMarca(
     marca: MarcaItem,
-    payload: { nome?: string; ativo?: boolean },
+    payload: { nome?: string; corHex?: string | null; ativo?: boolean },
   ): Promise<{ ok: boolean; error?: string }> {
     if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar marcas.' }
     mutatingMarcaId.value = marca.id

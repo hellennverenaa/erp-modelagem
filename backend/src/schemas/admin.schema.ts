@@ -154,6 +154,25 @@ export const atualizarTransicaoBodySchema = z
     { message: 'Informe ao menos um campo da transição para atualizar.' },
   );
 
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+
+const corHexSchema = z.preprocess(
+  (val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      return trimmed === '' ? null : trimmed.toLowerCase();
+    }
+    return val;
+  },
+  z
+    .string()
+    .regex(HEX_COLOR_REGEX, 'Informe uma cor hexadecimal válida no formato #RRGGBB.')
+    .nullable()
+    .optional(),
+);
+
 export const createMarcaBodySchema = z
   .object({
     nome: z
@@ -161,6 +180,7 @@ export const createMarcaBodySchema = z
       .trim()
       .min(1, 'O nome da marca é obrigatório.')
       .max(100, 'O nome da marca deve ter no máximo 100 caracteres.'),
+    corHex: corHexSchema,
   })
   .strict();
 
@@ -173,10 +193,11 @@ export const updateMarcaBodySchema = z
       .max(100, 'O nome da marca deve ter no máximo 100 caracteres.')
       .optional(),
     ativo: z.boolean().optional(),
+    corHex: corHexSchema,
   })
   .strict()
-  .refine((data) => data.nome !== undefined || data.ativo !== undefined, {
-    message: 'Informe o nome ou o status da marca para atualizar.',
+  .refine((data) => data.nome !== undefined || data.ativo !== undefined || data.corHex !== undefined, {
+    message: 'Informe o nome, a cor ou o status da marca para atualizar.',
   });
 
 export const createModeloRascunhoBodySchema = z

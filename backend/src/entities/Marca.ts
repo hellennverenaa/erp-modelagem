@@ -31,6 +31,9 @@ export class Marca {
   @Column({ name: 'logo_url', type: 'varchar', length: 255, nullable: true })
   logoUrl: string | null;
 
+  @Column({ name: 'cor_hex', type: 'varchar', length: 7, nullable: true })
+  corHex: string | null;
+
   @Column({ type: 'boolean', default: true })
   ativo: boolean;
 

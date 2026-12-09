@@ -74,11 +74,17 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
     });
 
-    it('deve cadastrar nova marca quando nome for inédito e gravar AuditLog', async () => {
+    it('deve cadastrar nova marca com corHex normalizada e gravar AuditLog', async () => {
       mockMarcaRepo.find.mockResolvedValueOnce([{ id: 'm-1', nome: 'NIKE' }]);
 
-      const nova = await MarcaService.criarMarca('Adidas', 'planta-1', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
+      const nova = await MarcaService.criarMarca(
+        'Adidas',
+        'planta-1',
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
+        '#0F766E',
+      );
       expect(nova.nome).toBe('Adidas');
+      expect(nova.corHex).toBe('#0f766e');
       expect(nova.ativo).toBe(true);
       expect(mockAuditRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -86,8 +92,17 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
           entidadeTipo: 'marcas',
           entidadeId: 'marca-id',
           usuarioId: 'usr-admin',
+          dadosNovos: expect.objectContaining({
+            corHex: '#0f766e',
+          }),
         }),
       );
+    });
+
+    it('deve rejeitar corHex inválida com 400 MARCA_INVALID_COLOR', async () => {
+      await expect(MarcaService.criarMarca('Adidas', 'planta-1', undefined, 'azul'))
+        .rejects
+        .toThrow(new MarcaServiceError('Informe uma cor hexadecimal válida no formato #RRGGBB.', 400, 'MARCA_INVALID_COLOR'));
     });
 
     it('deve converter erro 23505 do PostgreSQL em 409 MARCA_DUPLICATE_NAME dentro da transação', async () => {
@@ -119,6 +134,30 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
       await expect(MarcaService.atualizarMarca('m-1', { nome: 'Olympikus' }, 'planta-1'))
         .rejects
         .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
+    });
+
+    it('deve atualizar corHex da marca e permitir limpar para null', async () => {
+      mockMarcaRepo.findOne.mockResolvedValueOnce({ id: 'm-1', nome: 'Fila', corHex: '#2563eb', ativo: true });
+
+      const atualizada = await MarcaService.atualizarMarca(
+        'm-1',
+        { corHex: '#D97706' },
+        'planta-1',
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
+      );
+
+      expect(atualizada.corHex).toBe('#d97706');
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'MARCA_ATUALIZADA',
+          dadosAnteriores: expect.objectContaining({ corHex: '#2563eb' }),
+          dadosNovos: expect.objectContaining({ corHex: '#d97706' }),
+        }),
+      );
+
+      mockMarcaRepo.findOne.mockResolvedValueOnce({ id: 'm-1', nome: 'Fila', corHex: '#d97706', ativo: true });
+      const limpa = await MarcaService.atualizarMarca('m-1', { corHex: null }, 'planta-1');
+      expect(limpa.corHex).toBeNull();
     });
 
     it('deve inativar marca existente e gravar AuditLog MARCA_INATIVADA', async () => {

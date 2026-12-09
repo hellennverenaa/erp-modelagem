@@ -434,7 +434,17 @@ function abrirOpcaoModal(opcao: ConfigOpcaoItem) {
                 @click="abrirMarcaModal(marca)"
                 @keydown.enter.prevent="abrirMarcaModal(marca)"
               >
-                <td class="font-medium text-slate-900">{{ marca.nome }}</td>
+                <td class="font-medium text-slate-900">
+                  <span class="inline-flex items-center gap-2">
+                    <span
+                      class="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-900/15"
+                      :style="{ backgroundColor: marca.corHex || '#64748b' }"
+                      :title="marca.corHex ? `Cor: ${marca.corHex}` : 'Cor padrão (#64748b)'"
+                      aria-hidden="true"
+                    />
+                    <span>{{ marca.nome }}</span>
+                  </span>
+                </td>
                 <td style="text-align: center;">
                   <span class="neutral-badge" :class="{ 'is-muted': !marca.ativo }">
                     {{ marca.ativo ? 'Ativa' : 'Inativa' }}

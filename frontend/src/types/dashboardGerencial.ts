@@ -4,6 +4,7 @@ export interface LeadTimeItem {
   leadTimeHoras: number
   modelo: string
   marca: string
+  marcaCorHex?: string | null
   dataInicio: string
 }
 

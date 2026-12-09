@@ -99,6 +99,7 @@ export interface SetorItem {
 export interface MarcaItem {
   id: string
   nome: string
+  corHex?: string | null
   ativo: boolean
 }
 
@@ -269,7 +270,7 @@ export const configuracoesSistemaService = {
 
   async atualizarMarca(
     id: string,
-    payload: { nome?: string; ativo?: boolean }
+    payload: { nome?: string; corHex?: string | null; ativo?: boolean }
   ): Promise<MarcaItem> {
     const { data } = await api.patch<MarcaItem>(
       `/admin/marcas/${encodeURIComponent(id)}`,

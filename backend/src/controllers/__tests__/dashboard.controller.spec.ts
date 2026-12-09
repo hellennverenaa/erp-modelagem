@@ -89,6 +89,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
             leadTimeHoras: 2,
             modelo: 'Sneaker Pro',
             marca: 'Dass Footwear',
+            marcaCorHex: '#0f766e',
             dataInicio: '2026-11-01T10:00:00.000Z',
           },
         ],

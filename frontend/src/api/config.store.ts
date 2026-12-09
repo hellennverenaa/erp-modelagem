@@ -14,6 +14,7 @@ export interface Planta {
 export interface Marca {
   id: string
   nome: string
+  corHex?: string | null
   ativo?: boolean
 }
 

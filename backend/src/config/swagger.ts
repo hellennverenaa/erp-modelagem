@@ -279,6 +279,7 @@ API REST para rastreamento de testes de produção calçadista.
           required: ['nome'],
           properties: {
             nome: { type: 'string', minLength: 1, maxLength: 100, example: 'Fila' },
+            corHex: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', nullable: true, example: '#2563eb' },
           },
         },
         AdminUpdateMarcaInput: {
@@ -286,6 +287,7 @@ API REST para rastreamento de testes de produção calçadista.
           additionalProperties: false,
           properties: {
             nome: { type: 'string', minLength: 1, maxLength: 100 },
+            corHex: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', nullable: true, example: '#2563eb' },
             ativo: { type: 'boolean' },
           },
         },

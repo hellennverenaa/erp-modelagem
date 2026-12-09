@@ -4,10 +4,12 @@ import { Loader2, Plus, RefreshCw, X } from '@lucide/vue'
 import api from '../api/axios'
 import { configStore } from '../api/config.store'
 import ConfirmModal from './common/ConfirmModal.vue'
+import BrandColorPicker from './common/BrandColorPicker.vue'
 
 interface Marca {
   id: string
   nome: string
+  corHex?: string | null
   ativo: boolean
 }
 
@@ -20,11 +22,13 @@ const emit = defineEmits<{
 
 const marcas = ref<Marca[]>([])
 const nome = ref('')
+const corHex = ref<string | null>(null)
 const loading = ref(true)
 const saving = ref(false)
 const updatingId = ref<string | null>(null)
 const editingId = ref<string | null>(null)
 const editingNome = ref('')
+const editingCorHex = ref<string | null>(null)
 const errorMessage = ref('')
 const marcaParaExcluir = ref<Marca | null>(null)
 
@@ -51,8 +55,12 @@ async function cadastrarMarca() {
   saving.value = true
   errorMessage.value = ''
   try {
-    const { data } = await api.post<Marca>('/admin/marcas', { nome: nomeNormalizado })
+    const { data } = await api.post<Marca>('/admin/marcas', {
+      nome: nomeNormalizado,
+      corHex: corHex.value,
+    })
     nome.value = ''
+    corHex.value = null
     configStore.invalidateMarcas()
     await carregarMarcas()
     emit('created', data)
@@ -83,12 +91,14 @@ async function alternarStatus(marca: Marca) {
 function iniciarEdicao(marca: Marca) {
   editingId.value = marca.id
   editingNome.value = marca.nome
+  editingCorHex.value = marca.corHex ?? null
   errorMessage.value = ''
 }
 
 function cancelarEdicao() {
   editingId.value = null
   editingNome.value = ''
+  editingCorHex.value = null
 }
 
 async function salvarNome(marca: Marca) {
@@ -98,7 +108,10 @@ async function salvarNome(marca: Marca) {
   updatingId.value = marca.id
   errorMessage.value = ''
   try {
-    const { data } = await api.patch<Marca>(`/admin/marcas/${marca.id}`, { nome: nomeNormalizado })
+    const { data } = await api.patch<Marca>(`/admin/marcas/${marca.id}`, {
+      nome: nomeNormalizado,
+      corHex: editingCorHex.value,
+    })
     cancelarEdicao()
     configStore.invalidateMarcas()
     await carregarMarcas()
@@ -181,6 +194,10 @@ onMounted(carregarMarcas)
                 <span>{{ saving ? 'Salvando...' : 'Cadastrar' }}</span>
               </button>
             </div>
+            <div class="brand-color-row">
+              <span class="brand-color-label">Cor no dashboard</span>
+              <BrandColorPicker v-model="corHex" :disabled="saving" id-prefix="brand-create-color" />
+            </div>
           </form>
 
           <p v-if="errorMessage" class="brand-error" role="alert">{{ errorMessage }}</p>
@@ -200,26 +217,41 @@ onMounted(carregarMarcas)
           <ul v-else class="brand-list">
             <li v-for="marca in marcas" :key="marca.id" class="brand-row">
               <template v-if="editingId === marca.id">
-                <input
-                  v-model="editingNome"
-                  class="brand-edit-input"
-                  type="text"
-                  maxlength="100"
-                  :aria-label="`Novo nome para ${marca.nome}`"
-                />
-                <button
-                  type="button"
-                  class="brand-toggle"
-                  :disabled="updatingId !== null || !editingNome.trim()"
-                  @click="salvarNome(marca)"
-                >
-                  {{ updatingId === marca.id ? 'Salvando...' : 'Salvar' }}
-                </button>
-                <button type="button" class="brand-text-button" :disabled="updatingId !== null" @click="cancelarEdicao">
-                  Cancelar
-                </button>
+                <div class="brand-edit-stack">
+                  <div class="brand-edit-top">
+                    <input
+                      v-model="editingNome"
+                      class="brand-edit-input"
+                      type="text"
+                      maxlength="100"
+                      :aria-label="`Novo nome para ${marca.nome}`"
+                    />
+                    <button
+                      type="button"
+                      class="brand-toggle"
+                      :disabled="updatingId !== null || !editingNome.trim()"
+                      @click="salvarNome(marca)"
+                    >
+                      {{ updatingId === marca.id ? 'Salvando...' : 'Salvar' }}
+                    </button>
+                    <button type="button" class="brand-text-button" :disabled="updatingId !== null" @click="cancelarEdicao">
+                      Cancelar
+                    </button>
+                  </div>
+                  <BrandColorPicker
+                    v-model="editingCorHex"
+                    :disabled="updatingId !== null"
+                    :id-prefix="`brand-edit-color-${marca.id}`"
+                  />
+                </div>
               </template>
               <template v-else>
+                <span
+                  class="brand-color-dot"
+                  :style="{ backgroundColor: marca.corHex || '#64748b' }"
+                  :title="marca.corHex ? `Cor: ${marca.corHex}` : 'Cor padrão (#64748b)'"
+                  aria-hidden="true"
+                />
                 <span class="brand-name">{{ marca.nome }}</span>
                 <span class="brand-status" :class="marca.ativo ? 'is-active' : 'is-inactive'">
                   {{ marca.ativo ? 'Ativa' : 'Inativa' }}
@@ -326,6 +358,11 @@ onMounted(carregarMarcas)
 .brand-list { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
 .brand-row { display: flex; align-items: center; gap: 0.65rem; padding: 0.65rem 0.75rem; border: 1px solid #e2e8f0; border-radius: 0.5rem; }
 .brand-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.85rem; font-weight: 650; }
+.brand-color-dot { width: 0.65rem; height: 0.65rem; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.15); flex-shrink: 0; }
+.brand-color-row { display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem; }
+.brand-color-label { font-size: 0.75rem; font-weight: 600; color: #475569; }
+.brand-edit-stack { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
+.brand-edit-top { display: flex; align-items: center; gap: 0.5rem; width: 100%; }
 .brand-edit-input { min-width: 0; flex: 1; padding: 0.4rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 0.4rem; color: #0f172a; font: inherit; font-size: 0.82rem; }
 .brand-text-button { padding: 0.25rem 0.15rem; border: 0; background: transparent; color: #475569; font: inherit; font-size: 0.72rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .brand-text-button:hover { color: #0f172a; text-decoration: underline; }
