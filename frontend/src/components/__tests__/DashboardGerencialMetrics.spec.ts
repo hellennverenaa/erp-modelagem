@@ -147,6 +147,8 @@ describe('DashboardGerencialMetrics', () => {
         plantaId: 'p-1',
         planta: 'Planta Sul',
         reportadoPor: 'Maria',
+        interrompeSla: true,
+        pecasAfetadas: [{ id: 'p-1', numero: '010', nome: 'GÁSPEA' }],
         totalFotos: 2,
         fotos: ['uploads/foto1.jpg', 'uploads/foto2.jpg'],
       },
@@ -243,8 +245,10 @@ describe('DashboardGerencialMetrics', () => {
     expect(footerSelecionado?.textContent).toContain('OP-002')
     expect(footerSelecionado?.textContent).toContain('Fila Kr6 Speed Edition Modelo Nome Longo Completo')
 
-    // Saúde operacional: badge de gravidade, setor/planta, data e galeria
+    // Saúde operacional: badge de gravidade, SLA Pausado, peças afetadas, setor/planta, data e galeria
     expect(container.textContent).toContain('CRITICA')
+    expect(container.textContent).toContain('SLA Pausado')
+    expect(container.textContent).toContain('010 - GÁSPEA')
     expect(container.textContent).toContain('Costura · Planta Sul')
     expect(container.textContent).toContain('30/11/26')
 

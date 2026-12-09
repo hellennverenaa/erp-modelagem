@@ -14,6 +14,13 @@ export interface KpiAData {
   grafico: LeadTimeItem[]
 }
 
+export interface PecaAfetadaGargalo {
+  id: string
+  nome: string
+  numero?: string | null
+  setorCorte?: string | null
+}
+
 export interface GargaloItem {
   id: string
   titulo: string
@@ -27,6 +34,8 @@ export interface GargaloItem {
   plantaId: string | null
   planta: string
   reportadoPor: string
+  interrompeSla?: boolean
+  pecasAfetadas?: PecaAfetadaGargalo[]
   totalFotos: number
   fotos: string[]
 }

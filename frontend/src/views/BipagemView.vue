@@ -146,6 +146,7 @@ let toastTimeout: any = null
 
 const showOcorrenciaModal = ref(false)
 const loadingOcorrencia = ref(false)
+const ocorrenciaError = ref('')
 const pecasOcorrencia = ref<PecaOcorrenciaOption[]>([])
 const loadingPecasOcorrencia = ref(false)
 const filtradoPorSetorCorte = ref(false)
@@ -287,6 +288,7 @@ function abrirModalOcorrencia() {
     return
   }
 
+  ocorrenciaError.value = ''
   ocorrenciaForm.ordemTesteId = ordemAtiva.value.id
   ocorrenciaForm.setorId = selecionouSetorId.value
   ocorrenciaForm.titulo = ''
@@ -295,20 +297,22 @@ function abrirModalOcorrencia() {
   ocorrenciaForm.gravidade = 'MEDIA'
   ocorrenciaForm.interrompeSla = false
   ocorrenciaForm.pecasAfetadasIds = []
-  fotoFile.value = null
-  fotoPreview.value = null
+  removerFoto()
   showOcorrenciaModal.value = true
 
   void carregarPecasContextoOcorrencia(ordemAtiva.value.id, selecionouSetorId.value)
 }
 
 function atualizarOcorrenciaForm(novoForm: OcorrenciaFormModel) {
+  ocorrenciaError.value = ''
   Object.assign(ocorrenciaForm, novoForm)
 }
 
 function fecharModalOcorrencia() {
   pecasContextoAbortController?.abort()
   pecasContextoAbortController = null
+  ocorrenciaError.value = ''
+  removerFoto()
   showOcorrenciaModal.value = false
 }
 
@@ -316,41 +320,92 @@ function aoSelecionarFoto(event: Event) {
   const target = event.target as HTMLInputElement
   if (target.files && target.files[0]) {
     const file = target.files[0]
+    if (fotoPreview.value?.startsWith('blob:')) {
+      URL.revokeObjectURL(fotoPreview.value)
+    }
     fotoFile.value = file
     fotoPreview.value = URL.createObjectURL(file)
   }
 }
 
 function removerFoto() {
+  if (fotoPreview.value?.startsWith('blob:')) {
+    URL.revokeObjectURL(fotoPreview.value)
+  }
   fotoFile.value = null
   fotoPreview.value = null
 }
 
 async function submeterOcorrencia() {
-  if (!podeBipar.value) return
-  if (!ordemAtiva.value) {
-    triggerToast('Nenhum lote ativo selecionado.', 'error')
+  if (loadingOcorrencia.value) return
+
+  ocorrenciaError.value = ''
+  if (!podeBipar.value) {
+    const msg = 'Seu perfil não tem permissão para registrar ocorrências.'
+    ocorrenciaError.value = msg
+    triggerToast(msg, 'error')
     return
   }
 
-  ocorrenciaForm.ordemTesteId = ordemAtiva.value.id
-  ocorrenciaForm.setorId = selecionouSetorId.value
-
-  if (!ocorrenciaForm.titulo.trim()) {
-    triggerToast('Informe o titulo da ocorrencia.', 'error')
-    return
-  }
-  if (!ocorrenciaForm.descricao.trim()) {
-    triggerToast('Informe a descricao detalhada.', 'error')
+  const ordemTesteId = ordemAtiva.value?.id || ocorrenciaForm.ordemTesteId
+  const setorId = selecionouSetorId.value || ocorrenciaForm.setorId
+  if (!ordemTesteId || !setorId) {
+    const msg = 'Nenhum lote ou setor ativo selecionado para registrar a ocorrência.'
+    ocorrenciaError.value = msg
+    triggerToast(msg, 'error')
     return
   }
 
-  // Interceptado para o fluxo RFID - Passo 8.3
-  acaoPendente.value = 'ocorrencia'
-  rfidCode.value = ''
-  rfidError.value = ''
-  showRfidModal.value = true
-  forcarFocoRfidInput()
+  ocorrenciaForm.ordemTesteId = ordemTesteId
+  ocorrenciaForm.setorId = setorId
+
+  const titulo = ocorrenciaForm.titulo.trim()
+  const descricao = ocorrenciaForm.descricao.trim()
+
+  if (titulo.length < 3) {
+    const msg = 'Informe um título com pelo menos 3 caracteres.'
+    ocorrenciaError.value = msg
+    triggerToast(msg, 'error')
+    return
+  }
+  if (descricao.length < 5) {
+    const msg = 'Informe uma descrição detalhada com pelo menos 5 caracteres.'
+    ocorrenciaError.value = msg
+    triggerToast(msg, 'error')
+    return
+  }
+
+  const formData = new FormData()
+  formData.append('ordemTesteId', ordemTesteId)
+  formData.append('setorId', setorId)
+  formData.append('titulo', titulo)
+  formData.append('descricao', descricao)
+  formData.append('tipoOcorrencia', ocorrenciaForm.tipoOcorrencia)
+  formData.append('gravidade', ocorrenciaForm.gravidade)
+  formData.append('interrompeSla', String(Boolean(ocorrenciaForm.interrompeSla)))
+  formData.append('pecasAfetadasIds', JSON.stringify([...(ocorrenciaForm.pecasAfetadasIds || [])]))
+  if (fotoFile.value) {
+    formData.append('file', fotoFile.value)
+  }
+
+  loadingOcorrencia.value = true
+  try {
+    await api.post('/ocorrencias', formData)
+    triggerToast('Ocorrência registrada com sucesso.', 'success')
+    fecharModalOcorrencia()
+    codigoTicketAtivo.value = null
+    await recarregarLotesAtivos().catch(() => undefined)
+  } catch (err: any) {
+    const errorData = err?.response?.data
+    const mensagem =
+      errorData?.detalhes?.[0]?.mensagem ||
+      errorData?.error ||
+      'Não foi possível registrar a ocorrência. Tente novamente.'
+    ocorrenciaError.value = mensagem
+    triggerToast(mensagem, 'error')
+  } finally {
+    loadingOcorrencia.value = false
+  }
 }
 
 async function processarLeituraRfid() {
@@ -370,42 +425,7 @@ async function processarLeituraRfid() {
 
     const acao = acaoPendente.value
 
-    if (acao === 'ocorrencia') {
-      loadingOcorrencia.value = true
-      try {
-        const resOcorrencia = await api.post('/ocorrencias', {
-          ordemTesteId: ocorrenciaForm.ordemTesteId,
-          setorId: selecionouSetorId.value,
-          titulo: ocorrenciaForm.titulo.trim(),
-          descricao: ocorrenciaForm.descricao.trim(),
-          tipoOcorrencia: ocorrenciaForm.tipoOcorrencia,
-          gravidade: ocorrenciaForm.gravidade,
-          interrompeSla: ocorrenciaForm.interrompeSla,
-          pecasAfetadasIds: [...ocorrenciaForm.pecasAfetadasIds],
-          codigoCrachao: cracha
-        })
-
-        const ocorrenciaId = resOcorrencia.data.id
-
-        if (fotoFile.value && ocorrenciaId) {
-          const formData = new FormData()
-          formData.append('file', fotoFile.value)
-          await api.post(`/ocorrencias/${ocorrenciaId}/anexos`, formData, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-          })
-        }
-
-        triggerToast('Ocorrência registrada com sucesso.', 'success')
-        showOcorrenciaModal.value = false
-        codigoTicketAtivo.value = null
-        fecharRfidModal()
-        
-        await recarregarLotesAtivos()
-      } finally {
-        loadingOcorrencia.value = false
-      }
-
-    } else if (acao === 'transferencia_parcial' || acao === 'transferencia_final') {
+    if (acao === 'transferencia_parcial' || acao === 'transferencia_final') {
       const declaracao = acao === 'transferencia_parcial' ? 'PARCIAL' : 'FINAL'
       const chaveIdempotencia = gerarUuidV4()
 
@@ -1113,6 +1133,7 @@ onMounted(async () => {
       :pecas-disponiveis="pecasOcorrencia"
       :loading-pecas="loadingPecasOcorrencia"
       :filtrado-por-setor-corte="filtradoPorSetorCorte"
+      :error-message="ocorrenciaError"
       @update:form="atualizarOcorrenciaForm"
       @close="fecharModalOcorrencia"
       @submit="submeterOcorrencia"
@@ -1504,7 +1525,7 @@ onMounted(async () => {
   padding: 1rem 1.25rem;
   border-radius: 0.75rem;
   box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
-  z-index: 9999;
+  z-index: 10100;
   max-width: 24rem;
   border-width: 1px;
   border-style: solid;

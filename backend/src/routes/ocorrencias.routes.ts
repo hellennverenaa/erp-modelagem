@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
+import { unlink } from 'node:fs/promises';
 import { OcorrenciasController } from '../controllers/ocorrencias.controller';
 import { upload } from '../middlewares/upload.middleware';
 import { exigirPermissao } from '../middlewares/rbac.middleware';
@@ -12,6 +13,41 @@ import {
 
 const router = Router();
 const ocorrenciasController = new OcorrenciasController();
+const validarCriarOcorrencia = validateRequest({ body: criarOcorrenciaBodySchema });
+
+const parseMultipartOcorrencia: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
+  if (!req.is('multipart/form-data')) {
+    next();
+    return;
+  }
+
+  upload.single('file')(req, res, (err: unknown) => {
+    if (err) {
+      const mensagem = err instanceof Error ? err.message : 'Falha no upload da evidência.';
+      res.status(400).json({ error: mensagem, code: 'FILE_UPLOAD_ERROR' });
+      return;
+    }
+    next();
+  });
+};
+
+const validarCriarOcorrenciaComLimpeza: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
+  await Promise.resolve(
+    validarCriarOcorrencia(req, res, (err?: unknown) => {
+      if (err) {
+        if (req.file?.path) {
+          void unlink(req.file.path).catch(() => undefined);
+        }
+        next(err);
+        return;
+      }
+      next();
+    }),
+  );
+  if (res.headersSent && req.file?.path) {
+    void unlink(req.file.path).catch(() => undefined);
+  }
+};
 
 router.get(
   '/pecas-contexto',
@@ -56,7 +92,8 @@ router.get(
 router.post(
   '/',
   exigirPermissao('EDITAR_TELA_BIPAGEM'),
-  validateRequest({ body: criarOcorrenciaBodySchema }),
+  parseMultipartOcorrencia,
+  validarCriarOcorrenciaComLimpeza,
   ocorrenciasController.createOcorrencia,
 );
 

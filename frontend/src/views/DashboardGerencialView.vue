@@ -630,12 +630,12 @@ onUnmounted(() => {
       />
 
       <!-- ══════════════════════════════════════════════════════════════ -->
-      <!-- MODAL · GALERIA DE FOTOS DO DESVIO (PADRÃO DARKROOM/STUDIO)    -->
+      <!-- MODAL · GALERIA DE FOTOS DO DESVIO (PALETA CLARA/AZUL-NEUTRO)  -->
       <!-- ══════════════════════════════════════════════════════════════ -->
       <Transition name="tc-modal-fade">
         <div
           v-if="modalGaleriaFotos"
-          class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6"
           @click.self="fecharGaleria"
         >
           <div
@@ -644,19 +644,19 @@ onUnmounted(() => {
             aria-modal="true"
             aria-labelledby="galeria-modal-titulo"
             tabindex="-1"
-            class="bg-slate-900 text-white rounded-3xl border border-slate-800 shadow-2xl max-w-5xl w-full overflow-hidden flex flex-col animate-scale-in focus:outline-none"
+            class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-xl max-w-4xl w-full overflow-hidden flex flex-col animate-scale-in focus:outline-none"
           >
             <!-- Header do Modal -->
-            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/90">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-white">
               <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-xl bg-slate-800 text-slate-200 flex items-center justify-center">
+                <div class="w-8 h-8 rounded-lg border border-blue-200 bg-blue-50 text-blue-600 flex items-center justify-center">
                   <ImageIcon :size="16" />
                 </div>
                 <div>
-                  <h3 id="galeria-modal-titulo" class="text-sm font-bold text-white">
+                  <h3 id="galeria-modal-titulo" class="text-sm font-bold text-slate-900">
                     Registro de Não Conformidade
                   </h3>
-                  <span class="text-[11px] tabular-nums text-slate-400">
+                  <span class="text-xs tabular-nums text-slate-500">
                     Foto {{ fotoIndexAtiva + 1 }} de {{ modalGaleriaFotos.length }}
                   </span>
                 </div>
@@ -664,7 +664,7 @@ onUnmounted(() => {
 
               <button
                 type="button"
-                class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-500/20 hover:text-rose-400 text-slate-400 flex items-center justify-center transition-all cursor-pointer"
+                class="w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
                 @click="fecharGaleria"
                 aria-label="Fechar galeria"
               >
@@ -672,43 +672,43 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <!-- Área Central da Foto (Darkroom Matte Black) -->
-            <div class="relative bg-black flex items-center justify-center min-h-[340px] max-h-[62vh] select-none overflow-hidden p-2">
+            <!-- Área Central da Foto -->
+            <div class="relative bg-slate-100/80 flex items-center justify-center min-h-[340px] max-h-[62vh] select-none overflow-hidden p-4">
               <img
                 :src="getFotoUrl(modalGaleriaFotos[fotoIndexAtiva])"
                 alt="Foto do desvio de qualidade"
-                class="max-w-full max-h-[60vh] object-contain block rounded-lg transition-opacity duration-200 shadow-xl"
+                class="max-w-full max-h-[58vh] object-contain block rounded-xl border border-slate-200/80 bg-white transition-opacity duration-200 shadow-sm"
               />
 
               <!-- Botões de Navegação Anterior/Próxima -->
               <button
                 v-if="modalGaleriaFotos.length > 1"
                 type="button"
-                class="absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white border border-slate-700/80 shadow-lg backdrop-blur-sm flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                class="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-200 shadow-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
                 @click="fotoAnterior"
                 aria-label="Foto anterior"
               >
-                <ChevronLeft :size="22" class="stroke-[2.5]" />
+                <ChevronLeft :size="20" class="stroke-[2.5]" />
               </button>
               <button
                 v-if="modalGaleriaFotos.length > 1"
                 type="button"
-                class="absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white border border-slate-700/80 shadow-lg backdrop-blur-sm flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                class="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-200 shadow-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
                 @click="fotoProxima"
                 aria-label="Próxima foto"
               >
-                <ChevronRight :size="22" class="stroke-[2.5]" />
+                <ChevronRight :size="20" class="stroke-[2.5]" />
               </button>
             </div>
 
             <!-- Barra de Miniaturas (Thumbnails) -->
-            <div v-if="modalGaleriaFotos.length > 1" class="flex gap-2 p-3.5 bg-slate-900 border-t border-slate-800 overflow-x-auto justify-center">
+            <div v-if="modalGaleriaFotos.length > 1" class="flex gap-2 p-3.5 bg-white border-t border-slate-100 overflow-x-auto justify-center">
               <button
                 v-for="(foto, i) in modalGaleriaFotos"
                 :key="i"
                 type="button"
                 class="w-12 h-12 rounded-xl overflow-hidden cursor-pointer transition-all border-2 flex-shrink-0"
-                :class="fotoIndexAtiva === i ? 'border-white ring-2 ring-white/20 scale-105 opacity-100' : 'border-transparent opacity-50 hover:opacity-100'"
+                :class="fotoIndexAtiva === i ? 'border-blue-600 ring-2 ring-blue-600/20 scale-105 opacity-100' : 'border-slate-200 opacity-70 hover:opacity-100'"
                 :aria-label="`Selecionar foto ${i + 1} de ${modalGaleriaFotos.length}`"
                 :aria-current="fotoIndexAtiva === i ? 'true' : undefined"
                 @click="fotoIndexAtiva = i"
@@ -718,13 +718,13 @@ onUnmounted(() => {
             </div>
 
             <!-- Footer do Modal -->
-            <div class="flex items-center justify-between px-6 py-3.5 border-t border-slate-800 bg-slate-900/90">
-              <span class="text-[11px] text-slate-400">
+            <div class="flex items-center justify-between px-5 py-3 border-t border-slate-100 bg-slate-50/70">
+              <span class="text-xs text-slate-500">
                 Evidência vinculada à Ordem de Produção
               </span>
               <button
                 type="button"
-                class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold rounded-xl transition-all active:scale-95 cursor-pointer shadow-xs"
+                class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg transition-colors active:scale-95 cursor-pointer"
                 @click="fecharGaleria"
               >
                 Fechar Visualização

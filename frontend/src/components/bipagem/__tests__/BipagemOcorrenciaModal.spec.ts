@@ -29,6 +29,7 @@ function mountModal(overrides: Record<string, unknown> = {}) {
     fotoPreview: null as string | null,
     loadingPecas: false,
     filtradoPorSetorCorte: true,
+    errorMessage: null as string | null,
     pecasDisponiveis: [
       { id: 'p-1', numero: '010', nome: 'GÁSPEA', setorCorteLabel: 'Balancim' },
       { id: 'p-2', numero: '020', nome: 'LINGUETA', setorCorteLabel: 'Balancim' },
@@ -60,6 +61,7 @@ function mountModal(overrides: Record<string, unknown> = {}) {
         :pecas-disponiveis="state.pecasDisponiveis"
         :loading-pecas="state.loadingPecas"
         :filtrado-por-setor-corte="state.filtradoPorSetorCorte"
+        :error-message="state.errorMessage"
         @update:form="onUpdateForm"
         @close="onClose"
         @submit="onSubmit"
@@ -171,5 +173,24 @@ describe('BipagemOcorrenciaModal', () => {
     mounted.state.podeInterromperSla = true
     await nextTick()
     expect(mounted.container.querySelector('#modal-sla-toggle')).not.toBeNull()
+  })
+
+  it('exibe erro inline com role="alert", muda texto para Registrando... em loading e dispara submit ao clicar', async () => {
+    const mounted = mountModal({ errorMessage: 'Falha ao registrar ocorrência.' })
+    cleanups.push(mounted.unmount)
+
+    const alertEl = mounted.container.querySelector('[role="alert"]')
+    expect(alertEl?.textContent).toContain('Falha ao registrar ocorrência.')
+
+    const formEl = mounted.container.querySelector('form')
+    expect(formEl).not.toBeNull()
+    formEl?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect(mounted.onSubmit).toHaveBeenCalledTimes(1)
+
+    mounted.state.loadingOcorrencia = true
+    await nextTick()
+    const btnSubmit = mounted.container.querySelector('button[type="submit"]') as HTMLButtonElement | null
+    expect(btnSubmit?.disabled).toBe(true)
+    expect(btnSubmit?.textContent).toContain('Registrando...')
   })
 })

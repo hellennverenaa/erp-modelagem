@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, ChevronDown, ChevronUp, Loader2, Search, Upload, X } from '@lucide/vue'
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, Search, Upload, X } from '@lucide/vue'
 
 export interface OcorrenciaFormModel {
   ordemTesteId: string
@@ -32,6 +32,7 @@ const props = withDefaults(
     pecasDisponiveis?: PecaOcorrenciaOption[]
     loadingPecas?: boolean
     filtradoPorSetorCorte?: boolean
+    errorMessage?: string | null
   }>(),
   {
     ordemCodigoBarras: null,
@@ -39,6 +40,7 @@ const props = withDefaults(
     pecasDisponiveis: () => [],
     loadingPecas: false,
     filtradoPorSetorCorte: false,
+    errorMessage: null,
   },
 )
 
@@ -132,8 +134,16 @@ function handleRemovePhoto() {
           </button>
         </div>
 
-        <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="emit('submit')">
+        <form class="flex min-h-0 flex-1 flex-col" novalidate @submit.prevent="emit('submit')">
           <div class="space-y-3 overflow-y-auto px-5 py-4">
+            <div
+              v-if="errorMessage"
+              role="alert"
+              class="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"
+            >
+              <AlertTriangle :size="15" class="mt-0.5 shrink-0 text-rose-600" aria-hidden="true" />
+              <span>{{ errorMessage }}</span>
+            </div>
             <!-- Título -->
             <div>
               <label
@@ -424,7 +434,7 @@ function handleRemovePhoto() {
             >
               <Loader2 v-if="loadingOcorrencia" :size="16" class="animate-spin" aria-hidden="true" />
               <Check v-else :size="16" aria-hidden="true" />
-              <span>{{ loadingOcorrencia ? 'Enviando...' : 'Registrar Ocorrência' }}</span>
+              <span>{{ loadingOcorrencia ? 'Registrando...' : 'Registrar Ocorrência' }}</span>
             </button>
           </div>
         </form>

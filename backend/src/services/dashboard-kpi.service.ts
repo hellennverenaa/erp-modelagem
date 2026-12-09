@@ -339,6 +339,7 @@ export class DashboardKpiService {
         plantaId: ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId ?? null,
         planta: ocorrencia.ordemTeste?.planta?.nome ?? ocorrencia.setor?.planta?.nome ?? 'N/A',
         reportadoPor: ocorrencia.reportadoPor?.nomeCompleto ?? 'N/A',
+        interrompeSla: Boolean(ocorrencia.interrompeSla),
         pecasAfetadas: ocorrencia.pecasAfetadas ?? [],
         totalFotos: anexosOcorrencia.length,
         fotos: anexosOcorrencia.map((anexo) => anexo.caminhoArquivo),

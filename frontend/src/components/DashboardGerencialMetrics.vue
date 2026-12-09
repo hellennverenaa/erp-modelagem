@@ -105,6 +105,10 @@ const safeKpiB = computed<GargaloItem[]>(() => {
       plantaId: item?.plantaId ?? null,
       planta: String(item?.planta ?? 'N/A'),
       reportadoPor: String(item?.reportadoPor ?? 'N/A'),
+      interrompeSla: Boolean(item?.interrompeSla),
+      pecasAfetadas: Array.isArray(item?.pecasAfetadas)
+        ? item.pecasAfetadas.filter((p): p is NonNullable<GargaloItem['pecasAfetadas']>[number] => Boolean(p && typeof p === 'object'))
+        : [],
       totalFotos: toSafeNonNegative(item?.totalFotos),
       fotos: Array.isArray(item?.fotos) ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0) : []
     }))
@@ -707,6 +711,13 @@ function classeGravidade(gravidade: string | null | undefined) {
                   <span class="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none" :class="classeGravidade(oc?.gravidade)">
                     {{ oc?.gravidade || 'BAIXA' }}
                   </span>
+                  <span
+                    v-if="oc?.interrompeSla"
+                    class="inline-flex shrink-0 items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none text-amber-700"
+                  >
+                    <Timer :size="10" aria-hidden="true" />
+                    SLA Pausado
+                  </span>
                   <span class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                     {{ oc?.setor || 'N/A' }} · {{ oc?.planta || 'N/A' }}
                   </span>
@@ -719,6 +730,15 @@ function classeGravidade(gravidade: string | null | undefined) {
               <p v-if="oc?.descricao" class="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500" :title="oc.descricao">
                 {{ oc.descricao }}
               </p>
+              <div v-if="(oc?.pecasAfetadas?.length ?? 0) > 0" class="mt-1.5 flex flex-wrap gap-1">
+                <span
+                  v-for="peca in oc.pecasAfetadas"
+                  :key="peca.id || peca.nome"
+                  class="inline-flex items-center rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                >
+                  {{ peca.numero ? `${peca.numero} - ${peca.nome}` : peca.nome }}
+                </span>
+              </div>
               <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
                 <span>Reportado por <strong class="font-semibold text-slate-700">{{ oc?.reportadoPor || 'N/A' }}</strong></span>
                 <button

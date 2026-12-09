@@ -126,7 +126,7 @@ function lerAnexoComoDataUri(anexo: Anexo): string | null {
       return null;
     }
     const stat = fs.statSync(caminhoResolvido);
-    if (stat.size > 2 * 1024 * 1024) {
+    if (stat.size > 10 * 1024 * 1024) {
       return null;
     }
     const base64 = fs.readFileSync(caminhoResolvido).toString('base64');

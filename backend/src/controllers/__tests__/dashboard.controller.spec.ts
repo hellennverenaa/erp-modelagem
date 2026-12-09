@@ -107,6 +107,8 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
           gravidade: 'ALTA',
           tipoOcorrencia: 'QUALIDADE',
           status: 'ABERTA',
+          interrompeSla: true,
+          pecasAfetadas: [{ id: 'p-1', nome: 'GÁSPEA', numero: '010' }],
           dataOcorrencia: new Date('2026-11-10T08:00:00Z'),
           setorId: 'set-1',
           setor: { nome: 'Costura' },
@@ -205,6 +207,8 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
           expect.objectContaining({
             id: 'oc-1',
             titulo: 'Desvio de tonalidade',
+            interrompeSla: true,
+            pecasAfetadas: [{ id: 'p-1', nome: 'GÁSPEA', numero: '010' }],
             totalFotos: 1,
             fotos: ['/uploads/foto1.jpg'],
           }),

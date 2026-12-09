@@ -2,11 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { AppDataSource } from '../../config/database';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { Anexo } from '../../entities/Anexo';
 import { OcorrenciaProducao } from '../../entities/OcorrenciaProducao';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Peca } from '../../entities/Peca';
+import { Rastreamento, RastreamentoStatus } from '../../entities/Rastreamento';
 import { Setor } from '../../entities/Setor';
 import { OcorrenciasController } from '../ocorrencias.controller';
+import { criarOcorrenciaBodySchema } from '../../schemas/ocorrencias.schema';
+import { webSocketService } from '../../services/websocket.service';
 import * as routeIntegrity from '../../services/route-integrity.service';
 import * as ordemPecas from '../../services/ordem-pecas.service';
 import * as auditoria from '../../services/auditoria.service';
@@ -393,5 +397,172 @@ describe('OcorrenciasController - peças afetadas e contexto', () => {
 
     expect(res.status).toHaveBeenCalledWith(400);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'PECA_CONTEXTO_INVALIDA' }));
+  });
+
+  it('createOcorrencia vincula rastreamento ativo para pausa de SLA, salva anexo na transação e emite WebSocket por plantaId', async () => {
+    const rastreamentoId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const savedOcorrencias: OcorrenciaProducao[] = [];
+    const savedAnexos: Anexo[] = [];
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: unknown) => {
+      if (entity === OrdemTeste) {
+        return {
+          findOneBy: vi.fn().mockResolvedValue({
+            id: ordemId,
+            modeloId,
+            plantaId,
+            codigoBarras: 'OP-200',
+            status: OrdemTesteStatus.EM_CORTE,
+            pecasRemanejadas: null,
+          }),
+        } as any;
+      }
+      if (entity === Rastreamento) {
+        return {
+          findOne: vi.fn().mockResolvedValue({
+            id: rastreamentoId,
+            createdAt: new Date('2026-12-08T09:00:00Z'),
+            status: RastreamentoStatus.EM_PROCESSO,
+          }),
+        } as any;
+      }
+      if (entity === Setor) {
+        return {
+          findOneBy: vi.fn().mockResolvedValue({
+            id: setorId,
+            plantaId,
+            nome: 'Corte Balancim',
+            ativo: true,
+          }),
+        } as any;
+      }
+      if (entity === Peca) {
+        return {
+          find: vi.fn().mockResolvedValue([
+            {
+              id: peca1Id,
+              nome: 'GÁSPEA',
+              modeloId,
+              setorCorteOpcaoId: 'sub-1',
+              catalogoPeca: { numero: '010' },
+              setorCorteOpcao: { id: 'sub-1', label: 'Balancim' },
+            },
+          ]),
+        } as any;
+      }
+      throw new Error(`Repositório não mockado: ${String(entity)}`);
+    });
+
+    vi.spyOn(routeIntegrity, 'resolveEffectiveOrderRoute').mockResolvedValue({
+      versao: 1,
+      etapas: [],
+      fromSnapshot: true,
+    });
+    vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);
+    const auditSpy = vi.spyOn(auditoria, 'registrarAuditoria').mockResolvedValue(undefined as any);
+
+    const managerMock: any = {
+      getRepository: vi.fn((entity: unknown) => {
+        if (entity === OcorrenciaProducao) {
+          return {
+            save: vi.fn(async (oc: OcorrenciaProducao) => {
+              oc.id = '88888888-8888-4888-8888-888888888889';
+              savedOcorrencias.push(oc);
+              return oc;
+            }),
+          };
+        }
+        if (entity === Anexo) {
+          return {
+            save: vi.fn(async (anexo: Anexo) => {
+              anexo.id = '99999999-9999-4999-8999-999999999991';
+              savedAnexos.push(anexo);
+              return anexo;
+            }),
+          };
+        }
+        throw new Error(`Repositório não mockado na transação: ${String(entity)}`);
+      }),
+    };
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+
+    const controller = new OcorrenciasController();
+    const req = {
+      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin', plantaId },
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      file: {
+        originalname: 'evidencia.jpg',
+        filename: '17000000-evidencia.jpg',
+        mimetype: 'image/jpeg',
+        size: 1024,
+        path: '/tmp/17000000-evidencia.jpg',
+      },
+      body: {
+        ordemTesteId: ordemId,
+        setorId,
+        titulo: 'Faca quebrada',
+        descricao: 'Parada imediata por quebra de faca na máquina',
+        tipoOcorrencia: 'GARGALO_MAQUINA',
+        gravidade: 'CRITICA',
+        interrompeSla: true,
+        pecasAfetadasIds: [peca1Id],
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.createOcorrencia(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(savedOcorrencias[0].rastreamentoId).toBe(rastreamentoId);
+    expect(savedOcorrencias[0].interrompeSla).toBe(true);
+    expect(savedAnexos).toHaveLength(1);
+    expect(savedAnexos[0].caminhoArquivo).toBe('uploads/17000000-evidencia.jpg');
+    expect(auditSpy).toHaveBeenCalledWith(
+      managerMock,
+      expect.objectContaining({
+        plantaId,
+        acao: 'OCORRENCIA_REGISTRADA',
+        dadosNovos: expect.objectContaining({
+          evidenciaUrl: 'uploads/17000000-evidencia.jpg',
+        }),
+      }),
+    );
+    expect(webSocketService.emit).toHaveBeenCalledWith(
+      'gargalo:update',
+      expect.objectContaining({ action: 'create' }),
+      plantaId,
+    );
+    expect(webSocketService.emit).toHaveBeenCalledWith(
+      'dashboard:update',
+      expect.objectContaining({ action: 'ocorrencia:criada', ordemTesteId: ordemId }),
+      plantaId,
+    );
+    expect(webSocketService.emit).toHaveBeenCalledWith(
+      'ordem:atualizada',
+      expect.objectContaining({ ordemTesteId: ordemId, acao: 'OCORRENCIA_REGISTRADA' }),
+      plantaId,
+    );
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        evidenciaUrl: 'uploads/17000000-evidencia.jpg',
+      }),
+    );
+  });
+
+  it('criarOcorrenciaBodySchema normaliza campos de FormData (boolean e JSON array de peças)', () => {
+    const parsed = criarOcorrenciaBodySchema.parse({
+      ordemTesteId: ordemId,
+      setorId,
+      titulo: 'Falta de matriz',
+      descricao: 'Aguardando chegada da matriz correta',
+      tipoOcorrencia: 'FALTA_MATERIAL',
+      gravidade: 'ALTA',
+      interrompeSla: 'true',
+      pecasAfetadasIds: JSON.stringify([peca1Id, peca2Id]),
+    });
+
+    expect(parsed.interrompeSla).toBe(true);
+    expect(parsed.pecasAfetadasIds).toEqual([peca1Id, peca2Id]);
   });
 });

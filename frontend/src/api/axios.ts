@@ -182,6 +182,13 @@ api.interceptors.request.use((config) => {
       config.headers['x-planta-id'] = plantaId
     }
   }
+  if (config.data instanceof FormData) {
+    if (typeof config.headers?.delete === 'function') {
+      config.headers.delete('Content-Type')
+    } else if (config.headers) {
+      delete (config.headers as Record<string, unknown>)['Content-Type']
+    }
+  }
   return config
 })
 

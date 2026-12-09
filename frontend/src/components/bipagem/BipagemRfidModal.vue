@@ -122,7 +122,7 @@ defineExpose({ focusInput })
 .bp-rfid-overlay {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 10050;
   background: rgba(15, 23, 42, 0.55);
   backdrop-filter: blur(4px);
   display: flex;
