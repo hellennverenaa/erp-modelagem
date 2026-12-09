@@ -39,11 +39,25 @@ vi.mock('vue-router', () => ({
   }),
 }))
 
-const RouterLinkStub = {
+const RouterLinkStub = defineComponent({
   name: 'RouterLink',
-  props: ['to'],
-  template: '<a :href="to"><slot /></a>',
-}
+  props: {
+    to: {
+      type: [String, Object],
+      required: true,
+    },
+  },
+  computed: {
+    href(): string {
+      const target = this.to as string | { path?: string; query?: Record<string, string> }
+      if (typeof target === 'string') return target
+      const path = target?.path || ''
+      const query = target?.query ? new URLSearchParams(target.query).toString() : ''
+      return query ? `${path}?${query}` : path
+    },
+  },
+  template: '<a :href="href"><slot /></a>',
+})
 
 function mountAdminRbac(el: HTMLElement) {
   const { state, accept, cancel } = useConfirmModal()
@@ -201,6 +215,10 @@ describe('AdminRBAC', () => {
     expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Colaboradores', 'Matriz de Acessos'])
     expect(container.textContent).not.toContain('Auditoria de Acessos')
     expect(container.textContent).toContain('Histórico de Acessos')
+    const historicoLink = Array.from(container.querySelectorAll('a')).find((a) =>
+      a.textContent?.includes('Histórico de Acessos'),
+    )
+    expect(historicoLink?.getAttribute('href')).toBe('/dashboard/historico?categoria=RBAC')
 
     const headers = Array.from(container.querySelectorAll('table.data-table thead th')).map((th) =>
       th.textContent?.trim(),

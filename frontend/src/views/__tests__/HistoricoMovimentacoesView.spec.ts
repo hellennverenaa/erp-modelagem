@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick } from 'vue'
+import { createApp, nextTick, reactive } from 'vue'
 import HistoricoMovimentacoesView from '../HistoricoMovimentacoesView.vue'
 
 const { apiGetMock, isAdminAutomacaoMock } = vi.hoisted(() => ({
   apiGetMock: vi.fn(),
   isAdminAutomacaoMock: { value: true },
+}))
+
+const routeQueryMock = reactive<Record<string, unknown>>({})
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({
+    query: routeQueryMock,
+  }),
 }))
 
 vi.mock('../../api/axios', () => ({
@@ -33,6 +41,9 @@ describe('HistoricoMovimentacoesView', () => {
   let app: ReturnType<typeof createApp> | null = null
 
   beforeEach(() => {
+    for (const key of Object.keys(routeQueryMock)) {
+      delete routeQueryMock[key]
+    }
     apiGetMock.mockReset()
     apiGetMock.mockImplementation((url: string) => {
       if (url === '/historico/filtros') {
@@ -313,5 +324,46 @@ describe('HistoricoMovimentacoesView', () => {
     expect(text).not.toContain('11111111-1111-4111-8111-111111111111')
     expect(text).not.toContain('Tipo:')
     expect(text).not.toContain('Descricao:')
+  })
+
+  it('seleciona automaticamente a aba Acessos ao abrir /dashboard/historico?categoria=RBAC e reage a mudanças na query', async () => {
+    routeQueryMock.categoria = 'RBAC'
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = createApp(HistoricoMovimentacoesView)
+    app.mount(container)
+
+    await flushPromises()
+
+    const acessosBtn = Array.from(container.querySelectorAll('.category-pill')).find(
+      (b) => b.textContent?.trim() === 'Acessos',
+    ) as HTMLButtonElement | undefined
+    expect(acessosBtn).toBeTruthy()
+    expect(acessosBtn?.getAttribute('aria-pressed')).toBe('true')
+    expect(acessosBtn?.classList.contains('category-pill--active')).toBe(true)
+
+    const movCalls = apiGetMock.mock.calls.filter(([url]) => url === '/historico/movimentacoes')
+    expect(movCalls).toHaveLength(1)
+    expect(movCalls[0]?.[1]?.params).toMatchObject({
+      modulo: 'RBAC',
+      pagina: 1,
+      limite: 25,
+    })
+
+    routeQueryMock.categoria = 'ORDENS'
+    await flushPromises()
+
+    const ordensBtn = Array.from(container.querySelectorAll('.category-pill')).find(
+      (b) => b.textContent?.trim() === 'Ordens',
+    ) as HTMLButtonElement | undefined
+    expect(ordensBtn?.getAttribute('aria-pressed')).toBe('true')
+    const movCallsAfter = apiGetMock.mock.calls.filter(([url]) => url === '/historico/movimentacoes')
+    expect(movCallsAfter).toHaveLength(2)
+    expect(movCallsAfter[1]?.[1]?.params).toMatchObject({
+      modulo: 'ORDENS',
+      pagina: 1,
+      limite: 25,
+    })
   })
 })

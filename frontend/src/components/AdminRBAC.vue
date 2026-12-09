@@ -75,7 +75,7 @@ const {
       <template #actions>
         <RouterLink
           v-if="canViewHistorico"
-          to="/dashboard/historico"
+          :to="{ path: '/dashboard/historico', query: { categoria: 'RBAC' } }"
           class="btn-refresh"
           title="Ver histórico de acessos"
         >

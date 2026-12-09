@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Activity, ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
@@ -72,6 +73,18 @@ interface EventoHistorico {
   detalhes: Record<string, unknown> | null
 }
 
+const route = useRoute()
+
+function resolverModuloDaQuery(query: Record<string, unknown>): ModuloHistorico | null {
+  const candidato = query.categoria ?? query.modulo
+  const raw = Array.isArray(candidato) ? candidato[0] : candidato
+  if (typeof raw !== 'string') return null
+  const norm = raw.trim().toUpperCase()
+  if (!norm) return null
+  const chave = norm === 'ACESSOS' ? 'RBAC' : norm
+  return CATEGORIAS_MODULO.some((c) => c.chave === chave) ? (chave as ModuloHistorico) : null
+}
+
 const opcoes = ref<OpcoesFiltro>({
   acessoTodasPlantas: false,
   plantaId: null,
@@ -84,7 +97,7 @@ const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 const filtros = ref({
   setorId: '',
   categoria: '' as CategoriaHistorico | '',
-  modulo: 'TODOS' as ModuloHistorico,
+  modulo: (resolverModuloDaQuery(route.query) ?? 'TODOS') as ModuloHistorico,
   dataInicio: '',
   dataFim: '',
   busca: '',
@@ -226,6 +239,18 @@ function obterLocalEvento(evento: EventoHistorico): string {
   const partes = [evento.planta?.nome, evento.setor?.nome].filter(Boolean)
   return partes.join(' / ')
 }
+
+watch(
+  () => [route.query.categoria, route.query.modulo],
+  () => {
+    const moduloDaQuery = resolverModuloDaQuery(route.query)
+    if (!moduloDaQuery || moduloDaQuery === filtros.value.modulo) return
+    filtros.value.modulo = moduloDaQuery
+    filtros.value.categoria = ''
+    pagina.value = 1
+    void carregarEventos()
+  },
+)
 
 onMounted(async () => {
   await carregarOpcoes()
