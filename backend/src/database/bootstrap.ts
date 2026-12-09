@@ -347,18 +347,24 @@ async function syncRbacCompatPermissoes(manager: EntityManager): Promise<void> {
   );
 }
 
-async function syncDefaultConfigs(manager: EntityManager): Promise<number> {
+export async function syncDefaultConfigs(manager: EntityManager): Promise<number> {
   const schema = getSchemaName(manager);
-  for (const cfg of DEFAULT_SYSTEM_CONFIGS) {
-    await manager.query(
-      `INSERT INTO "${schema}"."configuracoes_sistema"
-         ("id", "chave", "categoria", "tipo", "valor_json", "escopo", "descricao", "valor_padrao", "editavel", "ativo", "versao")
-       VALUES ($1, $2, $3, $4, $5::jsonb, 'global', $6, $5::jsonb, true, true, 1)
-       ON CONFLICT ("chave") DO NOTHING`,
-      [uuidv7(), cfg.chave, cfg.categoria, cfg.tipo, JSON.stringify(cfg.valor), cfg.descricao],
-    );
+  const plantas = await manager.getRepository(Planta).find({ select: { id: true } });
+
+  let totalProcessado = 0;
+  for (const planta of plantas) {
+    for (const cfg of DEFAULT_SYSTEM_CONFIGS) {
+      await manager.query(
+        `INSERT INTO "${schema}"."configuracoes_sistema"
+           ("id", "planta_id", "chave", "categoria", "tipo", "valor_json", "escopo", "descricao", "valor_padrao", "editavel", "ativo", "versao")
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'global', $7, $6::jsonb, true, true, 1)
+         ON CONFLICT ("planta_id", "chave") DO NOTHING`,
+        [uuidv7(), planta.id, cfg.chave, cfg.categoria, cfg.tipo, JSON.stringify(cfg.valor), cfg.descricao],
+      );
+      totalProcessado++;
+    }
   }
-  return DEFAULT_SYSTEM_CONFIGS.length;
+  return totalProcessado;
 }
 
 async function ensureConditionalSectors(manager: EntityManager): Promise<void> {

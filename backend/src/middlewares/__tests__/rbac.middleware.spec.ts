@@ -8,6 +8,7 @@ import {
   verificarPermissaoSetor,
 } from '../rbac.middleware';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../../services/rbac.service';
+import { cacheService } from '../../services/cache.service';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -18,6 +19,12 @@ vi.mock('../../config/database', () => ({
 vi.mock('../../services/rbac.service', () => ({
   perfilPossuiPermissao: vi.fn(),
   perfilPossuiAlgumaPermissao: vi.fn(),
+}));
+
+vi.mock('../../services/cache.service', () => ({
+  cacheService: {
+    remember: vi.fn((_key: string, _ttl: number, fetcher: () => Promise<unknown>) => fetcher()),
+  },
 }));
 
 function createMockRes() {
@@ -266,13 +273,9 @@ describe('rbac.middleware - Perfis customizados lidos dinamicamente do banco (ze
       return acao === 'ADMINISTRAR_BIPAGEM';
     });
 
-    const qbMock: any = {
-      where: vi.fn().mockReturnThis(),
-      andWhere: vi.fn().mockReturnThis(),
-      getOne: vi.fn().mockResolvedValue(null),
-    };
+    const findMock = vi.fn().mockResolvedValue([]);
     vi.mocked(AppDataSource.getRepository).mockReturnValue({
-      createQueryBuilder: vi.fn(() => qbMock),
+      find: findMock,
     } as any);
 
     const middleware = verificarPermissaoSetor('INSPECIONAR_SETOR', 'body');
@@ -294,6 +297,41 @@ describe('rbac.middleware - Perfis customizados lidos dinamicamente do banco (ze
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(403);
     expect(res.payload).toMatchObject({ code: 'RBAC_FORBIDDEN' });
+    expect(cacheService.remember).toHaveBeenCalledWith(
+      'rbac:permissoes_setor:perfil-lider',
+      1800,
+      expect.any(Function),
+    );
+    expect(findMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('verificarPermissaoSetor usa cache Redis rbac:permissoes_setor:${perfilId} em hit sem consultar banco', async () => {
+    vi.mocked(cacheService.remember).mockResolvedValueOnce({
+      'setor-1|INSPECIONAR_SETOR': true,
+    });
+    const findMock = vi.fn();
+    vi.mocked(AppDataSource.getRepository).mockReturnValue({
+      find: findMock,
+    } as any);
+
+    const middleware = verificarPermissaoSetor('INSPECIONAR_SETOR', 'body');
+    const req = {
+      requestId: 'req-insp-cache-hit',
+      body: { setorId: 'setor-1' },
+      user: {
+        userId: 'usr-insp',
+        usuario: 'inspetor',
+        perfilId: 'perfil-insp',
+        perfilNome: 'INSPETOR',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(findMock).not.toHaveBeenCalled();
   });
 
   it('ADMINISTRAR_BIPAGEM continua fazendo bypass em verificarPermissaoSetor(BIPAR_ENTRADA)', async () => {

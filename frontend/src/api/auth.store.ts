@@ -106,9 +106,9 @@ function hasPermission(acao: string): boolean {
   return user.value.permissoes?.[acao] === true
 }
 
-async function refreshCurrentUser(): Promise<void> {
+async function refreshCurrentUser(force = false): Promise<void> {
   if (!token.value) return
-  if (user.value && Date.now() < retrySessionEndpointAfter) return
+  if (!force && user.value && Date.now() < retrySessionEndpointAfter) return
 
   try {
     const { data } = await api.get<UsuarioLogado>('/auth/me')

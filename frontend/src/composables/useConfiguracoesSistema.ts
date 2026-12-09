@@ -1,4 +1,4 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   configuracoesSistemaService,
   type ConfiguracaoSistemaItem,
@@ -222,16 +222,25 @@ export function formatarIdentificadorFluxo(codigo?: string | null): string {
 }
 
 const PERMISSOES_FLUXO_MAP: Record<string, string> = {
-  EDITAR_MODELOS: 'Modelagem',
-  BIPAR_CORTE: 'Corte',
-  APROVAR_QUALIDADE: 'Qualidade',
-  RECEBER_MATERIAL: 'Almoxarifado',
-  BIPAR_ALMOXARIFADO: 'Almoxarifado',
-  BIPAR_EXPEDICAO: 'Expedição',
-  EXPEDIR_AMOSTRA: 'Expedição',
-  BIPAR_APOIO: 'Apoio',
-  BIPAR_SERIGRAFIA: 'Apoio',
+  CONFIGURAR_MODELO_ORDEM: 'Modelagem (Configurar modelo e rota)',
+  CONFIGURAR_ORDEM_TESTE: 'PCP / Modelagem (Configurar ordem de teste)',
+  EDITAR_ROTA: 'Modelagem (Editar rota de produção)',
+  ADMINISTRAR_MODELOS: 'Modelagem (Administrar modelos)',
+  BIPAR_ENTRADA: 'Operação (Bipar entrada no setor)',
+  BIPAR_SAIDA: 'Operação (Bipar saída do setor)',
+  INSPECIONAR_SETOR: 'Qualidade (Inspecionar setor)',
+  ADMINISTRAR_BIPAGEM: 'Liderança (Administrar bipagem)',
+  REABRIR_SETOR_FLUXO: 'Liderança (Reabrir setor no fluxo)',
+  REGISTRAR_VEREDICTO_FINAL: 'Gerência (Registrar veredicto final)',
+  ADMINISTRAR_CONFIGURACOES: 'Administração (Configurações)',
+  ADMINISTRAR_RBAC: 'Administração (RBAC)',
+  EDITAR_TELA_BIPAGEM: 'Operação (Tela de Bipagem)',
+  EDITAR_TELA_INSPECAO_QUALIDADE: 'Qualidade (Tela de Inspeção)',
+  EDITAR_TELA_GESTAO_ORDENS: 'PCP (Tela de Ordens)',
+  EDITAR_TELA_CATALOGO_MODELOS: 'Modelagem (Tela de Modelos)',
 }
+
+const PERMISSOES_CATALOGO_SUGERIDAS = Object.keys(PERMISSOES_FLUXO_MAP)
 
 export function formatarPermissaoFluxo(permissao?: string | null): string {
   if (!permissao || !permissao.trim()) return 'Qualquer operador'
@@ -341,66 +350,81 @@ export function useConfiguracoesSistema() {
     }, 4000)
   }
 
-  async function carregarTodosDados() {
+  const loadedTabs = new Set<ConfigTabId>()
+  const loadingTab = ref(false)
+
+  async function carregarAba(tab: ConfigTabId, force = false) {
     if (authStore.token !== undefined && !authStore.token.value) {
       loading.value = false
       return
     }
+    if (!force && loadedTabs.has(tab)) return
 
-    loading.value = true
+    const isInitialLoad = loadedTabs.size === 0
+    if (isInitialLoad) {
+      loading.value = true
+    } else {
+      loadingTab.value = true
+    }
+
     try {
-      const podeLerTransicoes =
-        podeEditar.value || authStore.hasPermission('TELA_TORRE_CONTROLE')
-      const podeLerMarcas =
-        podeEditar.value ||
-        authStore.hasPermission('TELA_CATALOGO_MODELOS') ||
-        authStore.hasPermission('TELA_NOVA_ORDEM_TESTE') ||
-        authStore.hasPermission('TELA_CONFIGURACOES')
-
-      const [configsRes, transicoesRes, categoriasRes, plantasRes, setoresRes, marcasRes] =
-        await Promise.all([
-          configuracoesSistemaService.listarConfiguracoes(),
-          podeLerTransicoes
-            ? configuracoesSistemaService.listarTransicoes().catch(() => [])
-            : Promise.resolve([]),
-          configuracoesSistemaService.listarCategorias().catch(() => []),
+      if (tab === 'plantas_setores') {
+        const [plantasRes, setoresRes] = await Promise.all([
           configuracoesSistemaService.listarPlantas(true).catch(() => []),
           configuracoesSistemaService.listarSetores(true).catch(() => []),
+        ])
+        plantas.value = plantasRes
+        if (isAdminAutomacao.value && !plantaFiltroSetores.value && plantasRes.length > 0) {
+          const plantaUsuario = authStore.user.value?.plantaId
+          const encontrada = plantaUsuario && plantasRes.some((p) => p.id === plantaUsuario)
+          plantaFiltroSetores.value = encontrada
+            ? plantaUsuario
+            : (plantasRes.find((p) => p.ativo)?.id ?? plantasRes[0].id)
+        }
+        setores.value = setoresRes
+        const drafts: Record<string, SlaDraft> = {}
+        for (const s of setoresRes) {
+          drafts[s.id] = initSlaDraft(s.slaPadraoMin)
+        }
+        slaDrafts.value = drafts
+      } else if (tab === 'parametros') {
+        configuracoes.value = await configuracoesSistemaService.listarConfiguracoes()
+      } else if (tab === 'catalogos') {
+        const podeLerMarcas =
+          podeEditar.value ||
+          authStore.hasPermission('TELA_CATALOGO_MODELOS') ||
+          authStore.hasPermission('TELA_NOVA_ORDEM_TESTE') ||
+          authStore.hasPermission('TELA_CONFIGURACOES')
+
+        const [categoriasRes, marcasRes] = await Promise.all([
+          configuracoesSistemaService.listarCategorias().catch(() => []),
           podeLerMarcas
             ? configuracoesSistemaService.listarMarcas().catch(() => [])
             : Promise.resolve([]),
         ])
 
-      configuracoes.value = configsRes
-      transicoes.value = transicoesRes
-      categorias.value = categoriasRes.map((cat) => ({
-        ...cat,
-        opcoes: [...(cat.opcoes ?? [])].sort(
-          (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR')
-        ),
-      }))
-      plantas.value = plantasRes
-      if (isAdminAutomacao.value && !plantaFiltroSetores.value && plantasRes.length > 0) {
-        const plantaUsuario = authStore.user.value?.plantaId
-        const encontrada = plantaUsuario && plantasRes.some((p) => p.id === plantaUsuario)
-        plantaFiltroSetores.value = encontrada
-          ? plantaUsuario
-          : (plantasRes.find((p) => p.ativo)?.id ?? plantasRes[0].id)
+        categorias.value = categoriasRes.map((cat) => ({
+          ...cat,
+          opcoes: [...(cat.opcoes ?? [])].sort(
+            (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR')
+          ),
+        }))
+        marcas.value = marcasRes
+        const selecionadaExiste =
+          selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG ||
+          categorias.value.some((c) => c.slug === selectedCategoriaSlug.value)
+        if (!selecionadaExiste) {
+          selectedCategoriaSlug.value = categorias.value[0]?.slug ?? MARCAS_CATALOGO_SLUG
+        }
+      } else if (tab === 'regras_fluxo') {
+        const podeLerTransicoes =
+          podeEditar.value || authStore.hasPermission('TELA_TORRE_CONTROLE')
+        transicoes.value = podeLerTransicoes
+          ? await configuracoesSistemaService.listarTransicoes().catch(() => [])
+          : []
       }
-      setores.value = setoresRes
-      marcas.value = marcasRes
-      const drafts: Record<string, SlaDraft> = {}
-      for (const s of setoresRes) {
-        drafts[s.id] = initSlaDraft(s.slaPadraoMin)
-      }
-      slaDrafts.value = drafts
 
-      const selecionadaExiste =
-        selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG ||
-        categorias.value.some((c) => c.slug === selectedCategoriaSlug.value)
-      if (!selecionadaExiste) {
-        selectedCategoriaSlug.value = categorias.value[0]?.slug ?? MARCAS_CATALOGO_SLUG
-      }
+      loadedTabs.add(tab)
     } catch (err: any) {
       if (isAuthSessionRejected(err) || err?.response?.status === 401) {
         return
@@ -408,11 +432,21 @@ export function useConfiguracoesSistema() {
       addToast('error', 'Erro ao carregar dados das configurações do sistema.')
     } finally {
       loading.value = false
+      loadingTab.value = false
     }
   }
 
+  async function carregarTodosDados() {
+    loadedTabs.clear()
+    await carregarAba(activeTab.value, true)
+  }
+
+  watch(activeTab, (tab) => {
+    void carregarAba(tab)
+  })
+
   onMounted(() => {
-    void carregarTodosDados()
+    void carregarAba(activeTab.value)
   })
 
   const configsGerais = computed(() => {
@@ -464,7 +498,7 @@ export function useConfiguracoesSistema() {
   })
 
   const permissoesDisponiveis = computed(() => {
-    const set = new Set<string>()
+    const set = new Set<string>(PERMISSOES_CATALOGO_SUGERIDAS)
     for (const t of transicoes.value) {
       if (t.permissaoNecessaria) set.add(t.permissaoNecessaria)
     }
@@ -792,6 +826,7 @@ export function useConfiguracoesSistema() {
         return { ...cat, opcoes: opcoesAtualizadas }
       })
 
+      configStore.invalidateMaquinasCorte()
       addToast('success', `Opção "${res.opcao.label}" adicionada ao catálogo!`)
       fecharModalNovaOpcao()
     } catch (err: any) {
@@ -846,6 +881,24 @@ export function useConfiguracoesSistema() {
         }
       },
     )
+  }
+
+  function onMarcaCriada(marca: MarcaItem) {
+    const existe = marcas.value.some((item) => item.id === marca.id)
+    const lista = existe
+      ? marcas.value.map((item) => (item.id === marca.id ? marca : item))
+      : [...marcas.value, marca]
+    marcas.value = lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+    configStore.invalidateMarcas()
+  }
+
+  function onMarcaAtualizada(marca: MarcaItem) {
+    onMarcaCriada(marca)
+  }
+
+  function onMarcaExcluida(marcaId: string) {
+    marcas.value = marcas.value.filter((item) => item.id !== marcaId)
+    configStore.invalidateMarcas()
   }
 
   async function recarregarMarcas() {
@@ -1180,6 +1233,9 @@ export function useConfiguracoesSistema() {
     toggleStatusMarca,
     excluirMarca,
     recarregarMarcas,
+    onMarcaCriada,
+    onMarcaAtualizada,
+    onMarcaExcluida,
     salvarPlanta,
     salvarSetor,
     salvarOpcao,

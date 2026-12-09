@@ -93,6 +93,7 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
 
     mockPlantaRepo = {
       findOne: vi.fn(),
+      findBy: vi.fn().mockResolvedValue([]),
     };
 
     mockAuditRepo = {
@@ -231,24 +232,135 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
   });
 
   describe('atualizarPermissoes', () => {
-    it('deve persistir permissões de perfil customizado, gravar audit_logs e invalidar cache', async () => {
+    it('deve persistir permissões em lote, gravar audit_logs legíveis em lote e invalidar cache', async () => {
       mockPerfilRepo.findBy.mockResolvedValueOnce([{ id: 'p-custom', nome: 'AUDITOR_CUSTOM', ativo: true }]);
-      mockPermissaoRepo.findOne.mockResolvedValueOnce(null);
+      mockSetorRepo.findBy.mockResolvedValueOnce([{ id: 'setor-1', nome: 'Corte', plantaId: 'planta-1', ativo: true }]);
+      mockPlantaRepo.findBy.mockResolvedValueOnce([{ id: 'planta-1', nome: 'Santo Estêvão' }]);
+      mockPermissaoRepo.find.mockResolvedValueOnce([
+        { id: 'perm-existente', perfilId: 'p-custom', setorId: null, acao: 'CRIAR_ORDEM', permitido: false },
+      ]);
+      mockPermissaoRepo.save.mockImplementationOnce(async (items: any[]) =>
+        items.map((item, idx) => ({ ...item, id: item.id || `perm-salva-${idx}` })),
+      );
 
       const saved = await AdminRbacService.atualizarPermissoes(
-        [{ perfilId: 'p-custom', setorId: null, acao: 'CRIAR_ORDEM', permitido: true }],
+        [
+          { perfilId: 'p-custom', setorId: null, acao: 'CRIAR_ORDEM', permitido: true },
+          { perfilId: 'p-custom', setorId: 'setor-1', acao: 'BIPAR_CORTE', permitido: true },
+        ],
         { usuarioId: 'usr-admin', plantaId: 'planta-1', ipAddress: '127.0.0.1', isAutomationActor: true },
       );
 
-      expect(saved).toHaveLength(1);
+      expect(saved).toHaveLength(2);
+      expect(mockPermissaoRepo.find).toHaveBeenCalledTimes(1);
+      expect(mockPermissaoRepo.findOne).not.toHaveBeenCalled();
       expect(mockPermissaoRepo.save).toHaveBeenCalledTimes(1);
-      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+      expect(mockPermissaoRepo.save).toHaveBeenCalledWith(expect.arrayContaining([
+        expect.objectContaining({ acao: 'CRIAR_ORDEM', permitido: true }),
+        expect.objectContaining({ acao: 'BIPAR_CORTE', setorId: 'setor-1', permitido: true }),
+      ]));
+      expect(mockAuditRepo.save).toHaveBeenCalledTimes(1);
+      expect(mockAuditRepo.save).toHaveBeenCalledWith([
         expect.objectContaining({
           acao: 'RBAC_PERMISSAO_ALTERADA',
           entidadeTipo: 'perfil_permissoes',
+          dadosAnteriores: expect.objectContaining({
+            permitido: false,
+            perfilNome: 'AUDITOR_CUSTOM',
+            setorNome: null,
+            plantaNome: 'Santo Estêvão',
+          }),
+          dadosNovos: expect.objectContaining({
+            perfilNome: 'AUDITOR_CUSTOM',
+            setorNome: null,
+            plantaNome: 'Santo Estêvão',
+            acao: 'CRIAR_ORDEM',
+            permitido: true,
+          }),
         }),
-      );
+        expect.objectContaining({
+          acao: 'RBAC_PERMISSAO_ALTERADA',
+          entidadeTipo: 'perfil_permissoes',
+          dadosAnteriores: null,
+          dadosNovos: expect.objectContaining({
+            perfilNome: 'AUDITOR_CUSTOM',
+            setorNome: 'Corte',
+            plantaNome: 'Santo Estêvão',
+            acao: 'BIPAR_CORTE',
+            permitido: true,
+          }),
+        }),
+      ]);
       expect(cacheService.delByPattern).toHaveBeenCalledWith('rbac:*');
+    });
+  });
+
+  describe('listarUsuarios', () => {
+    it('mantém retrocompatibilidade retornando array quando page/limit não são informados e aplica busca SQL q', async () => {
+      const qbList = {
+        leftJoinAndSelect: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
+        addOrderBy: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        take: vi.fn().mockReturnThis(),
+        getMany: vi.fn().mockResolvedValue([
+          {
+            id: 'u-1',
+            nomeCompleto: 'Maria Silva',
+            usuario: 'maria.silva',
+            cargo: 'Analista',
+            email: 'maria@example.com',
+            ativo: true,
+            ultimoAcesso: null,
+            perfilId: 'p-1',
+            perfil: { id: 'p-1', nome: 'OPERADOR', descricao: 'Operador' },
+            setorId: 's-1',
+            setor: { id: 's-1', nome: 'Costura' },
+            plantaId: 'planta-1',
+            planta: { id: 'planta-1', nome: 'Santo Estêvão' },
+            podeInterromperSla: false,
+          },
+        ]),
+        getManyAndCount: vi.fn(),
+      };
+      mockUsuarioRepo.createQueryBuilder.mockReturnValueOnce(qbList);
+
+      const res = await AdminRbacService.listarUsuarios(false, 'planta-1', { q: 'maria' });
+      expect(Array.isArray(res)).toBe(true);
+      expect(res).toHaveLength(1);
+      expect(qbList.andWhere).toHaveBeenCalledWith(
+        '(u.nomeCompleto ILIKE :q OR u.usuario ILIKE :q OR u.cargo ILIKE :q OR perfil.nome ILIKE :q OR setor.nome ILIKE :q OR planta.nome ILIKE :q)',
+        { q: '%maria%' },
+      );
+      expect(qbList.getMany).toHaveBeenCalledTimes(1);
+      expect(qbList.getManyAndCount).not.toHaveBeenCalled();
+    });
+
+    it('retorna resposta paginada quando page ou limit são informados', async () => {
+      const qbPaged = {
+        leftJoinAndSelect: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
+        addOrderBy: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        take: vi.fn().mockReturnThis(),
+        getMany: vi.fn(),
+        getManyAndCount: vi.fn().mockResolvedValue([[], 42]),
+      };
+      mockUsuarioRepo.createQueryBuilder.mockReturnValueOnce(qbPaged);
+
+      const res = await AdminRbacService.listarUsuarios(true, null, { page: 2, limit: 15 });
+      expect(res).toEqual({
+        items: [],
+        total: 42,
+        page: 2,
+        limit: 15,
+        totalPages: 3,
+      });
+      expect(qbPaged.skip).toHaveBeenCalledWith(15);
+      expect(qbPaged.take).toHaveBeenCalledWith(15);
+      expect(qbPaged.getManyAndCount).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -288,6 +400,18 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
           acao: 'RBAC_USUARIO_ATUALIZADO',
           entidadeTipo: 'usuarios',
           entidadeId: 'usr-1',
+          dadosAnteriores: expect.objectContaining({
+            perfilId: 'p-vis',
+            perfilNome: 'VISUALIZADOR',
+            setorNome: null,
+            plantaNome: 'Santo Estêvão',
+          }),
+          dadosNovos: expect.objectContaining({
+            perfilId: 'p-custom',
+            perfilNome: 'AUDITOR_CUSTOM',
+            setorNome: 'Corte',
+            plantaNome: 'Itabuna',
+          }),
         }),
       );
       expect(cacheService.delByPattern).toHaveBeenCalledWith('rbac:*');

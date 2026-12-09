@@ -8,7 +8,7 @@ import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { AuditLog } from '../entities/AuditLog';
 import { PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { assertPlantaScopeMatch } from '../middlewares/planta-scope';
-import { AdminRbacService } from './admin-rbac.service';
+import { AdminRbacService, type ListarUsuariosOptions } from './admin-rbac.service';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 
@@ -114,7 +114,7 @@ export class AdminEstruturaService {
       return salvo;
     });
 
-    await cacheService.delByPattern(`rota:*:${atualizado.plantaId}`);
+    await cacheService.delByPattern(`rota:*:${atualizado.plantaId}*`);
     return atualizado;
   }
 
@@ -207,8 +207,12 @@ export class AdminEstruturaService {
     });
   }
 
-  public async listarUsuarios(automationActor: boolean, plantaId?: string | null) {
-    return AdminRbacService.listarUsuarios(automationActor, plantaId);
+  public async listarUsuarios(
+    automationActor: boolean,
+    plantaId?: string | null,
+    options?: ListarUsuariosOptions,
+  ) {
+    return AdminRbacService.listarUsuarios(automationActor, plantaId, options);
   }
 
   public async listarPermissoesDoPerfil(perfilId: string, automationActor: boolean) {

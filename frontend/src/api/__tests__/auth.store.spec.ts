@@ -93,6 +93,32 @@ describe('authStore', () => {
     expect(apiGetMock).toHaveBeenCalledTimes(1)
   })
 
+  it('refreshCurrentUser(true) ignora o throttle de 30s e consulta GET /auth/me imediatamente', async () => {
+    const { authStore } = await import('../auth.store')
+
+    authStore.login('jwt-token-123', {
+      id: 'usr-1',
+      nomeCompleto: 'Operador Teste',
+      usuario: 'op.teste',
+      permissoes: { TELA_BIPAGEM: true },
+    })
+
+    apiGetMock.mockResolvedValueOnce({
+      data: {
+        id: 'usr-1',
+        nomeCompleto: 'Operador Teste',
+        usuario: 'op.teste',
+        permissoes: { TELA_BIPAGEM: true, TELA_GESTAO_ORDENS: true },
+      },
+    })
+
+    await authStore.refreshCurrentUser(true)
+
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+    expect(apiGetMock).toHaveBeenCalledWith('/auth/me')
+    expect(authStore.hasPermission('TELA_GESTAO_ORDENS')).toBe(true)
+  })
+
   it('reseta sessão e limpa tokens no logout()', async () => {
     const { authStore } = await import('../auth.store')
 

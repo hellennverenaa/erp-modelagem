@@ -87,11 +87,10 @@ function mountAdminRbac(el: HTMLElement) {
 }
 
 async function flushPromises() {
-  await Promise.resolve()
-  await Promise.resolve()
-  await nextTick()
-  await Promise.resolve()
-  await nextTick()
+  for (let i = 0; i < 6; i++) {
+    await Promise.resolve()
+    await nextTick()
+  }
 }
 
 describe('AdminRBAC', () => {

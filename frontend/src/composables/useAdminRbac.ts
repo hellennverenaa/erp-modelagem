@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
+import axios from 'axios'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import { useConfirmModal } from './useConfirmModal'
@@ -187,6 +188,11 @@ export function useAdminRbac() {
   const permissionLoadError = ref('')
   const savingConfiguration = ref(false)
   let permissionFetchSequence = 0
+  let usersTabLoaded = false
+  let userFormOptionsLoaded = false
+  let permissionsTabLoaded = false
+  let usersAbortController: AbortController | null = null
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
 
   const updatingUserProfile = ref<Record<string, boolean>>({})
   const showEditModal = ref(false)
@@ -213,40 +219,75 @@ export function useAdminRbac() {
     toastTimers.add(timer)
   }
 
-  async function fetchUsers() {
+  async function fetchUsers(query = filterText.value) {
+    usersAbortController?.abort()
+    const controller = new AbortController()
+    usersAbortController = controller
     loadingUsers.value = true
     usersLoadError.value = ''
     try {
-      const { data } = await api.get('/admin/usuarios')
-      users.value = data
+      const trimmed = query.trim()
+      const { data } = await api.get('/admin/usuarios', {
+        params: trimmed ? { q: trimmed } : undefined,
+        signal: controller.signal,
+      })
+      if (usersAbortController !== controller) return
+      users.value = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : [])
+      usersTabLoaded = true
     } catch (error: any) {
+      if (
+        axios.isCancel(error) ||
+        error?.code === 'ERR_CANCELED' ||
+        error?.name === 'AbortError'
+      ) {
+        return
+      }
+      if (usersAbortController !== controller) return
       usersLoadError.value = error.response?.data?.error || 'Falha ao carregar lista de usuários.'
       users.value = []
       showToast(usersLoadError.value, 'error')
     } finally {
-      loadingUsers.value = false
+      if (usersAbortController === controller) {
+        loadingUsers.value = false
+      }
     }
   }
 
-  async function fetchMetadata() {
+  async function fetchUserFormOptions() {
     metadataLoadError.value = ''
     try {
-      const [profilesRes, sectorsRes, catalogRes, plantasRes] = await Promise.all([
+      const [profilesRes, sectorsRes, plantasRes] = await Promise.all([
         api.get('/admin/perfis'),
         api.get('/admin/setores', isAdminAutomacao.value ? { params: { incluirInativos: true } } : undefined),
-        api.get('/admin/permissoes/catalogo'),
         api.get('/admin/plantas'),
       ])
       profiles.value = profilesRes.data
       sectors.value = (Array.isArray(sectorsRes.data) ? sectorsRes.data : []).filter(
         (sector: RbacSector) => sector.ativo !== false,
       )
-      permissionCatalog.value = catalogRes.data
       plantas.value = Array.isArray(plantasRes.data) ? plantasRes.data : []
+      userFormOptionsLoaded = true
 
       if (!selectableProfiles.value.some((profile) => profile.id === selectedPerfilId.value)) {
         selectedPerfilId.value = selectableProfiles.value[0]?.id || ''
       }
+    } catch (error: any) {
+      metadataLoadError.value =
+        error.response?.data?.error ||
+        'Erro ao carregar perfis, setores e unidades.'
+      showToast(metadataLoadError.value, 'error')
+    }
+  }
+
+  async function fetchMetadata() {
+    metadataLoadError.value = ''
+    try {
+      const [catalogRes] = await Promise.all([
+        api.get('/admin/permissoes/catalogo'),
+        userFormOptionsLoaded ? Promise.resolve() : fetchUserFormOptions(),
+      ])
+      permissionCatalog.value = catalogRes.data
+      permissionsTabLoaded = true
     } catch (error: any) {
       metadataLoadError.value =
         error.response?.data?.error ||
@@ -256,7 +297,16 @@ export function useAdminRbac() {
   }
 
   async function recarregarTudo() {
-    await Promise.all([fetchUsers(), fetchMetadata()])
+    if (activeTab.value === 'permissoes') {
+      userFormOptionsLoaded = false
+      await fetchMetadata()
+      if (selectedPerfilId.value) {
+        await fetchPermissions(selectedPerfilId.value)
+      }
+      return
+    }
+    userFormOptionsLoaded = false
+    await fetchUsers()
   }
 
   function abrirNovoPerfil() {
@@ -291,6 +341,7 @@ export function useAdminRbac() {
       resetConfigurationDraft()
       const isEditing = editingPerfilId.value !== null
       showPerfilModal.value = false
+      userFormOptionsLoaded = false
       await fetchMetadata()
       selectedPerfilId.value = perfilSalvo.id
       showToast(isEditing ? 'Perfil atualizado.' : 'Perfil criado.')
@@ -316,6 +367,7 @@ export function useAdminRbac() {
     try {
       await api.patch(`/admin/perfis/${perfil.id}`, { ativo })
       resetConfigurationDraft()
+      userFormOptionsLoaded = false
       await fetchMetadata()
       if (!ativo && selectedPerfilId.value === perfil.id) {
         selectedPerfilId.value = profiles.value.find((item) => item.ativo)?.id || ''
@@ -343,6 +395,7 @@ export function useAdminRbac() {
     try {
       await api.delete(`/admin/perfis/${perfil.id}`)
       resetConfigurationDraft()
+      userFormOptionsLoaded = false
       await fetchMetadata()
       if (selectedPerfilId.value === perfil.id) {
         selectedPerfilId.value = selectableProfiles.value[0]?.id || ''
@@ -414,6 +467,9 @@ export function useAdminRbac() {
       podeInterromperSla: user.podeInterromperSla,
     }
     showEditModal.value = true
+    if (!userFormOptionsLoaded) {
+      void fetchUserFormOptions()
+    }
   }
 
   async function salvarUsuario(): Promise<{ ok: boolean; error?: string }> {
@@ -453,6 +509,13 @@ export function useAdminRbac() {
       showToast('Colaborador atualizado com sucesso.')
       showEditModal.value = false
       await fetchUsers()
+      if (id === currentUserId.value) {
+        try {
+          await authStore.refreshCurrentUser(true)
+        } catch {
+          // Sessão será atualizada na próxima validação caso falhe
+        }
+      }
       return { ok: true }
     } catch (error: any) {
       const msg = error.response?.data?.error || 'Falha ao atualizar colaborador.'
@@ -629,7 +692,7 @@ export function useAdminRbac() {
 
       if (authStore.user.value?.perfilId === profileId) {
         try {
-          await authStore.refreshCurrentUser()
+          await authStore.refreshCurrentUser(true)
         } catch {
           notices.push('a sessão atual não foi atualizada')
         }
@@ -681,6 +744,15 @@ export function useAdminRbac() {
       discardConfiguration()
     }
     activeTab.value = nextTab
+    if (nextTab === 'permissoes' && !permissionsTabLoaded) {
+      const prevPerfilId = selectedPerfilId.value
+      await fetchMetadata()
+      if (selectedPerfilId.value && selectedPerfilId.value === prevPerfilId) {
+        await fetchPermissions(selectedPerfilId.value)
+      }
+    } else if (nextTab === 'usuarios' && !usersTabLoaded) {
+      await fetchUsers()
+    }
   }
 
   function getActionLabel(action: string): string {
@@ -706,10 +778,24 @@ export function useAdminRbac() {
     )
   })
 
+  watch(filterText, (value) => {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer)
+    }
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null
+      if (activeTab.value === 'usuarios') {
+        void fetchUsers(value)
+      }
+    }, 400)
+  })
+
   watch(selectedPerfilId, (profileId) => {
     expandedWizardStep.value = 'telas'
     configurationJustSaved.value = false
-    void fetchPermissions(profileId)
+    if (activeTab.value === 'permissoes') {
+      void fetchPermissions(profileId)
+    }
   })
 
   function protectUnsavedDraft(event: BeforeUnloadEvent) {
@@ -735,11 +821,15 @@ export function useAdminRbac() {
   onMounted(() => {
     window.addEventListener('beforeunload', protectUnsavedDraft)
     void fetchUsers()
-    void fetchMetadata()
   })
 
   onBeforeUnmount(() => {
     window.removeEventListener('beforeunload', protectUnsavedDraft)
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer)
+      searchDebounceTimer = null
+    }
+    usersAbortController?.abort()
     for (const timer of toastTimers) {
       clearTimeout(timer)
     }

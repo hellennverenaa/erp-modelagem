@@ -44,6 +44,8 @@ import {
   listarPlantasQuerySchema,
   ListarSetoresQuery,
   listarSetoresQuerySchema,
+  ListarUsuariosQuery,
+  listarUsuariosQuerySchema,
   PatchPlantaBody,
   patchPlantaBodySchema,
   PatchSetorBody,
@@ -761,12 +763,19 @@ export class AdminController {
 
   public async getUsuarios(req: Request, res: Response): Promise<Response> {
     try {
-      const scopedPlantaId = resolvePlantaScope(
-        req,
-        typeof req.query?.plantaId === 'string' ? req.query.plantaId : undefined,
+      const { plantaId, q, page, limit } =
+        (res.locals?.validated?.query as ListarUsuariosQuery | undefined) ??
+        listarUsuariosQuerySchema.parse(req.query ?? {});
+      const scopedPlantaId = resolvePlantaScope(req, plantaId);
+      return res.json(
+        await AdminRbacService.listarUsuarios(isAutomationActor(req), scopedPlantaId, {
+          q,
+          page,
+          limit,
+        }),
       );
-      return res.json(await AdminRbacService.listarUsuarios(isAutomationActor(req), scopedPlantaId));
     } catch (error) {
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'query');
       if (error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }

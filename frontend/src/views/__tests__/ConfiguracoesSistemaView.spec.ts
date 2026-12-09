@@ -126,7 +126,7 @@ describe('ConfiguracoesSistemaView', () => {
               statusOrigem: 'EM_CORTE',
               statusDestino: 'INSPECAO_QUALIDADE',
               acaoNecessaria: 'CONCLUIR_CORTE',
-              permissaoNecessaria: 'BIPAR_CORTE',
+              permissaoNecessaria: 'BIPAR_SAIDA',
               exigeChecklist: true,
               bloqueiaSeDivergencia: false,
               setorTipo: null,
@@ -141,7 +141,7 @@ describe('ConfiguracoesSistemaView', () => {
               statusOrigem: 'AGUARDANDO_MODELAGEM',
               statusDestino: 'AGUARDANDO_MATERIAL',
               acaoNecessaria: 'CONFIGURAR_MODELO',
-              permissaoNecessaria: 'EDITAR_MODELOS',
+              permissaoNecessaria: 'CONFIGURAR_MODELO_ORDEM',
               exigeChecklist: false,
               bloqueiaSeDivergencia: false,
               setorTipo: null,
@@ -156,7 +156,7 @@ describe('ConfiguracoesSistemaView', () => {
               statusOrigem: 'INSPECAO_QUALIDADE',
               statusDestino: 'EXPEDICAO',
               acaoNecessaria: 'APROVAR_QUALIDADE',
-              permissaoNecessaria: 'APROVAR_QUALIDADE',
+              permissaoNecessaria: 'INSPECIONAR_SETOR',
               exigeChecklist: true,
               bloqueiaSeDivergencia: true,
               setorTipo: null,
@@ -358,12 +358,12 @@ describe('ConfiguracoesSistemaView', () => {
     await flushPromises()
 
     expect(container.textContent).not.toContain('Sequência padrão da esteira')
-    expect(container.textContent).not.toContain('EDITAR_MODELOS')
-    expect(container.textContent).not.toContain('BIPAR_CORTE')
+    expect(container.textContent).not.toContain('CONFIGURAR_MODELO_ORDEM')
+    expect(container.textContent).not.toContain('BIPAR_SAIDA')
     expect(container.textContent).not.toContain('regras cadastradas')
     expect(container.textContent).not.toContain('Encaminha lote cortado para inspeção.')
     expect(container.textContent).toContain('Modelagem')
-    expect(container.textContent).toContain('Corte')
+    expect(container.textContent).toContain('Operação')
     expect(container.textContent).toContain('Qualidade')
     expect(container.textContent).toContain('Qualquer operador')
 
@@ -698,5 +698,92 @@ describe('BrandManagerModal', () => {
     await flushPromises()
 
     expect(apiDeleteMock).toHaveBeenCalledWith('/admin/marcas/m1')
+  })
+
+  it('não dispara GET /admin/marcas/gerenciamento duplicado ao cadastrar ou alterar status no BrandManagerModal', async () => {
+    apiPostMock.mockResolvedValueOnce({ data: { id: 'm2', nome: 'Marca Gama', corHex: '#2563eb', ativo: true } })
+    apiPatchMock.mockResolvedValueOnce({ data: { id: 'm2', nome: 'Marca Gama', corHex: '#2563eb', ativo: false } })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = createApp(BrandManagerModal)
+    app.mount(container)
+    await flushPromises()
+
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+
+    const input = document.body.querySelector('#brand-name') as HTMLInputElement
+    input.value = 'Marca Gama'
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    const form = document.body.querySelector('form.brand-form') as HTMLFormElement
+    form.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+
+    expect(apiPostMock).toHaveBeenCalledWith('/admin/marcas', { nome: 'Marca Gama', corHex: null })
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('Marca Gama')
+
+    const toggleBtn = Array.from(document.body.querySelectorAll('button.brand-toggle'))
+      .find((b) => b.textContent?.trim() === 'Inativar') as HTMLButtonElement
+    toggleBtn.click()
+    await flushPromises()
+
+    expect(apiPatchMock).toHaveBeenCalled()
+    expect(apiGetMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ConfiguracoesSistemaView - Lazy-load por aba e invalidação de cache', () => {
+  let container: HTMLDivElement | null = null
+  let app: ReturnType<typeof createApp> | null = null
+
+  beforeEach(() => {
+    apiGetMock.mockReset()
+    apiPostMock.mockReset()
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/admin/plantas') return Promise.resolve({ data: [{ id: 'p1', nome: 'SEST', ativo: true }] })
+      if (url === '/admin/setores') return Promise.resolve({ data: [] })
+      if (url === '/configuracoes') return Promise.resolve({ data: [] })
+      if (url === '/configuracoes/categorias') {
+        return Promise.resolve({
+          data: [{ id: 'cat1', slug: 'subsetor_corte', nomeExibicao: 'Subsetor de Corte', ativo: true, opcoes: [] }],
+        })
+      }
+      if (url === '/admin/marcas/gerenciamento') return Promise.resolve({ data: [] })
+      if (url === '/admin/transicoes-fluxo') return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    app?.unmount()
+    container?.remove()
+    app = null
+    container = null
+  })
+
+  it('carrega apenas os endpoints da aba ativa no mount inicial e carrega demais abas sob demanda', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = createApp(ConfiguracoesSistemaView)
+    app.mount(container)
+    await flushPromises()
+
+    const urlsMount = apiGetMock.mock.calls.map((c) => c[0])
+    expect(urlsMount).toContain('/admin/plantas')
+    expect(urlsMount).toContain('/admin/setores')
+    expect(urlsMount).not.toContain('/configuracoes')
+    expect(urlsMount).not.toContain('/configuracoes/categorias')
+    expect(urlsMount).not.toContain('/admin/transicoes-fluxo')
+
+    const tabParametros = Array.from(container.querySelectorAll('button[role="tab"]'))
+      .find((b) => b.textContent?.includes('Parâmetros')) as HTMLButtonElement
+    tabParametros.click()
+    await flushPromises()
+
+    expect(apiGetMock.mock.calls.some((c) => c[0] === '/configuracoes')).toBe(true)
   })
 })

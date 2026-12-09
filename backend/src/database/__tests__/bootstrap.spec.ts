@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   resolveCatalogoPecasCsvPath,
   parseCatalogoPecasCsv,
 } from '../seeds/seedCatalogoPecas';
-import { DEFAULT_SYSTEM_CONFIGS, UNIDADES_OFICIAIS } from '../bootstrap';
+import { DEFAULT_SYSTEM_CONFIGS, syncDefaultConfigs, UNIDADES_OFICIAIS } from '../bootstrap';
 import { DEFAULT_SLA_PADRAO_MIN, SETORES_OPERACIONAIS_PADRAO } from '../../services/setor.service';
+import { Planta } from '../../entities/Planta';
 
 describe('db:bootstrap & fixture canônica de peças', () => {
   it('resolve catalogo-pecas.csv e faz parsing das 969 peças únicas sem erros', () => {
@@ -49,5 +50,27 @@ describe('db:bootstrap & fixture canônica de peças', () => {
 
     const slaGlobal = DEFAULT_SYSTEM_CONFIGS.find((c) => c.chave === 'SLA_PADRAO_SETOR_MINUTOS');
     expect(slaGlobal?.valor).toBe(1440);
+  });
+
+  it('syncDefaultConfigs insere configurações padrão por planta usando ON CONFLICT ("planta_id", "chave") DO NOTHING', async () => {
+    const queryMock = vi.fn().mockResolvedValue([]);
+    const findPlantasMock = vi.fn().mockResolvedValue([{ id: 'planta-1' }, { id: 'planta-2' }]);
+    const managerMock = {
+      connection: { options: { schema: 'erp_modelagem' } },
+      getRepository: vi.fn((entity: unknown) => {
+        if (entity === Planta) return { find: findPlantasMock };
+        throw new Error('Repositório inesperado');
+      }),
+      query: queryMock,
+    } as any;
+
+    const total = await syncDefaultConfigs(managerMock);
+
+    expect(total).toBe(2 * DEFAULT_SYSTEM_CONFIGS.length);
+    expect(queryMock).toHaveBeenCalledTimes(2 * DEFAULT_SYSTEM_CONFIGS.length);
+    const [sql, params] = queryMock.mock.calls[0];
+    expect(sql).toContain('"planta_id"');
+    expect(sql).toContain('ON CONFLICT ("planta_id", "chave") DO NOTHING');
+    expect(params[1]).toBe('planta-1');
   });
 });

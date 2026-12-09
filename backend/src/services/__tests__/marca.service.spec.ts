@@ -10,6 +10,13 @@ import { Peca } from '../../entities/Peca';
 import { DossieModelo } from '../../entities/DossieModelo';
 import { Rastreamento } from '../../entities/Rastreamento';
 import { Checklist } from '../../entities/Checklist';
+import { cacheService } from '../cache.service';
+
+vi.mock('../cache.service', () => ({
+  cacheService: {
+    del: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -147,6 +154,7 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
       );
 
       expect(atualizada.corHex).toBe('#d97706');
+      expect(cacheService.del).toHaveBeenCalledWith('modelos:ativos:planta-1');
       expect(mockAuditRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
           acao: 'MARCA_ATUALIZADA',

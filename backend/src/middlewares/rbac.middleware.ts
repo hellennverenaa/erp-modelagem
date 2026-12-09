@@ -3,6 +3,7 @@ import { AppDataSource } from '../config/database';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../services/rbac.service';
+import { cacheService } from '../services/cache.service';
 import { logger } from '../config/logger';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -53,22 +54,28 @@ export function verificarPermissaoSetor(
         return;
       }
 
-      // Busca a permissão de forma dinâmica:
+      // Busca a permissão de forma dinâmica com cache em Redis por perfil:
       // Verifica se o perfil do usuário tem a ação permitida para:
       // 1) O setor específico da requisição (setorId)  OU
       // 2) Uma permissão global (setorId IS NULL) — ex: ADMINISTRAR_RBAC
-      const permissao = await perfilPermissaoRepo
-        .createQueryBuilder('pp')
-        .where('pp.perfilId = :perfilId', { perfilId: user.perfilId })
-        .andWhere('pp.acao = :acao', { acao })
-        .andWhere('pp.permitido = true')
-        .andWhere(
-          '(pp.setorId = :setorId OR pp.setorId IS NULL)',
-          { setorId: setorId || null }
-        )
-        .getOne();
+      const permissoesSetor = await cacheService.remember<Record<string, boolean>>(
+        `rbac:permissoes_setor:${user.perfilId}`,
+        1800,
+        async () => {
+          const rows = await perfilPermissaoRepo.find({
+            where: { perfilId: user.perfilId, permitido: true },
+            select: { setorId: true, acao: true },
+          });
+          return Object.fromEntries(rows.map((row) => [`${row.setorId ?? ''}|${row.acao}`, true]));
+        },
+      );
 
-      if (!permissao) {
+      const permitido = Boolean(
+        (setorId && permissoesSetor[`${setorId}|${acao}`]) ||
+          permissoesSetor[`|${acao}`],
+      );
+
+      if (!permitido) {
         res.status(403).json({
           error: `Permissão negada. A ação '${acao}' não está autorizada para este perfil neste setor.`,
           code: 'RBAC_FORBIDDEN',

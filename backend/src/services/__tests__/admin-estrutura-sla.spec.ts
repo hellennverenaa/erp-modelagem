@@ -106,6 +106,7 @@ describe('SLA por Setor & Default prioridadePcp', () => {
       { usuarioId: 'user-admin', plantaId: mockSetor.plantaId },
     );
     expect(atualizado.slaPadraoMin).toBe(360);
+    expect(cacheService.delByPattern).toHaveBeenCalledWith(`rota:*:${mockSetor.plantaId}*`);
     expect(setorRepoMock.save).toHaveBeenCalledWith(expect.objectContaining({ slaPadraoMin: 360 }));
     expect(auditRepoMock.save).toHaveBeenCalledWith(
       expect.objectContaining({

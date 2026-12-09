@@ -83,7 +83,9 @@ const {
   abrirModalNovaOpcao,
   fecharModalNovaOpcao,
   salvarNovaOpcao,
-  recarregarMarcas,
+  onMarcaCriada,
+  onMarcaAtualizada,
+  onMarcaExcluida,
   salvarPlanta,
   salvarSetor,
   salvarOpcao,
@@ -610,9 +612,9 @@ function abrirOpcaoModal(opcao: ConfigOpcaoItem) {
     <BrandManagerModal
       v-if="showBrandManagerModal"
       @close="showBrandManagerModal = false"
-      @created="recarregarMarcas"
-      @updated="recarregarMarcas"
-      @deleted="recarregarMarcas"
+      @created="onMarcaCriada"
+      @updated="onMarcaAtualizada"
+      @deleted="onMarcaExcluida"
     />
 
     <ConfirmModal

@@ -48,6 +48,14 @@ async function carregarMarcas() {
   }
 }
 
+function upsertMarcaLocal(marca: Marca) {
+  const existe = marcas.value.some((item) => item.id === marca.id)
+  const lista = existe
+    ? marcas.value.map((item) => (item.id === marca.id ? marca : item))
+    : [...marcas.value, marca]
+  marcas.value = lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+}
+
 async function cadastrarMarca() {
   const nomeNormalizado = nome.value.trim().replace(/\s+/g, ' ')
   if (!nomeNormalizado || saving.value) return
@@ -61,8 +69,8 @@ async function cadastrarMarca() {
     })
     nome.value = ''
     corHex.value = null
+    upsertMarcaLocal(data)
     configStore.invalidateMarcas()
-    await carregarMarcas()
     emit('created', data)
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.error || 'Não foi possível cadastrar a marca.'
@@ -78,8 +86,8 @@ async function alternarStatus(marca: Marca) {
   errorMessage.value = ''
   try {
     const { data } = await api.patch<Marca>(`/admin/marcas/${marca.id}`, { ativo: !marca.ativo })
+    upsertMarcaLocal(data)
     configStore.invalidateMarcas()
-    await carregarMarcas()
     emit('updated', data)
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.error || 'Não foi possível atualizar o status da marca.'
@@ -113,8 +121,8 @@ async function salvarNome(marca: Marca) {
       corHex: editingCorHex.value,
     })
     cancelarEdicao()
+    upsertMarcaLocal(data)
     configStore.invalidateMarcas()
-    await carregarMarcas()
     emit('updated', data)
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.error || 'Não foi possível renomear a marca.'

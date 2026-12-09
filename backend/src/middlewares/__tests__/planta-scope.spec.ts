@@ -294,9 +294,18 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
     });
 
     it('AdminController.getUsuarios força filtro da planta ativa da sessão tanto para usuário comum quanto para ADMIN_AUTOMACAO', async () => {
-      const findUsuariosMock = vi.fn().mockResolvedValue([]);
+      const qbMock: any = {
+        leftJoinAndSelect: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
+        addOrderBy: vi.fn().mockReturnThis(),
+        skip: vi.fn().mockReturnThis(),
+        take: vi.fn().mockReturnThis(),
+        getMany: vi.fn().mockResolvedValue([]),
+        getManyAndCount: vi.fn().mockResolvedValue([[], 0]),
+      };
       vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
-        if (entity === Usuario) return { find: findUsuariosMock } as any;
+        if (entity === Usuario) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
         throw new Error(`Repositório não mockado: ${entity?.name}`);
       });
 
@@ -317,14 +326,12 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
 
       await controller.getUsuarios(reqSest, resSest);
 
-      expect(findUsuariosMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { plantaId: PLANTA_SEST },
-        }),
-      );
+      expect(qbMock.andWhere).toHaveBeenCalledWith('u.plantaId = :plantaId', {
+        plantaId: PLANTA_SEST,
+      });
 
       // ADMIN_AUTOMACAO com unidade Itabuna selecionada via x-planta-id (req.user.plantaId) -> filtrado estritamente para Itabuna
-      findUsuariosMock.mockClear();
+      qbMock.andWhere.mockClear();
       const reqAdmin = {
         user: {
           userId: 'usr-auto',
@@ -339,11 +346,9 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
 
       await controller.getUsuarios(reqAdmin, resAdmin);
 
-      expect(findUsuariosMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { plantaId: PLANTA_ITABUNA },
-        }),
-      );
+      expect(qbMock.andWhere).toHaveBeenCalledWith('u.plantaId = :plantaId', {
+        plantaId: PLANTA_ITABUNA,
+      });
     });
 
     it('AdminController.getPlantas retorna todas as plantas apenas para ADMIN_AUTOMACAO/multi-planta (ACESSAR_TODAS_PLANTAS), e filtra para gestor local mesmo com ADMINISTRAR_CONFIGURACOES', async () => {

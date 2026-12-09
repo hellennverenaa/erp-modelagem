@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import { getMetadataArgsStorage } from 'typeorm';
 import { AppDataSource } from '../../config/database';
 import { perfilPossuiPermissao } from '../../services/rbac.service';
 import { LotesController } from '../lotes.controller';
+import { STATUS_FINAIS_ORDEM } from '../../services/lote-query.service';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
+import { Modelo } from '../../entities/Modelo';
+import { Marca } from '../../entities/Marca';
+import { Planta } from '../../entities/Planta';
+import { Usuario } from '../../entities/Usuario';
 import { Peca } from '../../entities/Peca';
 import { RotaModelo } from '../../entities/RotaModelo';
 import { Rastreamento, TipoLote } from '../../entities/Rastreamento';
@@ -26,6 +32,30 @@ function criarResponseMock() {
     json: vi.fn().mockReturnThis(),
     setHeader: vi.fn(),
   } as unknown as Response;
+}
+
+function assertSelectColunasValidas(selectCalls: any[][]) {
+  const entityByAlias: Record<string, new (...args: never[]) => unknown> = {
+    ordem: OrdemTeste,
+    modelo: Modelo,
+    marca: Marca,
+    planta: Planta,
+    criadoPor: Usuario,
+  };
+  const allColumns = getMetadataArgsStorage().columns;
+  const arraySelectCall = selectCalls.find((call) => Array.isArray(call[0]));
+  expect(arraySelectCall).toBeDefined();
+
+  const selectedFields: string[] = arraySelectCall![0];
+  expect(selectedFields.length).toBeGreaterThan(0);
+
+  for (const field of selectedFields) {
+    const [alias, propertyName] = field.split('.');
+    const entity = entityByAlias[alias];
+    expect(entity, `Alias desconhecido no select: ${alias}`).toBeDefined();
+    const exists = allColumns.some((col) => col.target === entity && col.propertyName === propertyName);
+    expect(exists, `Propriedade inexistente no select: ${field}`).toBe(true);
+  }
 }
 
 describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', () => {
@@ -230,7 +260,7 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
     );
   });
 
-  it('getLotes com compact=true omite peças/rotas/rastreamentos e retorna kpis agregados reais', async () => {
+  it('getLotes com compact=true (page=1, limit=15) seleciona apenas colunas válidas, omite peças/rotas/rastreamentos e retorna kpis agregados reais', async () => {
     const ordemQbMock: any = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
       leftJoin: vi.fn().mockReturnThis(),
@@ -274,13 +304,85 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
 
     await controller.getLotes(req, res);
 
+    assertSelectColunasValidas(ordemQbMock.select.mock.calls);
+    expect(ordemQbMock.skip).toHaveBeenCalledWith(0);
+    expect(ordemQbMock.take).toHaveBeenCalledWith(15);
     expect(pecaRepoMock.find).not.toHaveBeenCalled();
     expect(rotaRepoMock.find).not.toHaveBeenCalled();
     expect(rastRepoMock.createQueryBuilder).not.toHaveBeenCalled();
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
         total: 42,
+        page: 1,
+        limit: 15,
+        totalPages: 3,
+        data: [expect.objectContaining({ id: 'ord-1' })],
         kpis: { total: 42, emAndamento: 30, aprovados: 10 },
+      }),
+    );
+  });
+
+  it('getLotes com ativosOnly=true&compact=true&page=1&limit=100 filtra status finais, seleciona colunas válidas e retorna kpis', async () => {
+    const ordemQbMock: any = {
+      leftJoinAndSelect: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
+      setParameters: vi.fn().mockReturnThis(),
+      getRawOne: vi.fn().mockResolvedValue({ total: '12', emAndamento: '12', aprovados: '0' }),
+      getManyAndCount: vi.fn().mockResolvedValue([
+        [{ id: 'ord-2', modeloId: 'mod-2', plantaId: 'planta-1', status: OrdemTesteStatus.COSTURA }],
+        12,
+      ]),
+    };
+    ordemQbMock.clone = vi.fn(() => ordemQbMock);
+
+    const pecaRepoMock = { find: vi.fn() };
+    const rotaRepoMock = { find: vi.fn() };
+    const rastRepoMock = { createQueryBuilder: vi.fn() };
+    const dossieRepoMock = { find: vi.fn().mockResolvedValue([]) };
+    const aprovacaoRepoMock = { find: vi.fn().mockResolvedValue([]) };
+
+    vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+      if (entity === OrdemTeste) return { createQueryBuilder: () => ordemQbMock } as any;
+      if (entity === Peca) return pecaRepoMock as any;
+      if (entity === RotaModelo) return rotaRepoMock as any;
+      if (entity === Rastreamento) return rastRepoMock as any;
+      if (entity === DossieModelo) return dossieRepoMock as any;
+      if (entity === AprovacaoFinal) return aprovacaoRepoMock as any;
+      throw new Error(`Repositório não mockado: ${entity?.name}`);
+    });
+
+    const controller = new LotesController();
+    const req = {
+      user: { perfilId: 'perfil-op', plantaId: 'planta-1' },
+      query: { ativosOnly: 'true', compact: 'true', page: '1', limit: '100' },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.getLotes(req, res);
+
+    assertSelectColunasValidas(ordemQbMock.select.mock.calls);
+    expect(ordemQbMock.andWhere).toHaveBeenCalledWith('ordem.status NOT IN (:...statusFinais)', {
+      statusFinais: STATUS_FINAIS_ORDEM,
+    });
+    expect(ordemQbMock.skip).toHaveBeenCalledWith(0);
+    expect(ordemQbMock.take).toHaveBeenCalledWith(100);
+    expect(pecaRepoMock.find).not.toHaveBeenCalled();
+    expect(rotaRepoMock.find).not.toHaveBeenCalled();
+    expect(rastRepoMock.createQueryBuilder).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        total: 12,
+        page: 1,
+        limit: 100,
+        totalPages: 1,
+        data: [expect.objectContaining({ id: 'ord-2' })],
+        kpis: { total: 12, emAndamento: 12, aprovados: 0 },
       }),
     );
   });

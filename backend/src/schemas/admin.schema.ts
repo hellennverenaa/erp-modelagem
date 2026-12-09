@@ -92,6 +92,17 @@ export const listarPlantasQuerySchema = z
   })
   .strict();
 
+export const listarUsuariosQuerySchema = z
+  .object({
+    plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
+    q: z.preprocess(emptyStringToUndefined, z.string().trim().max(120).optional()),
+    page: z.preprocess(emptyStringToUndefined, z.coerce.number().int().min(1).optional()),
+    limit: z.preprocess(emptyStringToUndefined, z.coerce.number().int().min(1).max(200).optional()),
+  })
+  .strict();
+
+export type ListarUsuariosQuery = z.infer<typeof listarUsuariosQuerySchema>;
+
 export const patchPlantaBodySchema = z
   .object({
     ativo: z.boolean().optional(),

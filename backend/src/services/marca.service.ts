@@ -9,6 +9,7 @@ import { DossieModelo } from '../entities/DossieModelo';
 import { Rastreamento } from '../entities/Rastreamento';
 import { Checklist } from '../entities/Checklist';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+import { cacheService } from './cache.service';
 
 const STATUS_ORDEM_ENCERRADA = [
   OrdemTesteStatus.APROVADO,
@@ -125,7 +126,7 @@ export class MarcaService {
     plantaId: string,
     auditoria?: ContextoAuditoria,
   ): Promise<Marca> {
-    return await AppDataSource.transaction(async (manager) => {
+    const salva = await AppDataSource.transaction(async (manager) => {
       const marcaRepo = manager.getRepository(Marca);
       const marca = await marcaRepo.findOne({ where: { id, plantaId } });
       if (!marca) {
@@ -195,6 +196,9 @@ export class MarcaService {
       }
       return salva;
     });
+
+    await cacheService.del(`modelos:ativos:${plantaId}`);
+    return salva;
   }
 
   /**

@@ -1,4 +1,4 @@
-import { EntityManager, In, IsNull, Not } from 'typeorm';
+import { EntityManager, In, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Perfil } from '../entities/Perfil';
 import { Usuario } from '../entities/Usuario';
@@ -6,7 +6,7 @@ import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { Setor } from '../entities/Setor';
 import { Planta } from '../entities/Planta';
 import { AuditLog } from '../entities/AuditLog';
-import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL, USUARIOS_ADMIN_AUTOMACAO, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiPermissao } from './rbac.service';
 import { carregarCatalogoRbac } from './rbac-catalog.service';
 import { cacheService } from './cache.service';
@@ -42,49 +42,109 @@ export interface ItemPermissaoInput {
   permitido: boolean;
 }
 
+export interface ListarUsuariosOptions {
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ListarUsuariosPaginado {
+  items: ReturnType<typeof mapearUsuarioLista>[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+function mapearUsuarioLista(user: Usuario) {
+  return {
+    id: user.id,
+    nomeCompleto: user.nomeCompleto,
+    usuario: user.usuario,
+    cargo: user.cargo,
+    email: user.email,
+    ativo: user.ativo,
+    ultimoAcesso: user.ultimoAcesso,
+    perfilId: user.perfilId,
+    perfil: user.perfil
+      ? {
+          id: user.perfil.id,
+          nome: user.perfil.nome,
+          descricao: user.perfil.descricao,
+        }
+      : null,
+    setorId: user.setorId,
+    setor: user.setor ? { id: user.setor.id, nome: user.setor.nome } : null,
+    plantaId: user.plantaId,
+    planta: user.planta ? { id: user.planta.id, nome: user.planta.nome } : null,
+    podeInterromperSla:
+      user.podeInterromperSla ||
+      (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)),
+  };
+}
+
 export class AdminRbacService {
   /**
-   * Lista colaboradores filtrados pela unidade do solicitante (ou todas/filtrada para ADMIN_AUTOMACAO).
+   * Lista colaboradores filtrados pela unidade do solicitante (ou todas/filtrada para ADMIN_AUTOMACAO),
+   * com suporte opcional a busca textual (q) e paginação (page/limit).
    */
-  public static async listarUsuarios(isAutomationActor: boolean, plantaId?: string | null) {
+  public static async listarUsuarios(
+    isAutomationActor: boolean,
+    plantaId?: string | null,
+    options?: ListarUsuariosOptions,
+  ): Promise<ReturnType<typeof mapearUsuarioLista>[] | ListarUsuariosPaginado> {
     if (!isAutomationActor && !plantaId) {
       throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
-    const users = await AppDataSource.getRepository(Usuario).find({
-      where: plantaId ? { plantaId } : {},
-      relations: { perfil: true, setor: true, planta: true },
-      order: { nomeCompleto: 'ASC' },
-    });
+    const qb = AppDataSource.getRepository(Usuario)
+      .createQueryBuilder('u')
+      .leftJoinAndSelect('u.perfil', 'perfil')
+      .leftJoinAndSelect('u.setor', 'setor')
+      .leftJoinAndSelect('u.planta', 'planta');
 
-    const visibleUsers = isAutomationActor
-      ? users
-      : users.filter((user) => user.perfil?.nome !== PERFIL_ADMIN_AUTOMACAO && !ehUsuarioAdminAutomacao(user.usuario));
+    if (plantaId) {
+      qb.andWhere('u.plantaId = :plantaId', { plantaId });
+    }
 
-    return visibleUsers.map((user) => ({
-      id: user.id,
-      nomeCompleto: user.nomeCompleto,
-      usuario: user.usuario,
-      cargo: user.cargo,
-      email: user.email,
-      ativo: user.ativo,
-      ultimoAcesso: user.ultimoAcesso,
-      perfilId: user.perfilId,
-      perfil: user.perfil
-        ? {
-            id: user.perfil.id,
-            nome: user.perfil.nome,
-            descricao: user.perfil.descricao,
-          }
-        : null,
-      setorId: user.setorId,
-      setor: user.setor ? { id: user.setor.id, nome: user.setor.nome } : null,
-      plantaId: user.plantaId,
-      planta: user.planta ? { id: user.planta.id, nome: user.planta.nome } : null,
-      podeInterromperSla:
-        user.podeInterromperSla ||
-        (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)),
-    }));
+    if (!isAutomationActor) {
+      qb.andWhere('(perfil.nome IS NULL OR perfil.nome <> :perfilAutomacao)', {
+        perfilAutomacao: PERFIL_ADMIN_AUTOMACAO,
+      });
+      qb.andWhere('LOWER(u.usuario) NOT IN (:...contasAutomacao)', {
+        contasAutomacao: [...USUARIOS_ADMIN_AUTOMACAO],
+      });
+    }
+
+    if (options?.q?.trim()) {
+      const q = `%${options.q.trim()}%`;
+      qb.andWhere(
+        '(u.nomeCompleto ILIKE :q OR u.usuario ILIKE :q OR u.cargo ILIKE :q OR perfil.nome ILIKE :q OR setor.nome ILIKE :q OR planta.nome ILIKE :q)',
+        { q },
+      );
+    }
+
+    qb.orderBy('u.nomeCompleto', 'ASC').addOrderBy('u.id', 'ASC');
+
+    if (options?.page === undefined && options?.limit === undefined) {
+      const users = await qb.getMany();
+      return users.map(mapearUsuarioLista);
+    }
+
+    const page = Math.max(1, Math.floor(options.page ?? 1));
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const [users, total] = await qb
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    return {
+      items: users.map(mapearUsuarioLista),
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
   }
 
   /**
@@ -509,8 +569,10 @@ export class AdminRbacService {
         );
       }
 
+      const perfilPorId = new Map(profiles.map((p) => [p.id, p]));
       const sectorIds = [...new Set(itemsToSave.map(({ setorId }) => setorId).filter((id): id is string => !!id))];
       const setorPlantaPorId = new Map<string, string>();
+      const setorPorId = new Map<string, Setor>();
       if (sectorIds.length > 0) {
         const sectors = await manager.getRepository(Setor).findBy({ id: In(sectorIds), ativo: true });
         if (sectors.length !== sectorIds.length) {
@@ -525,8 +587,19 @@ export class AdminRbacService {
             );
           }
           setorPlantaPorId.set(sector.id, sector.plantaId);
+          setorPorId.set(sector.id, sector);
         }
       }
+
+      const plantaIdsParaNome = [
+        ...new Set(
+          [...setorPlantaPorId.values(), contexto.plantaId].filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const plantasCarregadas = plantaIdsParaNome.length > 0
+        ? await manager.getRepository(Planta).findBy({ id: In(plantaIdsParaNome) })
+        : [];
+      const plantaNomePorId = new Map(plantasCarregadas.map((p) => [p.id, p.nome]));
 
       if (!contexto.isAutomationActor && actorPerfilId) {
         const itensConcedidos = itemsToSave.filter((item) => item.permitido);
@@ -570,49 +643,100 @@ export class AdminRbacService {
 
       const permissionRepo = manager.getRepository(PerfilPermissao);
       const auditRepo = manager.getRepository(AuditLog);
-      const saved: PerfilPermissao[] = [];
 
-      for (const item of itemsToSave) {
-        let permission = await permissionRepo.findOne({
-          where: {
-            perfilId: item.perfilId,
-            setorId: item.setorId === null ? IsNull() : item.setorId,
-            acao: item.acao,
-          },
-        });
-        const antes = permission ? { permitido: permission.permitido } : null;
-        if (permission) {
-          permission.permitido = item.permitido;
-        } else {
-          permission = permissionRepo.create(item);
+      const existingPermissions = await permissionRepo.find({
+        where: { perfilId: In(profileIds) },
+      });
+      const existingByKey = new Map(
+        existingPermissions.map((p) => [`${p.perfilId}|${p.setorId ?? ''}|${p.acao}`, p]),
+      );
+
+      const resultsByIndex: Array<PerfilPermissao | null> = new Array(itemsToSave.length).fill(null);
+      const entitiesToSave: PerfilPermissao[] = [];
+      const pendingSaveIndices: number[] = [];
+      const pendingAuditMeta: Array<{
+        antes: {
+          permitido: boolean;
+          perfilNome: string | null;
+          setorNome: string | null;
+          plantaNome: string | null;
+        } | null;
+        perfilNome: string | null;
+        setorNome: string | null;
+        plantaPermissao: string | null;
+        plantaNome: string | null;
+      }> = [];
+
+      for (let i = 0; i < itemsToSave.length; i++) {
+        const item = itemsToSave[i];
+        const key = `${item.perfilId}|${item.setorId ?? ''}|${item.acao}`;
+        const existing = existingByKey.get(key);
+
+        if (existing && existing.permitido === item.permitido) {
+          resultsByIndex[i] = existing;
+          continue;
         }
-        if (antes?.permitido !== item.permitido) {
-          const salvo = await permissionRepo.save(permission);
-          const plantaPermissao = salvo.setorId
-            ? (setorPlantaPorId.get(salvo.setorId) ?? contexto.plantaId ?? null)
-            : (contexto.plantaId ?? null);
-          await auditRepo.save(auditRepo.create({
+
+        const perfilNome = perfilPorId.get(item.perfilId)?.nome ?? null;
+        const setorNome = item.setorId ? (setorPorId.get(item.setorId)?.nome ?? null) : null;
+        const plantaPermissao = item.setorId
+          ? (setorPlantaPorId.get(item.setorId) ?? contexto.plantaId ?? null)
+          : (contexto.plantaId ?? null);
+        const plantaNome = plantaPermissao ? (plantaNomePorId.get(plantaPermissao) ?? null) : null;
+
+        const antes = existing
+          ? {
+              permitido: existing.permitido,
+              perfilNome,
+              setorNome,
+              plantaNome,
+            }
+          : null;
+
+        const entity = existing
+          ? Object.assign(existing, { permitido: item.permitido })
+          : permissionRepo.create(item);
+
+        entitiesToSave.push(entity);
+        pendingSaveIndices.push(i);
+        pendingAuditMeta.push({
+          antes,
+          perfilNome,
+          setorNome,
+          plantaPermissao,
+          plantaNome,
+        });
+      }
+
+      if (entitiesToSave.length > 0) {
+        const persisted = await permissionRepo.save(entitiesToSave);
+        const auditLogs = persisted.map((salvo, idx) => {
+          resultsByIndex[pendingSaveIndices[idx]] = salvo;
+          const meta = pendingAuditMeta[idx];
+          return auditRepo.create({
             usuarioId: contexto.usuarioId || null,
-            plantaId: plantaPermissao,
+            plantaId: meta.plantaPermissao,
             acao: 'RBAC_PERMISSAO_ALTERADA',
             entidadeTipo: 'perfil_permissoes',
             entidadeId: salvo.id,
-            dadosAnteriores: antes,
+            dadosAnteriores: meta.antes,
             dadosNovos: {
               perfilId: salvo.perfilId,
+              perfilNome: meta.perfilNome,
               setorId: salvo.setorId,
+              setorNome: meta.setorNome,
+              plantaNome: meta.plantaNome,
               acao: salvo.acao,
               permitido: salvo.permitido,
-              descricao: `Permissão "${salvo.acao}" ${salvo.permitido ? 'concedida' : 'revogada'}.`,
+              descricao: `Permissão "${salvo.acao}" ${salvo.permitido ? 'concedida' : 'revogada'}${meta.perfilNome ? ` para o perfil "${meta.perfilNome}"` : ''}${meta.setorNome ? ` no setor "${meta.setorNome}"` : ''}.`,
             },
             ipAddress: contexto.ipAddress || null,
-          }));
-          saved.push(salvo);
-        } else {
-          saved.push(permission);
-        }
+          });
+        });
+        await auditRepo.save(auditLogs);
       }
-      return saved;
+
+      return resultsByIndex.filter((item): item is PerfilPermissao => item !== null);
     });
 
     await cacheService.delByPattern('rbac:*');
@@ -740,8 +864,11 @@ export class AdminRbacService {
     const perfilAnteriorNome = user.perfil?.nome;
     const anteriores = {
       perfilId: user.perfilId,
+      perfilNome: user.perfil?.nome ?? null,
       setorId: user.setorId,
+      setorNome: user.setor?.nome ?? null,
       plantaId: user.plantaId,
+      plantaNome: user.planta?.nome ?? null,
       ativo: user.ativo,
     };
     user.perfil = novoPerfil;
@@ -833,8 +960,11 @@ export class AdminRbacService {
       const atualizado = await manager.getRepository(Usuario).save(user);
       const novos = {
         perfilId: atualizado.perfilId,
+        perfilNome: user.perfil?.nome ?? novoPerfil.nome ?? null,
         setorId: atualizado.setorId,
+        setorNome: user.setor?.nome ?? null,
         plantaId: atualizado.plantaId,
+        plantaNome: user.planta?.nome ?? null,
         ativo: atualizado.ativo,
       };
       if (JSON.stringify(anteriores) !== JSON.stringify(novos)) {
