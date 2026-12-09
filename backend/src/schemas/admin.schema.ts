@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TipoExecucao } from '../entities/RotaModelo';
-import { modeloIdentificacaoSchema } from './modelo.schema';
+import { codigoProdutoSchema, modeloIdentificacaoSchema } from './modelo.schema';
 
 /**
  * Converte strings vazias ou apenas espaços em `undefined` antes da validação de query params.
@@ -225,13 +225,7 @@ export const createModeloBodySchema = z
 export const updateModeloBodySchema = z
   .object({
     marcaId: z.string().uuid('Selecione uma marca válida.').optional(),
-    codigoProduto: z
-      .string()
-      .trim()
-      .min(1, 'Código do produto é obrigatório.')
-      .max(50)
-      .regex(/^[0-9]+$/, 'Use somente números no código do produto.')
-      .optional(),
+    codigoProduto: codigoProdutoSchema.optional(),
     nome: z.string().trim().min(1, 'Nome do modelo é obrigatório.').max(150).optional(),
     dataCorte: z.string().optional().nullable(),
     ativo: z.boolean().optional(),

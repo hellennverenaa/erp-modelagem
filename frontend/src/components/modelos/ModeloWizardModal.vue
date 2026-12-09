@@ -34,6 +34,7 @@ const props = defineProps<{
   pecasSelecionadas: PecaSelecionada[]
   catalogoPecas: CatalogoItem[]
   filteredCatalogo: CatalogoItem[]
+  loadingCatalogoPecas?: boolean
   maquinasCorte: MaquinaOpcao[]
   searchPecaText: string
   showAutocomplete: boolean
@@ -48,6 +49,7 @@ const emit = defineEmits<{
   (e: 'openBrandManager'): void
   (e: 'sanitizeCodigo', event: Event): void
   (e: 'advanceStep2'): void
+  (e: 'searchCatalogoImmediate'): void
   (e: 'addPeca', item: CatalogoItem): void
   (e: 'vincularPeca', peca: PecaSelecionada, catalogoPecaId: string): void
   (e: 'removePeca', index: number): void
@@ -163,11 +165,9 @@ onUnmounted(() => {
                 id="inp-codigo"
                 :value="form.codigoProduto"
                 type="text"
-                inputmode="numeric"
-                pattern="[0-9]*"
                 class="form-input"
                 :class="{ 'form-input--error': formErrors.codigoProduto }"
-                placeholder="Ex: 502698"
+                placeholder="Ex: 502698 ou RUN-01"
                 maxlength="50"
                 @input="emit('sanitizeCodigo', $event)"
               />
@@ -226,24 +226,40 @@ onUnmounted(() => {
                 <input
                   type="text"
                   :value="searchPecaText"
-                  @input="emit('update:searchPecaText', ($event.target as HTMLInputElement).value)"
+                  @input="emit('update:searchPecaText', ($event.target as HTMLInputElement).value); emit('update:showAutocomplete', true)"
                   @focus="emit('update:showAutocomplete', true)"
+                  @keydown.enter.prevent="emit('searchCatalogoImmediate')"
                   placeholder="Buscar por número (ex: 026) ou nome (ex: GÁSPEA)..."
                   class="ac-input"
                 />
               </div>
 
-              <div v-if="showAutocomplete && filteredCatalogo.length > 0" class="ac-dropdown">
-                <div
-                  v-for="item in filteredCatalogo"
-                  :key="item.id"
-                  class="ac-item"
-                  @mousedown.prevent="emit('addPeca', item)"
-                >
-                  <span class="ac-badge">{{ item.numero }}</span>
-                  <span class="ac-name">{{ item.nome }}</span>
-                  <span v-if="item.codigoOriginal" class="ac-ref">Ref: {{ item.codigoOriginal }}</span>
+              <div
+                v-if="showAutocomplete && (loadingCatalogoPecas || filteredCatalogo.length > 0 || searchPecaText.trim().length > 0)"
+                class="ac-dropdown"
+              >
+                <div v-if="loadingCatalogoPecas" class="ac-status">
+                  <Loader2 :size="14" class="spin-anim" aria-hidden="true" />
+                  <span>Buscando peças no catálogo...</span>
                 </div>
+                <div v-else-if="searchPecaText.trim().length < 2 && filteredCatalogo.length === 0" class="ac-status">
+                  <span>Digite ao menos 2 caracteres ou pressione Enter para buscar.</span>
+                </div>
+                <div v-else-if="filteredCatalogo.length === 0" class="ac-status">
+                  <span>Nenhuma peça encontrada para "{{ searchPecaText.trim() }}".</span>
+                </div>
+                <template v-else>
+                  <div
+                    v-for="item in filteredCatalogo"
+                    :key="item.id"
+                    class="ac-item"
+                    @mousedown.prevent="emit('addPeca', item)"
+                  >
+                    <span class="ac-badge">{{ item.numero }}</span>
+                    <span class="ac-name">{{ item.nome }}</span>
+                    <span v-if="item.codigoOriginal" class="ac-ref">Ref: {{ item.codigoOriginal }}</span>
+                  </div>
+                </template>
               </div>
             </div>
 
@@ -494,6 +510,14 @@ onUnmounted(() => {
   font-size: 0.875rem;
 }
 .ac-item:hover { background: #f8fafc; }
+.ac-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  font-size: 0.8125rem;
+  color: #64748b;
+}
 .ac-badge {
   padding: 0.15rem 0.4rem;
   background: #eff6ff;

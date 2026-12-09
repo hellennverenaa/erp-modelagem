@@ -48,7 +48,7 @@ export class MarcaService {
   }
 
   /**
-   * Cria uma nova marca com verificação case-insensitive de duplicidade na unidade.
+   * Cria uma nova marca com verificação case-insensitive de duplicidade na unidade dentro da transação.
    */
   public static async criarMarca(
     nomeRaw: string,
@@ -56,19 +56,29 @@ export class MarcaService {
     auditoria?: ContextoAuditoria,
   ): Promise<Marca> {
     const nome = this.normalizarNome(nomeRaw);
-    const marcaRepo = AppDataSource.getRepository(Marca);
-    const existentes = await marcaRepo.find({
-      where: { plantaId },
-      select: { id: true, nome: true },
-    });
-
-    if (existentes.some((m) => this.nomesIguais(m.nome, nome))) {
-      throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
-    }
-
-    const marca = marcaRepo.create({ nome, plantaId, ativo: true });
     return await AppDataSource.transaction(async (manager) => {
-      const salva = await manager.getRepository(Marca).save(marca);
+      const marcaRepo = manager.getRepository(Marca);
+      const existentes = await marcaRepo.find({
+        where: { plantaId },
+        select: { id: true, nome: true },
+      });
+
+      if (existentes.some((m) => this.nomesIguais(m.nome, nome))) {
+        throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
+      }
+
+      const marca = marcaRepo.create({ nome, plantaId, ativo: true });
+      let salva: Marca;
+      try {
+        salva = await marcaRepo.save(marca);
+      } catch (err: any) {
+        const pgCode = err?.code ?? err?.driverError?.code;
+        if (pgCode === '23505') {
+          throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
+        }
+        throw err;
+      }
+
       await registrarAuditoria(manager, {
         usuarioId: auditoria?.usuarioId ?? null,
         plantaId: auditoria?.plantaId ?? plantaId,
@@ -96,34 +106,44 @@ export class MarcaService {
     plantaId: string,
     auditoria?: ContextoAuditoria,
   ): Promise<Marca> {
-    const marcaRepo = AppDataSource.getRepository(Marca);
-    const marca = await marcaRepo.findOne({ where: { id, plantaId } });
-    if (!marca) {
-      throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
-    }
-
-    const dadosAnteriores = { nome: marca.nome, ativo: marca.ativo };
-
-    if (dados.nome !== undefined) {
-      const nome = this.normalizarNome(dados.nome);
-      const existentes = await marcaRepo.find({
-        where: { plantaId },
-        select: { id: true, nome: true },
-      });
-      if (existentes.some((outra) => outra.id !== marca.id && this.nomesIguais(outra.nome, nome))) {
-        throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
-      }
-      marca.nome = nome;
-    }
-
-    if (dados.ativo !== undefined) {
-      marca.ativo = dados.ativo;
-    }
-
-    const dadosNovos = { nome: marca.nome, ativo: marca.ativo };
-
     return await AppDataSource.transaction(async (manager) => {
-      const salva = await manager.getRepository(Marca).save(marca);
+      const marcaRepo = manager.getRepository(Marca);
+      const marca = await marcaRepo.findOne({ where: { id, plantaId } });
+      if (!marca) {
+        throw new MarcaServiceError('Marca não encontrada.', 404, 'MARCA_NOT_FOUND');
+      }
+
+      const dadosAnteriores = { nome: marca.nome, ativo: marca.ativo };
+
+      if (dados.nome !== undefined) {
+        const nome = this.normalizarNome(dados.nome);
+        const existentes = await marcaRepo.find({
+          where: { plantaId },
+          select: { id: true, nome: true },
+        });
+        if (existentes.some((outra) => outra.id !== marca.id && this.nomesIguais(outra.nome, nome))) {
+          throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
+        }
+        marca.nome = nome;
+      }
+
+      if (dados.ativo !== undefined) {
+        marca.ativo = dados.ativo;
+      }
+
+      const dadosNovos = { nome: marca.nome, ativo: marca.ativo };
+
+      let salva: Marca;
+      try {
+        salva = await marcaRepo.save(marca);
+      } catch (err: any) {
+        const pgCode = err?.code ?? err?.driverError?.code;
+        if (pgCode === '23505') {
+          throw new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME');
+        }
+        throw err;
+      }
+
       if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
         const inativada = dados.ativo === false && dadosAnteriores.ativo;
         await registrarAuditoria(manager, {

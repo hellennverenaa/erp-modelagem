@@ -334,12 +334,27 @@ export class RotasController {
       const rotaCacheKey = `rota:${modeloId}:${effectivePlantaId}`;
       const resultadoRota = await cacheService.remember(rotaCacheKey, 1800, async () => {
         const rotaRepo = AppDataSource.getRepository(RotaModelo);
-        const [rotas, modelo, ordem, pecas, setoresPlanta] = await Promise.all([
-          rotaRepo.find({
-            where: { modeloId, plantaId: effectivePlantaId },
-            relations: { setor: true },
-            order: { ordem: 'ASC' },
-          }),
+        const [rotaUltimaVersao, modelo, ordem, pecas, setoresPlanta] = await Promise.all([
+          (async () => {
+            const ultima = await rotaRepo.findOne({
+              where: { modeloId, plantaId: effectivePlantaId },
+              select: { versao: true },
+              order: { versao: 'DESC' },
+            });
+            const versao = ultima?.versao ?? 0;
+            if (versao <= 0) {
+              return { versao: 0, rota: [] as RotaModelo[] };
+            }
+            const etapas = await rotaRepo.find({
+              where: { modeloId, plantaId: effectivePlantaId, versao },
+              relations: { setor: true },
+              order: { ordem: 'ASC' },
+            });
+            return {
+              versao,
+              rota: etapas.filter((etapa) => Boolean(etapa.setor?.ativo)),
+            };
+          })(),
           AppDataSource.getRepository(Modelo).findOne({
             where: { id: modeloId, plantaId: effectivePlantaId },
             select: { id: true, nome: true, codigoProduto: true, slaCorteAutomaticoMin: true },
@@ -370,8 +385,7 @@ export class RotasController {
           : [];
         const opcaoPorId = new Map(opcoesTipo.map((o) => [o.id, o]));
 
-        const versao = rotas.reduce((maior, etapa) => Math.max(maior, etapa.versao || 1), 0);
-        const rota = rotas.filter((etapa) => (etapa.versao || 1) === versao && etapa.setor?.ativo);
+        const { versao, rota } = rotaUltimaVersao;
         const slaCorteAutomaticoMin =
           ordem?.slasPorSetor?.[CORTE_AUTOMATICO_SLA_KEY] ??
           ordem?.slasPorSetor?.[CORTE_AUTOMATICO_PENDENTE_KEY] ??

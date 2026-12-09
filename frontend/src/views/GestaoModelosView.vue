@@ -35,6 +35,7 @@ const {
   formErrors,
   pecasSelecionadas,
   catalogoPecas,
+  loadingCatalogoPecas,
   maquinasCorte,
   searchPecaText,
   showAutocomplete,
@@ -56,6 +57,7 @@ const {
   handleMarcaCreated,
   handleMarcaUpdated,
   advanceToStep2,
+  searchCatalogoImmediate,
   addPecaFromCatalogo,
   vincularPecaExistente,
   removePeca,
@@ -75,6 +77,10 @@ const MODELO_STATUS_LABELS: Record<string, string> = {
   EM_TESTE: 'Em Teste',
   LIBERADO: 'Liberado',
   NAO_LIBERADO: 'Não Liberado',
+}
+
+function getModeloPecasCount(modelo: Modelo): number {
+  return typeof modelo.pecasCount === 'number' ? modelo.pecasCount : (modelo.pecas?.length ?? 0)
 }
 
 function getModeloStatusLabel(modelo: Modelo): string {
@@ -244,8 +250,8 @@ function abrirConstrutorRota(modelo: Modelo) {
                 <span v-else class="empty-dash">—</span>
               </td>
               <td class="text-center">
-                <span v-if="modelo.pecas && modelo.pecas.length > 0" class="pecas-text tabular-nums">
-                  {{ modelo.pecas.length }} peça{{ modelo.pecas.length !== 1 ? 's' : '' }}
+                <span v-if="getModeloPecasCount(modelo) > 0" class="pecas-text tabular-nums">
+                  {{ getModeloPecasCount(modelo) }} peça{{ getModeloPecasCount(modelo) !== 1 ? 's' : '' }}
                 </span>
                 <span v-else class="empty-dash">—</span>
               </td>
@@ -282,6 +288,7 @@ function abrirConstrutorRota(modelo: Modelo) {
       :pecas-selecionadas="pecasSelecionadas"
       :catalogo-pecas="catalogoPecas"
       :filtered-catalogo="filteredCatalogo"
+      :loading-catalogo-pecas="loadingCatalogoPecas"
       :maquinas-corte="maquinasCorte"
       v-model:search-peca-text="searchPecaText"
       v-model:show-autocomplete="showAutocomplete"
@@ -289,6 +296,7 @@ function abrirConstrutorRota(modelo: Modelo) {
       @open-brand-manager="showBrandManager = true"
       @sanitize-codigo="sanitizeCodigoProduto"
       @advance-step2="advanceToStep2"
+      @search-catalogo-immediate="searchCatalogoImmediate"
       @add-peca="addPecaFromCatalogo"
       @vincular-peca="vincularPecaExistente"
       @remove-peca="removePeca"

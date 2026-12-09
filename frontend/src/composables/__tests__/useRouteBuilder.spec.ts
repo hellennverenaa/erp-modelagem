@@ -642,4 +642,53 @@ describe('useRouteBuilder', () => {
     expect(mountedPlanta2.builder.plantaEfetivaId.value).toBe(PLANTA_2_ID)
     expect(mountedPlanta2.builder.plantaSelecionadaNome.value).toBe('Itaberaba')
   })
+
+  it('usa cache do configStore ao montar e recarrega setoresData e modelos ao disparar erp:planta-changed', async () => {
+    const PLANTA_2_ID = '22222222-2222-4222-8222-222222222222'
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/rotas/modelos') {
+        return Promise.resolve({
+          data: [{ id: MODELO_1_ID, nome: 'Modelo Unidade 1', codigoProduto: '1001' }],
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    const mounted = mountRouteBuilder()
+    activeUnmount = mounted.unmount
+    await flushPromises()
+
+    expect(getSetoresMock).toHaveBeenCalledWith(false)
+    expect(getPlantasMock).toHaveBeenCalledWith(false)
+    expect(mounted.builder.modelos.value).toHaveLength(1)
+
+    const setoresPlanta2 = [
+      {
+        id: '99999999-9999-4999-8999-999999999901',
+        nome: 'Costura Unidade 2',
+        plantaId: PLANTA_2_ID,
+        tipoOpcaoValor: 'COSTURA',
+        slaPadraoMin: 480,
+        ativo: true,
+      },
+    ]
+    getSetoresMock.mockResolvedValueOnce(setoresPlanta2)
+    apiGetMock.mockImplementationOnce((url: string) => {
+      if (url === '/rotas/modelos') {
+        return Promise.resolve({
+          data: [{ id: MODELO_2_ID, nome: 'Modelo Unidade 2', codigoProduto: '2002' }],
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    window.dispatchEvent(new CustomEvent('erp:planta-changed', { detail: PLANTA_2_ID }))
+    await flushPromises()
+
+    expect(getSetoresMock).toHaveBeenLastCalledWith(true)
+    expect(mounted.builder.maquinasAtivasLista.value.length).toBe(0)
+    expect(mounted.builder.modelos.value).toEqual([
+      { id: MODELO_2_ID, nome: 'Modelo Unidade 2', codigoProduto: '2002' },
+    ])
+  })
 })

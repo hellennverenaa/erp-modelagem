@@ -46,8 +46,8 @@ describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Cor
 
   it('omite setores inativos da rota efetiva sem retroceder a versão', async () => {
     const rotaRepo = {
+      findOne: vi.fn().mockResolvedValue({ versao: 2 }),
       find: vi.fn().mockResolvedValue([
-        { id: 'anterior', setorId: 'setor-anterior', versao: 1, setor: { ativo: true } },
         { id: 'inativo', setorId: 'setor-inativo', versao: 2, setor: { ativo: false } },
         { id: 'atual', setorId: 'setor-atual', versao: 2, setor: { ativo: true } },
       ]),
@@ -56,6 +56,16 @@ describe('validateRouteIntegrity - Regras de Validação de Rota e Peças de Cor
 
     const resultado = await getPersistedModelRoute(manager, 'modelo-1', 'planta-1');
 
+    expect(rotaRepo.findOne).toHaveBeenCalledWith({
+      where: { modeloId: 'modelo-1', plantaId: 'planta-1' },
+      select: { versao: true },
+      order: { versao: 'DESC' },
+    });
+    expect(rotaRepo.find).toHaveBeenCalledWith({
+      where: { modeloId: 'modelo-1', plantaId: 'planta-1', versao: 2 },
+      relations: { setor: true },
+      order: { ordem: 'ASC' },
+    });
     expect(resultado.versao).toBe(2);
     expect(resultado.etapas.map((etapa) => etapa.setorId)).toEqual(['setor-atual']);
   });
@@ -879,6 +889,30 @@ describe('Helpers de rota efetiva, predecessores e pertencimento (TASK-048)', ()
 
     const bloqueado = await findBlockingPredecessor(manager, 'ord-1', TipoLote.LOTE_PRINCIPAL, 3, etapas);
     expect(bloqueado).toEqual({ setorBloqueadorId: 's-1', setorBloqueadorNome: 'Corte' });
+  });
+
+  it('findBlockingPredecessor resolve nome do setor bloqueador em lote único sem findOne em loop', async () => {
+    const etapas = [
+      { setorId: 's-1', ordem: 1, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+      { setorId: 's-2', ordem: 2, obrigatorio: true, tipoExecucao: TipoExecucao.SEQUENCIAL, bipagemApenasSaida: false },
+    ];
+    const rastRepo = { find: vi.fn().mockResolvedValue([]) };
+    const setorRepo = {
+      find: vi.fn().mockResolvedValue([{ id: 's-1', nome: 'Almoxarifado' }]),
+      findOne: vi.fn(),
+    };
+    const manager = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === Rastreamento) return rastRepo;
+        if (entity === Setor) return setorRepo;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    } as unknown as EntityManager;
+
+    const bloqueado = await findBlockingPredecessor(manager, 'ord-1', TipoLote.LOTE_PRINCIPAL, 2, etapas);
+    expect(bloqueado).toEqual({ setorBloqueadorId: 's-1', setorBloqueadorNome: 'Almoxarifado' });
+    expect(setorRepo.findOne).not.toHaveBeenCalled();
+    expect(setorRepo.find).toHaveBeenCalledTimes(1);
   });
 
   it('setorPertenceARotaOuCorte valida pertencimento na rota ou rejeita setor de outra planta', async () => {

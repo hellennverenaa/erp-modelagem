@@ -1,4 +1,4 @@
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
 import { configStore } from '../api/config.store'
@@ -27,8 +27,14 @@ export interface Modelo {
   marca: Marca | null
   marcaId: string
   pecas?: PecaInfo[]
+  pecasCount?: number
   createdAt: string
 }
+
+const CODIGO_PRODUTO_REGEX = /^[A-Za-z0-9._/-]+$/
+const CATALOGO_SEARCH_DEBOUNCE_MS = 400
+const CATALOGO_SEARCH_MIN_CHARS = 2
+const CATALOGO_SEARCH_LIMIT = 25
 
 export interface GestaoModeloToast {
   id: number
@@ -100,9 +106,12 @@ export function useGestaoModelos() {
 
   const pecasSelecionadas = ref<PecaSelecionada[]>([])
   const catalogoPecas = ref<CatalogoItem[]>([])
+  const loadingCatalogoPecas = ref(false)
   const maquinasCorte = ref<MaquinaOpcao[]>([])
   const searchPecaText = ref('')
   const showAutocomplete = ref(false)
+  let catalogoSearchTimer: ReturnType<typeof setTimeout> | null = null
+  let catalogoAbortController: AbortController | null = null
 
   const selectedHubModelo = ref<Modelo | null>(null)
   const showHubModal = ref(false)
@@ -145,18 +154,7 @@ export function useGestaoModelos() {
     }
   })
 
-  const filteredCatalogo = computed(() => {
-    const q = searchPecaText.value.trim().toLowerCase()
-    if (!q) return catalogoPecas.value.slice(0, 12)
-    return catalogoPecas.value
-      .filter(
-        (item) =>
-          item.numero.toLowerCase().includes(q) ||
-          item.nome.toLowerCase().includes(q) ||
-          (item.codigoOriginal && item.codigoOriginal.toLowerCase().includes(q))
-      )
-      .slice(0, 15)
-  })
+  const filteredCatalogo = computed(() => catalogoPecas.value)
 
   function addToast(type: 'success' | 'error', message: string) {
     const id = ++toastCounter
@@ -168,7 +166,7 @@ export function useGestaoModelos() {
 
   function sanitizeCodigoProduto(event: Event) {
     const input = event.target as HTMLInputElement
-    const codigo = input.value.replace(/\D/g, '').slice(0, 50)
+    const codigo = input.value.replace(/[^A-Za-z0-9._/-]/g, '').slice(0, 50)
     form.value.codigoProduto = codigo
     input.value = codigo
   }
@@ -211,24 +209,100 @@ export function useGestaoModelos() {
 
   async function fetchStep2Options() {
     try {
-      const [catRes, maqList] = await Promise.all([
-        api.get<CatalogoItem[]>('/catalogo-pecas'),
-        configStore.getMaquinasCorte(),
-      ])
-      catalogoPecas.value = catRes.data || []
-      maquinasCorte.value = maqList
+      maquinasCorte.value = await configStore.getMaquinasCorte()
     } catch (err) {
-      console.error('[GestaoModelosView] Erro ao buscar catálogo/máquinas:', err)
+      console.error('[GestaoModelosView] Erro ao buscar máquinas de corte:', err)
     }
   }
+
+  function clearCatalogoSearchPending() {
+    if (catalogoSearchTimer) {
+      clearTimeout(catalogoSearchTimer)
+      catalogoSearchTimer = null
+    }
+    catalogoAbortController?.abort()
+    catalogoAbortController = null
+  }
+
+  async function buscarCatalogoPecasRemoto(termoRaw: string, options?: { immediate?: boolean }) {
+    const q = termoRaw.trim()
+    clearCatalogoSearchPending()
+
+    if (!q || (!options?.immediate && q.length < CATALOGO_SEARCH_MIN_CHARS)) {
+      catalogoPecas.value = []
+      loadingCatalogoPecas.value = false
+      return
+    }
+
+    const controller = new AbortController()
+    catalogoAbortController = controller
+    loadingCatalogoPecas.value = true
+
+    try {
+      const { data } = await api.get<CatalogoItem[] | { data: CatalogoItem[] }>('/catalogo-pecas', {
+        params: {
+          q,
+          page: 1,
+          limit: CATALOGO_SEARCH_LIMIT,
+        },
+        signal: controller.signal,
+      })
+
+      if (catalogoAbortController !== controller) return
+      if (data && typeof data === 'object' && !Array.isArray(data) && Array.isArray(data.data)) {
+        catalogoPecas.value = data.data
+      } else {
+        catalogoPecas.value = Array.isArray(data) ? data : []
+      }
+    } catch (err: any) {
+      if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+        return
+      }
+      console.error('[GestaoModelosView] Erro ao buscar catálogo de peças:', err)
+    } finally {
+      if (catalogoAbortController === controller) {
+        loadingCatalogoPecas.value = false
+        catalogoAbortController = null
+      }
+    }
+  }
+
+  function searchCatalogoImmediate() {
+    const q = searchPecaText.value.trim()
+    if (!q) return
+    showAutocomplete.value = true
+    void buscarCatalogoPecasRemoto(q, { immediate: true })
+  }
+
+  watch(searchPecaText, (novoTermo) => {
+    const q = novoTermo.trim()
+    if (catalogoSearchTimer) {
+      clearTimeout(catalogoSearchTimer)
+      catalogoSearchTimer = null
+    }
+
+    if (q.length < CATALOGO_SEARCH_MIN_CHARS) {
+      catalogoAbortController?.abort()
+      catalogoAbortController = null
+      catalogoPecas.value = []
+      loadingCatalogoPecas.value = false
+      return
+    }
+
+    catalogoSearchTimer = setTimeout(() => {
+      catalogoSearchTimer = null
+      void buscarCatalogoPecasRemoto(q)
+    }, CATALOGO_SEARCH_DEBOUNCE_MS)
+  })
 
   function advanceToStep2() {
     formErrors.value = {}
 
+    const codigoTrim = form.value.codigoProduto.trim()
     if (!form.value.marcaId.trim()) formErrors.value.marcaId = 'Selecione uma marca.'
-    if (!form.value.codigoProduto.trim()) formErrors.value.codigoProduto = 'Código do produto é obrigatório.'
-    else if (!/^[0-9]+$/.test(form.value.codigoProduto.trim()))
-      formErrors.value.codigoProduto = 'Use somente números no código do produto.'
+    if (!codigoTrim) formErrors.value.codigoProduto = 'Código do produto é obrigatório.'
+    else if (codigoTrim.length > 50 || !CODIGO_PRODUTO_REGEX.test(codigoTrim))
+      formErrors.value.codigoProduto = 'Use apenas caracteres alfanuméricos (e . _ / -) com até 50 caracteres.'
     if (!form.value.nome.trim()) formErrors.value.nome = 'Nome do modelo é obrigatório.'
 
     if (Object.keys(formErrors.value).length > 0) return
@@ -375,6 +449,11 @@ export function useGestaoModelos() {
   }
 
   function closeModal() {
+    clearCatalogoSearchPending()
+    searchPecaText.value = ''
+    catalogoPecas.value = []
+    loadingCatalogoPecas.value = false
+    showAutocomplete.value = false
     showModal.value = false
     editingModeloId.value = ''
   }
@@ -391,7 +470,7 @@ export function useGestaoModelos() {
 
   function sanitizeEditCodigoProduto(event: Event) {
     const input = event.target as HTMLInputElement
-    const codigo = input.value.replace(/\D/g, '').slice(0, 50)
+    const codigo = input.value.replace(/[^A-Za-z0-9._/-]/g, '').slice(0, 50)
     editDataForm.value.codigoProduto = codigo
     input.value = codigo
   }
@@ -423,10 +502,11 @@ export function useGestaoModelos() {
     if (!editDataForm.value.marcaId.trim()) {
       editDataErrors.value.marcaId = 'Selecione uma marca.'
     }
-    if (!editDataForm.value.codigoProduto.trim()) {
+    const editCodigoTrim = editDataForm.value.codigoProduto.trim()
+    if (!editCodigoTrim) {
       editDataErrors.value.codigoProduto = 'Código do produto é obrigatório.'
-    } else if (!/^[0-9]+$/.test(editDataForm.value.codigoProduto.trim())) {
-      editDataErrors.value.codigoProduto = 'Use somente números no código do produto.'
+    } else if (editCodigoTrim.length > 50 || !CODIGO_PRODUTO_REGEX.test(editCodigoTrim)) {
+      editDataErrors.value.codigoProduto = 'Use apenas caracteres alfanuméricos (e . _ / -) com até 50 caracteres.'
     }
     if (!editDataForm.value.nome.trim()) {
       editDataErrors.value.nome = 'Nome do modelo é obrigatório.'
@@ -496,6 +576,10 @@ export function useGestaoModelos() {
     await Promise.all([fetchModelos(), fetchMarcas()])
   })
 
+  onUnmounted(() => {
+    clearCatalogoSearchPending()
+  })
+
   return {
     modelos,
     marcas,
@@ -511,6 +595,7 @@ export function useGestaoModelos() {
     formErrors,
     pecasSelecionadas,
     catalogoPecas,
+    loadingCatalogoPecas,
     maquinasCorte,
     searchPecaText,
     showAutocomplete,
@@ -535,6 +620,7 @@ export function useGestaoModelos() {
     handleMarcaCreated,
     handleMarcaUpdated,
     advanceToStep2,
+    searchCatalogoImmediate,
     addPecaFromCatalogo,
     vincularPecaExistente,
     removePeca,

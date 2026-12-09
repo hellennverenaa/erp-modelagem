@@ -314,7 +314,23 @@ export class AdminController {
   public async getAllModelos(req: Request, res: Response): Promise<Response> {
     try {
       const plantaId = resolvePlantaScope(req);
-      return res.json(await adminModelosService.listarTodosModelos(plantaId));
+      const search = typeof req.query?.search === 'string'
+        ? req.query.search.trim()
+        : typeof req.query?.q === 'string'
+          ? req.query.q.trim()
+          : undefined;
+      const page = req.query?.page !== undefined ? Math.max(1, Number(req.query.page) || 1) : undefined;
+      const limit = req.query?.limit !== undefined ? Math.max(1, Math.min(200, Number(req.query.limit) || 50)) : undefined;
+
+      const result = await adminModelosService.listarTodosModelos(plantaId, {
+        ...(page !== undefined ? { page } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(search ? { search } : {}),
+      });
+
+      const total = Array.isArray(result) ? result.length : result.total;
+      res.setHeader('X-Total-Count', total);
+      return res.json(result);
     } catch (error) {
       if (error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });

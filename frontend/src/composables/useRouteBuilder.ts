@@ -1589,8 +1589,28 @@ export function useRouteBuilder(
     }
   }
 
-  onMounted(async () => {
+  async function handlePlantaChanged() {
     await carregarSetores(true)
+    if (!props.isWizardMode) {
+      selectedModeloId.value = ''
+      clearZonesAndToggles()
+      pecasDoModelo.value = []
+      maquinasDoModelo.value = null
+      sectorSlaMap.value = {}
+      sectorSlaConfigMap.value = {}
+      slaCorteAutomaticoMin.value = null
+      await carregarModelos()
+    }
+    if (props.modeloId) {
+      void carregarRotaDoModelo(props.modeloId)
+    }
+  }
+
+  onMounted(async () => {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('erp:planta-changed', handlePlantaChanged)
+    }
+    await carregarSetores()
     if (!props.isWizardMode) void carregarModelos()
     if (props.modeloId) {
       void carregarRotaDoModelo(props.modeloId)
@@ -1598,6 +1618,9 @@ export function useRouteBuilder(
   })
 
   onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('erp:planta-changed', handlePlantaChanged)
+    }
     rotaAbortController?.abort()
     if (toastTimeout) clearTimeout(toastTimeout)
     if (saveSuccessTimeout) clearTimeout(saveSuccessTimeout)

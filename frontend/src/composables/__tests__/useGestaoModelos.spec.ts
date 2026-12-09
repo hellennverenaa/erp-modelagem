@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, defineComponent } from 'vue'
+import { createApp, defineComponent, nextTick } from 'vue'
 
 const {
   apiGetMock,
@@ -190,9 +190,31 @@ describe('useGestaoModelos', () => {
     gm.openModal()
     await flushPromises()
 
-    expect(gm.filteredCatalogo.value).toHaveLength(3)
-    gm.searchPecaText.value = 'ctf-02'
-    expect(gm.filteredCatalogo.value.map((c) => c.id)).toEqual(['cat-2'])
+    // Não deve baixar o catálogo completo ao abrir o modal
+    expect(apiGetMock).not.toHaveBeenCalledWith('/catalogo-pecas', expect.anything())
+    expect(gm.filteredCatalogo.value).toHaveLength(0)
+
+    vi.useFakeTimers()
+    try {
+      apiGetMock.mockResolvedValueOnce({ data: { data: [catalogoFixture[1]], total: 1 } })
+      gm.searchPecaText.value = 'ctf-02'
+      await nextTick()
+      expect(apiGetMock).not.toHaveBeenCalledWith('/catalogo-pecas', expect.anything())
+
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+
+      expect(apiGetMock).toHaveBeenCalledWith(
+        '/catalogo-pecas',
+        expect.objectContaining({
+          params: { q: 'ctf-02', page: 1, limit: 25 },
+          signal: expect.any(AbortSignal),
+        }),
+      )
+      expect(gm.filteredCatalogo.value.map((c) => c.id)).toEqual(['cat-2'])
+    } finally {
+      vi.useRealTimers()
+    }
 
     unmount()
   })
@@ -214,7 +236,7 @@ describe('useGestaoModelos', () => {
 
     gm.form.value = {
       marcaId: 'marca-1',
-      codigoProduto: '998877',
+      codigoProduto: 'RUN-01_A',
       nome: 'Novo Modelo',
       dataCorte: '2026-12-10',
     }

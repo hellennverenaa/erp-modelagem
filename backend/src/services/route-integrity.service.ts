@@ -469,15 +469,33 @@ export async function getPersistedModelRoute(
   plantaId?: string,
   versao?: number | null,
 ): Promise<{ versao: number; etapas: RotaModelo[] }> {
-  const rotas = await manager.getRepository(RotaModelo).find({
-    where: plantaId ? { modeloId, plantaId } : { modeloId },
+  const rotaRepo = manager.getRepository(RotaModelo);
+  let versaoEfetiva = versao ?? 0;
+
+  if (versao === undefined || versao === null) {
+    const ultima = await rotaRepo.findOne({
+      where: plantaId ? { modeloId, plantaId } : { modeloId },
+      select: { versao: true },
+      order: { versao: 'DESC' },
+    });
+    versaoEfetiva = ultima?.versao ?? 0;
+  }
+
+  if (versaoEfetiva <= 0) {
+    return { versao: 0, etapas: [] };
+  }
+
+  const etapas = await rotaRepo.find({
+    where: plantaId
+      ? { modeloId, plantaId, versao: versaoEfetiva }
+      : { modeloId, versao: versaoEfetiva },
     relations: { setor: true },
     order: { ordem: 'ASC' },
   });
-  const versaoEfetiva = versao ?? rotas.reduce((maior, etapa) => Math.max(maior, etapa.versao || 1), 0);
+
   return {
     versao: versaoEfetiva,
-    etapas: rotas.filter((etapa) => (etapa.versao || 1) === versaoEfetiva && etapa.setor?.ativo),
+    etapas: etapas.filter((etapa) => Boolean(etapa.setor?.ativo)),
   };
 }
 
@@ -556,30 +574,30 @@ export async function findBlockingPredecessor(
     select: { id: true, setorId: true, status: true, dataSaida: true },
   });
 
-  for (const pred of predecessores) {
-    const concluido = rastreamentos.find(
-      (item) =>
-        item.setorId === pred.setorId &&
-        item.status === RastreamentoStatus.CONCLUIDO &&
-        Boolean(item.dataSaida),
-    );
-    if (!concluido) {
-      let setorNome = pred.nome;
-      if (!setorNome) {
-        const setorBloqueador = await manager.getRepository(Setor).findOne({
-          where: { id: pred.setorId },
-          select: { id: true, nome: true },
-        });
-        setorNome = setorBloqueador?.nome;
-      }
-      return {
-        setorBloqueadorId: pred.setorId,
-        setorBloqueadorNome: setorNome || pred.setorId,
-      };
-    }
+  const concluidosSet = new Set(
+    rastreamentos
+      .filter((item) => item.status === RastreamentoStatus.CONCLUIDO && Boolean(item.dataSaida))
+      .map((item) => item.setorId),
+  );
+
+  const bloqueador = predecessores.find((pred) => !concluidosSet.has(pred.setorId));
+  if (!bloqueador) {
+    return null;
   }
 
-  return null;
+  let setorNome = bloqueador.nome;
+  if (!setorNome) {
+    const setores = await manager.getRepository(Setor).find({
+      where: { id: In([bloqueador.setorId]) },
+      select: { id: true, nome: true },
+    });
+    setorNome = setores[0]?.nome;
+  }
+
+  return {
+    setorBloqueadorId: bloqueador.setorId,
+    setorBloqueadorNome: setorNome || bloqueador.setorId,
+  };
 }
 
 /**

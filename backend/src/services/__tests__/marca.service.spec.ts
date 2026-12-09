@@ -89,6 +89,15 @@ describe('MarcaService - Normalização, Validação e Gestão de Marcas', () =>
         }),
       );
     });
+
+    it('deve converter erro 23505 do PostgreSQL em 409 MARCA_DUPLICATE_NAME dentro da transação', async () => {
+      mockMarcaRepo.find.mockResolvedValueOnce([]);
+      mockMarcaRepo.save.mockRejectedValueOnce({ code: '23505' });
+
+      await expect(MarcaService.criarMarca('Adidas', 'planta-1'))
+        .rejects
+        .toThrow(new MarcaServiceError('Já existe uma marca com esse nome.', 409, 'MARCA_DUPLICATE_NAME'));
+    });
   });
 
   describe('atualizarMarca', () => {

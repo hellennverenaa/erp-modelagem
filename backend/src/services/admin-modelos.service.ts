@@ -2,6 +2,7 @@ import { AppDataSource } from '../config/database';
 import { Marca } from '../entities/Marca';
 import { Modelo } from '../entities/Modelo';
 import { OrdemTeste } from '../entities/OrdemTeste';
+import { Peca } from '../entities/Peca';
 import { ModelPieceInput, saveModelPieces } from './model-pieces.service';
 import { lockModelConfiguration } from './route-integrity.service';
 import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
@@ -9,6 +10,21 @@ import { cacheService } from './cache.service';
 import { parseDateOnly } from '../utils/date.utils';
 import { runWithPostCommit } from '../utils/post-commit';
 
+export interface ListarTodosModelosOptions {
+  page?: number;
+  limit?: number;
+  search?: string;
+}
+
+export type ModeloCatalogoItem = Modelo & { pecasCount: number };
+
+export interface ListarTodosModelosPaginado {
+  data: ModeloCatalogoItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
 export class AdminModeloError extends Error {
   constructor(
     public readonly statusCode: number,
@@ -135,14 +151,79 @@ export class AdminModelosService {
       .getMany();
   }
 
-  public async listarTodosModelos(plantaId: string): Promise<Modelo[]> {
-    return AppDataSource.getRepository(Modelo)
+  public async listarTodosModelos(plantaId: string): Promise<ModeloCatalogoItem[]>;
+  public async listarTodosModelos(
+    plantaId: string,
+    options: ListarTodosModelosOptions & { page: number } | ListarTodosModelosOptions & { limit: number },
+  ): Promise<ListarTodosModelosPaginado>;
+  public async listarTodosModelos(
+    plantaId: string,
+    options?: ListarTodosModelosOptions,
+  ): Promise<ModeloCatalogoItem[] | ListarTodosModelosPaginado>;
+  public async listarTodosModelos(
+    plantaId: string,
+    options?: ListarTodosModelosOptions,
+  ): Promise<ModeloCatalogoItem[] | ListarTodosModelosPaginado> {
+    const search = options?.search?.trim();
+    const isPaginated = options?.page !== undefined || options?.limit !== undefined;
+    const page = Math.max(1, Math.floor(options?.page ?? 1));
+    const limit = Math.max(1, Math.min(200, Math.floor(options?.limit ?? 50)));
+
+    const qb = AppDataSource.getRepository(Modelo)
       .createQueryBuilder('m')
       .where('m.plantaId = :plantaId', { plantaId })
       .leftJoinAndSelect('m.marca', 'marca')
-      .leftJoinAndSelect('m.pecas', 'pecas')
-      .orderBy('m.nome', 'ASC')
-      .getMany();
+      .orderBy('m.nome', 'ASC');
+
+    if (search) {
+      qb.andWhere(
+        '(m.nome ILIKE :search OR m.codigoProduto ILIKE :search OR marca.nome ILIKE :search)',
+        { search: `%${search}%` },
+      );
+    }
+
+    let items: Modelo[];
+    let total: number;
+
+    if (isPaginated) {
+      [items, total] = await qb.skip((page - 1) * limit).take(limit).getManyAndCount();
+    } else {
+      items = await qb.getMany();
+      total = items.length;
+    }
+
+    const countByModeloId = new Map<string, number>();
+    if (items.length > 0) {
+      const modeloIds = items.map((item) => item.id);
+      const contagens = await AppDataSource.getRepository(Peca)
+        .createQueryBuilder('p')
+        .select('p.modelo_id', 'modeloId')
+        .addSelect('COUNT(p.id)::int', 'total')
+        .where('p.planta_id = :plantaId', { plantaId })
+        .andWhere('p.modelo_id IN (:...modeloIds)', { modeloIds })
+        .groupBy('p.modelo_id')
+        .getRawMany<{ modeloId: string; total: number }>();
+
+      for (const row of contagens) {
+        countByModeloId.set(row.modeloId, Number(row.total) || 0);
+      }
+    }
+
+    const data: ModeloCatalogoItem[] = items.map((modelo) =>
+      Object.assign(modelo, { pecasCount: countByModeloId.get(modelo.id) ?? 0 }),
+    );
+
+    if (isPaginated) {
+      return {
+        data,
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      };
+    }
+
+    return data;
   }
 
   public async buscarModeloPorId(id: string, plantaId: string): Promise<Modelo> {

@@ -68,6 +68,7 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
 
   it('GET /api/rotas/:modeloId retorna rota, peças com subsetor de corte, slaCorteAutomaticoMin e setores com slaPadraoMin', async () => {
     const rotaRepo = {
+      findOne: vi.fn().mockResolvedValue({ versao: 1 }),
       find: vi.fn().mockResolvedValue([
         {
           id: 'rm-1',
@@ -152,6 +153,16 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
 
     await controller.getRota(req, res);
 
+    expect(rotaRepo.findOne).toHaveBeenCalledWith({
+      where: { modeloId: MODELO_ID, plantaId: PLANTA_ID },
+      select: { versao: true },
+      order: { versao: 'DESC' },
+    });
+    expect(rotaRepo.find).toHaveBeenCalledWith({
+      where: { modeloId: MODELO_ID, plantaId: PLANTA_ID, versao: 1 },
+      relations: { setor: true },
+      order: { ordem: 'ASC' },
+    });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -405,6 +416,10 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: unknown) => {
       if (entity === RotaModelo) {
         return {
+          findOne: vi.fn().mockImplementation(async () => {
+            const maxVersao = savedRotas.reduce((max, r) => Math.max(max, r.versao || 1), 0);
+            return maxVersao > 0 ? { versao: maxVersao } : null;
+          }),
           find: vi.fn().mockImplementation(async () =>
             savedRotas.map((r) => ({
               ...r,
@@ -559,6 +574,10 @@ describe('RotasController - Sincronização do Construtor de Rota', () => {
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: unknown) => {
       if (entity === RotaModelo) {
         return {
+          findOne: vi.fn().mockImplementation(async () => {
+            const maxVersao = savedRotas.reduce((max, r) => Math.max(max, r.versao || 1), 0);
+            return maxVersao > 0 ? { versao: maxVersao } : null;
+          }),
           find: vi.fn().mockImplementation(async () =>
             savedRotas.map((r) => ({
               ...r,

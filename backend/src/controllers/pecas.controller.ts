@@ -122,6 +122,16 @@ export class PecasController {
       if (error instanceof PlantaScopeError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
       }
+      if (error instanceof PecasServiceError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      const pgCode = error?.code ?? error?.driverError?.code;
+      if (pgCode === '23505') {
+        return res.status(409).json({
+          error: 'Já existe uma peça cadastrada com este número.',
+          code: 'PECA_CATALOGO_DUPLICATE_NUMERO',
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[PecasController] Erro ao criar peça no catálogo:');
       return res.status(400).json({ error: error.message || 'Erro ao cadastrar peça no catálogo.' });
     }
@@ -154,6 +164,13 @@ export class PecasController {
       }
       if (error instanceof PecasServiceError) {
         return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      const pgCode = error?.code ?? error?.driverError?.code;
+      if (pgCode === '23505') {
+        return res.status(409).json({
+          error: 'Já existe uma peça cadastrada com este número.',
+          code: 'PECA_CATALOGO_DUPLICATE_NUMERO',
+        });
       }
       logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[PecasController] Erro ao atualizar peça no catálogo:');
       return res.status(400).json({ error: error.message || 'Erro ao atualizar peça no catálogo.' });

@@ -6,6 +6,7 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Modelo } from './Modelo';
 import { Setor } from './Setor';
@@ -17,6 +18,7 @@ export enum TipoExecucao {
 }
 
 @Entity({ name: 'rota_modelo' })
+@Index('idx_rota_modelo_planta_modelo_versao', ['plantaId', 'modeloId', 'versao'])
 export class RotaModelo {
   @PrimaryGeneratedColumn('uuid')
   id: string;

@@ -48,6 +48,7 @@ export interface Modelo {
   plantaId?: string
   planta?: Planta
   pecas?: PecaInfo[]
+  pecasCount?: number
   rotas?: RotaModeloItem[]
   slasPorSetor?: Record<string, number> | null
 }

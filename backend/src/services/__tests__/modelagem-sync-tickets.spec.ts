@@ -210,7 +210,16 @@ function createInMemoryManager(possuiCaixaTesteInicial: boolean | null = null) {
       }
       if (entity === RotaModelo) {
         return {
-          find: vi.fn(async () => rotas),
+          findOne: vi.fn(async () => {
+            const maxVersao = rotas.reduce((max, r) => Math.max(max, r.versao || 1), 0);
+            return maxVersao > 0 ? { versao: maxVersao } : null;
+          }),
+          find: vi.fn(async (opts?: any) => {
+            const versaoFiltro = opts?.where?.versao;
+            return versaoFiltro !== undefined
+              ? rotas.filter((r) => (r.versao || 1) === versaoFiltro)
+              : rotas;
+          }),
           createQueryBuilder: vi.fn(() => ({
             select: vi.fn().mockReturnThis(),
             where: vi.fn().mockReturnThis(),
