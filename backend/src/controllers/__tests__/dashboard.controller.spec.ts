@@ -43,6 +43,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
       groupBy: vi.fn().mockReturnThis(),
       addGroupBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),
@@ -84,6 +85,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
         media_lote_principal: 2,
         grafico: [
           {
+            ordemId: 'ord-1',
             codigoBarras: 'ORD-001',
             tipoLote: 'LOTE_PRINCIPAL',
             leadTimeHoras: 2,
@@ -91,6 +93,34 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
             marca: 'Dass Footwear',
             marcaCorHex: '#0f766e',
             dataInicio: '2026-11-01T10:00:00.000Z',
+            status: 'EM_COSTURA',
+            etapaAtual: 'Costura',
+          },
+        ],
+        ordens_ativas: [
+          {
+            ordemId: 'ord-1',
+            ordemCodigo: 'ORD-001',
+            modeloNome: 'Sneaker Pro',
+            marcaNome: 'Dass Footwear',
+            marcaCorHex: '#0f766e',
+            tipoLote: 'LOTE_PRINCIPAL',
+            setorAtual: 'Costura',
+            status: 'EM_COSTURA',
+            dataInicio: '2026-11-01T10:00:00.000Z',
+          },
+        ],
+        lotes_caixa_teste: [],
+        lotes_lote_principal: [
+          {
+            ordemId: 'ord-1',
+            ordemCodigo: 'ORD-001',
+            modeloNome: 'Sneaker Pro',
+            marcaNome: 'Dass Footwear',
+            marcaCorHex: '#0f766e',
+            leadTimeHoras: 2,
+            dataInicio: '2026-11-01T10:00:00.000Z',
+            dataFim: null,
           },
         ],
       },
@@ -104,7 +134,9 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       getMany: vi.fn().mockResolvedValue([
         {
           id: 'oc-1',
+          ordemTesteId: 'ord-1',
           titulo: 'Desvio de tonalidade',
+          descricao: 'Variação de cor na gáspea',
           gravidade: 'ALTA',
           tipoOcorrencia: 'QUALIDADE',
           status: 'ABERTA',
@@ -113,7 +145,13 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
           dataOcorrencia: new Date('2026-11-10T08:00:00Z'),
           setorId: 'set-1',
           setor: { nome: 'Costura' },
-          ordemTeste: { plantaId: 'planta-1', planta: { nome: 'Planta Itabuna' } },
+          ordemTeste: {
+            id: 'ord-1',
+            codigoBarras: 'ORD-001',
+            plantaId: 'planta-1',
+            planta: { nome: 'Planta Itabuna' },
+            modelo: { nome: 'Sneaker Pro', marca: { nome: 'Dass Footwear' } },
+          },
           reportadoPor: { nomeCompleto: 'João Silva' },
         },
       ]),
@@ -127,16 +165,33 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       andWhere: vi.fn().mockReturnThis(),
       groupBy: vi.fn().mockReturnThis(),
       addGroupBy: vi.fn().mockReturnThis(),
-      getRawMany: vi.fn().mockResolvedValue([
-        {
-          setorId: 'set-1',
-          setor: 'Costura',
-          plantaId: 'planta-1',
-          planta: 'Planta Itabuna',
-          total: 100,
-          aprovadas: 92,
-        },
-      ]),
+      orderBy: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      getRawMany: vi.fn()
+        .mockResolvedValueOnce([
+          {
+            setorId: 'set-1',
+            setor: 'Costura',
+            plantaId: 'planta-1',
+            planta: 'Planta Itabuna',
+            total: 100,
+            aprovadas: 92,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'insp-1',
+            ordemId: 'ord-1',
+            ordemCodigo: 'ORD-001',
+            modeloNome: 'Sneaker Pro',
+            marcaNome: 'Dass Footwear',
+            setorId: 'set-1',
+            setorNome: 'Costura',
+            resultado: 'APROVADO',
+            inspetoraNome: 'Ana Paula',
+            dataInspecao: '2026-11-10T09:30:00.000Z',
+          },
+        ]),
     };
 
     const mockRetrabalhoQB: any = {
@@ -147,17 +202,36 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       andWhere: vi.fn().mockReturnThis(),
       groupBy: vi.fn().mockReturnThis(),
       addGroupBy: vi.fn().mockReturnThis(),
-      getRawMany: vi.fn().mockResolvedValue([
-        {
-          setorId: 'set-1',
-          setorOrigem: 'Costura',
-          plantaId: 'planta-1',
-          planta: 'Planta Itabuna',
-          totalRetrabalhos: 8,
-          tempoMedioMin: 45,
-          tiposDivergencia: 'Costura desalinhada, Ponto frouxo',
-        },
-      ]),
+      orderBy: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      getRawMany: vi.fn()
+        .mockResolvedValueOnce([
+          {
+            setorId: 'set-1',
+            setorOrigem: 'Costura',
+            plantaId: 'planta-1',
+            planta: 'Planta Itabuna',
+            totalRetrabalhos: 8,
+            tempoMedioMin: 45,
+            tiposDivergencia: 'Costura desalinhada, Ponto frouxo',
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'rt-1',
+            ordemId: 'ord-1',
+            ordemCodigo: 'ORD-001',
+            modeloNome: 'Sneaker Pro',
+            marcaNome: 'Dass Footwear',
+            setorOrigemId: 'set-1',
+            setorOrigemNome: 'Costura',
+            motivo: 'Costura desalinhada',
+            pecaNome: 'GÁSPEA',
+            dataHora: '2026-11-10T10:15:00.000Z',
+            tempoMin: 45,
+            status: 'CONCLUIDO',
+          },
+        ]),
     };
 
     const mockAnexoRepo = {
@@ -198,8 +272,27 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
           mediaLotePrincipal: 2,
           grafico: expect.arrayContaining([
             expect.objectContaining({
+              ordemId: 'ord-1',
               codigoBarras: 'ORD-001',
               modelo: 'Sneaker Pro',
+              leadTimeHoras: 2,
+              status: 'EM_COSTURA',
+              etapaAtual: 'Costura',
+            }),
+          ]),
+          ordensAtivas: expect.arrayContaining([
+            expect.objectContaining({
+              ordemId: 'ord-1',
+              ordemCodigo: 'ORD-001',
+              modeloNome: 'Sneaker Pro',
+              setorAtual: 'Costura',
+            }),
+          ]),
+          lotesCaixaTeste: [],
+          lotesLotePrincipal: expect.arrayContaining([
+            expect.objectContaining({
+              ordemId: 'ord-1',
+              ordemCodigo: 'ORD-001',
               leadTimeHoras: 2,
             }),
           ]),
@@ -207,11 +300,18 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
         kpiB: expect.arrayContaining([
           expect.objectContaining({
             id: 'oc-1',
+            ordemId: 'ord-1',
+            ordemCodigo: 'ORD-001',
+            modeloNome: 'Sneaker Pro',
+            marcaNome: 'Dass Footwear',
+            setorNome: 'Costura',
+            responsavelNome: 'João Silva',
             titulo: 'Desvio de tonalidade',
             interrompeSla: true,
             pecasAfetadas: [{ id: 'p-1', nome: 'GÁSPEA', numero: '010' }],
             totalFotos: 1,
             fotos: ['/uploads/foto1.jpg'],
+            anexos: ['/uploads/foto1.jpg'],
           }),
         ]),
         kpiC: expect.objectContaining({
@@ -225,6 +325,15 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
               aprovadasPrimeira: 92,
             }),
           ]),
+          inspecoes: expect.arrayContaining([
+            expect.objectContaining({
+              id: 'insp-1',
+              ordemCodigo: 'ORD-001',
+              setorNome: 'Costura',
+              resultado: 'APROVADO',
+              inspetoraNome: 'Ana Paula',
+            }),
+          ]),
         }),
         kpiD: expect.objectContaining({
           totalRetrabalhos: 8,
@@ -235,6 +344,16 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
               tempoMedioMin: 45,
               tiposDivergencia: 'Costura desalinhada, Ponto frouxo',
               percentualDoTotal: 100,
+            }),
+          ]),
+          casos: expect.arrayContaining([
+            expect.objectContaining({
+              id: 'rt-1',
+              ordemCodigo: 'ORD-001',
+              setorOrigemNome: 'Costura',
+              motivo: 'Costura desalinhada',
+              pecaNome: 'GÁSPEA',
+              tempoMin: 45,
             }),
           ]),
         }),
@@ -260,6 +379,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
       groupBy: vi.fn().mockReturnThis(),
       addGroupBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),

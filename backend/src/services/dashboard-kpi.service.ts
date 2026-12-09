@@ -181,6 +181,9 @@ export class DashboardKpiService {
           o.modelo_id,
           o.codigo_barras,
           o.data_inicio,
+          o.data_fim_real,
+          o.status,
+          o.possui_caixa_teste,
           o.permitir_avanco_parcial,
           m.nome AS modelo_nome,
           ma.nome AS marca_nome,
@@ -190,16 +193,30 @@ export class DashboardKpiService {
         LEFT JOIN marcas ma ON ma.id = m.marca_id
         WHERE ${condicoesKpiA.join(' AND ')}
       ),
+      ultimo_rastreamento_por_ordem AS (
+        SELECT DISTINCT ON (r.ordem_teste_id)
+          r.ordem_teste_id,
+          COALESCE(s.nome, 'Aguardando entrada') AS setor_atual,
+          CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END AS tipo_lote
+        FROM ordens_filtradas o
+        INNER JOIN rastreamentos r ON r.planta_id = o.planta_id AND r.ordem_teste_id = o.id
+        LEFT JOIN setores s ON s.id = r.setor_id
+        ORDER BY r.ordem_teste_id, COALESCE(r.data_saida, r.data_entrada, r.created_at) DESC, r.created_at DESC
+      ),
       lead_time_por_lote AS (
         SELECT
           o.id AS ordem_id,
           COALESCE(o.modelo_id::text, o.codigo_barras) AS modelo_chave,
           o.codigo_barras,
           o.data_inicio,
+          o.status,
           COALESCE(o.modelo_nome, 'N/A') AS modelo,
           COALESCE(o.marca_nome, 'N/A') AS marca,
           o.marca_cor_hex,
+          COALESCE(ur.setor_atual, 'Em acompanhamento') AS etapa_atual,
           CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END AS tipo_lote,
+          MIN(COALESCE(r.data_entrada, r.created_at)) AS inicio_lote,
+          MAX(r.data_saida) AS fim_lote,
           CASE
             WHEN o.permitir_avanco_parcial THEN
               GREATEST(
@@ -217,29 +234,66 @@ export class DashboardKpiService {
           END AS total_min
         FROM ordens_filtradas o
         INNER JOIN rastreamentos r ON r.planta_id = o.planta_id AND r.ordem_teste_id = o.id
+        LEFT JOIN ultimo_rastreamento_por_ordem ur ON ur.ordem_teste_id = o.id
         GROUP BY
           o.id,
           o.modelo_id,
           o.codigo_barras,
           o.data_inicio,
+          o.status,
           o.permitir_avanco_parcial,
           o.modelo_nome,
           o.marca_nome,
           o.marca_cor_hex,
+          ur.setor_atual,
           CASE WHEN r."tipoLote" = 'CAIXA_TESTE' THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END
       ),
       resumo_wip AS (
         SELECT COUNT(DISTINCT id)::int AS total_ordens_ativas FROM ordens_filtradas
       ),
+      ordens_ativas_lista AS (
+        SELECT
+          o.id AS "ordemId",
+          o.codigo_barras AS "ordemCodigo",
+          COALESCE(o.modelo_nome, 'N/A') AS "modeloNome",
+          COALESCE(o.marca_nome, 'N/A') AS "marcaNome",
+          o.marca_cor_hex AS "marcaCorHex",
+          COALESCE(ur.tipo_lote, CASE WHEN o.possui_caixa_teste THEN 'CAIXA_TESTE' ELSE 'LOTE_PRINCIPAL' END) AS "tipoLote",
+          COALESCE(ur.setor_atual, 'Aguardando entrada') AS "setorAtual",
+          o.status,
+          o.data_inicio AS "dataInicio"
+        FROM ordens_filtradas o
+        LEFT JOIN ultimo_rastreamento_por_ordem ur ON ur.ordem_teste_id = o.id
+        ORDER BY o.data_inicio DESC
+        LIMIT 100
+      ),
       top_ct AS (
-        SELECT total_min / 60.0 AS horas
+        SELECT
+          ordem_id AS "ordemId",
+          codigo_barras AS "ordemCodigo",
+          modelo AS "modeloNome",
+          marca AS "marcaNome",
+          marca_cor_hex AS "marcaCorHex",
+          ROUND((total_min / 60.0)::numeric, 2)::float AS "leadTimeHoras",
+          COALESCE(inicio_lote, data_inicio) AS "dataInicio",
+          fim_lote AS "dataFim",
+          total_min / 60.0 AS horas
         FROM lead_time_por_lote
         WHERE tipo_lote = 'CAIXA_TESTE'
         ORDER BY data_inicio DESC
         LIMIT 5
       ),
       top_lp AS (
-        SELECT total_min / 60.0 AS horas
+        SELECT
+          ordem_id AS "ordemId",
+          codigo_barras AS "ordemCodigo",
+          modelo AS "modeloNome",
+          marca AS "marcaNome",
+          marca_cor_hex AS "marcaCorHex",
+          ROUND((total_min / 60.0)::numeric, 2)::float AS "leadTimeHoras",
+          COALESCE(inicio_lote, data_inicio) AS "dataInicio",
+          fim_lote AS "dataFim",
+          total_min / 60.0 AS horas
         FROM lead_time_por_lote
         WHERE tipo_lote = 'LOTE_PRINCIPAL'
         ORDER BY data_inicio DESC
@@ -247,26 +301,32 @@ export class DashboardKpiService {
       ),
       lp_mais_recente_por_modelo AS (
         SELECT DISTINCT ON (modelo_chave)
+          ordem_id,
           codigo_barras,
           tipo_lote,
           ROUND((total_min / 60.0)::numeric, 2)::float AS lead_time_horas,
           modelo,
           marca,
           marca_cor_hex,
-          data_inicio
+          data_inicio,
+          status,
+          etapa_atual
         FROM lead_time_por_lote
         WHERE tipo_lote = 'LOTE_PRINCIPAL'
         ORDER BY modelo_chave, data_inicio DESC
       ),
       grafico_top10 AS (
         SELECT
+          ordem_id AS "ordemId",
           codigo_barras AS "codigoBarras",
           tipo_lote AS "tipoLote",
           lead_time_horas AS "leadTimeHoras",
           modelo,
           marca,
           marca_cor_hex AS "marcaCorHex",
-          data_inicio AS "dataInicio"
+          data_inicio AS "dataInicio",
+          status,
+          etapa_atual AS "etapaAtual"
         FROM lp_mais_recente_por_modelo
         ORDER BY lead_time_horas DESC, data_inicio DESC
         LIMIT 10
@@ -275,7 +335,28 @@ export class DashboardKpiService {
         (SELECT total_ordens_ativas FROM resumo_wip) AS total_ordens_ativas,
         COALESCE((SELECT AVG(horas) FROM top_ct), 0)::float AS media_caixa_teste,
         COALESCE((SELECT AVG(horas) FROM top_lp), 0)::float AS media_lote_principal,
-        COALESCE((SELECT json_agg(g) FROM grafico_top10 g), '[]'::json) AS grafico
+        COALESCE((SELECT json_agg(g) FROM grafico_top10 g), '[]'::json) AS grafico,
+        COALESCE((SELECT json_agg(oa) FROM ordens_ativas_lista oa), '[]'::json) AS ordens_ativas,
+        COALESCE((SELECT json_agg(json_build_object(
+          'ordemId', ct."ordemId",
+          'ordemCodigo', ct."ordemCodigo",
+          'modeloNome', ct."modeloNome",
+          'marcaNome', ct."marcaNome",
+          'marcaCorHex', ct."marcaCorHex",
+          'leadTimeHoras', ct."leadTimeHoras",
+          'dataInicio', ct."dataInicio",
+          'dataFim', ct."dataFim"
+        )) FROM top_ct ct), '[]'::json) AS lotes_caixa_teste,
+        COALESCE((SELECT json_agg(json_build_object(
+          'ordemId', lp."ordemId",
+          'ordemCodigo', lp."ordemCodigo",
+          'modeloNome', lp."modeloNome",
+          'marcaNome', lp."marcaNome",
+          'marcaCorHex', lp."marcaCorHex",
+          'leadTimeHoras', lp."leadTimeHoras",
+          'dataInicio', lp."dataInicio",
+          'dataFim', lp."dataFim"
+        )) FROM top_lp lp), '[]'::json) AS lotes_lote_principal
     `;
 
     const kpiARows = (await AppDataSource.query(kpiASql, kpiAParams)) as Array<{
@@ -283,17 +364,24 @@ export class DashboardKpiService {
       media_caixa_teste: number | string;
       media_lote_principal: number | string;
       grafico: unknown;
+      ordens_ativas?: unknown;
+      lotes_caixa_teste?: unknown;
+      lotes_lote_principal?: unknown;
     }>;
     const kpiARow = kpiARows[0];
-    const graficoBruto = typeof kpiARow?.grafico === 'string'
-      ? JSON.parse(kpiARow.grafico)
-      : (kpiARow?.grafico ?? []);
+    const parseJsonArray = (val: unknown) => {
+      const parsed = typeof val === 'string' ? JSON.parse(val) : (val ?? []);
+      return Array.isArray(parsed) ? parsed : [];
+    };
 
     return {
       totalOrdensAtivas: Number(kpiARow?.total_ordens_ativas ?? 0),
       mediaCaixaTeste: safeNum(Number(kpiARow?.media_caixa_teste ?? 0)),
       mediaLotePrincipal: safeNum(Number(kpiARow?.media_lote_principal ?? 0)),
-      grafico: Array.isArray(graficoBruto) ? graficoBruto : [],
+      grafico: parseJsonArray(kpiARow?.grafico),
+      ordensAtivas: parseJsonArray(kpiARow?.ordens_ativas),
+      lotesCaixaTeste: parseJsonArray(kpiARow?.lotes_caixa_teste),
+      lotesLotePrincipal: parseJsonArray(kpiARow?.lotes_lote_principal),
     };
   }
 
@@ -305,6 +393,8 @@ export class DashboardKpiService {
       .leftJoinAndSelect('setor.planta', 'plantaSetor')
       .leftJoinAndSelect('oc.reportadoPor', 'reporter')
       .leftJoinAndSelect('oc.ordemTeste', 'ordem')
+      .leftJoinAndSelect('ordem.modelo', 'modelo')
+      .leftJoinAndSelect('modelo.marca', 'marca')
       .leftJoinAndSelect('ordem.planta', 'plantaOrdem')
       .where('oc.status IN (:...statuses)', {
         statuses: [StatusOcorrencia.ABERTA, StatusOcorrencia.EM_ANALISE],
@@ -331,23 +421,35 @@ export class DashboardKpiService {
 
     return ocorrencias.map((ocorrencia) => {
       const anexosOcorrencia = anexos.filter((anexo) => anexo.entidadeId === ocorrencia.id);
+      const fotosOcorrencia = anexosOcorrencia.map((anexo) => anexo.caminhoArquivo);
+      const setorNome = ocorrencia.setor?.nome ?? 'N/A';
+      const responsavelNome = ocorrencia.reportadoPor?.nomeCompleto ?? 'N/A';
+      const criadoEm = ocorrencia.dataOcorrencia ?? ocorrencia.createdAt;
       return {
         id: ocorrencia.id,
+        ordemId: ocorrencia.ordemTesteId ?? ocorrencia.ordemTeste?.id ?? null,
+        ordemCodigo: ocorrencia.ordemTeste?.codigoBarras ?? 'N/A',
+        modeloNome: ocorrencia.ordemTeste?.modelo?.nome ?? 'N/A',
+        marcaNome: ocorrencia.ordemTeste?.modelo?.marca?.nome ?? 'N/A',
         titulo: ocorrencia.titulo ?? '',
         descricao: ocorrencia.descricao ?? '',
         tipoOcorrencia: ocorrencia.tipoOcorrencia,
         gravidade: ocorrencia.gravidade,
         status: ocorrencia.status,
         dataOcorrencia: ocorrencia.dataOcorrencia,
+        criadoEm,
         setorId: ocorrencia.setorId,
-        setor: ocorrencia.setor?.nome ?? 'N/A',
+        setor: setorNome,
+        setorNome,
         plantaId: ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId ?? null,
         planta: ocorrencia.ordemTeste?.planta?.nome ?? ocorrencia.setor?.planta?.nome ?? 'N/A',
-        reportadoPor: ocorrencia.reportadoPor?.nomeCompleto ?? 'N/A',
+        reportadoPor: responsavelNome,
+        responsavelNome,
         interrompeSla: Boolean(ocorrencia.interrompeSla),
         pecasAfetadas: ocorrencia.pecasAfetadas ?? [],
         totalFotos: anexosOcorrencia.length,
-        fotos: anexosOcorrencia.map((anexo) => anexo.caminhoArquivo),
+        fotos: fotosOcorrencia,
+        anexos: fotosOcorrencia,
       };
     });
   }
@@ -412,10 +514,69 @@ export class DashboardKpiService {
     });
     fpySetores.sort((a, b) => a.fpyPercentual - b.fpyPercentual);
 
+    const queryInspecoesDetalhe = AppDataSource
+      .getRepository(Inspecao)
+      .createQueryBuilder('insp')
+      .leftJoin('insp.setor', 'setor')
+      .leftJoin('insp.ordemTeste', 'ordem')
+      .leftJoin('ordem.modelo', 'modelo')
+      .leftJoin('modelo.marca', 'marca')
+      .leftJoin('insp.inspetor', 'inspetor')
+      .select('"insp"."id"', 'id')
+      .addSelect('"insp"."ordem_teste_id"', 'ordemId')
+      .addSelect('COALESCE("ordem"."codigo_barras", \'N/A\')', 'ordemCodigo')
+      .addSelect('COALESCE("modelo"."nome", \'N/A\')', 'modeloNome')
+      .addSelect('COALESCE("marca"."nome", \'N/A\')', 'marcaNome')
+      .addSelect('"insp"."setor_id"', 'setorId')
+      .addSelect('COALESCE("setor"."nome", \'SETOR DESCONHECIDO\')', 'setorNome')
+      .addSelect('"insp"."resultado"', 'resultado')
+      .addSelect('COALESCE("inspetor"."nome_completo", \'N/A\')', 'inspetoraNome')
+      .addSelect('"insp"."data_inspecao"', 'dataInspecao')
+      .where('"insp"."tipoInspecao" = :tipo', { tipo: TipoInspecao.SAIDA_SETOR });
+
+    if (escopo.plantaId) {
+      queryInspecoesDetalhe.andWhere(
+        '(ordem.plantaId = :plantaId OR (ordem.plantaId IS NULL AND setor.plantaId = :plantaId))',
+        { plantaId: escopo.plantaId },
+      );
+    }
+    if (filtros.setorId) {
+      queryInspecoesDetalhe.andWhere('insp.setorId = :setorId', { setorId: filtros.setorId });
+    }
+    aplicarFiltroPeriodo(queryInspecoesDetalhe, 'insp.dataInspecao', filtros);
+
+    const inspecoesDetalheRows: Array<{
+      id: string;
+      ordemId: string | null;
+      ordemCodigo: string;
+      modeloNome: string;
+      marcaNome: string;
+      setorId: string;
+      setorNome: string;
+      resultado: string;
+      inspetoraNome: string;
+      dataInspecao: Date | string;
+    }> = await queryInspecoesDetalhe
+      .orderBy('insp.dataInspecao', 'DESC')
+      .limit(100)
+      .getRawMany();
+
     return {
       fpyGlobal: totalInspGlobal > 0 ? safeNum((aprovadasGlobal / totalInspGlobal) * 100) : null,
       totalInspecoes: totalInspGlobal,
       setores: fpySetores,
+      inspecoes: inspecoesDetalheRows.map((item) => ({
+        id: item.id,
+        ordemId: item.ordemId ?? null,
+        ordemCodigo: item.ordemCodigo ?? 'N/A',
+        modeloNome: item.modeloNome ?? 'N/A',
+        marcaNome: item.marcaNome ?? 'N/A',
+        setorId: item.setorId,
+        setorNome: item.setorNome ?? 'SETOR DESCONHECIDO',
+        resultado: item.resultado,
+        inspetoraNome: item.inspetoraNome ?? 'N/A',
+        dataInspecao: item.dataInspecao,
+      })),
     };
   }
 
@@ -486,9 +647,78 @@ export class DashboardKpiService {
     });
     retrabalhoSetores.sort((a, b) => b.totalRetrabalhos - a.totalRetrabalhos);
 
+    const queryRetrabalhosDetalhe = AppDataSource
+      .getRepository(Retrabalho)
+      .createQueryBuilder('rt')
+      .leftJoin('rt.setorOrigem', 'setorOrigem')
+      .leftJoin('rt.divergencia', 'divergencia')
+      .leftJoin('rt.peca', 'peca')
+      .leftJoin('rt.ordemTeste', 'ordem')
+      .leftJoin('ordem.modelo', 'modelo')
+      .leftJoin('modelo.marca', 'marca')
+      .select('"rt"."id"', 'id')
+      .addSelect('"rt"."ordem_teste_id"', 'ordemId')
+      .addSelect('COALESCE("ordem"."codigo_barras", \'N/A\')', 'ordemCodigo')
+      .addSelect('COALESCE("modelo"."nome", \'N/A\')', 'modeloNome')
+      .addSelect('COALESCE("marca"."nome", \'N/A\')', 'marcaNome')
+      .addSelect('"rt"."setor_origem_id"', 'setorOrigemId')
+      .addSelect('COALESCE("setorOrigem"."nome", \'SETOR DESCONHECIDO\')', 'setorOrigemNome')
+      .addSelect('COALESCE("divergencia"."tipo_divergencia", "rt"."descricao", \'Não especificado\')', 'motivo')
+      .addSelect('COALESCE("peca"."nome", \'Lote geral\')', 'pecaNome')
+      .addSelect('COALESCE("rt"."data_inicio", "rt"."created_at")', 'dataHora')
+      .addSelect(`CASE
+        WHEN "rt"."data_inicio" IS NOT NULL AND "rt"."data_fim" IS NOT NULL
+        THEN ROUND(GREATEST(0, EXTRACT(EPOCH FROM ("rt"."data_fim" - "rt"."data_inicio")) / 60))::int
+        ELSE NULL
+      END`, 'tempoMin')
+      .addSelect('"rt"."status"', 'status');
+
+    if (escopo.plantaId) {
+      queryRetrabalhosDetalhe.andWhere(
+        '(ordem.plantaId = :plantaId OR (ordem.plantaId IS NULL AND setorOrigem.plantaId = :plantaId))',
+        { plantaId: escopo.plantaId },
+      );
+    }
+    if (filtros.setorId) {
+      queryRetrabalhosDetalhe.andWhere('rt.setorOrigemId = :setorId', { setorId: filtros.setorId });
+    }
+    aplicarFiltroPeriodo(queryRetrabalhosDetalhe, 'COALESCE(rt.dataInicio, rt.createdAt)', filtros);
+
+    const retrabalhosDetalheRows: Array<{
+      id: string;
+      ordemId: string | null;
+      ordemCodigo: string;
+      modeloNome: string;
+      marcaNome: string;
+      setorOrigemId: string;
+      setorOrigemNome: string;
+      motivo: string;
+      pecaNome: string;
+      dataHora: Date | string;
+      tempoMin: number | null;
+      status: string;
+    }> = await queryRetrabalhosDetalhe
+      .orderBy('COALESCE(rt.dataInicio, rt.createdAt)', 'DESC')
+      .limit(100)
+      .getRawMany();
+
     return {
       totalRetrabalhos: totalRetrabalhosGlobal,
       setores: retrabalhoSetores,
+      casos: retrabalhosDetalheRows.map((item) => ({
+        id: item.id,
+        ordemId: item.ordemId ?? null,
+        ordemCodigo: item.ordemCodigo ?? 'N/A',
+        modeloNome: item.modeloNome ?? 'N/A',
+        marcaNome: item.marcaNome ?? 'N/A',
+        setorOrigemId: item.setorOrigemId,
+        setorOrigemNome: item.setorOrigemNome ?? 'SETOR DESCONHECIDO',
+        motivo: item.motivo ?? 'Não especificado',
+        pecaNome: item.pecaNome ?? 'Lote geral',
+        dataHora: item.dataHora,
+        tempoMin: item.tempoMin != null ? Number(item.tempoMin) : null,
+        status: item.status ?? 'PENDENTE',
+      })),
     };
   }
 }
