@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertCircle, ChevronRight, Loader2, Users, X } from '@lucide/vue'
+import { AlertCircle, ChevronRight, Loader2, Plus, UserPlus, Users, X } from '@lucide/vue'
 import FilterBar from '../ui/FilterBar.vue'
 import {
   isUsuarioAdminAutomacao,
+  type CreateUsuarioForm,
   type RbacPerfil,
   type RbacPlanta,
   type RbacSector,
@@ -33,6 +34,10 @@ const props = defineProps<{
   selectedUser: RbacUser | null
   formUsuario: UserEditForm
   onSaveUser: () => Promise<{ ok: boolean; error?: string }>
+  showCreateModal: boolean
+  creatingUser: boolean
+  formNovoUsuario: CreateUsuarioForm
+  onCreateUser: () => Promise<{ ok: boolean; error?: string; code?: string }>
 }>()
 
 const emit = defineEmits<{
@@ -41,14 +46,29 @@ const emit = defineEmits<{
   'open-edit': [user: RbacUser]
   'close-edit': []
   'update:formUsuario': [value: UserEditForm]
+  'open-create': []
+  'close-create': []
+  'update:formNovoUsuario': [value: CreateUsuarioForm]
 }>()
 
 const modalError = ref('')
+const createModalError = ref('')
+const createUsuarioInlineError = ref('')
 
 watch(
   () => props.showEditModal,
   (open) => {
     if (open) modalError.value = ''
+  },
+)
+
+watch(
+  () => props.showCreateModal,
+  (open) => {
+    if (open) {
+      createModalError.value = ''
+      createUsuarioInlineError.value = ''
+    }
   },
 )
 
@@ -80,6 +100,51 @@ const sectorsForSelectedPlant = computed(() => {
   const targetPlantId = props.formUsuario.plantaId || props.selectedUser?.planta?.id || ''
   return props.sectors.filter((sec) => !sec.plantaId || !targetPlantId || sec.plantaId === targetPlantId)
 })
+
+const availableProfilesForCreate = computed(() =>
+  props.profiles.filter(
+    (item) => item.ativo && (item.nome !== 'ADMIN_AUTOMACAO' || props.isAdminAutomacao),
+  ),
+)
+
+const sectorsForCreatePlant = computed(() => {
+  const targetPlantId = props.formNovoUsuario.plantaId || ''
+  return props.sectors.filter((sec) => !sec.plantaId || !targetPlantId || sec.plantaId === targetPlantId)
+})
+
+function updateCreateFormField<K extends keyof CreateUsuarioForm>(
+  field: K,
+  value: CreateUsuarioForm[K],
+) {
+  if (field === 'usuario') {
+    createUsuarioInlineError.value = ''
+  }
+  const next: CreateUsuarioForm = {
+    ...props.formNovoUsuario,
+    [field]: value,
+  }
+  if (field === 'plantaId') {
+    const validSector = props.sectors.some(
+      (sec) => sec.id === next.setorId && (!sec.plantaId || sec.plantaId === value),
+    )
+    if (!validSector) next.setorId = ''
+  }
+  emit('update:formNovoUsuario', next)
+}
+
+async function handleCreateSave() {
+  if (props.creatingUser) return
+  createModalError.value = ''
+  createUsuarioInlineError.value = ''
+  const res = await props.onCreateUser()
+  if (!res.ok && res.error) {
+    if (res.code === 'USUARIO_JA_EXISTE') {
+      createUsuarioInlineError.value = res.error
+    } else {
+      createModalError.value = res.error
+    }
+  }
+}
 
 function updateFormField<K extends keyof UserEditForm>(field: K, value: UserEditForm[K]) {
   const next: UserEditForm = {
@@ -116,6 +181,14 @@ async function handleSave() {
           aria-label="Filtrar colaboradores"
           @update:model-value="emit('update:filterText', $event)"
         />
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-700"
+          @click="emit('open-create')"
+        >
+          <Plus :size="15" aria-hidden="true" />
+          <span>Pré-cadastrar Colaborador</span>
+        </button>
       </div>
 
       <div class="table-container">
@@ -371,6 +444,180 @@ async function handleSave() {
                 >
                   <Loader2 v-if="isBusy" :size="15" class="animate-spin" aria-hidden="true" />
                   <span>Salvar alterações</span>
+                </button>
+              </footer>
+            </form>
+          </section>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <!-- Modal de Pré-cadastro de Colaborador -->
+    <Teleport to="body">
+      <Transition name="fade">
+        <div
+          v-if="showCreateModal"
+          class="fixed inset-0 z-[10020] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pré-cadastrar Colaborador"
+          @click.self="!creatingUser && emit('close-create')"
+          @keydown.esc="!creatingUser && emit('close-create')"
+        >
+          <section class="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <header class="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                  <UserPlus :size="18" aria-hidden="true" />
+                </div>
+                <div class="min-w-0">
+                  <h3 class="truncate text-base font-semibold text-slate-900">
+                    Pré-cadastrar Colaborador
+                  </h3>
+                  <p class="truncate text-xs text-slate-500">
+                    Defina o perfil antes do primeiro login via Portal Unix / DASS.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+                aria-label="Fechar modal"
+                :disabled="creatingUser"
+                @click="emit('close-create')"
+              >
+                <X :size="18" aria-hidden="true" />
+              </button>
+            </header>
+
+            <form @submit.prevent="handleCreateSave">
+              <div class="flex flex-col gap-4 p-5">
+                <div
+                  v-if="createModalError"
+                  role="alert"
+                  class="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700"
+                >
+                  <AlertCircle :size="16" class="mt-0.5 shrink-0 text-slate-500" aria-hidden="true" />
+                  <span>{{ createModalError }}</span>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="create-usuario" class="text-xs font-semibold text-slate-700">
+                    Login Corporativo
+                  </label>
+                  <input
+                    id="create-usuario"
+                    type="text"
+                    :value="formNovoUsuario.usuario"
+                    placeholder="ex: nome.sobrenome"
+                    autocomplete="off"
+                    class="rounded-lg border px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-600 disabled:bg-slate-50"
+                    :class="createUsuarioInlineError ? 'border-red-400 bg-red-50/40' : 'border-slate-300 bg-white'"
+                    :aria-invalid="Boolean(createUsuarioInlineError)"
+                    :disabled="creatingUser"
+                    required
+                    @input="updateCreateFormField('usuario', ($event.target as HTMLInputElement).value)"
+                  />
+                  <p
+                    v-if="createUsuarioInlineError"
+                    role="alert"
+                    class="flex items-center gap-1.5 text-xs font-medium text-red-600"
+                  >
+                    <AlertCircle :size="13" class="shrink-0" aria-hidden="true" />
+                    <span>{{ createUsuarioInlineError }}</span>
+                  </p>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="create-nome" class="text-xs font-semibold text-slate-700">
+                    Nome Completo
+                  </label>
+                  <input
+                    id="create-nome"
+                    type="text"
+                    :value="formNovoUsuario.nomeCompleto"
+                    placeholder="Nome completo do colaborador"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                    :disabled="creatingUser"
+                    required
+                    @input="updateCreateFormField('nomeCompleto', ($event.target as HTMLInputElement).value)"
+                  />
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="create-perfil" class="text-xs font-semibold text-slate-700">
+                    Perfil de Acesso
+                  </label>
+                  <select
+                    id="create-perfil"
+                    :value="formNovoUsuario.perfilId"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                    :disabled="creatingUser"
+                    required
+                    @change="updateCreateFormField('perfilId', ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option
+                      v-for="prof in availableProfilesForCreate"
+                      :key="prof.id"
+                      :value="prof.id"
+                    >
+                      {{ prof.nome }}
+                    </option>
+                  </select>
+                </div>
+
+                <div v-if="isAdminAutomacao && plantas.length > 0" class="flex flex-col gap-1.5">
+                  <label for="create-planta" class="text-xs font-semibold text-slate-700">
+                    Unidade
+                  </label>
+                  <select
+                    id="create-planta"
+                    :value="formNovoUsuario.plantaId"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                    :disabled="creatingUser"
+                    @change="updateCreateFormField('plantaId', ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
+                      {{ planta.nome }}
+                    </option>
+                  </select>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <label for="create-setor" class="text-xs font-semibold text-slate-700">
+                    Setor de Lotação <span class="font-normal text-slate-400">(opcional)</span>
+                  </label>
+                  <select
+                    id="create-setor"
+                    :value="formNovoUsuario.setorId"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50"
+                    :disabled="creatingUser"
+                    @change="updateCreateFormField('setorId', ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="">Geral / Global</option>
+                    <option v-for="sec in sectorsForCreatePlant" :key="sec.id" :value="sec.id">
+                      {{ sec.nome }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <footer class="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
+                <button
+                  type="button"
+                  class="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                  :disabled="creatingUser"
+                  @click="emit('close-create')"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  class="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-60"
+                  :disabled="creatingUser"
+                >
+                  <Loader2 v-if="creatingUser" :size="15" class="animate-spin" aria-hidden="true" />
+                  <span>Pré-cadastrar</span>
                 </button>
               </footer>
             </form>

@@ -533,4 +533,130 @@ describe('AdminRBAC', () => {
       expect.objectContaining({ perfilId: 'p-auto' }),
     )
   })
+
+  it('permite pré-cadastrar colaborador pelo botão discreto, atualiza a tabela e exibe erro inline em caso de 409', async () => {
+    let usuariosLista: any[] = [
+      {
+        id: 'u-1',
+        nomeCompleto: 'Maria Silva',
+        usuario: 'maria.silva',
+        cargo: 'Modelista',
+        email: 'maria@dass.com',
+        ativo: true,
+        ultimoAcesso: null,
+        perfil: { id: 'p-vis', nome: 'VISUALIZADOR', descricao: 'Somente leitura' },
+        planta: { id: 'pl-1', nome: 'Santo Estêvão' },
+        setorId: null,
+        setor: null,
+        podeInterromperSla: false,
+      },
+    ]
+
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/admin/usuarios') return Promise.resolve({ data: usuariosLista })
+      if (url === '/admin/perfis') return Promise.resolve({ data: perfisData })
+      if (url === '/admin/setores') {
+        return Promise.resolve({
+          data: [{ id: 'sec-1', nome: 'Modelagem', plantaId: 'pl-1', isCondicional: false, ativo: true }],
+        })
+      }
+      if (url === '/admin/plantas') {
+        return Promise.resolve({
+          data: [{ id: 'pl-1', nome: 'Santo Estêvão', ativo: true }],
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = mountAdminRbac(container)
+    await flushPromises()
+
+    const preCadastrarBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Pré-cadastrar Colaborador'),
+    ) as HTMLButtonElement
+    expect(preCadastrarBtn).toBeTruthy()
+    preCadastrarBtn.click()
+    await flushPromises()
+
+    const modal = document.body.querySelector(
+      '[role="dialog"][aria-label="Pré-cadastrar Colaborador"]',
+    ) as HTMLElement
+    expect(modal).toBeTruthy()
+
+    const usuarioInput = modal.querySelector('#create-usuario') as HTMLInputElement
+    const nomeInput = modal.querySelector('#create-nome') as HTMLInputElement
+    const perfilSelect = modal.querySelector('#create-perfil') as HTMLSelectElement
+    const form = modal.querySelector('form') as HTMLFormElement
+
+    usuarioInput.value = 'maria.silva'
+    usuarioInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    nomeInput.value = 'Maria Silva'
+    nomeInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    perfilSelect.value = 'p-mod'
+    perfilSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    apiPostMock.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          code: 'USUARIO_JA_EXISTE',
+          error: 'Já existe um colaborador cadastrado com este login corporativo.',
+        },
+      },
+    })
+
+    form.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    expect(modal.textContent).toContain('Já existe um colaborador cadastrado com este login corporativo.')
+    expect(
+      document.body.querySelector('[role="dialog"][aria-label="Pré-cadastrar Colaborador"]'),
+    ).toBeTruthy()
+
+    usuarioInput.value = 'joao.novo'
+    usuarioInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    nomeInput.value = 'João Novo'
+    nomeInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    apiPostMock.mockImplementationOnce((url: string, body: any) => {
+      expect(url).toBe('/admin/usuarios')
+      usuariosLista = [
+        ...usuariosLista,
+        {
+          id: 'u-2',
+          nomeCompleto: body.nomeCompleto,
+          usuario: body.usuario,
+          cargo: 'Pré-cadastrado',
+          email: null,
+          ativo: true,
+          ultimoAcesso: null,
+          perfil: { id: 'p-mod', nome: 'MODELISTA', descricao: 'Equipe de modelagem' },
+          planta: { id: 'pl-1', nome: 'Santo Estêvão' },
+          setorId: null,
+          setor: null,
+          podeInterromperSla: false,
+        },
+      ]
+      return Promise.resolve({ data: { message: 'Colaborador pré-cadastrado com sucesso.' } })
+    })
+
+    form.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    expect(apiPostMock).toHaveBeenCalledWith('/admin/usuarios', {
+      usuario: 'joao.novo',
+      nomeCompleto: 'João Novo',
+      perfilId: 'p-mod',
+      plantaId: 'pl-1',
+    })
+    expect(container.textContent).toContain('João Novo')
+    expect(container.textContent).toContain('Colaborador pré-cadastrado com sucesso.')
+  })
 })

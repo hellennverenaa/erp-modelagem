@@ -37,6 +37,9 @@ const {
   showEditModal,
   selectedUser,
   formUsuario,
+  showCreateUserModal,
+  creatingUser,
+  formNovoUsuario,
   toasts,
   globalActions,
   sectorActions,
@@ -54,6 +57,8 @@ const {
   excluirPerfil,
   abrirEditarUsuario,
   salvarUsuario,
+  abrirCriarUsuario,
+  criarUsuario,
   isAllowed,
   toggleWizardStep,
   moveWizardStep,
@@ -136,6 +141,7 @@ const {
         v-if="activeTab === 'usuarios'"
         v-model:filter-text="filterText"
         v-model:form-usuario="formUsuario"
+        v-model:form-novo-usuario="formNovoUsuario"
         :loading-users="loadingUsers"
         :users-load-error="usersLoadError"
         :filtered-users="filteredUsers"
@@ -148,9 +154,14 @@ const {
         :show-edit-modal="showEditModal"
         :selected-user="selectedUser"
         :on-save-user="salvarUsuario"
+        :show-create-modal="showCreateUserModal"
+        :creating-user="creatingUser"
+        :on-create-user="criarUsuario"
         @refresh="fetchUsers"
         @open-edit="abrirEditarUsuario"
         @close-edit="showEditModal = false"
+        @open-create="abrirCriarUsuario"
+        @close-create="showCreateUserModal = false"
       />
 
       <div v-else-if="activeTab === 'permissoes'" class="tab-panel" role="tabpanel">

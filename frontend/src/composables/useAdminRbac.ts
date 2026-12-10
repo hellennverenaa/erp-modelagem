@@ -96,6 +96,14 @@ export interface PendingChangeItem {
   permitido: boolean
 }
 
+export interface CreateUsuarioForm {
+  usuario: string
+  nomeCompleto: string
+  perfilId: string
+  plantaId: string
+  setorId: string
+}
+
 export function isUsuarioAdminAutomacao(user?: Pick<RbacUser, 'perfil'> | null): boolean {
   return user?.perfil?.nome?.trim().toUpperCase() === 'ADMIN_AUTOMACAO'
 }
@@ -201,6 +209,16 @@ export function useAdminRbac() {
     podeInterromperSla: false,
   })
 
+  const showCreateUserModal = ref(false)
+  const creatingUser = ref(false)
+  const formNovoUsuario = ref<CreateUsuarioForm>({
+    usuario: '',
+    nomeCompleto: '',
+    perfilId: '',
+    plantaId: '',
+    setorId: '',
+  })
+
   const toasts = ref<RbacToast[]>([])
   let toastIdCounter = 0
   const toastTimers = new Set<ReturnType<typeof setTimeout>>()
@@ -266,6 +284,19 @@ export function useAdminRbac() {
 
       if (!selectableProfiles.value.some((profile) => profile.id === selectedPerfilId.value)) {
         selectedPerfilId.value = selectableProfiles.value[0]?.id || ''
+      }
+
+      if (showCreateUserModal.value) {
+        if (!formNovoUsuario.value.perfilId) {
+          formNovoUsuario.value.perfilId = selectableProfiles.value[0]?.id || ''
+        }
+        if (!formNovoUsuario.value.plantaId) {
+          formNovoUsuario.value.plantaId =
+            authStore.plantaAtivaId?.value ||
+            authStore.user.value?.plantaId ||
+            plantas.value[0]?.id ||
+            ''
+        }
       }
     } catch (error: any) {
       metadataLoadError.value =
@@ -465,6 +496,80 @@ export function useAdminRbac() {
     showEditModal.value = true
     if (!userFormOptionsLoaded) {
       void fetchUserFormOptions()
+    }
+  }
+
+  function abrirCriarUsuario() {
+    formNovoUsuario.value = {
+      usuario: '',
+      nomeCompleto: '',
+      perfilId: selectableProfiles.value[0]?.id || '',
+      plantaId:
+        authStore.plantaAtivaId?.value ||
+        authStore.user.value?.plantaId ||
+        plantas.value[0]?.id ||
+        '',
+      setorId: '',
+    }
+    showCreateUserModal.value = true
+    if (!userFormOptionsLoaded) {
+      void fetchUserFormOptions()
+    }
+  }
+
+  async function criarUsuario(): Promise<{ ok: boolean; error?: string; code?: string }> {
+    if (creatingUser.value) return { ok: false, error: 'Operação em andamento.' }
+
+    const usuario = formNovoUsuario.value.usuario.trim().toLowerCase()
+    const nomeCompleto = formNovoUsuario.value.nomeCompleto.trim()
+    const perfilId = formNovoUsuario.value.perfilId
+
+    if (usuario.length < 2) {
+      return { ok: false, error: 'Informe o login corporativo com pelo menos 2 caracteres.' }
+    }
+    if (nomeCompleto.length < 2) {
+      return { ok: false, error: 'Informe o nome completo com pelo menos 2 caracteres.' }
+    }
+    if (!perfilId) {
+      return { ok: false, error: 'Selecione um perfil de acesso.' }
+    }
+
+    creatingUser.value = true
+    try {
+      const payload: {
+        usuario: string
+        nomeCompleto: string
+        perfilId: string
+        plantaId?: string
+        setorId?: string | null
+      } = {
+        usuario,
+        nomeCompleto,
+        perfilId,
+      }
+      if (isAdminAutomacao.value && formNovoUsuario.value.plantaId) {
+        payload.plantaId = formNovoUsuario.value.plantaId
+      }
+      if (formNovoUsuario.value.setorId) {
+        payload.setorId = formNovoUsuario.value.setorId
+      }
+
+      await api.post('/admin/usuarios', payload)
+      showCreateUserModal.value = false
+      showToast('Colaborador pré-cadastrado com sucesso.')
+      await fetchUsers()
+      return { ok: true }
+    } catch (error: any) {
+      const status = error.response?.status
+      const code = error.response?.data?.code
+      const msg = error.response?.data?.error || 'Falha ao pré-cadastrar colaborador.'
+      if (status === 409 || code === 'USUARIO_JA_EXISTE') {
+        return { ok: false, error: msg, code: 'USUARIO_JA_EXISTE' }
+      }
+      showToast(msg, 'error')
+      return { ok: false, error: msg, code }
+    } finally {
+      creatingUser.value = false
     }
   }
 
@@ -870,6 +975,9 @@ export function useAdminRbac() {
     showEditModal,
     selectedUser,
     formUsuario,
+    showCreateUserModal,
+    creatingUser,
+    formNovoUsuario,
     toasts,
     globalActions,
     sectorActions,
@@ -887,6 +995,8 @@ export function useAdminRbac() {
     excluirPerfil,
     abrirEditarUsuario,
     salvarUsuario,
+    abrirCriarUsuario,
+    criarUsuario,
     isAllowed,
     toggleWizardStep,
     moveWizardStep,

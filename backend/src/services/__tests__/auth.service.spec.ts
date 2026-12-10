@@ -484,6 +484,64 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
       expect(result.usuario).not.toHaveProperty('codigoCrachao');
       expect(result.usuario).not.toHaveProperty('codigoCracha');
     });
+
+    it('deve localizar colaborador pré-cadastrado por LOWER(usuario) no primeiro login e preservar perfilId, plantaId e setorId configurados', async () => {
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-primeiro-login' } },
+        headers: {},
+      });
+      (jwt.verify as any).mockReturnValueOnce({
+        usuario: 'Novo.Admin',
+        nome: 'Novo Admin Automação',
+        funcao: 'Engenheiro',
+        unidade: 'SEST',
+        origem: 'LEGADO',
+      });
+
+      const perfilCustom = { id: 'perfil-modelista', nome: 'MODELISTA', ativo: true };
+      const plantaPreCadastrada = { id: 'planta-sest-uuid', codigo: 'SEST', nome: 'Santo Estêvão', ativo: true };
+      const preCadastrado = {
+        id: 'usr-pre-1',
+        usuario: 'novo.admin',
+        nomeCompleto: 'Novo Admin Pré-cadastrado',
+        cargo: 'Pré-cadastrado',
+        email: null,
+        rfid: null,
+        codigoBarrasCracha: null,
+        codigoCrachao: null,
+        codigoCracha: null,
+        ativo: true,
+        perfilId: 'perfil-modelista',
+        perfil: perfilCustom,
+        plantaId: 'planta-sest-uuid',
+        planta: plantaPreCadastrada,
+        setorId: 'setor-modelagem-uuid',
+        gestorId: null,
+        ultimoAcesso: null,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      };
+
+      mockQueryBuilder.getOne.mockResolvedValueOnce(preCadastrado);
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        ...preCadastrado,
+        nomeCompleto: 'Novo Admin Automação',
+        cargo: 'Engenheiro',
+        ultimoAcesso: new Date(),
+      });
+
+      const result = await AuthService.processarLogin('Novo.Admin', 'senha123');
+
+      expect(mockQueryBuilder.where).toHaveBeenCalledWith('LOWER(usuario.usuario) = :usuario', {
+        usuario: 'novo.admin',
+      });
+      expect(mockUsuarioRepo.create).not.toHaveBeenCalled();
+      expect(mockPerfilRepo.findOne).not.toHaveBeenCalled();
+      expect(result.usuario.perfilId).toBe('perfil-modelista');
+      expect(result.usuario.perfilNome).toBe('MODELISTA');
+      expect(result.usuario.plantaId).toBe('planta-sest-uuid');
+      expect(result.usuario.setorId).toBe('setor-modelagem-uuid');
+    });
   });
 
   describe('autenticação multi-unidade e catálogo de unidades', () => {

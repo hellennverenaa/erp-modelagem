@@ -16,6 +16,7 @@ import {
   createModeloBodySchema,
   createModeloRascunhoBodySchema,
   createPerfilBodySchema,
+  createUsuarioBodySchema,
   criarTransicaoBodySchema,
   listarPlantasQuerySchema,
   listarSetoresQuerySchema,
@@ -78,6 +79,29 @@ function handleCsvUpload(optionalMultipart: boolean) {
  *         description: Erro interno do servidor
  */
 router.get('/usuarios', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.getUsuarios);
+
+/**
+ * @swagger
+ * /api/admin/usuarios:
+ *   post:
+ *     summary: Pré-cadastra um colaborador no sistema antes do primeiro login (Admin)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       201: { description: Colaborador pré-cadastrado com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403: { description: Acesso negado }
+ *       409: { description: Login corporativo já cadastrado }
+ */
+router.post(
+  '/usuarios',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  idempotencyMiddleware(),
+  validateRequest({ body: createUsuarioBodySchema }),
+  adminController.createUsuario,
+);
 
 /**
  * @swagger

@@ -60,6 +60,7 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       setLock: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([{ id: 'admin-remanescente' }]),
+      getOne: vi.fn().mockResolvedValue(null),
     };
 
     mockPerfilRepo = {
@@ -74,6 +75,7 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
     mockUsuarioRepo = {
       findOne: vi.fn(),
       count: vi.fn(),
+      create: vi.fn((data: any) => ({ ...data, id: 'usuario-mock-id' })),
       save: vi.fn((data: any) => Promise.resolve(data)),
       createQueryBuilder: vi.fn(() => mockUsuarioQueryBuilder),
     };
@@ -736,6 +738,113 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       await expect(
         AdminRbacService.atualizarPermissaoPausaSla('user-auto', false, { isAutomationActor: true })
       ).rejects.toThrow(new AdminRbacError('Contas ADMIN_AUTOMACAO mantêm acesso permanente à interrupção do SLA.', 409, 'RBAC_AUTOMACAO_PERMISSION_PROTECTED'));
+    });
+  });
+
+  describe('criarUsuario (Pré-cadastro de Colaborador)', () => {
+    it('deve pré-cadastrar colaborador normalizando usuario em lowercase/trim e gravar RBAC_USUARIO_CRIADO em audit_logs', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-mod', nome: 'MODELISTA', ativo: true });
+      mockPlantaRepo.findOne.mockResolvedValueOnce({ id: 'planta-1', nome: 'Santo Estêvão', ativo: true });
+      mockSetorRepo.findOne.mockResolvedValueOnce({ id: 'setor-1', nome: 'Modelagem', plantaId: 'planta-1', ativo: true });
+      mockUsuarioQueryBuilder.getOne.mockResolvedValueOnce(null);
+      vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(false);
+
+      const criado = await AdminRbacService.criarUsuario(
+        {
+          usuario: '  Maria.PreCadastro  ',
+          nomeCompleto: '  Maria Pré Cadastro  ',
+          perfilId: 'p-mod',
+          setorId: 'setor-1',
+        },
+        {
+          usuarioId: 'usr-gestor',
+          perfilId: 'p-gestor',
+          plantaId: 'planta-1',
+          ipAddress: '127.0.0.1',
+          isAutomationActor: false,
+        },
+      );
+
+      expect(criado.usuario).toBe('maria.precadastro');
+      expect(criado.nomeCompleto).toBe('Maria Pré Cadastro');
+      expect(criado.perfilId).toBe('p-mod');
+      expect(criado.plantaId).toBe('planta-1');
+      expect(criado.setorId).toBe('setor-1');
+      expect(criado).not.toHaveProperty('senhaHash');
+      expect(mockAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'RBAC_USUARIO_CRIADO',
+          entidadeTipo: 'usuarios',
+          entidadeId: 'usuario-mock-id',
+          plantaId: 'planta-1',
+        }),
+      );
+      expect(cacheService.delByPattern).toHaveBeenCalledWith('rbac:*');
+    });
+
+    it('deve retornar 409 USUARIO_JA_EXISTE quando o login corporativo já existir (case-insensitive)', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-mod', nome: 'MODELISTA', ativo: true });
+      mockPlantaRepo.findOne.mockResolvedValueOnce({ id: 'planta-1', nome: 'Santo Estêvão', ativo: true });
+      mockUsuarioQueryBuilder.getOne.mockResolvedValueOnce({ id: 'usr-existente', usuario: 'maria.silva' });
+      vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(false);
+
+      await expect(
+        AdminRbacService.criarUsuario(
+          {
+            usuario: 'Maria.Silva',
+            nomeCompleto: 'Maria Silva',
+            perfilId: 'p-mod',
+          },
+          { usuarioId: 'usr-auto', plantaId: 'planta-1', isAutomationActor: true },
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'USUARIO_JA_EXISTE' });
+      expect(mockUsuarioRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('deve bloquear pré-cadastro com perfil ADMIN_AUTOMACAO por não-admin (403) e permitir por ADMIN_AUTOMACAO em outra unidade', async () => {
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true });
+
+      await expect(
+        AdminRbacService.criarUsuario(
+          {
+            usuario: 'novo.automacao',
+            nomeCompleto: 'Novo Automação',
+            perfilId: 'p-auto',
+          },
+          { usuarioId: 'usr-gestor', perfilId: 'p-gestor', plantaId: 'planta-1', isAutomationActor: false },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RBAC_AUTOMACAO_ASSIGNMENT_RESTRICTED' });
+
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true });
+      mockPlantaRepo.findOne.mockResolvedValueOnce({ id: 'planta-2', nome: 'Itabuna', ativo: true });
+      mockUsuarioQueryBuilder.getOne.mockResolvedValueOnce(null);
+
+      const criadoAuto = await AdminRbacService.criarUsuario(
+        {
+          usuario: 'novo.automacao',
+          nomeCompleto: 'Novo Automação',
+          perfilId: 'p-auto',
+          plantaId: 'planta-2',
+        },
+        { usuarioId: 'usr-auto', perfilId: 'p-auto', plantaId: 'planta-1', isAutomationActor: true },
+      );
+
+      expect(criadoAuto.perfil?.nome).toBe(PERFIL_ADMIN_AUTOMACAO);
+      expect(criadoAuto.plantaId).toBe('planta-2');
+    });
+
+    it('deve bloquear não-admin de pré-cadastrar colaborador em outra unidade (403 FORBIDDEN_PLANT_SCOPE)', async () => {
+      await expect(
+        AdminRbacService.criarUsuario(
+          {
+            usuario: 'joao.itabuna',
+            nomeCompleto: 'João Itabuna',
+            perfilId: 'p-mod',
+            plantaId: 'planta-2',
+          },
+          { usuarioId: 'usr-gestor', perfilId: 'p-gestor', plantaId: 'planta-1', isAutomationActor: false },
+        ),
+      ).rejects.toThrow(PlantaScopeError);
     });
   });
 });

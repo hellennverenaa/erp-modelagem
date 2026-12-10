@@ -330,6 +330,35 @@ export const updateUsuarioPerfilBodySchema = z
   })
   .strict();
 
+export const createUsuarioBodySchema = z
+  .object({
+    usuario: z
+      .string()
+      .trim()
+      .min(2, 'Informe o login corporativo com pelo menos 2 caracteres.')
+      .max(50, 'O login corporativo deve ter no máximo 50 caracteres.')
+      .regex(
+        /^[a-zA-Z0-9._-]+$/,
+        'Informe um login corporativo válido (apenas letras, números, ponto, hífen ou underscore).',
+      )
+      .transform((val) => val.toLowerCase()),
+    nomeCompleto: z
+      .string()
+      .trim()
+      .min(2, 'Informe o nome completo com pelo menos 2 caracteres.')
+      .max(200, 'O nome completo deve ter no máximo 200 caracteres.'),
+    perfilId: z.string().uuid({ message: 'Identificador de perfil inválido.' }),
+    plantaId: z.preprocess(
+      emptyStringToUndefined,
+      z.string().uuid({ message: 'Identificador de planta inválido.' }).optional(),
+    ),
+    setorId: z.preprocess(
+      (val) => (val === '' ? null : val),
+      z.string().uuid({ message: 'Identificador de setor inválido.' }).nullable().optional(),
+    ),
+  })
+  .strict();
+
 export const updateUsuarioPermissaoPausaSlaBodySchema = z
   .object({
     permitido: z.boolean(),
@@ -434,6 +463,7 @@ export type AuditoriaRbacQuery = z.infer<typeof auditoriaRbacQuerySchema>;
 export type PermissaoItemBody = z.infer<typeof permissaoItemBodySchema>;
 export type UpdatePermissoesBody = z.infer<typeof updatePermissoesBodySchema>;
 export type UpdateUsuarioPerfilBody = z.infer<typeof updateUsuarioPerfilBodySchema>;
+export type CreateUsuarioBody = z.infer<typeof createUsuarioBodySchema>;
 export type UpdateUsuarioPermissaoPausaSlaBody = z.infer<typeof updateUsuarioPermissaoPausaSlaBodySchema>;
 export type ImportarFichaTecnicaFormFields = z.infer<typeof importarFichaTecnicaFormFieldsSchema>;
 export type ImportarFichaTecnicaJsonBody = z.infer<typeof importarFichaTecnicaJsonBodySchema>;

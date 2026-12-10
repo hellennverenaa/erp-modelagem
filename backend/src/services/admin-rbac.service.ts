@@ -48,6 +48,14 @@ export interface ListarUsuariosOptions {
   limit?: number;
 }
 
+export interface CriarUsuarioInput {
+  usuario: string;
+  nomeCompleto: string;
+  perfilId: string;
+  plantaId?: string;
+  setorId?: string | null;
+}
+
 export interface ListarUsuariosPaginado {
   items: ReturnType<typeof mapearUsuarioLista>[];
   total: number;
@@ -764,6 +772,210 @@ export class AdminRbacService {
 
     await cacheService.delByPattern('rbac:*');
     return resultado;
+  }
+
+  /**
+   * Pré-cadastra um colaborador antes do primeiro login via dass_auth_service / Portal Unix.
+   */
+  public static async criarUsuario(
+    dados: CriarUsuarioInput,
+    contexto: ContextoAuditoria,
+  ) {
+    const isMultiPlanta = Boolean(contexto.isAutomationActor || contexto.isMultiPlantaActor);
+    const usuario = dados.usuario.trim().toLowerCase();
+    const nomeCompleto = dados.nomeCompleto.trim();
+
+    let targetPlantaId: string | null;
+    if (dados.plantaId) {
+      if (!contexto.isAutomationActor && contexto.plantaId && dados.plantaId !== contexto.plantaId) {
+        throw new PlantaScopeError(
+          'Não é permitido pré-cadastrar colaboradores em outra unidade.',
+          403,
+          FORBIDDEN_PLANT_SCOPE_CODE,
+        );
+      }
+      targetPlantaId = dados.plantaId;
+    } else {
+      targetPlantaId = contexto.plantaId ?? null;
+    }
+
+    if (!targetPlantaId) {
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+    }
+
+    const userRepo = AppDataSource.getRepository(Usuario);
+    const perfilRepo = AppDataSource.getRepository(Perfil);
+    const plantaRepo = AppDataSource.getRepository(Planta);
+    const setorRepo = AppDataSource.getRepository(Setor);
+
+    const perfil = await perfilRepo.findOne({ where: { id: dados.perfilId, ativo: true } });
+    if (!perfil) {
+      throw new AdminRbacError('Perfil não encontrado ou inativo.', 404, 'PERFIL_NOT_FOUND');
+    }
+
+    if (!contexto.isAutomationActor && ehPerfilAdminAutomacao(perfil.nome)) {
+      throw new AdminRbacError(
+        'Somente usuários com perfil ADMIN_AUTOMACAO podem atribuir o perfil ADMIN_AUTOMACAO.',
+        403,
+        'RBAC_AUTOMACAO_ASSIGNMENT_RESTRICTED',
+      );
+    }
+
+    if (!isMultiPlanta && perfil.nome === PERFIL_ADMIN_GLOBAL) {
+      throw new AdminRbacError(
+        'O perfil ADMIN_GLOBAL só pode ser atribuído ou alterado por administradores multi-planta.',
+        403,
+        'RBAC_GLOBAL_PROFILE_RESTRICTED',
+      );
+    }
+
+    if (!contexto.isAutomationActor) {
+      if (await perfilPossuiPermissao(perfil.id, 'TELA_GESTAO_RBAC')) {
+        throw new AdminRbacError(
+          'Somente a equipe de automação pode conceder ou revogar acesso à Matriz de Acessos.',
+          403,
+          'RBAC_MATRIX_ACCESS_AUTOMATION_ONLY',
+        );
+      }
+
+      let actorPerfilId = contexto.perfilId ?? null;
+      if (!actorPerfilId && contexto.usuarioId) {
+        const ator = await userRepo.findOne({
+          where: { id: contexto.usuarioId },
+          select: { id: true, perfilId: true },
+        });
+        actorPerfilId = ator?.perfilId ?? null;
+      }
+
+      if (actorPerfilId) {
+        const permRepo = AppDataSource.getRepository(PerfilPermissao);
+        const [permissoesAtor, permissoesDestino] = await Promise.all([
+          permRepo.find({ where: { perfilId: actorPerfilId, permitido: true } }),
+          permRepo.find({ where: { perfilId: perfil.id, permitido: true } }),
+        ]);
+        const chavesAtor = new Set(
+          (permissoesAtor || []).map((perm) => `${perm.setorId ?? ''}|${perm.acao}`),
+        );
+        const possuiPermissaoSuperior = (permissoesDestino || []).some(
+          (perm) => !chavesAtor.has(`${perm.setorId ?? ''}|${perm.acao}`),
+        );
+        if (possuiPermissaoSuperior) {
+          throw new AdminRbacError(
+            'Não é permitido atribuir um perfil com permissões superiores às do seu próprio perfil.',
+            403,
+            'RBAC_PRIVILEGE_ESCALATION_FORBIDDEN',
+          );
+        }
+      }
+    }
+
+    const planta = await plantaRepo.findOne({ where: { id: targetPlantaId, ativo: true } });
+    if (!planta) {
+      throw new AdminRbacError('Planta não encontrada ou inativa.', 404, 'PLANTA_NOT_FOUND');
+    }
+
+    let setor: Setor | null = null;
+    if (dados.setorId) {
+      setor = await setorRepo.findOne({ where: { id: dados.setorId, ativo: true } });
+      if (!setor) {
+        throw new AdminRbacError('Setor não encontrado ou inativo.', 404, 'SETOR_NOT_FOUND');
+      }
+      if (setor.plantaId !== planta.id) {
+        if (!contexto.isAutomationActor) {
+          throw new PlantaScopeError(
+            'O setor informado pertence a outra unidade.',
+            403,
+            FORBIDDEN_PLANT_SCOPE_CODE,
+          );
+        }
+        throw new AdminRbacError(
+          'O setor selecionado não pertence à planta do colaborador.',
+          400,
+          'SETOR_PLANTA_MISMATCH',
+        );
+      }
+    }
+
+    const existente = await userRepo
+      .createQueryBuilder('u')
+      .where('LOWER(u.usuario) = :usuario', { usuario })
+      .getOne();
+
+    if (existente) {
+      throw new AdminRbacError(
+        'Já existe um colaborador cadastrado com este login corporativo.',
+        409,
+        'USUARIO_JA_EXISTE',
+      );
+    }
+
+    const criado = await AppDataSource.transaction(async (manager) => {
+      const txUserRepo = manager.getRepository(Usuario);
+      const novoUsuario = txUserRepo.create({
+        usuario,
+        nomeCompleto,
+        cargo: 'Pré-cadastrado',
+        senhaHash: 'EXTERNAL_AUTH_ONLY',
+        perfil,
+        perfilId: perfil.id,
+        planta,
+        plantaId: planta.id,
+        setor: setor ?? null,
+        setorId: setor ? setor.id : null,
+        email: null,
+        ativo: true,
+        podeInterromperSla: false,
+        ultimoAcesso: null,
+      });
+
+      let salvo: Usuario;
+      try {
+        salvo = await txUserRepo.save(novoUsuario);
+      } catch (error: any) {
+        if (error?.code === '23505') {
+          throw new AdminRbacError(
+            'Já existe um colaborador cadastrado com este login corporativo.',
+            409,
+            'USUARIO_JA_EXISTE',
+          );
+        }
+        throw error;
+      }
+
+      await manager.getRepository(AuditLog).save(
+        manager.getRepository(AuditLog).create({
+          usuarioId: contexto.usuarioId || null,
+          plantaId: salvo.plantaId ?? contexto.plantaId ?? null,
+          acao: 'RBAC_USUARIO_CRIADO',
+          entidadeTipo: 'usuarios',
+          entidadeId: salvo.id,
+          dadosAnteriores: null,
+          dadosNovos: {
+            usuario: salvo.usuario,
+            nomeCompleto: salvo.nomeCompleto,
+            perfilId: salvo.perfilId,
+            perfilNome: perfil.nome,
+            plantaId: salvo.plantaId,
+            plantaNome: planta.nome,
+            setorId: salvo.setorId,
+            setorNome: setor?.nome ?? null,
+            ativo: salvo.ativo,
+            descricao: `Colaborador "${salvo.nomeCompleto}" (@${salvo.usuario}) pré-cadastrado com perfil "${perfil.nome}".`,
+          },
+          ipAddress: contexto.ipAddress || null,
+        }),
+      );
+
+      return salvo;
+    });
+
+    await cacheService.delByPattern('rbac:*');
+    return mapearUsuarioLista({
+      ...criado,
+      perfil,
+      planta,
+      setor,
+    });
   }
 
   /**

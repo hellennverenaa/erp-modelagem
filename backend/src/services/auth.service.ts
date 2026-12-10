@@ -469,13 +469,17 @@ export class AuthService {
         'AUTH_TOKEN_INVALID'
       );
     }
-    const unixNome = decoded?.nome || legacyResponse?.data?.nome || 'Usuário ERP';
+    const unixNomeRaw = typeof (decoded?.nome || legacyResponse?.data?.nome) === 'string'
+      ? String(decoded?.nome || legacyResponse?.data?.nome).trim()
+      : '';
+    const unixNome = unixNomeRaw || 'Usuário ERP';
     // O SSO pode variar a capitalização do identificador. A identidade local
     // do ERP é canônica e case-insensitive para impedir usuários duplicados.
     const unixUsuario = String(
       decoded?.usuario || legacyResponse?.data?.usuario || usuario
     ).trim().toLowerCase();
-    const unixFuncao = decoded?.funcao || 'Operador';
+    const unixFuncaoRaw = typeof decoded?.funcao === 'string' ? decoded.funcao.trim() : '';
+    const unixFuncao = unixFuncaoRaw || 'Operador';
     const authOrigin = String(decoded?.origem || decoded?.authOrigin || 'LEGADO').trim().toUpperCase();
     const unidadeToken = normalizarCodigoUnidade(decoded?.unidade);
     const unidadeEfetiva = unidadeSolicitada || unidadeToken;
@@ -529,6 +533,7 @@ export class AuthService {
     let userLocal = await usuarioRepository
       .createQueryBuilder('usuario')
       .leftJoinAndSelect('usuario.perfil', 'perfil')
+      .leftJoinAndSelect('usuario.planta', 'planta')
       .where('LOWER(usuario.usuario) = :usuario', { usuario: unixUsuario })
       .orderBy('usuario.created_at', 'ASC')
       .getOne();
@@ -571,17 +576,27 @@ export class AuthService {
         );
       }
 
-      if (unidadeEfetiva) {
+      if (ehMultiPlanta) {
+        if (unidadeEfetiva) {
+          plantaSessao = await resolverPlantaPorUnidade();
+        } else if (userLocal.planta) {
+          plantaSessao = userLocal.planta;
+        }
+      } else if (userLocal.plantaId) {
+        plantaSessao = userLocal.planta
+          || (await plantaRepository.findOne({ where: { id: userLocal.plantaId } }))
+          || null;
+      } else if (unidadeEfetiva) {
         plantaSessao = await resolverPlantaPorUnidade();
-        if (!ehMultiPlanta && plantaSessao && userLocal.plantaId !== plantaSessao.id) {
+        if (plantaSessao) {
           userLocal.planta = plantaSessao;
           userLocal.plantaId = plantaSessao.id;
         }
       }
 
-      userLocal.nomeCompleto = unixNome;
+      if (unixNomeRaw) userLocal.nomeCompleto = unixNomeRaw;
       if (unixEmail) userLocal.email = unixEmail;
-      userLocal.cargo = unixFuncao;
+      if (unixFuncaoRaw) userLocal.cargo = unixFuncaoRaw;
       if (unixRfid) userLocal.rfid = unixRfid;
       if (unixBarcode) {
         userLocal.codigoBarrasCracha = unixBarcode;
@@ -594,7 +609,7 @@ export class AuthService {
       userLocal =
         (await usuarioRepository.findOne({
           where: { id: userLocal.id },
-          relations: { perfil: true }
+          relations: { perfil: true, planta: true }
         })) || userLocal;
     } else {
       const nomePerfilInicial = USUARIOS_ADMIN_AUTOMACAO.has(unixUsuario)
@@ -661,7 +676,9 @@ export class AuthService {
       throw new AuthError('O perfil de acesso deste usuário está inativo.', 403, 'AUTH_PROFILE_INACTIVE');
     }
 
-    const plantaIdEfetiva = plantaSessao?.id || userLocal.plantaId;
+    const plantaIdEfetiva = isMultiPlantaAdmin({ perfilNome: userLocal.perfil?.nome })
+      ? (plantaSessao?.id || userLocal.plantaId)
+      : (userLocal.plantaId || plantaSessao?.id || '');
 
     const permissoes = await obterPermissoesGlobais(userLocal.perfilId);
     const acessoMultiPlanta = ehPerfilAdminAutomacao(userLocal.perfil?.nome);
@@ -688,8 +705,8 @@ export class AuthService {
         acessoMultiPlanta,
         setorId: userLocal.setorId,
         plantaId: plantaIdEfetiva,
-        plantaCodigo: plantaSessao?.codigo || unidadeEfetiva || null,
-        plantaNome: plantaSessao?.nome || null,
+        plantaCodigo: plantaSessao?.codigo || userLocal.planta?.codigo || unidadeEfetiva || null,
+        plantaNome: plantaSessao?.nome || userLocal.planta?.nome || null,
         gestorId: userLocal.gestorId,
         ultimoAcesso: userLocal.ultimoAcesso?.toISOString(),
         createdAt: userLocal.createdAt.toISOString(),

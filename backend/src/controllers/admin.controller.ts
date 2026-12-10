@@ -36,6 +36,8 @@ import {
   createModeloRascunhoBodySchema,
   CreatePerfilBody,
   createPerfilBodySchema,
+  CreateUsuarioBody,
+  createUsuarioBodySchema,
   importarFichaTecnicaFormFieldsSchema,
   importarFichaTecnicaJsonBodySchema,
   ListarPlantasQuery,
@@ -776,6 +778,44 @@ export class AdminController {
       }
       logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao listar usuários:');
       return res.status(500).json({ error: 'Erro ao listar usuários' });
+    }
+  }
+
+  public async createUsuario(req: Request, res: Response): Promise<Response> {
+    try {
+      const body =
+        (res.locals?.validated?.body as CreateUsuarioBody | undefined) ??
+        createUsuarioBodySchema.parse(req.body ?? {});
+
+      const criado = await AdminRbacService.criarUsuario(body, {
+        usuarioId: req.user?.userId,
+        perfilId: req.user?.perfilId ?? null,
+        plantaId: resolvePlantaScope(req),
+        ipAddress: req.ip || null,
+        isAutomationActor: isAutomationActor(req),
+        isMultiPlantaActor: await podeGerenciarTodasPlantas(req),
+      });
+
+      return res.status(201).json({
+        message: 'Colaborador pré-cadastrado com sucesso.',
+        usuario: criado,
+      });
+    } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof ZodError) return responderErroValidacao(res, error, 'body');
+      if (error instanceof AdminRbacError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error?.code === '23505') {
+        return res.status(409).json({
+          error: 'Já existe um colaborador cadastrado com este login corporativo.',
+          code: 'USUARIO_JA_EXISTE',
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[AdminController] Erro ao pré-cadastrar usuário:');
+      return res.status(500).json({ error: 'Erro ao pré-cadastrar colaborador.' });
     }
   }
 
