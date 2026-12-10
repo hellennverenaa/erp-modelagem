@@ -3,8 +3,8 @@ import jwt from 'jsonwebtoken';
 import { AppDataSource } from '../config/database';
 import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
-import { obterPermissoesGlobais, perfilPossuiPermissao, usuarioPodeInterromperSla } from './rbac.service';
+import { ehPerfilAdminAutomacao, PERFIL_ADMIN_AUTOMACAO, USUARIOS_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { obterPermissoesGlobais, usuarioPodeInterromperSla } from './rbac.service';
 import { Planta } from '../entities/Planta';
 import { logger } from '../config/logger';
 import { garantirSetoresOperacionaisPlantas } from './setor.service';
@@ -559,24 +559,9 @@ export class AuthService {
     let plantaSessao: Planta | null = null;
 
     if (userLocal) {
-      if (ehUsuarioAdminAutomacao(unixUsuario)) {
-        const perfilAdminAutomacao = await perfilRepository.findOne({
-          where: { nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
-        });
-        if (perfilAdminAutomacao) {
-          userLocal.perfil = perfilAdminAutomacao;
-          userLocal.perfilId = perfilAdminAutomacao.id;
-        }
-      }
-
-      const ehMultiPlanta =
-        isMultiPlantaAdmin({
-          perfilNome: userLocal.perfil?.nome,
-          usuario: userLocal.usuario,
-        }) ||
-        (userLocal.perfilId
-          ? await perfilPossuiPermissao(userLocal.perfilId, 'ACESSAR_TODAS_PLANTAS')
-          : false);
+      const ehMultiPlanta = isMultiPlantaAdmin({
+        perfilNome: userLocal.perfil?.nome,
+      });
 
       if (unidadeSolicitada && unidadeToken && unidadeSolicitada !== unidadeToken && !ehMultiPlanta) {
         throw new AuthError(
@@ -612,7 +597,7 @@ export class AuthService {
           relations: { perfil: true }
         })) || userLocal;
     } else {
-      const nomePerfilInicial = ehUsuarioAdminAutomacao(unixUsuario)
+      const nomePerfilInicial = USUARIOS_ADMIN_AUTOMACAO.has(unixUsuario)
         ? PERFIL_ADMIN_AUTOMACAO
         : 'VISUALIZADOR';
       const perfil = await perfilRepository.findOne({ where: { nome: nomePerfilInicial, ativo: true } });
@@ -626,11 +611,9 @@ export class AuthService {
         );
       }
 
-      const ehMultiPlantaNovo =
-        isMultiPlantaAdmin({
-          perfilNome: perfil.nome,
-          usuario: unixUsuario,
-        }) || (await perfilPossuiPermissao(perfil.id, 'ACESSAR_TODAS_PLANTAS'));
+      const ehMultiPlantaNovo = isMultiPlantaAdmin({
+        perfilNome: perfil.nome,
+      });
       if (unidadeSolicitada && unidadeToken && unidadeSolicitada !== unidadeToken && !ehMultiPlantaNovo) {
         throw new AuthError(
           'Acesso negado para a unidade selecionada.',
@@ -681,12 +664,7 @@ export class AuthService {
     const plantaIdEfetiva = plantaSessao?.id || userLocal.plantaId;
 
     const permissoes = await obterPermissoesGlobais(userLocal.perfilId);
-    const acessoMultiPlanta =
-      permissoes.ACESSAR_TODAS_PLANTAS === true ||
-      isMultiPlantaAdmin({
-        perfilNome: userLocal.perfil?.nome,
-        usuario: userLocal.usuario,
-      });
+    const acessoMultiPlanta = ehPerfilAdminAutomacao(userLocal.perfil?.nome);
     const podeInterromperSla = await usuarioPodeInterromperSla(
       userLocal.id,
       userLocal.usuario,

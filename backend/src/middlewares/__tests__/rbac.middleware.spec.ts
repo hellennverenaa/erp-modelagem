@@ -144,13 +144,13 @@ describe('rbac.middleware - REABRIR_SETOR_FLUXO e retrocompatibilidade', () => {
     expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-lider', 'ADMINISTRAR_BIPAGEM');
   });
 
-  it('permite acesso por retrocompatibilidade para ator autorizado de ADMIN_AUTOMACAO sem consultar banco', async () => {
+  it('permite acesso por retrocompatibilidade para ator autorizado de ADMIN_AUTOMACAO sem consultar banco (independente do username)', async () => {
     const middleware = exigirPermissao('REABRIR_SETOR_FLUXO');
     const req = {
       requestId: 'req-5',
       user: {
         userId: 'usr-auto',
-        usuario: 'jose.falcao',
+        usuario: 'qualquer.colaborador',
         perfilId: 'perfil-auto',
         perfilNome: 'ADMIN_AUTOMACAO',
       },

@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { AlertCircle, ChevronRight, Loader2, Users, X } from '@lucide/vue'
 import FilterBar from '../ui/FilterBar.vue'
 import {
-  isContaAdminAutomacao,
   isUsuarioAdminAutomacao,
   type RbacPerfil,
   type RbacPlanta,
@@ -57,19 +56,23 @@ const isBusy = computed(
   () => Boolean(props.selectedUser && props.updatingUserProfile[props.selectedUser.id]),
 )
 
-const isProtectedAutomationAccount = computed(() =>
-  Boolean(props.selectedUser && isContaAdminAutomacao(props.selectedUser.usuario)),
-)
-
 const isSelfUser = computed(() =>
   Boolean(props.selectedUser && props.selectedUser.id === props.currentUserId),
 )
+
+const isSelectedPerfilAdminAutomacao = computed(() => {
+  const perfilSelecionado = props.profiles.find((item) => item.id === props.formUsuario.perfilId)
+  if (perfilSelecionado) {
+    return perfilSelecionado.nome?.trim().toUpperCase() === 'ADMIN_AUTOMACAO'
+  }
+  return isUsuarioAdminAutomacao(props.selectedUser)
+})
 
 const availableProfilesForUser = computed(() =>
   props.profiles.filter(
     (item) =>
       (item.ativo || item.id === props.selectedUser?.perfil?.id) &&
-      (item.nome !== 'ADMIN_AUTOMACAO' || isProtectedAutomationAccount.value),
+      (item.nome !== 'ADMIN_AUTOMACAO' || props.isAdminAutomacao),
   ),
 )
 
@@ -238,7 +241,7 @@ async function handleSave() {
                     id="modal-perfil"
                     :value="formUsuario.perfilId"
                     class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
-                    :disabled="isBusy || isProtectedAutomationAccount"
+                    :disabled="isBusy || isSelfUser"
                     required
                     @change="updateFormField('perfilId', ($event.target as HTMLSelectElement).value)"
                   >
@@ -285,7 +288,7 @@ async function handleSave() {
                       id="modal-status"
                       :value="formUsuario.ativo ? 'ativo' : 'inativo'"
                       class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
-                      :disabled="isBusy || isProtectedAutomationAccount || isSelfUser"
+                      :disabled="isBusy || isSelfUser"
                       @change="
                         updateFormField(
                           'ativo',
@@ -331,7 +334,7 @@ async function handleSave() {
                     </p>
                   </div>
                   <span
-                    v-if="isUsuarioAdminAutomacao(selectedUser)"
+                    v-if="isSelectedPerfilAdminAutomacao"
                     class="text-xs font-medium text-slate-500"
                   >
                     Permanente

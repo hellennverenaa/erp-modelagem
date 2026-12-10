@@ -421,7 +421,7 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       await controller.getPlantas(reqMultiPerm, resMultiPerm);
 
       expect(findPlantasMock).toHaveBeenCalledWith(
-        expect.objectContaining({ where: {} }),
+        expect.objectContaining({ where: { id: PLANTA_SEST } }),
       );
 
       findPlantasMock.mockClear();
@@ -480,8 +480,8 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       );
     });
 
-    it('isMultiPlantaAdmin reconhece ADMIN_GLOBAL e resolvePlantaScope sempre retorna req.user.plantaId', () => {
-      const req = {
+    it('isMultiPlantaAdmin reconhece exclusivamente ADMIN_AUTOMACAO e rejeita ADMIN_GLOBAL', () => {
+      const reqGlobal = {
         user: {
           userId: 'usr-global',
           perfilId: 'perf-global',
@@ -490,8 +490,19 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
         },
       } as Pick<Request, 'user'>;
 
-      expect(isMultiPlantaAdmin(req.user)).toBe(true);
-      expect(resolvePlantaScope(req, PLANTA_ITABUNA)).toBe(PLANTA_SEST);
+      const reqAuto = {
+        user: {
+          userId: 'usr-auto',
+          perfilId: 'perf-auto',
+          perfilNome: PERFIL_ADMIN_AUTOMACAO,
+          plantaId: PLANTA_SEST,
+          usuario: 'qualquer.admin',
+        },
+      } as Pick<Request, 'user'>;
+
+      expect(isMultiPlantaAdmin(reqGlobal.user)).toBe(false);
+      expect(isMultiPlantaAdmin(reqAuto.user)).toBe(true);
+      expect(resolvePlantaScope(reqAuto, PLANTA_ITABUNA)).toBe(PLANTA_SEST);
     });
 
     it('ConfiguracoesController.getConfiguracaoPorChave bloqueia consulta por setorId de outra planta com 403', async () => {

@@ -5,9 +5,7 @@ import Redis from 'ioredis';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { AppDataSource } from '../config/database';
 import { Usuario } from '../entities/Usuario';
-import { Perfil } from '../entities/Perfil';
 import { Planta } from '../entities/Planta';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
 import { isMultiPlantaAdmin } from '../middlewares/planta-scope';
 import { obterPermissoesGlobais } from './rbac.service';
 import { logger } from '../config/logger';
@@ -87,25 +85,13 @@ class WebSocketService {
         if (!username) return next(new Error('AUTH_IDENTIFIER_INVALID'));
 
         const usuarioRepo = AppDataSource.getRepository(Usuario);
-        let userLocal = await usuarioRepo.findOne({ where: { usuario: username }, relations: { perfil: true } });
+        const userLocal = await usuarioRepo.findOne({ where: { usuario: username }, relations: { perfil: true } });
         if (!userLocal || !userLocal.ativo) return next(new Error('AUTH_USER_INACTIVE'));
-
-        if (ehUsuarioAdminAutomacao(userLocal.usuario) && userLocal.perfil?.nome?.trim().toUpperCase() !== PERFIL_ADMIN_AUTOMACAO) {
-          const perfilAdminAutomacao = await AppDataSource.getRepository(Perfil).findOne({
-            where: { nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
-          });
-          if (perfilAdminAutomacao) {
-            userLocal.perfil = perfilAdminAutomacao;
-            userLocal.perfilId = perfilAdminAutomacao.id;
-            userLocal = await usuarioRepo.save(userLocal);
-          }
-        }
 
         if (!userLocal.perfil || !userLocal.perfil.ativo) return next(new Error('AUTH_PROFILE_INACTIVE'));
 
         const ehMultiPlanta = isMultiPlantaAdmin({
           perfilNome: userLocal.perfil.nome,
-          usuario: userLocal.usuario,
         });
 
         const rawPlantaReq =

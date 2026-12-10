@@ -200,6 +200,7 @@ describe('AdminRBAC', () => {
     vi.restoreAllMocks()
     app?.unmount()
     container?.remove()
+    document.body.innerHTML = ''
     app = null
     container = null
   })
@@ -452,5 +453,84 @@ describe('AdminRBAC', () => {
     } finally {
       window.confirm = originalConfirm
     }
+  })
+
+  it('exibe aviso de Superadministrador e trava todos os switches como ativos quando ADMIN_AUTOMACAO está selecionado na Matriz de Acessos', async () => {
+    perfisData = [
+      ...perfisData,
+      { id: 'p-auto', nome: 'ADMIN_AUTOMACAO', descricao: 'Superadministrador', ativo: true },
+    ]
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = mountAdminRbac(container)
+    await flushPromises()
+
+    const tabMatriz = Array.from(container.querySelectorAll('nav[role="tablist"] button[role="tab"]')).find(
+      (btn) => btn.textContent?.includes('Matriz de Acessos'),
+    ) as HTMLButtonElement
+    tabMatriz.click()
+    await flushPromises()
+
+    const selectPerfil = container.querySelector('#perfil-select') as HTMLSelectElement
+    selectPerfil.value = 'p-auto'
+    selectPerfil.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    const banner = container.querySelector('[role="note"]')
+    expect(banner).toBeTruthy()
+    expect(banner?.className).toContain('bg-blue-50')
+    expect(banner?.className).toContain('border-blue-200')
+    expect(banner?.className).toContain('text-slate-700')
+    expect(banner?.textContent).toContain(
+      'Perfil Superadministrador: possui acesso irrestrito a todas as telas, ações globais, setores e unidades do sistema.',
+    )
+
+    const switches = Array.from(container.querySelectorAll('button.matrix-toggle')) as HTMLButtonElement[]
+    expect(switches.length).toBeGreaterThan(0)
+    for (const toggle of switches) {
+      expect(toggle.disabled).toBe(true)
+      expect(toggle.classList.contains('matrix-toggle--active')).toBe(true)
+      expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    }
+  })
+
+  it('permite que ADMIN_AUTOMACAO atribua o perfil ADMIN_AUTOMACAO a outro colaborador na aba Colaboradores', async () => {
+    perfisData = [
+      ...perfisData,
+      { id: 'p-auto', nome: 'ADMIN_AUTOMACAO', descricao: 'Superadministrador', ativo: true },
+    ]
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = mountAdminRbac(container)
+    await flushPromises()
+
+    const mariaRow = Array.from(container.querySelectorAll('tbody tr')).find((tr) =>
+      tr.textContent?.includes('Maria Silva'),
+    ) as HTMLTableRowElement
+    mariaRow.click()
+    await flushPromises()
+
+    const modal = document.body.querySelector('[role="dialog"][aria-label="Gerenciar Colaborador"]') as HTMLElement
+    expect(modal).toBeTruthy()
+
+    const selectPerfil = modal.querySelector('#modal-perfil') as HTMLSelectElement
+    const optionAuto = Array.from(selectPerfil.querySelectorAll('option')).find(
+      (opt) => opt.textContent?.trim() === 'ADMIN_AUTOMACAO',
+    )
+    expect(optionAuto).toBeTruthy()
+    expect(selectPerfil.disabled).toBe(false)
+
+    selectPerfil.value = optionAuto!.value
+    selectPerfil.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    const submitBtn = modal.querySelector('button[type="submit"]') as HTMLButtonElement
+    submitBtn.click()
+    await flushPromises()
+
+    expect(apiPutMock).toHaveBeenCalledWith(
+      '/admin/usuarios/u-1/perfil',
+      expect.objectContaining({ perfilId: 'p-auto' }),
+    )
   })
 })

@@ -54,24 +54,18 @@ window.addEventListener('erp:planta-context-invalid', () => {
   plantaSwitchVersion.value += 1
 })
 
-const contasAdminAutomacao = new Set([
-  'hellen.magalhaes',
-  'jose.falcao',
-  'leone.santana',
-])
-
 const isAdminAutomacao = computed(() => {
   if (!user.value) return false
   const perfil = user.value.perfilNome?.trim().toUpperCase()
-  const usuario = user.value.usuario?.trim().toLowerCase()
-  return perfil === 'ADMIN_AUTOMACAO' && !!usuario && contasAdminAutomacao.has(usuario)
+  return perfil === 'ADMIN_AUTOMACAO'
 })
 
 const isMultiPlanta = computed(() => {
   if (!user.value) return false
-  if (user.value.acessoMultiPlanta === true || isAdminAutomacao.value) return true
-  const perfil = user.value.perfilNome?.trim().toUpperCase() || ''
-  return perfil === 'ADMIN_GLOBAL' || perfil === 'ADMIN_AUTOMACAO'
+  if (typeof user.value.acessoMultiPlanta === 'boolean') {
+    return user.value.acessoMultiPlanta && isAdminAutomacao.value
+  }
+  return isAdminAutomacao.value
 })
 
 const plantaAtivaId = computed(() =>

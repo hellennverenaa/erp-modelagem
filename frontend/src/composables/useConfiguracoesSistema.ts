@@ -911,6 +911,9 @@ export function useConfiguracoesSistema() {
     planta: PlantaItem,
     payload: Partial<Pick<PlantaItem, 'nome' | 'endereco' | 'cidade' | 'estado' | 'ativo'>>,
   ): Promise<{ ok: boolean; error?: string }> {
+    if (!isAdminAutomacao.value) {
+      return { ok: false, error: 'A gestão de plantas é restrita ao perfil ADMIN_AUTOMACAO.' }
+    }
     if (!podeEditar.value) return { ok: false, error: 'Sem permissão para editar plantas.' }
     mutatingPlantaId.value = planta.id
     try {

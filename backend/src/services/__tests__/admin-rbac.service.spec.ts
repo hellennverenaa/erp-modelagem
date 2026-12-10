@@ -623,6 +623,100 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
       ).rejects.toMatchObject({ statusCode: 409, code: 'RBAC_LAST_ADMIN_PROTECTED' });
       expect(mockUsuarioQueryBuilder.setLock).toHaveBeenCalledWith('pessimistic_write', undefined, ['u']);
     });
+
+    it('permite que qualquer usuário com perfil ADMIN_AUTOMACAO atribua ADMIN_AUTOMACAO a outro colaborador e bloqueia não-admin (403)', async () => {
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-comum',
+        usuario: 'joao.silva',
+        nomeCompleto: 'João Silva',
+        perfilId: 'p-vis',
+        perfil: { id: 'p-vis', nome: 'VISUALIZADOR' },
+        plantaId: 'planta-1',
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true });
+      vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+
+      await expect(
+        AdminRbacService.atualizarPerfilUsuario(
+          'usr-comum',
+          'p-auto',
+          null,
+          { usuarioId: 'usr-gestor', perfilId: 'p-gestor', plantaId: 'planta-1', isAutomationActor: false },
+        ),
+      ).rejects.toMatchObject({ statusCode: 403, code: 'RBAC_AUTOMACAO_ASSIGNMENT_RESTRICTED' });
+
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-comum',
+        usuario: 'joao.silva',
+        nomeCompleto: 'João Silva',
+        perfilId: 'p-vis',
+        perfil: { id: 'p-vis', nome: 'VISUALIZADOR' },
+        plantaId: 'planta-1',
+        setorId: null,
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true });
+      vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+
+      const atualizado = await AdminRbacService.atualizarPerfilUsuario(
+        'usr-comum',
+        'p-auto',
+        null,
+        { usuarioId: 'usr-outro-auto', perfilId: 'p-auto', plantaId: 'planta-1', isAutomationActor: true },
+      );
+
+      expect(atualizado.perfilId).toBe('p-auto');
+      expect(atualizado.perfil?.nome).toBe(PERFIL_ADMIN_AUTOMACAO);
+    });
+
+    it('impede rebaixar ou inativar o último usuário ativo com ADMIN_AUTOMACAO e permite quando há outro ativo', async () => {
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-auto-unico',
+        usuario: 'admin.unico',
+        perfilId: 'p-auto',
+        perfil: { id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO },
+        plantaId: 'planta-1',
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-vis', nome: 'VISUALIZADOR', ativo: true });
+      vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+      mockUsuarioQueryBuilder.getMany.mockResolvedValueOnce([]);
+
+      await expect(
+        AdminRbacService.atualizarPerfilUsuario(
+          'usr-auto-unico',
+          'p-vis',
+          null,
+          { usuarioId: 'usr-outro', isAutomationActor: true },
+        ),
+      ).rejects.toMatchObject({ statusCode: 409, code: 'RBAC_LAST_ADMIN_PROTECTED' });
+      expect(mockUsuarioQueryBuilder.setLock).toHaveBeenCalledWith('pessimistic_write', undefined, ['u']);
+
+      mockUsuarioRepo.findOne.mockResolvedValueOnce({
+        id: 'usr-auto-2',
+        usuario: 'admin.dois',
+        nomeCompleto: 'Admin Dois',
+        perfilId: 'p-auto',
+        perfil: { id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO },
+        plantaId: 'planta-1',
+        setorId: null,
+        ativo: true,
+      });
+      mockPerfilRepo.findOne.mockResolvedValueOnce({ id: 'p-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true });
+      vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+      mockUsuarioQueryBuilder.getMany.mockResolvedValueOnce([{ id: 'usr-auto-1' }]);
+
+      const inativado = await AdminRbacService.atualizarPerfilUsuario(
+        'usr-auto-2',
+        'p-auto',
+        null,
+        { usuarioId: 'usr-auto-1', isAutomationActor: true },
+        { ativo: false },
+      );
+
+      expect(inativado.ativo).toBe(false);
+    });
   });
 
   describe('atualizarPermissaoPausaSla', () => {
@@ -635,7 +729,7 @@ describe('AdminRbacService - Regras de Segurança e Governança RBAC', () => {
     it('deve impedir alteração de permissão de SLA na conta ADMIN_AUTOMACAO (permanente)', async () => {
       mockUsuarioRepo.findOne.mockResolvedValueOnce({
         id: 'user-auto',
-        usuario: 'hellen.magalhaes',
+        usuario: 'qualquer.admin',
         perfil: { nome: PERFIL_ADMIN_AUTOMACAO },
       });
 

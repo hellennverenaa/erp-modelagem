@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../config/rbac.constants';
+import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 
 export const FORBIDDEN_PLANT_SCOPE_CODE = 'FORBIDDEN_PLANT_SCOPE';
 
@@ -33,14 +33,12 @@ function normalizePlantaId(value?: string | null): string | null {
 }
 
 export function isAdminAutomacao(user?: PlantaScopeUser | null): boolean {
-  return String(user?.perfilNome || '').trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO;
+  return ehPerfilAdminAutomacao(user?.perfilNome);
 }
 
 export function isMultiPlantaAdmin(user?: PlantaScopeUser | null): boolean {
   if (!user) return false;
-  if (user.acessoMultiPlanta === true) return true;
-  const perfilNormalizado = String(user.perfilNome || '').trim().toUpperCase();
-  return perfilNormalizado === PERFIL_ADMIN_AUTOMACAO || perfilNormalizado === PERFIL_ADMIN_GLOBAL;
+  return isAdminAutomacao(user);
 }
 
 export function resolvePlantaScopeFromUser(

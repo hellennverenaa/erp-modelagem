@@ -85,12 +85,13 @@ describe('AppShell — Seletor Automático de Unidade na Sidebar', () => {
     configStore.invalidateAll(true)
   })
 
-  it('oculta o seletor quando há apenas 1 planta ativa, mesmo para ADMIN_GLOBAL', async () => {
+  it('oculta o seletor quando há apenas 1 planta ativa, mesmo para ADMIN_AUTOMACAO', async () => {
     authStore.login('token-123', {
       id: 'u1',
-      nomeCompleto: 'Admin Global',
-      usuario: 'admin.global',
-      perfilNome: 'ADMIN_GLOBAL',
+      nomeCompleto: 'Admin Automação',
+      usuario: 'admin.auto',
+      perfilNome: 'ADMIN_AUTOMACAO',
+      acessoMultiPlanta: true,
       plantaId: 'planta-1',
     })
 
@@ -104,12 +105,13 @@ describe('AppShell — Seletor Automático de Unidade na Sidebar', () => {
     unmount()
   })
 
-  it('oculta o seletor quando há 2+ plantas ativas mas o usuário não tem perfil multi-planta', async () => {
+  it('oculta o seletor quando há 2+ plantas ativas mas o usuário é ADMIN_GLOBAL ou comum', async () => {
     authStore.login('token-123', {
       id: 'u2',
-      nomeCompleto: 'Operador Local',
-      usuario: 'operador.local',
-      perfilNome: 'OPERADOR',
+      nomeCompleto: 'Admin Global',
+      usuario: 'admin.global',
+      perfilNome: 'ADMIN_GLOBAL',
+      acessoMultiPlanta: false,
       plantaId: 'planta-1',
     })
     configStore.setPlantasCache([
@@ -123,12 +125,13 @@ describe('AppShell — Seletor Automático de Unidade na Sidebar', () => {
     unmount()
   })
 
-  it('exibe o seletor automaticamente com 2+ plantas ativas e permite trocar a unidade ativa', async () => {
+  it('exibe o seletor automaticamente para ADMIN_AUTOMACAO com 2+ plantas ativas e permite trocar a unidade ativa', async () => {
     authStore.login('token-123', {
       id: 'u1',
-      nomeCompleto: 'Admin Global',
-      usuario: 'admin.global',
-      perfilNome: 'ADMIN_GLOBAL',
+      nomeCompleto: 'Admin Automação',
+      usuario: 'novo.admin',
+      perfilNome: 'ADMIN_AUTOMACAO',
+      acessoMultiPlanta: true,
       plantaId: 'planta-1',
     })
 

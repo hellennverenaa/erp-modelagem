@@ -34,7 +34,7 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
     process.env.JWT_SECRET = JWT_SECRET;
   });
 
-  it('permite que ADMIN_GLOBAL troque de unidade via x-planta-id quando a planta está ativa no banco', async () => {
+  it('bloqueia troca de unidade via x-planta-id para ADMIN_GLOBAL e mantém planta de lotação', async () => {
     const { verificaToken } = await import('../auth.middleware');
     const token = jwt.sign({ usuario: 'admin.global' }, JWT_SECRET);
 
@@ -71,26 +71,23 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
 
     await verificaToken(req, res, next);
 
-    expect(mockPlantaRepo.findOne).toHaveBeenCalledWith({
-      where: { id: PLANTA_ITABUNA, ativo: true },
-      select: { id: true, ativo: true },
-    });
+    expect(mockPlantaRepo.findOne).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.user?.plantaId).toBe(PLANTA_ITABUNA);
+    expect(req.user?.plantaId).toBe(PLANTA_SEST);
     expect(req.user?.plantaLotacaoId).toBe(PLANTA_SEST);
-    expect(req.user?.plantaContextoHeader).toBe(PLANTA_ITABUNA);
-    expect(req.user?.acessoMultiPlanta).toBe(true);
+    expect(req.user?.plantaContextoHeader).toBeUndefined();
+    expect(req.user?.acessoMultiPlanta).toBe(false);
   });
 
-  it('permite que ADMIN_AUTOMACAO troque de unidade via x-planta-id quando a planta está ativa', async () => {
+  it('permite que qualquer usuário com perfil ADMIN_AUTOMACAO troque de unidade via x-planta-id quando a planta está ativa', async () => {
     const { verificaToken } = await import('../auth.middleware');
-    const token = jwt.sign({ usuario: 'hellen.magalhaes' }, JWT_SECRET);
+    const token = jwt.sign({ usuario: 'novo.admin.automacao' }, JWT_SECRET);
 
     const mockUsuarioRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: 'usr-auto',
-        usuario: 'hellen.magalhaes',
-        nomeCompleto: 'Hellen',
+        usuario: 'novo.admin.automacao',
+        nomeCompleto: 'Novo Admin',
         ativo: true,
         perfilId: 'perf-auto',
         plantaId: PLANTA_SEST,
@@ -124,20 +121,20 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
     expect(req.user?.acessoMultiPlanta).toBe(true);
   });
 
-  it('retorna 403 PLANTA_INATIVA_OU_INEXISTENTE para admin quando x-planta-id aponta para planta inativa ou inexistente', async () => {
+  it('retorna 403 PLANTA_INATIVA_OU_INEXISTENTE para ADMIN_AUTOMACAO quando x-planta-id aponta para planta inativa ou inexistente', async () => {
     const { verificaToken } = await import('../auth.middleware');
-    const token = jwt.sign({ usuario: 'admin.global' }, JWT_SECRET);
+    const token = jwt.sign({ usuario: 'admin.automacao' }, JWT_SECRET);
 
     const mockUsuarioRepo = {
       findOne: vi.fn().mockResolvedValue({
-        id: 'usr-global',
-        usuario: 'admin.global',
-        nomeCompleto: 'Admin Global',
+        id: 'usr-auto',
+        usuario: 'admin.automacao',
+        nomeCompleto: 'Admin Automacao',
         ativo: true,
-        perfilId: 'perf-global',
+        perfilId: 'perf-auto',
         plantaId: PLANTA_SEST,
         setorId: null,
-        perfil: { id: 'perf-global', nome: PERFIL_ADMIN_GLOBAL, ativo: true },
+        perfil: { id: 'perf-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
       }),
     };
     const mockPlantaRepo = {
@@ -168,20 +165,20 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
     );
   });
 
-  it('retorna 400 PLANTA_ID_INVALID para admin quando x-planta-id não é um UUID válido', async () => {
+  it('retorna 400 PLANTA_ID_INVALID para ADMIN_AUTOMACAO quando x-planta-id não é um UUID válido', async () => {
     const { verificaToken } = await import('../auth.middleware');
-    const token = jwt.sign({ usuario: 'admin.global' }, JWT_SECRET);
+    const token = jwt.sign({ usuario: 'admin.automacao' }, JWT_SECRET);
 
     const mockUsuarioRepo = {
       findOne: vi.fn().mockResolvedValue({
-        id: 'usr-global',
-        usuario: 'admin.global',
-        nomeCompleto: 'Admin Global',
+        id: 'usr-auto',
+        usuario: 'admin.automacao',
+        nomeCompleto: 'Admin Automacao',
         ativo: true,
-        perfilId: 'perf-global',
+        perfilId: 'perf-auto',
         plantaId: PLANTA_SEST,
         setorId: null,
-        perfil: { id: 'perf-global', nome: PERFIL_ADMIN_GLOBAL, ativo: true },
+        perfil: { id: 'perf-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
       }),
     };
 
@@ -248,9 +245,7 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
     expect(req.user?.acessoMultiPlanta).toBe(false);
   });
 
-  it('permite que perfil customizado com ACESSAR_TODAS_PLANTAS troque de unidade via x-planta-id', async () => {
-    const { perfilPossuiPermissao } = await import('../../services/rbac.service');
-    vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(true);
+  it('ignora x-planta-id de outra unidade mesmo para perfil customizado com ACESSAR_TODAS_PLANTAS (multi-planta exclusivo de ADMIN_AUTOMACAO)', async () => {
     const { verificaToken } = await import('../auth.middleware');
     const token = jwt.sign({ usuario: 'coordenador.multi' }, JWT_SECRET);
 
@@ -288,9 +283,9 @@ describe('auth.middleware (verificaToken) — Contexto Dinâmico x-planta-id', (
 
     await verificaToken(req, res, next);
 
-    expect(perfilPossuiPermissao).toHaveBeenCalledWith('perf-multi', 'ACESSAR_TODAS_PLANTAS');
+    expect(mockPlantaRepo.findOne).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.user?.plantaId).toBe(PLANTA_ITABUNA);
-    expect(req.user?.acessoMultiPlanta).toBe(true);
+    expect(req.user?.plantaId).toBe(PLANTA_SEST);
+    expect(req.user?.acessoMultiPlanta).toBe(false);
   });
 });

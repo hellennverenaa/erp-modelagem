@@ -23,7 +23,7 @@ import {
 import { TrackingDomainError, trackingStateMachine } from '../services/tracking-state-machine.service';
 import { Setor } from '../entities/Setor';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
 import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
@@ -63,9 +63,7 @@ export async function resolverEscopoSetoresInspecao(
   user: NonNullable<Request['user']>,
   querySetorId?: string,
 ): Promise<EscopoSetoresInspecao> {
-  const ehAdminAutomacao =
-    user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
-    ehUsuarioAdminAutomacao(user.usuario);
+  const ehAdminAutomacao = ehPerfilAdminAutomacao(user.perfilNome);
 
   const isAdminGlobal = ehAdminAutomacao ||
     (user.perfilId

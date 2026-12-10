@@ -6,7 +6,7 @@ import { AdminRbacService } from '../../services/admin-rbac.service';
 import { perfilPossuiPermissao } from '../../services/rbac.service';
 import { carregarCatalogoRbac } from '../../services/rbac-catalog.service';
 import { FORBIDDEN_PLANT_SCOPE_CODE, PlantaScopeError } from '../../middlewares/planta-scope';
-import { PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
 
 vi.mock('../../services/admin-estrutura.service', () => ({
   AdminEstruturaError: class AdminEstruturaError extends Error {
@@ -77,8 +77,7 @@ describe('AdminController — Isolamento Multi-Planta em /admin/plantas e /admin
     });
   });
 
-  it('bloqueia gestor local (mesmo com TELA_GESTAO_RBAC) de consultar ou gerenciar outra planta em /admin/plantas', async () => {
-    vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(false);
+  it('bloqueia gestor local e ADMIN_GLOBAL (mesmo com TELA_GESTAO_RBAC) de consultar ou gerenciar outra planta em /admin/plantas', async () => {
     const reqGet = {
       query: { incluirInativas: 'true', plantaId: PLANTA_2 },
       user: {
@@ -99,70 +98,65 @@ describe('AdminController — Isolamento Multi-Planta em /admin/plantas e /admin
     );
     expect(adminEstruturaService.listarPlantas).not.toHaveBeenCalled();
 
-    vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(false);
-    vi.mocked(adminEstruturaService.atualizarPlanta).mockRejectedValueOnce(
-      new PlantaScopeError('Acesso negado: recurso pertence a outra unidade.', 403, FORBIDDEN_PLANT_SCOPE_CODE),
-    );
-    const reqPatch = {
+    const reqPatchGlobal = {
       params: { id: PLANTA_2 },
       body: { ativo: false },
       ip: '127.0.0.1',
       user: {
-        userId: 'usr-local',
+        userId: 'usr-global',
         perfilId: PERFIL_1,
-        perfilNome: 'GESTOR_LOCAL',
+        perfilNome: PERFIL_ADMIN_GLOBAL,
         plantaId: PLANTA_1,
         acessoMultiPlanta: false,
       },
     } as unknown as Request;
     const resPatch = criarResponseMock();
 
-    await controller.patchPlanta(reqPatch, resPatch);
+    await controller.patchPlanta(reqPatchGlobal, resPatch);
 
-    expect(adminEstruturaService.atualizarPlanta).toHaveBeenCalledWith(
-      PLANTA_2,
-      { ativo: false },
-      { plantaId: PLANTA_1, isAdminAutomacao: false },
-      expect.any(Object),
-    );
+    expect(adminEstruturaService.atualizarPlanta).not.toHaveBeenCalled();
     expect(resPatch.status).toHaveBeenCalledWith(403);
+    expect(resPatch.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'RBAC_AUTOMACAO_REQUIRED' }),
+    );
   });
 
-  it('permite gerenciamento de todas as plantas para ADMIN_GLOBAL ou perfil com ACESSAR_TODAS_PLANTAS', async () => {
+  it('permite gerenciamento de todas as plantas exclusivamente para ADMIN_AUTOMACAO (independente do username)', async () => {
     vi.mocked(adminEstruturaService.listarPlantas).mockResolvedValueOnce([{ id: PLANTA_1 }, { id: PLANTA_2 }] as any);
-    const reqGlobal = {
+    const reqAuto = {
       query: { incluirInativas: 'true' },
       user: {
-        userId: 'usr-global',
+        userId: 'usr-auto',
+        usuario: 'qualquer.admin',
         perfilId: PERFIL_1,
-        perfilNome: PERFIL_ADMIN_GLOBAL,
+        perfilNome: PERFIL_ADMIN_AUTOMACAO,
         plantaId: PLANTA_1,
         acessoMultiPlanta: true,
       },
     } as unknown as Request;
-    const resGlobal = criarResponseMock();
+    const resAuto = criarResponseMock();
 
-    await controller.getPlantas(reqGlobal, resGlobal);
+    await controller.getPlantas(reqAuto, resAuto);
 
     expect(adminEstruturaService.listarPlantas).toHaveBeenCalledWith(true, null);
 
-    vi.mocked(perfilPossuiPermissao).mockResolvedValueOnce(true);
     vi.mocked(adminEstruturaService.atualizarPlanta).mockResolvedValueOnce({ id: PLANTA_2, ativo: true } as any);
-    const reqPerm = {
+    const reqPatchAuto = {
       params: { id: PLANTA_2 },
       body: { ativo: true },
       ip: '127.0.0.1',
       user: {
-        userId: 'usr-corp',
+        userId: 'usr-auto',
+        usuario: 'qualquer.admin',
         perfilId: PERFIL_1,
-        perfilNome: 'COORDENADOR_CORPORATIVO',
+        perfilNome: PERFIL_ADMIN_AUTOMACAO,
         plantaId: PLANTA_1,
-        acessoMultiPlanta: false,
+        acessoMultiPlanta: true,
       },
     } as unknown as Request;
-    const resPerm = criarResponseMock();
+    const resPatchAuto = criarResponseMock();
 
-    await controller.patchPlanta(reqPerm, resPerm);
+    await controller.patchPlanta(reqPatchAuto, resPatchAuto);
 
     expect(adminEstruturaService.atualizarPlanta).toHaveBeenCalledWith(
       PLANTA_2,

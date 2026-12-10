@@ -434,7 +434,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
       expect(result.usuario).not.toHaveProperty('codigoCracha');
     });
 
-    it('deve atualizar usuário existente no login e promover ator de automação para PERFIL_ADMIN_AUTOMACAO', async () => {
+    it('deve atualizar usuário existente no login preservando o perfil configurado no banco', async () => {
       (axios.post as any).mockResolvedValueOnce({
         data: { token: 'jwt-admin-auto' },
         headers: {},
@@ -446,7 +446,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         rfid: 'rfid-auto-01',
       });
 
-      const perfilAuto = { id: 'perfil-auto-id', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true };
+      const perfilVisualizador = { id: 'perfil-antigo', nome: 'VISUALIZADOR', ativo: true };
       const existingUser = {
         id: 'user-hellen',
         usuario: 'hellen.magalhaes',
@@ -459,7 +459,7 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         codigoCracha: null,
         ativo: true,
         perfilId: 'perfil-antigo',
-        perfil: { id: 'perfil-antigo', nome: 'VISUALIZADOR', ativo: true },
+        perfil: perfilVisualizador,
         plantaId: 'planta-1',
         setorId: null,
         gestorId: null,
@@ -468,19 +468,16 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
       };
 
       mockQueryBuilder.getOne.mockResolvedValueOnce(existingUser);
-      mockPerfilRepo.findOne.mockResolvedValueOnce(perfilAuto);
       mockUsuarioRepo.findOne.mockImplementationOnce(async () => ({
         ...existingUser,
-        perfil: perfilAuto,
-        perfilId: perfilAuto.id,
         rfid: 'RFID-AUTO-01',
       }));
-      (usuarioPodeInterromperSla as any).mockResolvedValueOnce(true);
+      (usuarioPodeInterromperSla as any).mockResolvedValueOnce(false);
 
       const result = await AuthService.processarLogin('hellen.magalhaes', 'senha123');
 
-      expect(result.usuario.perfilNome).toBe(PERFIL_ADMIN_AUTOMACAO);
-      expect(result.usuario.podeInterromperSla).toBe(true);
+      expect(result.usuario.perfilNome).toBe('VISUALIZADOR');
+      expect(result.usuario.podeInterromperSla).toBe(false);
       expect(mockUsuarioRepo.save).toHaveBeenCalledWith(expect.objectContaining({ rfid: 'RFID-AUTO-01' }));
       expect(result.usuario).not.toHaveProperty('rfid');
       expect(result.usuario).not.toHaveProperty('codigoBarrasCracha');
@@ -649,9 +646,49 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
       });
     });
 
-    it('deve permitir ADMIN_GLOBAL autenticar com unidade escolhida e vincular plantaId da sessão', async () => {
+    it('deve permitir ADMIN_AUTOMACAO (independente do username) autenticar com unidade escolhida e bloquear ADMIN_GLOBAL em outra unidade', async () => {
       (axios.post as any).mockResolvedValueOnce({
         data: { data: { token: 'jwt-admin-vdc' } },
+        headers: {},
+      });
+      (jwt.verify as any).mockReturnValueOnce({
+        usuario: 'admin.qualquer',
+        nome: 'Admin Automação',
+        unidade: 'SEST',
+        origem: 'LEGADO',
+      });
+      const plantaVdc = { id: 'planta-vdc-uuid', codigo: 'VDC', nome: 'Vitória da Conquista', ativo: true };
+      const adminAutoUser = {
+        id: 'usr-admin-auto',
+        usuario: 'admin.qualquer',
+        nomeCompleto: 'Admin Automação',
+        cargo: 'Admin',
+        email: null,
+        rfid: null,
+        codigoBarrasCracha: null,
+        codigoCrachao: null,
+        codigoCracha: null,
+        ativo: true,
+        perfilId: 'perf-auto',
+        plantaId: 'planta-sest-uuid',
+        setorId: null,
+        gestorId: null,
+        perfil: { id: 'perf-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      };
+      mockQueryBuilder.getOne.mockResolvedValueOnce(adminAutoUser);
+      mockPlantaRepo.findOne.mockResolvedValueOnce(plantaVdc);
+      mockUsuarioRepo.findOne.mockResolvedValueOnce(adminAutoUser);
+
+      const result = await AuthService.processarLogin('admin.qualquer', 'senha123', 'VDC');
+
+      expect(result.usuario.acessoMultiPlanta).toBe(true);
+      expect(result.usuario.plantaId).toBe('planta-vdc-uuid');
+      expect(result.usuario.plantaCodigo).toBe('VDC');
+
+      (axios.post as any).mockResolvedValueOnce({
+        data: { data: { token: 'jwt-admin-global' } },
         headers: {},
       });
       (jwt.verify as any).mockReturnValueOnce({
@@ -660,35 +697,19 @@ describe('AuthService - Autenticação, Sessão e Validação de Crachá', () =>
         unidade: 'SEST',
         origem: 'LEGADO',
       });
-      const plantaVdc = { id: 'planta-vdc-uuid', codigo: 'VDC', nome: 'Vitória da Conquista', ativo: true };
-      const adminUser = {
-        id: 'usr-admin',
+      const adminGlobalUser = {
+        ...adminAutoUser,
+        id: 'usr-global',
         usuario: 'admin.global',
-        nomeCompleto: 'Admin Global',
-        cargo: 'Admin',
-        email: null,
-        rfid: null,
-        codigoBarrasCracha: null,
-        codigoCrachao: null,
-        codigoCracha: null,
-        ativo: true,
         perfilId: 'perf-global',
-        plantaId: 'planta-sest-uuid',
-        setorId: null,
-        gestorId: null,
         perfil: { id: 'perf-global', nome: 'ADMIN_GLOBAL', ativo: true },
-        createdAt: new Date('2026-01-01T00:00:00.000Z'),
-        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
       };
-      mockQueryBuilder.getOne.mockResolvedValueOnce(adminUser);
-      mockPlantaRepo.findOne.mockResolvedValueOnce(plantaVdc);
-      mockUsuarioRepo.findOne.mockResolvedValueOnce(adminUser);
+      mockQueryBuilder.getOne.mockResolvedValueOnce(adminGlobalUser);
 
-      const result = await AuthService.processarLogin('admin.global', 'senha123', 'VDC');
-
-      expect(result.usuario.acessoMultiPlanta).toBe(true);
-      expect(result.usuario.plantaId).toBe('planta-vdc-uuid');
-      expect(result.usuario.plantaCodigo).toBe('VDC');
+      await expect(AuthService.processarLogin('admin.global', 'senha123', 'VDC')).rejects.toMatchObject({
+        statusCode: 403,
+        code: 'FORBIDDEN_PLANT_SCOPE',
+      });
     });
 
     it('deve interseccionar plantas ativas com /auth/external/units, ocultar IVT e ordenar SEST primeiro', async () => {

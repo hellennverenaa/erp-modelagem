@@ -96,18 +96,8 @@ export interface PendingChangeItem {
   permitido: boolean
 }
 
-const contasAdminAutomacao = new Set([
-  'hellen.magalhaes',
-  'jose.falcao',
-  'leone.santana',
-])
-
-export function isContaAdminAutomacao(usuario: string): boolean {
-  return contasAdminAutomacao.has(usuario.trim().toLowerCase())
-}
-
-export function isUsuarioAdminAutomacao(user: RbacUser): boolean {
-  return user.perfil?.nome === 'ADMIN_AUTOMACAO' && isContaAdminAutomacao(user.usuario)
+export function isUsuarioAdminAutomacao(user?: Pick<RbacUser, 'perfil'> | null): boolean {
+  return user?.perfil?.nome?.trim().toUpperCase() === 'ADMIN_AUTOMACAO'
 }
 
 export function isPerfilSistema(nome: string): boolean {
@@ -157,6 +147,12 @@ export function useAdminRbac() {
   })
 
   const selectedPerfilId = ref<string>('')
+  const selectedPerfil = computed(
+    () => profiles.value.find((profile) => profile.id === selectedPerfilId.value) ?? null,
+  )
+  const isSelectedPerfilAdminAutomacao = computed(
+    () => selectedPerfil.value?.nome?.trim().toUpperCase() === 'ADMIN_AUTOMACAO',
+  )
   const manageableProfiles = computed(() =>
     profiles.value.filter(
       (profile) => authStore.isAdminAutomacao.value || profile.nome !== 'ADMIN_AUTOMACAO',
@@ -496,9 +492,14 @@ export function useAdminRbac() {
 
       await api.put(`/admin/usuarios/${id}/perfil`, payload)
 
+      const perfilDestino = profiles.value.find((profile) => profile.id === formUsuario.value.perfilId)
+      const destinoEhAdminAutomacao =
+        perfilDestino?.nome?.trim().toUpperCase() === 'ADMIN_AUTOMACAO'
+
       if (
         isAdminAutomacao.value &&
         !ehContaAutomacao &&
+        !destinoEhAdminAutomacao &&
         formUsuario.value.podeInterromperSla !== anteriorSla
       ) {
         await api.patch(`/admin/usuarios/${id}/permissao-pausa-sla`, {
@@ -527,6 +528,7 @@ export function useAdminRbac() {
   }
 
   function isAllowed(setorId: string | null, acao: string): boolean {
+    if (isSelectedPerfilAdminAutomacao.value) return true
     const perm = permissions.value.find((p) => p.setorId === setorId && p.acao === acao)
     return perm ? perm.permitido : false
   }
@@ -615,7 +617,7 @@ export function useAdminRbac() {
   }
 
   function togglePermission(setorId: string | null, acao: string) {
-    if (savingConfiguration.value) return
+    if (savingConfiguration.value || isSelectedPerfilAdminAutomacao.value) return
     if (acao === 'TELA_GESTAO_RBAC' && !authStore.isAdminAutomacao.value) return
     configurationJustSaved.value = false
     const screen = screenDefinitions.value.find(
@@ -843,6 +845,7 @@ export function useAdminRbac() {
     sectors,
     plantas,
     selectedPerfilId,
+    isSelectedPerfilAdminAutomacao,
     manageableProfiles,
     isAdminAutomacao,
     currentUserId,

@@ -2,10 +2,7 @@ import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
 import { AppDataSource } from '../config/database';
 import { Usuario } from '../entities/Usuario';
-import { Perfil } from '../entities/Perfil';
 import { Planta } from '../entities/Planta';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
-import { perfilPossuiPermissao } from '../services/rbac.service';
 import { isMultiPlantaAdmin } from './planta-scope';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -99,20 +96,6 @@ export async function verificaToken(req: Request, res: Response, next: NextFunct
       return;
     }
 
-    if (
-      ehUsuarioAdminAutomacao(userLocal.usuario) &&
-      userLocal.perfil?.nome?.trim().toUpperCase() !== PERFIL_ADMIN_AUTOMACAO
-    ) {
-      const perfilAdminAutomacao = await AppDataSource.getRepository(Perfil).findOne({
-        where: { nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
-      });
-      if (perfilAdminAutomacao) {
-        userLocal.perfil = perfilAdminAutomacao;
-        userLocal.perfilId = perfilAdminAutomacao.id;
-        await usuarioRepo.save(userLocal);
-      }
-    }
-
     if (!userLocal.perfil || !userLocal.perfil.ativo) {
       res.status(403).json({
         error: 'O perfil de acesso deste usuário está inativo.',
@@ -130,14 +113,9 @@ export async function verificaToken(req: Request, res: Response, next: NextFunct
     }
 
     const perfilNomeEfetivo = userLocal.perfil?.nome || decoded.perfilNome || '';
-    const ehMultiPlanta =
-      isMultiPlantaAdmin({
-        perfilNome: perfilNomeEfetivo,
-        usuario: userLocal.usuario,
-      }) ||
-      (userLocal.perfilId
-        ? await perfilPossuiPermissao(userLocal.perfilId, 'ACESSAR_TODAS_PLANTAS')
-        : false);
+    const ehMultiPlanta = isMultiPlantaAdmin({
+      perfilNome: perfilNomeEfetivo,
+    });
 
     const rawHeaderPlanta = req.headers['x-planta-id'];
     const headerPlantaId = (Array.isArray(rawHeaderPlanta) ? rawHeaderPlanta[0] : rawHeaderPlanta)?.trim() || '';

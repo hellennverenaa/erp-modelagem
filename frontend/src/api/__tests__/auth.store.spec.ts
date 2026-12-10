@@ -134,17 +134,19 @@ describe('authStore', () => {
     expect(clearStoredAuthMock).toHaveBeenCalledTimes(1)
   })
 
-  it('permite troca de planta para ADMIN_GLOBAL, persiste em erp_planta_id e incrementa plantaSwitchVersion', async () => {
+  it('permite troca de planta para ADMIN_AUTOMACAO (independente do username), persiste em erp_planta_id e incrementa plantaSwitchVersion', async () => {
     const { authStore } = await import('../auth.store')
 
     authStore.login('jwt-token-123', {
       id: 'usr-admin',
-      nomeCompleto: 'Admin Global',
-      usuario: 'admin.global',
-      perfilNome: 'ADMIN_GLOBAL',
+      nomeCompleto: 'Novo Admin',
+      usuario: 'novo.admin',
+      perfilNome: 'ADMIN_AUTOMACAO',
+      acessoMultiPlanta: true,
       plantaId: 'planta-1',
     })
 
+    expect(authStore.isAdminAutomacao.value).toBe(true)
     expect(authStore.isMultiPlanta.value).toBe(true)
     expect(authStore.plantaAtivaId.value).toBe('planta-1')
     expect(localStorage.getItem('erp_planta_id')).toBe('planta-1')
@@ -157,8 +159,23 @@ describe('authStore', () => {
     expect(authStore.plantaSwitchVersion.value).toBe(initialVersion + 1)
   })
 
-  it('ignora troca de planta para usuário comum sem perfil multi-planta', async () => {
+  it('ignora troca de planta para ADMIN_GLOBAL e usuário comum (multi-planta exclusivo de ADMIN_AUTOMACAO)', async () => {
     const { authStore } = await import('../auth.store')
+
+    authStore.login('jwt-token-123', {
+      id: 'usr-global',
+      nomeCompleto: 'Admin Global',
+      usuario: 'admin.global',
+      perfilNome: 'ADMIN_GLOBAL',
+      acessoMultiPlanta: false,
+      plantaId: 'planta-1',
+    })
+
+    expect(authStore.isAdminAutomacao.value).toBe(false)
+    expect(authStore.isMultiPlanta.value).toBe(false)
+    authStore.setPlantaAtiva('planta-2')
+    expect(localStorage.getItem('erp_planta_id')).toBeNull()
+    expect(authStore.plantaAtivaId.value).toBe('planta-1')
 
     authStore.login('jwt-token-123', {
       id: 'usr-op',

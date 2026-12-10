@@ -6,7 +6,7 @@ import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { Setor } from '../entities/Setor';
 import { Planta } from '../entities/Planta';
 import { AuditLog } from '../entities/AuditLog';
-import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL, USUARIOS_ADMIN_AUTOMACAO, ehUsuarioAdminAutomacao } from '../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL, ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiPermissao } from './rbac.service';
 import { carregarCatalogoRbac } from './rbac-catalog.service';
 import { cacheService } from './cache.service';
@@ -78,8 +78,7 @@ function mapearUsuarioLista(user: Usuario) {
     plantaId: user.plantaId,
     planta: user.planta ? { id: user.planta.id, nome: user.planta.nome } : null,
     podeInterromperSla:
-      user.podeInterromperSla ||
-      (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)),
+      user.podeInterromperSla || ehPerfilAdminAutomacao(user.perfil?.nome),
   };
 }
 
@@ -110,9 +109,6 @@ export class AdminRbacService {
     if (!isAutomationActor) {
       qb.andWhere('(perfil.nome IS NULL OR perfil.nome <> :perfilAutomacao)', {
         perfilAutomacao: PERFIL_ADMIN_AUTOMACAO,
-      });
-      qb.andWhere('LOWER(u.usuario) NOT IN (:...contasAutomacao)', {
-        contasAutomacao: [...USUARIOS_ADMIN_AUTOMACAO],
       });
     }
 
@@ -469,6 +465,33 @@ export class AdminRbacService {
     }
   }
 
+  private static async garantirOutroAdminAutomacaoAtivo(
+    manager: EntityManager,
+    options: { excludeUserId?: string }
+  ): Promise<void> {
+    const qb = manager
+      .getRepository(Usuario)
+      .createQueryBuilder('u')
+      .innerJoin('u.perfil', 'p')
+      .where('u.ativo = true')
+      .andWhere('p.ativo = true')
+      .andWhere('p.nome = :perfilAuto', { perfilAuto: PERFIL_ADMIN_AUTOMACAO })
+      .setLock('pessimistic_write', undefined, ['u']);
+
+    if (options.excludeUserId) {
+      qb.andWhere('u.id <> :excludeUserId', { excludeUserId: options.excludeUserId });
+    }
+
+    const adminsRestantes = await qb.select(['u.id']).getMany();
+    if (adminsRestantes.length === 0) {
+      throw new AdminRbacError(
+        'Não é possível rebaixar ou inativar o último usuário ativo com perfil ADMIN_AUTOMACAO.',
+        409,
+        'RBAC_LAST_ADMIN_PROTECTED'
+      );
+    }
+  }
+
   /**
    * Atualiza permissões de forma atômica calculando dependências (edição requer visualização) e gravando auditoria.
    */
@@ -782,9 +805,7 @@ export class AdminRbacService {
       );
     }
 
-    if (!contexto.isAutomationActor && (
-      user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO || ehUsuarioAdminAutomacao(user.usuario)
-    )) {
+    if (!contexto.isAutomationActor && ehPerfilAdminAutomacao(user.perfil?.nome)) {
       throw new AdminRbacError(
         'Contas e perfil ADMIN_AUTOMACAO só podem ser alterados pela equipe de automação.',
         403,
@@ -795,6 +816,14 @@ export class AdminRbacService {
     const novoPerfil = await perfilRepo.findOne({ where: { id: novoPerfilId, ativo: true } });
     if (!novoPerfil) {
       throw new AdminRbacError('Perfil não encontrado ou inativo.', 404, 'PERFIL_NOT_FOUND');
+    }
+
+    if (!contexto.isAutomationActor && ehPerfilAdminAutomacao(novoPerfil.nome)) {
+      throw new AdminRbacError(
+        'Somente usuários com perfil ADMIN_AUTOMACAO podem atribuir o perfil ADMIN_AUTOMACAO.',
+        403,
+        'RBAC_AUTOMACAO_ASSIGNMENT_RESTRICTED'
+      );
     }
 
     if (!isMultiPlanta && (novoPerfil.nome === PERFIL_ADMIN_GLOBAL || user.perfil?.nome === PERFIL_ADMIN_GLOBAL)) {
@@ -847,18 +876,6 @@ export class AdminRbacService {
           );
         }
       }
-    }
-
-    const usuarioAdminAutomacao = ehUsuarioAdminAutomacao(user.usuario);
-    if (
-      (novoPerfil.nome === PERFIL_ADMIN_AUTOMACAO && !usuarioAdminAutomacao) ||
-      (usuarioAdminAutomacao && novoPerfil.nome !== PERFIL_ADMIN_AUTOMACAO)
-    ) {
-      throw new AdminRbacError(
-        'O perfil ADMIN_AUTOMACAO só pode ser provisionado para as contas autorizadas.',
-        403,
-        'RBAC_AUTOMACAO_ASSIGNMENT_RESTRICTED'
-      );
     }
 
     const perfilAnteriorNome = user.perfil?.nome;
@@ -932,15 +949,13 @@ export class AdminRbacService {
           'RBAC_SELF_DEACTIVATE_FORBIDDEN'
         );
       }
-      if (opcoes.ativo === false && usuarioAdminAutomacao) {
-        throw new AdminRbacError(
-          'Contas ADMIN_AUTOMACAO não podem ser inativadas.',
-          409,
-          'RBAC_AUTOMACAO_PROTECTED'
-        );
-      }
       user.ativo = opcoes.ativo;
     }
+
+    const eraAdminAutomacaoAtivo =
+      anteriores.ativo === true && ehPerfilAdminAutomacao(perfilAnteriorNome);
+    const continuaAdminAutomacaoAtivo =
+      user.ativo === true && ehPerfilAdminAutomacao(novoPerfil.nome);
 
     const eraAdminRbac =
       anteriores.ativo === true &&
@@ -954,6 +969,9 @@ export class AdminRbacService {
           : await perfilPossuiPermissao(novoPerfil.id, 'TELA_GESTAO_RBAC')));
 
     const resultado = await AppDataSource.transaction(async (manager) => {
+      if (eraAdminAutomacaoAtivo && !continuaAdminAutomacaoAtivo) {
+        await this.garantirOutroAdminAutomacaoAtivo(manager, { excludeUserId: user.id });
+      }
       if (eraAdminRbac && !continuaAdminRbac) {
         await this.garantirOutroAdminRbacAtivo(manager, { excludeUserId: user.id });
       }
@@ -1019,7 +1037,7 @@ export class AdminRbacService {
       );
     }
 
-    if (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)) {
+    if (ehPerfilAdminAutomacao(user.perfil?.nome)) {
       throw new AdminRbacError(
         'Contas ADMIN_AUTOMACAO mantêm acesso permanente à interrupção do SLA.',
         409,

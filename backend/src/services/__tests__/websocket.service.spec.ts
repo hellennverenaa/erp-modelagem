@@ -5,7 +5,7 @@ import { webSocketService } from '../websocket.service';
 import { AppDataSource } from '../../config/database';
 import { Usuario } from '../../entities/Usuario';
 import { Planta } from '../../entities/Planta';
-import { PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO, PERFIL_ADMIN_GLOBAL } from '../../config/rbac.constants';
 import * as rbacService from '../rbac.service';
 
 vi.mock('../../config/database', () => ({
@@ -162,21 +162,21 @@ describe('WebSocketService - Autenticação, Salas, Roteamento de Eventos e Redi
     expect(mockEmitter.to).toHaveBeenCalledWith('planta:planta-1:screen:historico');
   });
 
-  it('deve aceitar troca de planta via x-planta-id no handshake para ADMIN_GLOBAL quando planta está ativa, e rejeitar quando inativa', async () => {
+  it('deve aceitar troca de planta via x-planta-id no handshake para ADMIN_AUTOMACAO quando planta está ativa, e rejeitar quando inativa', async () => {
     webSocketService.init(httpServer);
 
     const planta1 = '11111111-1111-4111-8111-111111111111';
     const planta2 = '22222222-2222-4222-8222-222222222222';
-    const token = jwt.sign({ userId: 'usr-admin', usuario: 'admin.global' }, mockJwtSecret);
+    const token = jwt.sign({ userId: 'usr-admin', usuario: 'qualquer.admin' }, mockJwtSecret);
 
     const mockUsuarioRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: 'usr-admin',
-        usuario: 'admin.global',
+        usuario: 'qualquer.admin',
         ativo: true,
         plantaId: planta1,
-        perfilId: 'perfil-admin-global',
-        perfil: { id: 'perfil-admin-global', nome: PERFIL_ADMIN_GLOBAL, ativo: true },
+        perfilId: 'perfil-admin-auto',
+        perfil: { id: 'perfil-admin-auto', nome: PERFIL_ADMIN_AUTOMACAO, ativo: true },
       }),
     };
     const mockPlantaRepo = {
@@ -218,21 +218,21 @@ describe('WebSocketService - Autenticação, Salas, Roteamento de Eventos e Redi
     expect(next2).toHaveBeenCalledWith(expect.objectContaining({ message: 'PLANTA_INATIVA_OU_INEXISTENTE' }));
   });
 
-  it('deve ignorar x-planta-id de outra unidade para usuário comum no handshake WebSocket', async () => {
+  it('deve ignorar x-planta-id de outra unidade para usuário comum e ADMIN_GLOBAL no handshake WebSocket', async () => {
     webSocketService.init(httpServer);
 
     const planta1 = '11111111-1111-4111-8111-111111111111';
     const planta2 = '22222222-2222-4222-8222-222222222222';
-    const token = jwt.sign({ userId: 'usr-comum', usuario: 'operador.comum' }, mockJwtSecret);
+    const token = jwt.sign({ userId: 'usr-comum', usuario: 'admin.global' }, mockJwtSecret);
 
     const mockUsuarioRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: 'usr-comum',
-        usuario: 'operador.comum',
+        usuario: 'admin.global',
         ativo: true,
         plantaId: planta1,
-        perfilId: 'perfil-op',
-        perfil: { id: 'perfil-op', nome: 'OPERADOR', ativo: true },
+        perfilId: 'perfil-global',
+        perfil: { id: 'perfil-global', nome: PERFIL_ADMIN_GLOBAL, ativo: true },
       }),
     };
     (AppDataSource.getRepository as any).mockReturnValue(mockUsuarioRepo);

@@ -12,6 +12,7 @@ const {
   sectors,
   plantas,
   selectedPerfilId,
+  isSelectedPerfilAdminAutomacao,
   manageableProfiles,
   isAdminAutomacao,
   currentUserId,
@@ -192,6 +193,7 @@ const {
             :sector-actions="sectorActions"
             :sectors="sectors"
             :is-admin-automacao="isAdminAutomacao"
+            :is-selected-perfil-admin-automacao="isSelectedPerfilAdminAutomacao"
             :is-allowed="isAllowed"
             :get-action-label="getActionLabel"
             @toggle-step="toggleWizardStep"
@@ -800,6 +802,10 @@ const {
 .matrix-toggle:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.matrix-toggle--active:disabled {
+  opacity: 0.72;
 }
 
 /* Loading & Spin */

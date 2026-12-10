@@ -356,9 +356,7 @@ router.get(
  */
 router.patch(
   '/plantas/:id',
-  exigirAlgumaPermissaoOuAdminAutomacao([
-    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
-  ]),
+  exigirAdminAutomacao,
   validateRequest({ params: adminIdParamSchema, body: patchPlantaBodySchema }),
   adminController.patchPlanta,
 );

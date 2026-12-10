@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
-import { perfilPossuiPermissao } from '../services/rbac.service';
+import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { carregarCatalogoRbac } from '../services/rbac-catalog.service';
 import { ModelPiecesError, ModelPieceInput } from '../services/model-pieces.service';
 import { AdminRbacService, AdminRbacError } from '../services/admin-rbac.service';
@@ -14,7 +13,6 @@ import {
 } from '../services/ficha-tecnica-import.service';
 import {
   assertPlantaScopeMatch,
-  isMultiPlantaAdmin,
   PlantaScopeError,
   resolvePlantaScope,
 } from '../middlewares/planta-scope';
@@ -67,21 +65,11 @@ import {
 } from '../schemas/admin.schema';
 
 function isAutomationActor(req: Request): boolean {
-  const user = req.user;
-  return (
-    user?.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
-    ehUsuarioAdminAutomacao(user?.usuario)
-  );
+  return ehPerfilAdminAutomacao(req.user?.perfilNome);
 }
 
 async function podeGerenciarTodasPlantas(req: Request): Promise<boolean> {
-  if (isMultiPlantaAdmin(req.user)) {
-    return true;
-  }
-  if (req.user?.perfilId) {
-    return perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-  }
-  return false;
+  return isAutomationActor(req);
 }
 
 function responderErroValidacao(res: Response, error: ZodError, fallbackField: string): Response {
@@ -727,6 +715,13 @@ export class AdminController {
 
   public async patchPlanta(req: Request, res: Response): Promise<Response> {
     try {
+      if (!isAutomationActor(req)) {
+        return res.status(403).json({
+          error: 'A gestão e ativação de plantas é restrita ao perfil ADMIN_AUTOMACAO.',
+          code: 'RBAC_AUTOMACAO_REQUIRED',
+        });
+      }
+
       const { id } =
         (res.locals?.validated?.params as AdminIdParam | undefined) ??
         adminIdParamSchema.parse(req.params ?? {});

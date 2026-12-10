@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppDataSource } from '../config/database';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../services/rbac.service';
 import { cacheService } from '../services/cache.service';
 import { logger } from '../config/logger';
@@ -34,6 +34,11 @@ export function verificarPermissaoSetor(
         error: 'Usuário não autenticado.',
         code: 'RBAC_UNAUTHENTICATED',
       });
+      return;
+    }
+
+    if (ehAtorAdminAutomacaoAutorizado(user)) {
+      next();
       return;
     }
 
@@ -101,11 +106,7 @@ export function verificarPermissaoSetor(
 }
 
 function ehAtorAdminAutomacaoAutorizado(user?: Request['user']): boolean {
-  return Boolean(
-    user &&
-      user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
-      ehUsuarioAdminAutomacao(user.usuario),
-  );
+  return Boolean(user && ehPerfilAdminAutomacao(user.perfilNome));
 }
 
 async function possuiRetrocompatibilidadeBipagem(perfilId: string, acoes: string[]): Promise<boolean> {
@@ -142,7 +143,7 @@ export function exigirPermissao(acao: string) {
       return;
     }
 
-    if (acao === 'REABRIR_SETOR_FLUXO' && ehAtorAdminAutomacaoAutorizado(req.user)) {
+    if (ehAtorAdminAutomacaoAutorizado(req.user)) {
       next();
       return;
     }
@@ -175,7 +176,7 @@ export function exigirAlgumaPermissao(acoes: string[]) {
       return;
     }
 
-    if (acoes.includes('REABRIR_SETOR_FLUXO') && ehAtorAdminAutomacaoAutorizado(req.user)) {
+    if (ehAtorAdminAutomacaoAutorizado(req.user)) {
       next();
       return;
     }
