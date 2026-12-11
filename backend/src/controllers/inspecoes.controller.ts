@@ -1117,9 +1117,9 @@ export class InspecoesController {
 
       const rawPage = req.query?.page;
       const rawLimit = req.query?.limit;
-      const isPaginated = rawPage !== undefined || rawLimit !== undefined;
+      const isPaginated = true;
       const page = Math.max(1, Number(rawPage) || 1);
-      const limit = Math.min(200, Math.max(1, Number(rawLimit) || 20));
+      const limit = Math.min(200, Math.max(1, Number(rawLimit) || 100));
 
       if (escopoSetores.setoresPermitidos !== null && escopoSetores.setoresPermitidos.length === 0) {
         res.setHeader('X-Total-Count', 0);

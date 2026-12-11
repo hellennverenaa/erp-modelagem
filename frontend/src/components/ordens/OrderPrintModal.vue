@@ -70,7 +70,7 @@ async function carregarTickets(ordem: OrdemTeste) {
       ((typeof responseData === 'string' && /Cannot GET|Cannot POST/i.test(responseData)) ||
         !responseData?.code)
     erroTicketsSetor.value = rotaAusente
-      ? 'A API em execução não reconheceu a rota de tickets por setor. Reinicie o backend e confirme que o gateway aponta para esta versão do projeto.'
+      ? 'O servidor não reconheceu a impressão de etiquetas por setor. Atualize o sistema e tente novamente.'
       : responseData?.error || 'Não foi possível carregar os tickets desta ordem.'
   } finally {
     loadingTicketsSetor.value = false
@@ -124,7 +124,7 @@ async function imprimirTickets(ordem: OrdemTeste, grupo: GrupoImpressaoTickets) 
       } catch {
         if (err?.response?.status === 404 && /text\/html/i.test(responseData.type)) {
           message =
-            'A API em execução não reconheceu a rota de impressão. Reinicie o backend e confirme o destino do gateway.'
+            'O servidor não reconheceu a rota de impressão. Atualize o sistema e tente novamente.'
         }
       }
     }
@@ -287,7 +287,7 @@ function imprimirTodosTicketsSetor() {
                 class="rounded-lg border border-slate-200 bg-white p-3"
               >
                 <div class="min-w-0">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-brand-primary">
+                  <p class="text-xs font-semibold uppercase tracking-wide text-brand-primary">
                     {{ ticket.tipoLote === 'CAIXA_TESTE' ? 'Caixa Teste' : 'Lote Principal' }} · Etapa {{ ticket.ordemEtapa }} · Rota v{{ ticket.rotaVersao }}
                   </p>
                   <h3 class="mt-0.5 truncate text-sm font-semibold text-slate-900">{{ ticket.setorNomeSnapshot }}</h3>

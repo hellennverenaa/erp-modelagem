@@ -53,10 +53,10 @@ const emit = defineEmits<{
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-brand-primary">Ordem de Teste Ativa</span>
+            <span class="text-xs font-bold uppercase tracking-wider text-brand-primary">Ordem de Teste Ativa</span>
             <span
               v-if="opAtiva.permitirAvancoParcial"
-              class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 uppercase"
+              class="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 uppercase"
             >
               Fluxo Parcial
             </span>
@@ -110,7 +110,7 @@ const emit = defineEmits<{
           <span>{{ etapa.setorNome }}</span>
           <span
             v-if="etapa.isParcialEmAndamento"
-            class="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase"
+            class="text-xs px-1.5 py-0.5 rounded font-bold uppercase"
             :class="
               etapa.setorId === etapaSelecionada.setorId
                 ? 'bg-white/20 text-white'

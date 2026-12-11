@@ -103,7 +103,7 @@ const STATUS_MAP: Record<string, { label: string; variant: StatusVariant }> = {
   RETRABALHO: { label: 'Retrabalho', variant: 'orange' },
   CHECKLIST: { label: 'Checklist', variant: 'success' },
   CORTE_APOIO: { label: 'Corte e Apoio', variant: 'purple' },
-  RBAC: { label: 'RBAC e Acessos', variant: 'warning' },
+  RBAC: { label: 'Perfis e Permissões', variant: 'warning' },
 }
 
 const VARIANT_CLASSES: Record<StatusVariant, { pill: string; dot: string }> = {

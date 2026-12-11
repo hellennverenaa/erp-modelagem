@@ -1,3 +1,4 @@
+import { invalidarCacheUsuarioAutenticacao } from '../middlewares/auth.middleware';
 import { EntityManager, In, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Perfil } from '../entities/Perfil';
@@ -325,6 +326,7 @@ export class AdminRbacService {
     });
 
     await cacheService.delByPattern('rbac:*');
+    await invalidarCacheUsuarioAutenticacao();
     return resultado;
   }
 
@@ -771,6 +773,7 @@ export class AdminRbacService {
     });
 
     await cacheService.delByPattern('rbac:*');
+    await invalidarCacheUsuarioAutenticacao();
     return resultado;
   }
 
@@ -1216,6 +1219,7 @@ export class AdminRbacService {
     });
 
     await cacheService.delByPattern('rbac:*');
+    await invalidarCacheUsuarioAutenticacao();
     return resultado;
   }
 
@@ -1261,6 +1265,7 @@ export class AdminRbacService {
     return await AppDataSource.transaction(async (manager) => {
       user.podeInterromperSla = permitido;
       const atualizado = await manager.getRepository(Usuario).save(user);
+      await invalidarCacheUsuarioAutenticacao(atualizado.usuario);
       if (anterior !== permitido) {
         await manager.getRepository(AuditLog).save(manager.getRepository(AuditLog).create({
           usuarioId: contexto.usuarioId || null,

@@ -110,7 +110,7 @@ defineExpose({ focusInput })
           </div>
           <span
             v-else-if="setorUsuarioNome"
-            class="text-[10px] font-bold text-brand-primary bg-blue-50 px-2.5 py-1 rounded-md border border-blue-100 uppercase tracking-wider"
+            class="text-xs font-bold text-brand-primary bg-blue-50 px-2.5 py-1 rounded-md border border-blue-100 uppercase tracking-wider"
           >
             Setor: {{ setorUsuarioNome }}
           </span>
@@ -132,7 +132,7 @@ defineExpose({ focusInput })
               </span>
               <span
                 v-if="op.permitirAvancoParcial"
-                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 uppercase"
+                class="text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 uppercase"
               >
                 Parcial
               </span>
@@ -140,14 +140,14 @@ defineExpose({ focusInput })
             <span class="text-[11px] text-slate-500 font-medium block truncate mt-0.5">
               {{ op.modeloNome }}
             </span>
-            <span class="text-[10px] text-brand-primary font-semibold flex items-center gap-1 mt-1">
+            <span class="text-xs text-brand-primary font-semibold flex items-center gap-1 mt-1">
               <MapPin :size="11" class="text-blue-500 flex-shrink-0" />
               <span class="truncate">{{ resumirEtapas(op) }}</span>
             </span>
           </div>
 
           <div class="text-right flex-shrink-0">
-            <span class="text-[10px] font-bold px-2 py-1 rounded-md bg-blue-100 border border-blue-200 text-blue-800 block">
+            <span class="text-xs font-bold px-2 py-1 rounded-md bg-blue-100 border border-blue-200 text-blue-800 block">
               {{ op.etapas.length }} {{ op.etapas.length === 1 ? 'etapa' : 'etapas' }}
             </span>
           </div>

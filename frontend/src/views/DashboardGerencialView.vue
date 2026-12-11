@@ -658,7 +658,7 @@ onUnmounted(() => {
       </div>
 
       <div v-if="erroOpcoesFiltro" role="alert" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-rose-600">
-        <span>Não foi possível carregar os setores. Confira a conexão com a API.</span>
+        <span>Não foi possível carregar os setores. Confira a conexão com o servidor.</span>
         <button type="button" class="font-semibold underline underline-offset-2" :disabled="opcoesFiltroCarregando" @click="fetchFilterOptions">
           Tentar novamente
         </button>

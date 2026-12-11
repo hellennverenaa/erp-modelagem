@@ -74,7 +74,7 @@ export class CorteController {
           throw error;
         }
 
-        const pecas = await pecaRepo.find({ where: { modeloId: ordem.modeloId } });
+        const pecas = await pecaRepo.find({ where: { modeloId: ordem.modeloId, plantaId: ordem.plantaId } });
         if (pecas.length === 0) {
           throw new TrackingDomainError('O modelo desta Ordem de Teste não possui peças configuradas.', 'PECAS_REQUIRED', 400);
         }
@@ -108,32 +108,29 @@ export class CorteController {
           );
         }
 
-        const rastreamentosCriados: Rastreamento[] = [];
-
-        for (const setor of setoresDestino) {
-          const jaExiste = await rastreamentoRepo.findOne({
-            where: {
-              ordemTesteId: ordem.id,
-              setorId: setor.id,
-              tipoLote: TipoLote.LOTE_PRINCIPAL,
-            },
-          });
-
-          if (!jaExiste) {
-            // Nascem estritamente com dataEntrada = null e dataSaida = null
-            const novoRast = rastreamentoRepo.create({
-              ordemTesteId: ordem.id,
-              plantaId: ordem.plantaId,
-              setorId: setor.id,
-              tipoLote: TipoLote.LOTE_PRINCIPAL,
-              status: RastreamentoStatus.EM_PROCESSO,
-              dataEntrada: null,
-              dataSaida: null,
-            });
-            const salvo = await rastreamentoRepo.save(novoRast);
-            rastreamentosCriados.push(salvo);
-          }
-        }
+        const setorIds = setoresDestino.map(({ id }) => id);
+        const rastExistentes = await rastreamentoRepo.find({
+          where: {
+            ordemTesteId: ordem.id,
+            setorId: In(setorIds),
+            tipoLote: TipoLote.LOTE_PRINCIPAL,
+          },
+        });
+        const setoresRastreados = new Set(rastExistentes.map(({ setorId }) => setorId));
+        const novosRastreamentos = setoresDestino
+          .filter(({ id }) => !setoresRastreados.has(id))
+          .map((setor) => rastreamentoRepo.create({
+            ordemTesteId: ordem.id,
+            plantaId: ordem.plantaId,
+            setorId: setor.id,
+            tipoLote: TipoLote.LOTE_PRINCIPAL,
+            status: RastreamentoStatus.EM_PROCESSO,
+            dataEntrada: null,
+            dataSaida: null,
+          }));
+        const rastreamentosCriados = novosRastreamentos.length
+          ? await rastreamentoRepo.save(novosRastreamentos)
+          : [];
 
         return {
           distribuidos: rastreamentosCriados.length,

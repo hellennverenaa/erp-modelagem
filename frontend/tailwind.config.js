@@ -46,7 +46,7 @@ export default {
             bg: '#f8fafc',
             text: '#334155',
             border: '#cbd5e1',
-            dot: '#64748b',
+            dot: '#d97706',
           },
           danger: {
             bg: '#fef2f2',

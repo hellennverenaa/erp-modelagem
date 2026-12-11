@@ -599,7 +599,7 @@ async function salvar() {
                       <span class="text-xs font-bold text-slate-800">
                         {{ item.setor?.nome || 'Setor desconhecido' }}
                       </span>
-                      <span class="text-[10px] font-bold text-slate-500">
+                      <span class="text-xs font-bold text-slate-500">
                         {{ getRastreamentoStatus(item.status).label }}
                       </span>
                     </div>

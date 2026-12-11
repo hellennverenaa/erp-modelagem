@@ -100,7 +100,7 @@ const navItems = [
   { to: '/dashboard/ordens', label: 'Gestão de Ordens', icon: ClipboardList, permission: 'TELA_GESTAO_ORDENS' },
   { to: '/dashboard/bipagem', label: 'Bipagem Operacional', icon: Barcode, permission: 'TELA_BIPAGEM' },
   { to: '/dashboard/inspecao', label: 'Inspeção de Qualidade', icon: ShieldCheck, permission: 'TELA_INSPECAO_QUALIDADE' },
-  { to: '/dashboard/rbac', label: 'Permissões RBAC', icon: ShieldCheck, permission: 'TELA_GESTAO_RBAC' },
+  { to: '/dashboard/rbac', label: 'Perfis e Permissões', icon: ShieldCheck, permission: 'TELA_GESTAO_RBAC' },
   { to: '/dashboard/historico', label: 'Histórico de Movimentações', icon: Activity, permission: 'TELA_HISTORICO_MOVIMENTACOES' },
   { to: '/dashboard/configuracoes', label: 'Configurações', icon: Settings, permission: 'TELA_CONFIGURACOES' },
 ]

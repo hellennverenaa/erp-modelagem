@@ -125,17 +125,11 @@ const router = createRouter({
         {
           path: 'acesso-negado',
           name: 'acesso-negado',
-          component: {
-            template: `
-              <div class="acesso-negado-container">
-                <h1>Acesso Negado</h1>
-                <p>Voce nao possui as permissoes necessarias para acessar esta tela.</p>
-              </div>
-            `
-          }
+          component: () => import('../views/AcessoNegadoView.vue')
         }
       ],
     },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundView.vue') },
   ],
 })
 

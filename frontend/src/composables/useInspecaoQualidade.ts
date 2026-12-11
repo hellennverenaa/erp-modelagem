@@ -1,5 +1,4 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { Html5Qrcode } from 'html5-qrcode'
 import api from '../api/axios'
 import { subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
@@ -81,7 +80,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
   const showCameraModal = ref(false)
   const cameraError = ref('')
   const isCameraActive = ref(false)
-  let html5QrcodeScanner: Html5Qrcode | null = null
+  let html5QrcodeScanner: import('html5-qrcode').Html5Qrcode | null = null
 
   const showToast = ref(false)
   const toastMsg = ref('')
@@ -248,6 +247,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     await nextTick()
 
     try {
+      const { Html5Qrcode } = await import('html5-qrcode')
       html5QrcodeScanner = new Html5Qrcode('camera-reader-inspecao')
       await html5QrcodeScanner.start(
         { facingMode: 'environment' },

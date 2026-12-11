@@ -259,7 +259,7 @@ function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
                     <td class="whitespace-nowrap px-3.5 py-2.5 text-slate-600">{{ formatarTipoLote(ordem.tipoLote) }}</td>
                     <td class="whitespace-nowrap px-3.5 py-2.5 font-medium text-slate-700">{{ ordem.setorAtual }}</td>
                     <td class="whitespace-nowrap px-3.5 py-2.5">
-                      <span class="inline-flex rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                      <span class="inline-flex rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700">
                         {{ formatarStatusOrdem(ordem.status) }}
                       </span>
                     </td>
@@ -330,35 +330,35 @@ function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
             <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Ordem de Produção (OP)</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Ordem de Produção (OP)</p>
                   <p class="mt-1 font-mono text-sm font-bold text-slate-950">{{ payload.item.codigoBarras || 'Não informado' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Modelo</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Modelo</p>
                   <p class="mt-1 text-sm font-semibold text-slate-900">{{ payload.item.modelo || 'Modelo não informado' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Marca</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Marca</p>
                   <p class="mt-1 text-sm font-semibold text-slate-900">{{ payload.item.marca || 'Marca não informada' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Tempo de Ciclo</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Tempo de Ciclo</p>
                   <p class="num-exec mt-1 text-sm font-bold text-[#2563eb]">{{ formatarHoraCiclo(payload.item.leadTimeHoras) }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Data de Início</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Data de Início</p>
                   <p class="mt-1 font-mono text-xs font-semibold text-slate-800">{{ formatarDataHora(payload.item.dataInicio) }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Tipo de Lote</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Tipo de Lote</p>
                   <p class="mt-1 text-xs font-semibold text-slate-800">{{ formatarTipoLote(payload.item.tipoLote) }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Status Atual</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Status Atual</p>
                   <p class="mt-1 text-xs font-semibold text-slate-800">{{ formatarStatusOrdem(payload.item.status) }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 sm:col-span-2">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Etapa Atual</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Etapa Atual</p>
                   <p class="mt-1 text-xs font-semibold text-slate-800">{{ payload.item.etapaAtual || 'Em acompanhamento' }}</p>
                 </div>
               </div>
@@ -381,20 +381,20 @@ function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
             <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="rounded border px-2 py-0.5 text-[10px] font-semibold uppercase" :class="classeGravidade(payload.ocorrencia.gravidade)">
+                  <span class="rounded border px-2 py-0.5 text-xs font-semibold uppercase" :class="classeGravidade(payload.ocorrencia.gravidade)">
                     {{ payload.ocorrencia.gravidade }}
                   </span>
-                  <span class="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
+                  <span class="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold uppercase text-slate-700">
                     {{ payload.ocorrencia.tipoOcorrencia || 'OCORRÊNCIA' }}
                   </span>
                   <span
-                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold uppercase"
+                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-semibold uppercase"
                     :class="payload.ocorrencia.interrompeSla ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-200 bg-slate-50 text-slate-600'"
                   >
                     <Timer :size="10" aria-hidden="true" />
                     {{ payload.ocorrencia.interrompeSla ? 'SLA Pausado' : 'SLA Normal' }}
                   </span>
-                  <span class="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">
+                  <span class="rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-semibold uppercase text-slate-600">
                     {{ formatarStatusOrdem(payload.ocorrencia.status) }}
                   </span>
                 </div>
@@ -419,33 +419,33 @@ function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
 
               <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">OP</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">OP</p>
                   <p class="mt-0.5 font-mono text-xs font-semibold text-slate-900">{{ payload.ocorrencia.ordemCodigo || 'N/A' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Modelo</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Modelo</p>
                   <p class="mt-0.5 text-xs font-semibold text-slate-900">{{ payload.ocorrencia.modeloNome || 'N/A' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Marca</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Marca</p>
                   <p class="mt-0.5 text-xs font-semibold text-slate-900">{{ payload.ocorrencia.marcaNome || 'N/A' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Setor</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Setor</p>
                   <p class="mt-0.5 text-xs font-semibold text-slate-900">{{ payload.ocorrencia.setorNome || payload.ocorrencia.setor || 'N/A' }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Data e Hora</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Data e Hora</p>
                   <p class="mt-0.5 font-mono text-xs font-semibold text-slate-900">{{ formatarDataHora(payload.ocorrencia.criadoEm || payload.ocorrencia.dataOcorrencia) }}</p>
                 </div>
                 <div class="rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Responsável</p>
+                  <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Responsável</p>
                   <p class="mt-0.5 text-xs font-semibold text-slate-900">{{ payload.ocorrencia.responsavelNome || payload.ocorrencia.reportadoPor || 'N/A' }}</p>
                 </div>
               </div>
 
               <div v-if="(payload.ocorrencia.pecasAfetadas?.length ?? 0) > 0" class="space-y-1.5">
-                <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Peças Afetadas</p>
+                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Peças Afetadas</p>
                 <div class="flex flex-wrap gap-1.5">
                   <span
                     v-for="peca in payload.ocorrencia.pecasAfetadas"
@@ -500,7 +500,7 @@ function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
                     </td>
                     <td class="whitespace-nowrap px-3.5 py-2.5 text-slate-700">{{ insp.setorNome }}</td>
                     <td class="whitespace-nowrap px-3.5 py-2.5">
-                      <span class="inline-flex rounded border px-2 py-0.5 text-[10px] font-semibold uppercase" :class="classeResultadoInspecao(insp.resultado)">
+                      <span class="inline-flex rounded border px-2 py-0.5 text-xs font-semibold uppercase" :class="classeResultadoInspecao(insp.resultado)">
                         {{ formatarStatusOrdem(insp.resultado) }}
                       </span>
                     </td>

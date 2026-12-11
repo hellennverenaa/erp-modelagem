@@ -42,7 +42,7 @@ async function carregarMarcas() {
     const status = error?.response?.status
     errorMessage.value = status === 403
       ? 'Somente administradores podem gerenciar marcas.'
-      : error?.response?.data?.error || 'Não foi possível carregar as marcas. Verifique a conexão com a API.'
+      : error?.response?.data?.error || 'Não foi possível carregar as marcas. Verifique a conexão com o servidor.'
   } finally {
     loading.value = false
   }

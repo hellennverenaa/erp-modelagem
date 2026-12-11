@@ -1,3 +1,4 @@
+import { invalidarCacheUsuarioAutenticacao } from '../middlewares/auth.middleware';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Setor } from '../entities/Setor';
@@ -203,6 +204,7 @@ export class AdminEstruturaService {
           },
         });
       }
+      await invalidarCacheUsuarioAutenticacao();
       return salva;
     });
   }

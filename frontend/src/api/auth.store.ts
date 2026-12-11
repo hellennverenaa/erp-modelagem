@@ -27,7 +27,18 @@ export interface UsuarioLogado {
 
 const token = ref<string | null>(localStorage.getItem('erp_token'))
 const userRaw = localStorage.getItem('erp_user')
-const user = ref<UsuarioLogado | null>(userRaw ? JSON.parse(userRaw) : null)
+let initialUser: UsuarioLogado | null = null
+if (userRaw) {
+  try {
+    initialUser = JSON.parse(userRaw) as UsuarioLogado
+  } catch {
+    localStorage.removeItem('erp_user')
+    localStorage.removeItem('erp_token')
+    localStorage.removeItem('token')
+    localStorage.removeItem('jwt_token')
+  }
+}
+const user = ref<UsuarioLogado | null>(initialUser)
 const selectedPlantaId = ref<string | null>(getSelectedPlantaId())
 const plantaSwitchVersion = ref(0)
 let retrySessionEndpointAfter = 0

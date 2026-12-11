@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
 import { AppDataSource } from '../config/database';
+import { getRedisClient, isRedisReady } from '../config/redis';
 import { Usuario } from '../entities/Usuario';
 import { Planta } from '../entities/Planta';
 import { isMultiPlantaAdmin } from './planta-scope';
@@ -47,6 +48,31 @@ if (!JWT_SECRET) {
   throw new Error('FATAL: JWT_SECRET não definido nas variáveis de ambiente.');
 }
 
+const AUTH_USER_CACHE_TTL_SECONDS = 45;
+const AUTH_USER_CACHE_PREFIX = 'auth:user:';
+
+export async function invalidarCacheUsuarioAutenticacao(username?: string): Promise<void> {
+  if (!isRedisReady()) return;
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    if (username) {
+      await client.del(`${AUTH_USER_CACHE_PREFIX}${username.trim().toLowerCase()}`);
+      return;
+    }
+    const stream = client.scanStream({ match: `${AUTH_USER_CACHE_PREFIX}*`, count: 100 });
+    await new Promise<void>((resolve, reject) => {
+      stream.on('data', (keys: string[]) => {
+        if (!keys.length) return;
+        stream.pause();
+        void client.del(...keys).finally(() => stream.resume());
+      });
+      stream.on('end', resolve);
+      stream.on('error', reject);
+    });
+  } catch { /* Cache é descartável; a expiração curta limita dados obsoletos. */ }
+}
+
 export async function verificaToken(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
@@ -74,11 +100,24 @@ export async function verificaToken(req: Request, res: Response, next: NextFunct
       return;
     }
 
-    const usuarioRepo = AppDataSource.getRepository(Usuario);
-    const userLocal = await usuarioRepo.findOne({
-      where: { usuario: username },
-      relations: { perfil: true }
-    });
+    const cacheKey = `${AUTH_USER_CACHE_PREFIX}${username}`;
+    const client = isRedisReady() ? getRedisClient() : null;
+    let userLocal: Usuario | null = null;
+    if (client) {
+      try {
+        const cached = await client.get(cacheKey);
+        if (cached) userLocal = JSON.parse(cached) as Usuario;
+      } catch { /* Continua com lookup no banco se Redis falhar. */ }
+    }
+    if (!userLocal) {
+      userLocal = await AppDataSource.getRepository(Usuario).findOne({
+        where: { usuario: username },
+        relations: { perfil: true },
+      });
+      if (userLocal && client) {
+        try { await client.set(cacheKey, JSON.stringify(userLocal), 'EX', AUTH_USER_CACHE_TTL_SECONDS); } catch { /* Cache opcional. */ }
+      }
+    }
 
     if (!userLocal) {
       res.status(401).json({
