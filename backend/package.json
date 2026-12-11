@@ -24,7 +24,7 @@
     "migration:run:prod": "node dist/database/prepare.js && node node_modules/typeorm/cli.js migration:run -d dist/config/database.js",
     "db:bootstrap:prod": "node dist/database/bootstrap.js",
     "import:catalogo-pecas:prod": "node dist/database/importCatalogoPecas.js",
-    "deploy:prod": "npm run build && npm run migration:run:prod && npm run db:bootstrap:prod"
+    "deploy:prod": "npm run build && npm run migration:run:prod && npm run db:bootstrap:prod && pm2 startOrRestart ecosystem.config.cjs --env production --update-env"
   },
   "keywords": [],
   "author": "",
