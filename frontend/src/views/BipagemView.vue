@@ -1,3 +1,4 @@
+import { devError, devWarn } from '../utils/devLog'
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch, reactive } from 'vue'
 import api from '../api/axios'
@@ -257,7 +258,7 @@ function tocarSomSucesso() {
     oscillator.start()
     oscillator.stop(audioCtx.currentTime + 0.12)
   } catch (err) {
-    console.warn('Erro ao reproduzir audio nativo:', err)
+    devWarn('Erro ao reproduzir audio nativo:', err)
   }
 }
 
@@ -284,7 +285,7 @@ async function carregarPecasContextoOcorrencia(ordemTesteId: string, setorId: st
     pecasOcorrencia.value = Array.isArray(data?.pecas) ? data.pecas : []
   } catch (err: any) {
     if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return
-    console.error('[BipagemView] Erro ao carregar peças do contexto da ocorrência:', err)
+    devError('[BipagemView] Erro ao carregar peças do contexto da ocorrência:', err)
     pecasOcorrencia.value = []
   } finally {
     if (!controller.signal.aborted) {
@@ -525,7 +526,7 @@ async function processarLeituraRfid() {
       fecharRfidModal()
     }
   } catch (err: any) {
-    console.error('RFID Bipagem Error:', err?.response?.data || err?.message || err)
+    devError('RFID Bipagem Error:', err?.response?.data || err?.message || err)
     const status = err?.response?.status
     const errorData = err?.response?.data
     
@@ -607,7 +608,7 @@ async function converterParaParcial(observacao?: string) {
     codigoTicketAtivo.value = null
     fecharBloqueioModal()
   } catch (err: any) {
-    console.error('Erro ao converter para parcial:', err)
+    devError('Erro ao converter para parcial:', err)
     triggerToast(err?.response?.data?.error || 'Erro ao converter para recebimento parcial.', 'error')
   } finally {
     loadingBip.value = false
@@ -669,7 +670,7 @@ async function carregarRotaDaOrdem(lote: OrdemTeste) {
       setores.value = isAdmin.value ? setoresAdmin.value : []
     }
   } catch (err: any) {
-    console.error('[BipagemView] Erro ao carregar rota da ordem:', err)
+    devError('[BipagemView] Erro ao carregar rota da ordem:', err)
   } finally {
     loadingSetores.value = false
   }
@@ -889,7 +890,7 @@ onMounted(async () => {
       setores.value = setoresAdmin.value
     }
   } catch (err: any) {
-    console.error('[BipagemView] Erro ao carregar dados iniciais:', err)
+    devError('[BipagemView] Erro ao carregar dados iniciais:', err)
     triggerToast('Nao foi possivel carregar os dados iniciais.', 'error')
   } finally {
     loadingSetores.value = false

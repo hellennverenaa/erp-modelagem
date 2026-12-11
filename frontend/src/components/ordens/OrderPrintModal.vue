@@ -1,3 +1,4 @@
+import { devError } from '../../utils/devLog'
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import {
@@ -63,7 +64,7 @@ async function carregarTickets(ordem: OrdemTeste) {
     ticketsSetorModeloNome.value = data.modeloNome || ticketsSetorModeloNome.value
     rotaTicketsCongelada.value = typeof data.rotaCongelada === 'boolean' ? data.rotaCongelada : null
   } catch (err: any) {
-    console.error('[TicketsSetor] Erro ao carregar tickets da ordem:', err)
+    devError('[TicketsSetor] Erro ao carregar tickets da ordem:', err)
     const responseData = err?.response?.data
     const rotaAusente =
       err?.response?.status === 404 &&
@@ -111,7 +112,7 @@ async function imprimirTickets(ordem: OrdemTeste, grupo: GrupoImpressaoTickets) 
     setTimeout(() => window.URL.revokeObjectURL(pdfUrl), 60000)
   } catch (err: any) {
     printWindow.close()
-    console.error(`[TicketsSetor] Erro ao gerar PDF do grupo ${grupo}:`, err)
+    devError(`[TicketsSetor] Erro ao gerar PDF do grupo ${grupo}:`, err)
     const responseData = err?.response?.data
     let message =
       err?.code === 'ECONNABORTED'

@@ -1,3 +1,4 @@
+import { devError } from '../utils/devLog'
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import {
@@ -143,7 +144,7 @@ async function fetchPecas() {
     if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
       return
     }
-    console.error('[CatalogoPecasView] Erro ao carregar peças:', err)
+    devError('[CatalogoPecasView] Erro ao carregar peças:', err)
     addToast('error', 'Erro ao carregar catálogo de peças.')
   } finally {
     if (searchAbortController === controller) {
@@ -245,7 +246,7 @@ async function handleSavePeca() {
     editingPeca.value = null
     await fetchPecas()
   } catch (err: any) {
-    console.error('[CatalogoPecasView] Erro ao salvar peça:', err)
+    devError('[CatalogoPecasView] Erro ao salvar peça:', err)
     const code = err?.response?.data?.code
     const msg = err?.response?.data?.error || 'Erro ao salvar peça.'
     if (code === 'PECA_CATALOGO_DUPLICATE_NUMERO') {
@@ -278,7 +279,7 @@ async function handleInativarPeca() {
     editingPeca.value = null
     await fetchPecas()
   } catch (err: any) {
-    console.error('[CatalogoPecasView] Erro ao inativar peça:', err)
+    devError('[CatalogoPecasView] Erro ao inativar peça:', err)
     const msg = err?.response?.data?.error || 'Erro ao inativar peça.'
     addToast('error', msg)
   } finally {

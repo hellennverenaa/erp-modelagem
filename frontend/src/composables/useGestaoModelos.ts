@@ -1,3 +1,4 @@
+import { devError } from '../utils/devLog'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
@@ -211,7 +212,7 @@ export function useGestaoModelos() {
     try {
       maquinasCorte.value = await configStore.getMaquinasCorte()
     } catch (err) {
-      console.error('[GestaoModelosView] Erro ao buscar máquinas de corte:', err)
+      devError('[GestaoModelosView] Erro ao buscar máquinas de corte:', err)
     }
   }
 
@@ -258,7 +259,7 @@ export function useGestaoModelos() {
       if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
         return
       }
-      console.error('[GestaoModelosView] Erro ao buscar catálogo de peças:', err)
+      devError('[GestaoModelosView] Erro ao buscar catálogo de peças:', err)
     } finally {
       if (catalogoAbortController === controller) {
         loadingCatalogoPecas.value = false

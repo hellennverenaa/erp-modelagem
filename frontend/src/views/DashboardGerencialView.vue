@@ -1,3 +1,4 @@
+import { devError } from '../utils/devLog'
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -166,7 +167,7 @@ async function fetchFilterOptions() {
     }
   } catch (error) {
     erroOpcoesFiltro.value = true
-    console.error('[Dashboard] Erro ao carregar opções de filtro:', error)
+    devError('[Dashboard] Erro ao carregar opções de filtro:', error)
   } finally {
     opcoesFiltroCarregando.value = false
   }
@@ -331,7 +332,7 @@ async function fetchKpis() {
       return
     }
     fetchError.value = true
-    console.error('[Dashboard] Erro ao buscar KPIs:', error)
+    devError('[Dashboard] Erro ao buscar KPIs:', error)
   } finally {
     if (kpiAbortController === controller) {
       kpiAbortController = null

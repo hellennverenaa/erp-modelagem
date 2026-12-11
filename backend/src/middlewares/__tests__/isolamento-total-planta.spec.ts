@@ -25,6 +25,11 @@ vi.mock('../../config/database', () => ({
   },
 }));
 
+vi.mock('../../config/redis', () => ({
+  getRedisClient: vi.fn(() => null),
+  isRedisReady: vi.fn(() => false),
+}));
+
 vi.mock('../../config/logger', () => ({
   logger: {
     info: vi.fn(),
@@ -44,7 +49,7 @@ vi.mock('../../services/cache.service', () => ({
 
 const PLANTA_SEST = 'bd502d27-8319-48ce-b760-0b4ed54fc4c5';
 const PLANTA_ITAPIPOCA = 'be409e71-9386-4a82-887b-884e5c08d796';
-const JWT_SECRET = 'isolamento-total-test-secret';
+const JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
 function createResponseMock() {
   return {
@@ -57,7 +62,6 @@ function createResponseMock() {
 describe('Regressão — Isolamento Total por Unidade (ADMIN_AUTOMACAO SEST -> Itapipoca)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    process.env.JWT_SECRET = JWT_SECRET;
   });
 
   async function autenticarAdminNaUnidade(plantaSelecionadaId: string): Promise<Request> {

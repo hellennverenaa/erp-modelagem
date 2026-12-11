@@ -1,3 +1,4 @@
+import { devError, devWarn } from '../utils/devLog'
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import api from '../api/axios'
 import { subscribeSocketEvents } from '../api/socket'
@@ -261,7 +262,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
       )
       isCameraActive.value = true
     } catch (err: any) {
-      console.error('[InspecaoQualidadeView] Erro ao acessar câmera:', err)
+      devError('[InspecaoQualidadeView] Erro ao acessar câmera:', err)
       cameraError.value = 'Não foi possível acessar a câmera do dispositivo. Verifique as permissões do navegador.'
     }
   }
@@ -272,7 +273,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
         await html5QrcodeScanner.stop()
         html5QrcodeScanner.clear()
       } catch (err) {
-        console.warn('[InspecaoQualidadeView] Aviso ao parar câmera:', err)
+        devWarn('[InspecaoQualidadeView] Aviso ao parar câmera:', err)
       }
     }
     isCameraActive.value = false
@@ -300,7 +301,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
       if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
         return
       }
-      console.error('[InspecaoQualidadeView] Erro ao carregar fila pendente:', err)
+      devError('[InspecaoQualidadeView] Erro ao carregar fila pendente:', err)
       triggerToast('Não foi possível carregar a fila de inspeção de qualidade.', 'error')
     } finally {
       loadingLotes.value = false
@@ -316,7 +317,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
       ])
       setoresList.value = resSetores.data || []
     } catch (err: any) {
-      console.error('[InspecaoQualidadeView] Erro ao carregar setores:', err)
+      devError('[InspecaoQualidadeView] Erro ao carregar setores:', err)
       triggerToast('Não foi possível carregar os setores para inspeção.', 'error')
     } finally {
       loadingSetores.value = false
@@ -559,7 +560,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
         resetarOrdemAtiva()
       }
     } catch (err: any) {
-      console.error('[InspecaoQualidadeView] Erro ao submeter inspeção:', err?.response?.data || err)
+      devError('[InspecaoQualidadeView] Erro ao submeter inspeção:', err?.response?.data || err)
       const errorData = err?.response?.data
       const descError = errorData?.error || errorData?.message || 'Falha ao registrar avaliação de qualidade.'
       triggerToast(`Falha operacional: ${descError}`, 'error')

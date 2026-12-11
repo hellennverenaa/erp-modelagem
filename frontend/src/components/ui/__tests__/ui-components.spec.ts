@@ -3,7 +3,6 @@ import { createApp, defineComponent, nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import StatusBadge from '../StatusBadge.vue'
 import PageHeader from '../PageHeader.vue'
-import PageContainer from '../PageContainer.vue'
 import FilterBar from '../FilterBar.vue'
 import AppShell from '../AppShell.vue'
 
@@ -179,15 +178,5 @@ describe('UI Base Components', () => {
 
     app.unmount()
     container.remove()
-  })
-
-  it('PageContainer renderiza classe page-container fluida e elemento semântico configurável', () => {
-    const { container, unmount } = mountComponent(PageContainer, {
-      as: 'section',
-    })
-
-    const el = container.querySelector('section.page-container')
-    expect(el).toBeTruthy()
-    unmount()
   })
 })

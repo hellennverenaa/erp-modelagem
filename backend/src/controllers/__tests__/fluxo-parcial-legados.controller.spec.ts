@@ -66,6 +66,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     const mockPecaRepo = { find: vi.fn().mockResolvedValue([{ id: 'peca-1', setorCorteOpcaoId: 'opt-lectra' }]) };
     const mockSetorRepo = { find: vi.fn().mockResolvedValue([{ id: 'setor-lectra', nome: 'Corte Lectra' }]) };
     const mockRastRepo = {
+      find: vi.fn().mockResolvedValue([]),
       findOne: vi.fn().mockResolvedValue(null),
       create: vi.fn((d: any) => d),
       save: vi.fn(async (d: any) => ({ ...d, id: 'rast-corte-1' })),

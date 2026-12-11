@@ -1,3 +1,4 @@
+import { devError, devWarn } from '../utils/devLog'
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   CheckCheck,
@@ -385,7 +386,7 @@ export function useRouteBuilder(
   function getIdByTipo(tipoValor: string, fallbackNome?: string): string {
     const s = getSetorByTipo(tipoValor, fallbackNome)
     if (!s && fallbackNome) {
-      console.warn(
+      devWarn(
         `[RouteBuilder] Setor '${fallbackNome}' (${tipoValor}) não encontrado no BD para a planta '${plantaEfetivaId.value}'.`,
       )
     }
@@ -564,7 +565,7 @@ export function useRouteBuilder(
         (planta: any) => planta.ativo && (podeAcessarTodas || planta.id === plantaUsuario),
       )
     } catch (err) {
-      console.error('[RouteBuilder] Erro ao carregar setores:', err)
+      devError('[RouteBuilder] Erro ao carregar setores:', err)
     }
   }
 
@@ -578,7 +579,7 @@ export function useRouteBuilder(
         (!targetPlantaId || item.plantaId === targetPlantaId),
     )
     if (!s) {
-      console.warn(
+      devWarn(
         `[RouteBuilder] Setor '${nome}' não encontrado no BD para a planta '${targetPlantaId}'.`,
       )
     }
@@ -1355,7 +1356,7 @@ export function useRouteBuilder(
         showToast('Falha ao salvar a rota de produção.', 'error')
       }
     } catch (err: any) {
-      console.error(err)
+      devError(err)
       const data = err?.response?.data
       const detalhesList = Array.isArray(data?.detalhes)
         ? data.detalhes
@@ -1378,7 +1379,7 @@ export function useRouteBuilder(
       const response = await api.get('/rotas/modelos')
       modelos.value = response.data || []
     } catch (err) {
-      console.error('[RouteBuilder] Falha ao carregar modelos:', err)
+      devError('[RouteBuilder] Falha ao carregar modelos:', err)
       showToast('Falha ao carregar lista de modelos.', 'error')
     } finally {
       loadingModelos.value = false
@@ -1418,7 +1419,7 @@ export function useRouteBuilder(
       const { data } = await api.get(`/admin/modelos/${modeloId}`)
       applyPecasToState(Array.isArray(data?.pecas) ? data.pecas : [])
     } catch (err) {
-      console.error('[RouteBuilder] Falha ao carregar sub-setores das peças:', err)
+      devError('[RouteBuilder] Falha ao carregar sub-setores das peças:', err)
       showToast('Não foi possível carregar os sub-setores vinculados às peças do modelo.', 'error')
     }
   }
@@ -1584,7 +1585,7 @@ export function useRouteBuilder(
       if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
         return
       }
-      console.error('[RouteBuilder] Falha ao buscar rota do modelo:', err)
+      devError('[RouteBuilder] Falha ao buscar rota do modelo:', err)
       showToast('Falha ao carregar rota salva deste modelo.', 'error')
     }
   }

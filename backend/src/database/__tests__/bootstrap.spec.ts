@@ -8,9 +8,9 @@ import { DEFAULT_SLA_PADRAO_MIN, SETORES_OPERACIONAIS_PADRAO } from '../../servi
 import { Planta } from '../../entities/Planta';
 
 describe('db:bootstrap & fixture canônica de peças', () => {
-  it('resolve catalogo-pecas.csv e faz parsing das 969 peças únicas sem erros', () => {
+  it('resolve Dados.csv e faz parsing das 969 peças únicas sem erros', () => {
     const csvPath = resolveCatalogoPecasCsvPath();
-    expect(csvPath).toMatch(/catalogo-pecas\.csv$/);
+    expect(csvPath).toMatch(/Dados\.csv$/);
 
     const rows = parseCatalogoPecasCsv(csvPath);
     expect(rows).toHaveLength(969);

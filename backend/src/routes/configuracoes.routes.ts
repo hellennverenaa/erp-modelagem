@@ -43,7 +43,7 @@ const ESCRITA_CONFIGURACOES_PERMISSOES = [
  *       - in: query
  *         name: categoria
  *         schema: { type: string }
- *         description: Filtrar por categoria (ex: sla, qualidade, etiquetas)
+ *         description: "Filtrar por categoria (ex: sla, qualidade, etiquetas)"
  *       - in: query
  *         name: escopo
  *         schema: { type: string, enum: [global, planta, setor] }
@@ -159,7 +159,7 @@ router.delete(
  * @swagger
  * /api/configuracoes/opcoes/{categoria}:
  *   get:
- *     summary: Retorna opções de cadastro por categoria (ex: subsetor_corte)
+ *     summary: "Retorna opções de cadastro por categoria (ex: subsetor_corte)"
  *     tags:
  *       - configuracoes
  *     parameters:

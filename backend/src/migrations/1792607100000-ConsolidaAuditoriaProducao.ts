@@ -129,6 +129,8 @@ export class ConsolidaAuditoriaProducao1792607100000 implements MigrationInterfa
     }
     await queryRunner.query(`
       ALTER TABLE erp_modelagem.plantas ALTER COLUMN codigo SET NOT NULL;
+      UPDATE erp_modelagem.ordens_teste SET possui_caixa_teste = false WHERE possui_caixa_teste IS NULL;
+      ALTER TABLE erp_modelagem.ordens_teste ALTER COLUMN possui_caixa_teste SET DEFAULT false;
       ALTER TABLE erp_modelagem.ordens_teste ALTER COLUMN possui_caixa_teste SET NOT NULL;
     `);
   }

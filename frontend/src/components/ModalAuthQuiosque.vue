@@ -1,3 +1,4 @@
+import { devWarn } from '../utils/devLog'
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import {
@@ -107,7 +108,7 @@ async function processarCredencial(codigo: string) {
       errorMessage.value = 'Credencial inválida ou sem permissão para este setor.'
     }
   } catch (err: any) {
-    console.warn('[ModalAuthQuiosque] Falha ao validar credencial:', err)
+    devWarn('[ModalAuthQuiosque] Falha ao validar credencial:', err)
     const status = err?.response?.status
     const serverMsg = err?.response?.data?.error
 

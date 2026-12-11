@@ -1,3 +1,4 @@
+import { devError, devWarn } from '../utils/devLog'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { io, Socket } from 'socket.io-client'
@@ -518,7 +519,7 @@ export function useRastreamentoTv() {
       }
     } catch (err: any) {
       if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return
-      console.error('[RastreamentoOrdemView] Erro ao carregar ordens:', err)
+      devError('[RastreamentoOrdemView] Erro ao carregar ordens:', err)
     } finally {
       loading.value = false
     }
@@ -583,7 +584,7 @@ export function useRastreamentoTv() {
       }
 
       if (err?.message?.includes('Authentication error') || err?.message?.includes('token')) {
-        console.warn('[WebSocket] Conexão rejeitada por autenticação. Interrompendo reconexões automáticas.')
+        devWarn('[WebSocket] Conexão rejeitada por autenticação. Interrompendo reconexões automáticas.')
         liveStatus.value = 'DISCONNECTED'
         socket?.disconnect()
       }

@@ -1,3 +1,4 @@
+import { devWarn } from '../utils/devLog'
 import { nextTick, onUnmounted, ref } from 'vue'
 
 export function useBipagemCamera(params: {
@@ -16,7 +17,7 @@ export function useBipagemCamera(params: {
         await html5QrcodeScanner.stop()
         html5QrcodeScanner.clear()
       } catch (err) {
-        console.warn('Erro ao encerrar câmera:', err)
+        devWarn('Erro ao encerrar câmera:', err)
       }
     }
     html5QrcodeScanner = null

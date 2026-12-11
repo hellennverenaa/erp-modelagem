@@ -1,3 +1,4 @@
+import { devError, devWarn } from '../../utils/devLog'
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import {
@@ -132,7 +133,7 @@ async function inicializarModal(ordem: OrdemTeste) {
         Object.assign(modeloSlaMap, modeloData.slasPorSetor)
       }
     } catch (err) {
-      console.warn('[OrderMaintenanceModal] Erro ao buscar rota do modelo:', err)
+      devWarn('[OrderMaintenanceModal] Erro ao buscar rota do modelo:', err)
     }
   }
 
@@ -166,7 +167,7 @@ async function inicializarModal(ordem: OrdemTeste) {
         pecasList = m.pecas
       }
     } catch (err) {
-      console.warn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
+      devWarn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
     }
   }
 
@@ -196,7 +197,7 @@ async function inicializarModal(ordem: OrdemTeste) {
       valor: m.valor,
     }))
   } catch (err) {
-    console.error('[OrderMaintenanceModal] Erro ao buscar máquinas de corte:', err)
+    devError('[OrderMaintenanceModal] Erro ao buscar máquinas de corte:', err)
   }
 }
 
@@ -216,13 +217,13 @@ async function loadHistorico() {
   if (auditoriaResult.status === 'fulfilled') {
     logsAuditoria.value = auditoriaResult.value.data || []
   } else {
-    console.error('[loadHistorico] Erro ao buscar auditoria de configuração:', auditoriaResult.reason)
+    devError('[loadHistorico] Erro ao buscar auditoria de configuração:', auditoriaResult.reason)
     falhas.push('alterações de configuração')
   }
   if (rastreamentoResult.status === 'fulfilled') {
     manutencaoRastreamentos.value = rastreamentoResult.value.data.historico || []
   } else {
-    console.error('[loadHistorico] Erro ao buscar rastreamentos da ordem:', rastreamentoResult.reason)
+    devError('[loadHistorico] Erro ao buscar rastreamentos da ordem:', rastreamentoResult.reason)
     falhas.push('movimentações por setor')
   }
   if (falhas.length) {
@@ -333,7 +334,7 @@ async function salvar() {
     emit('saved', loteAtualizado)
     fechar()
   } catch (err: any) {
-    console.error('[OrderMaintenanceModal] Erro:', err)
+    devError('[OrderMaintenanceModal] Erro:', err)
     emit('error', err.response?.data?.error || 'Erro ao salvar configuração da ordem.')
   } finally {
     loadingManutencao.value = false
