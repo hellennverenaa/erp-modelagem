@@ -184,14 +184,12 @@ export class LoteQueryService {
     queryBuilder.orderBy('ordem.createdAt', 'DESC');
 
     let lotes: OrdemTeste[];
-    let total = 0;
+    let total = kpis.total;
 
     if (params.page !== undefined || params.limit !== undefined) {
       const take = params.limit || 20;
       const skip = ((params.page || 1) - 1) * take;
-      const [items, count] = await queryBuilder.skip(skip).take(take).getManyAndCount();
-      lotes = items;
-      total = count;
+      lotes = await queryBuilder.skip(skip).take(take).getMany();
     } else {
       lotes = await queryBuilder.take(200).getMany();
       total = lotes.length;
@@ -377,11 +375,12 @@ export class LoteQueryService {
       queryBuilder.andWhere('ordem.id = :ordemTesteId', { ordemTesteId: params.ordemTesteId });
     }
 
-    const [ordens, total] = await queryBuilder
+    const ordens = await queryBuilder
       .orderBy('ordem.createdAt', 'DESC')
       .skip(skip)
       .take(params.limit)
-      .getManyAndCount();
+      .getMany();
+    const total = ordens.length;
 
     if (ordens.length > 0) {
       const ordemIds = ordens.map((o) => o.id);

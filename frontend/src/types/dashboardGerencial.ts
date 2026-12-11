@@ -78,6 +78,15 @@ export interface GargaloItem {
   anexos?: string[]
 }
 
+export interface KpiBResumoItem {
+  setorId: string | null
+  setor: string
+  plantaId: string | null
+  planta: string
+  gravidade: string
+  quantidade: number
+}
+
 export interface FpySetor {
   setorId: string
   setor: string

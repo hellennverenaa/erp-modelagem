@@ -82,12 +82,16 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       leftJoinAndSelect: vi.fn().mockReturnThis(),
       leftJoin: vi.fn().mockReturnThis(),
       addSelect: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       skip: vi.fn().mockReturnThis(),
       take: vi.fn().mockReturnThis(),
-      getManyAndCount: vi.fn().mockResolvedValue([[ordemMock], 1]),
+      setParameters: vi.fn().mockReturnThis(),
+      getRawOne: vi.fn().mockResolvedValue({ total: '1', emAndamento: '1', aprovados: '0' }),
+      getMany: vi.fn().mockResolvedValue([ordemMock]),
     };
+    ordemQbMock.clone = vi.fn(() => ordemQbMock);
 
     const pecaRepoMock = {
       find: vi.fn().mockResolvedValue([{ id: 'p-1', modeloId: 'mod-1', nome: 'Cabedal' }]),
@@ -192,7 +196,7 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       orderBy: vi.fn().mockReturnThis(),
       skip: vi.fn().mockReturnThis(),
       take: vi.fn().mockReturnThis(),
-      getManyAndCount: vi.fn().mockResolvedValue([[ordemComSnapshot], 1]),
+      getMany: vi.fn().mockResolvedValue([ordemComSnapshot]),
     };
 
     const rastQbMock: any = {
@@ -237,6 +241,7 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
     );
     expect(ordemQbMock.andWhere).toHaveBeenCalledWith('ordem.plantaId = :plantaId', { plantaId: 'planta-1' });
     expect(rotaRepoMock.find).not.toHaveBeenCalled();
+    expect(ordemQbMock.getMany).toHaveBeenCalledTimes(1);
 
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -272,9 +277,8 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       take: vi.fn().mockReturnThis(),
       setParameters: vi.fn().mockReturnThis(),
       getRawOne: vi.fn().mockResolvedValue({ total: '42', emAndamento: '30', aprovados: '10' }),
-      getManyAndCount: vi.fn().mockResolvedValue([
-        [{ id: 'ord-1', modeloId: 'mod-1', plantaId: 'planta-1', status: OrdemTesteStatus.EM_CORTE }],
-        42,
+      getMany: vi.fn().mockResolvedValue([
+        { id: 'ord-1', modeloId: 'mod-1', plantaId: 'planta-1', status: OrdemTesteStatus.EM_CORTE },
       ]),
     };
     ordemQbMock.clone = vi.fn(() => ordemQbMock);
@@ -334,9 +338,8 @@ describe('LotesController - Remoção de Produto Cartesiano e Projeção TV', ()
       take: vi.fn().mockReturnThis(),
       setParameters: vi.fn().mockReturnThis(),
       getRawOne: vi.fn().mockResolvedValue({ total: '12', emAndamento: '12', aprovados: '0' }),
-      getManyAndCount: vi.fn().mockResolvedValue([
-        [{ id: 'ord-2', modeloId: 'mod-2', plantaId: 'planta-1', status: OrdemTesteStatus.COSTURA }],
-        12,
+      getMany: vi.fn().mockResolvedValue([
+        { id: 'ord-2', modeloId: 'mod-2', plantaId: 'planta-1', status: OrdemTesteStatus.COSTURA },
       ]),
     };
     ordemQbMock.clone = vi.fn(() => ordemQbMock);

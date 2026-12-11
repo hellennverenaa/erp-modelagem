@@ -340,6 +340,7 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
               status: OrdemTesteStatus.EM_CORTE,
               permitirAvancoParcial: false,
             }),
+            save: vi.fn(async (obj: any) => obj),
           };
         }
         if (entity === AuditLog) {
@@ -374,7 +375,32 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
     vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
     vi.spyOn(routeIntegrity, 'resolveEffectiveOrderRoute').mockResolvedValue({
       versao: 1,
-      etapas: [],
+      etapas: [
+        {
+          setorId: setorCorteId,
+          nome: 'Corte Ponte',
+          ordem: 1,
+          obrigatorio: true,
+          tipoExecucao: 'SEQUENCIAL',
+          bipagemApenasSaida: false,
+        },
+        {
+          setorId: setorCosturaId,
+          nome: 'Costura',
+          ordem: 2,
+          obrigatorio: true,
+          tipoExecucao: 'SEQUENCIAL',
+          bipagemApenasSaida: false,
+        },
+        {
+          setorId: 'setor-pendente',
+          nome: 'Montagem',
+          ordem: 3,
+          obrigatorio: true,
+          tipoExecucao: 'SEQUENCIAL',
+          bipagemApenasSaida: false,
+        },
+      ],
       fromSnapshot: true,
     });
     vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);

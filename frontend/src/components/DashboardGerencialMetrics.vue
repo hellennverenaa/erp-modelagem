@@ -16,6 +16,7 @@ import type {
   FpyInspecaoDetalhe,
   FpySetor,
   GargaloItem,
+  KpiBResumoItem,
   KpiAData,
   KpiCData,
   KpiDData,
@@ -29,6 +30,8 @@ import type {
 const props = defineProps<{
   kpiA?: KpiAData | null
   kpiB?: GargaloItem[] | null
+  kpiBTotal?: number | null
+  kpiBResumo?: KpiBResumoItem[] | null
   kpiC?: KpiCData | null
   kpiD?: KpiDData | null
   formatHour?: (value: number | null | undefined) => string
@@ -177,6 +180,10 @@ const safeKpiB = computed<GargaloItem[]>(() => {
       }
     })
 })
+const safeKpiBTotal = computed(() => Math.max(
+  safeKpiB.value.length,
+  toSafeNonNegative(props.kpiBTotal),
+))
 
 const safeKpiC = computed<KpiCData>(() => {
   const rawFpy = props.kpiC?.fpyGlobal
@@ -478,7 +485,18 @@ function classeBarraGravidade(gravidade: string | null | undefined): string {
 }
 
 const resumoGargalosPorSetorEGravidade = computed(() => {
-  const itens = safeKpiB.value
+  const itens = Array.isArray(props.kpiBResumo)
+    ? props.kpiBResumo
+      .filter((item): item is KpiBResumoItem => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        setorId: item.setorId ?? '',
+        setor: item.setor || 'N/A',
+        plantaId: item.plantaId ?? '',
+        planta: item.planta || 'N/A',
+        gravidade: item.gravidade || 'BAIXA',
+        quantidade: toSafeNonNegative(item.quantidade),
+      }))
+    : safeKpiB.value.map((item) => ({ ...item, quantidade: 1 }))
   if (itens.length === 0) return []
 
   const maiorGravidadePorSetor = new Map<string, string>()
@@ -504,7 +522,7 @@ const resumoGargalosPorSetorEGravidade = computed(() => {
     const chave = `${chaveSetor}|${gravidade}`
     const atual = agrupados.get(chave)
 
-    if (atual) atual.quantidade += 1
+    if (atual) atual.quantidade += item.quantidade
     else {
       agrupados.set(chave, {
         setorId: item.setorId,
@@ -512,7 +530,7 @@ const resumoGargalosPorSetorEGravidade = computed(() => {
         planta,
         gravidade,
         maiorGravidadeSetor: maiorGravidadePorSetor.get(chaveSetor) || gravidade,
-        quantidade: 1
+        quantidade: item.quantidade
       })
     }
   })
@@ -858,17 +876,20 @@ function classeGravidade(gravidade: string | null | undefined) {
           <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Saúde Operacional</h2>
         </div>
         <span class="num-exec rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-          {{ safeKpiB.length }} {{ safeKpiB.length === 1 ? 'ativa' : 'ativas' }}
+          {{ safeKpiBTotal }} {{ safeKpiBTotal === 1 ? 'ativa' : 'ativas' }}
         </span>
       </header>
 
       <div class="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:p-5 sm:pt-3.5">
-        <p v-if="safeKpiB.length === 0" class="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
+        <p v-if="safeKpiBTotal === 0" class="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800">
           <Check :size="14" class="shrink-0" aria-hidden="true" />
           Nenhuma ocorrência aberta no período e escopo selecionados.
         </p>
 
         <template v-else>
+          <p v-if="safeKpiB.length < safeKpiBTotal" class="text-[11px] text-slate-500">
+            Exibindo as {{ safeKpiB.length }} ocorrências mais recentes.
+          </p>
           <!-- Barras compactas de gravidade por setor -->
           <div class="shrink-0 space-y-2 border-b border-slate-100 pb-3">
             <div
@@ -889,7 +910,7 @@ function classeGravidade(gravidade: string | null | undefined) {
                 <div
                   class="h-full rounded-full transition-all duration-300"
                   :class="classeBarraGravidade(grupo.maiorGravidadeSetor)"
-                  :style="{ width: (grupo.quantidade / Math.max(1, safeKpiB.length) * 100) + '%' }"
+                  :style="{ width: (grupo.quantidade / Math.max(1, safeKpiBTotal) * 100) + '%' }"
                 ></div>
               </div>
             </div>

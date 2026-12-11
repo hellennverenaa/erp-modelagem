@@ -43,12 +43,14 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
       limit: vi.fn().mockReturnThis(),
       groupBy: vi.fn().mockReturnThis(),
       addGroupBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),
       getRawMany: vi.fn().mockResolvedValue([]),
     };
+    emptyQb.clone = vi.fn(() => emptyQb);
 
     vi.mocked(AppDataSource.getRepository).mockImplementation(
       () => ({ createQueryBuilder: () => emptyQb, find: vi.fn().mockResolvedValue([]) }) as any,
@@ -131,6 +133,7 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([
         {
           id: 'oc-1',
@@ -156,6 +159,24 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
         },
       ]),
     };
+    const mockOcorrenciaResumoQB: any = {
+      select: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      groupBy: vi.fn().mockReturnThis(),
+      addGroupBy: vi.fn().mockReturnThis(),
+      getRawMany: vi.fn().mockResolvedValue([
+        {
+          setorId: 'set-1',
+          setor: 'Costura',
+          plantaId: 'planta-1',
+          planta: 'Planta Itabuna',
+          gravidade: 'ALTA',
+          quantidade: '1',
+        },
+      ]),
+    };
+    mockOcorrenciaQB.clone = vi.fn(() => mockOcorrenciaResumoQB);
 
     const mockInspecaoQB: any = {
       leftJoin: vi.fn().mockReturnThis(),
@@ -260,6 +281,8 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
 
     await controller.getKpis(req, res);
 
+    expect(mockOcorrenciaQB.take).toHaveBeenCalledWith(200);
+
     const [sqlExecutado, paramsExecutados] = vi.mocked(AppDataSource.query).mock.calls[0];
     expect(String(sqlExecutado)).toContain('COUNT(DISTINCT id)::int AS total_ordens_ativas');
     expect(String(sqlExecutado)).toContain('WHEN o.permitir_avanco_parcial THEN');
@@ -314,6 +337,14 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
             anexos: ['/uploads/foto1.jpg'],
           }),
         ]),
+        kpiBTotal: 1,
+        kpiBResumo: [
+          expect.objectContaining({
+            setorId: 'set-1',
+            gravidade: 'ALTA',
+            quantidade: 1,
+          }),
+        ],
         kpiC: expect.objectContaining({
           totalInspecoes: 100,
           fpyGlobal: 92,
@@ -379,12 +410,14 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
+      take: vi.fn().mockReturnThis(),
       limit: vi.fn().mockReturnThis(),
       groupBy: vi.fn().mockReturnThis(),
       addGroupBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),
       getRawMany: vi.fn().mockResolvedValue([]),
     };
+    emptyQb.clone = vi.fn().mockReturnThis();
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === Planta) return { findOneBy: vi.fn().mockResolvedValue({ id: plantaId }) } as any;

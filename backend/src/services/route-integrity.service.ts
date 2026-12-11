@@ -609,15 +609,19 @@ export async function setorPertenceARotaOuCorte(
   setorId: string,
   etapas: EffectiveRouteEtapa[],
   pecasCarregadas?: Peca[],
+  setorCarregado?: Pick<Setor, 'id' | 'plantaId' | 'tipoOpcaoId'> | null,
+  tiposSetorCorteCarregados?: string[],
 ): Promise<boolean> {
   if (etapas.some((etapa) => etapa.setorId === setorId)) {
     return true;
   }
 
-  const setor = await manager.getRepository(Setor).findOne({
-    where: { id: setorId },
-    select: { id: true, plantaId: true, tipoOpcaoId: true },
-  });
+  const setor = setorCarregado !== undefined
+    ? setorCarregado
+    : await manager.getRepository(Setor).findOne({
+        where: { id: setorId },
+        select: { id: true, plantaId: true, tipoOpcaoId: true },
+      });
   if (!setor || setor.plantaId !== ordem.plantaId) {
     return false;
   }
@@ -629,6 +633,6 @@ export async function setorPertenceARotaOuCorte(
     return false;
   }
 
-  const tiposSetorCorteIds = await getTipoSetorIdsCorteDaOrdem(manager, ordem, pecas);
+  const tiposSetorCorteIds = tiposSetorCorteCarregados ?? await getTipoSetorIdsCorteDaOrdem(manager, ordem, pecas);
   return tiposSetorCorteIds.includes(setor.tipoOpcaoId);
 }

@@ -134,12 +134,21 @@ export class DashboardKpiService {
     const escopo = await this.resolverEscopoPlantas(user, filtros.plantaId);
     await this.validarSetorNoEscopo(filtros.setorId, escopo);
 
-    const kpiA = await this.calcularKpiA(escopo, filtros);
-    const kpiB = await this.calcularKpiB(escopo, filtros);
-    const kpiC = await this.calcularKpiC(escopo, filtros);
-    const kpiD = await this.calcularKpiD(escopo, filtros);
+    const [kpiA, kpiBResultado, kpiC, kpiD] = await Promise.all([
+      this.calcularKpiA(escopo, filtros),
+      this.calcularKpiB(escopo, filtros),
+      this.calcularKpiC(escopo, filtros),
+      this.calcularKpiD(escopo, filtros),
+    ]);
 
-    return { kpiA, kpiB, kpiC, kpiD };
+    return {
+      kpiA,
+      kpiB: kpiBResultado.itens,
+      kpiC,
+      kpiD,
+      kpiBTotal: kpiBResultado.total,
+      kpiBResumo: kpiBResultado.resumo,
+    };
   }
 
   private async calcularKpiA(escopo: EscopoPlantasDashboard, filtros: FiltrosDashboardInput) {
@@ -405,7 +414,37 @@ export class DashboardKpiService {
     if (filtros.setorId) queryOcorrencias.andWhere('oc.setorId = :setorId', { setorId: filtros.setorId });
     aplicarFiltroPeriodo(queryOcorrencias, 'oc.dataOcorrencia', filtros);
 
-    const ocorrencias = await queryOcorrencias.getMany();
+    const queryResumo = queryOcorrencias.clone().orderBy();
+    const resumoPromise = queryResumo
+      .select('"oc"."setor_id"', 'setorId')
+      .addSelect('COALESCE("setor"."nome", \'N/A\')', 'setor')
+      .addSelect(
+        'COALESCE("ordem"."planta_id"::text, "setor"."planta_id"::text, \'PLANTA_DESCONHECIDA\')',
+        'plantaId',
+      )
+      .addSelect('COALESCE("plantaOrdem"."nome", "plantaSetor"."nome", \'N/A\')', 'planta')
+      .addSelect('"oc"."gravidade"', 'gravidade')
+      .addSelect('COUNT(*)::int', 'quantidade')
+      .groupBy('"oc"."setor_id"')
+      .addGroupBy('"setor"."nome"')
+      .addGroupBy('"ordem"."planta_id"')
+      .addGroupBy('"setor"."planta_id"')
+      .addGroupBy('"plantaOrdem"."nome"')
+      .addGroupBy('"plantaSetor"."nome"')
+      .addGroupBy('"oc"."gravidade"')
+      .getRawMany<{
+        setorId: string | null;
+        setor: string | null;
+        plantaId: string | null;
+        planta: string | null;
+        gravidade: string;
+        quantidade: number | string;
+      }>();
+    const [ocorrencias, resumoRows] = await Promise.all([
+      queryOcorrencias.take(200).getMany(),
+      resumoPromise,
+    ]);
+
     const gravityOrder: Record<string, number> = { CRITICA: 1, ALTA: 2, MEDIA: 3, BAIXA: 4 };
     ocorrencias.sort((a, b) => {
       const diff = (gravityOrder[a.gravidade] ?? 99) - (gravityOrder[b.gravidade] ?? 99);
@@ -419,8 +458,15 @@ export class DashboardKpiService {
         })
       : [];
 
-    return ocorrencias.map((ocorrencia) => {
-      const anexosOcorrencia = anexos.filter((anexo) => anexo.entidadeId === ocorrencia.id);
+    const anexosPorOcorrencia = new Map<string, Anexo[]>();
+    for (const anexo of anexos) {
+      const anexosDaOcorrencia = anexosPorOcorrencia.get(anexo.entidadeId) ?? [];
+      anexosDaOcorrencia.push(anexo);
+      anexosPorOcorrencia.set(anexo.entidadeId, anexosDaOcorrencia);
+    }
+
+    const itens = ocorrencias.map((ocorrencia) => {
+      const anexosOcorrencia = anexosPorOcorrencia.get(ocorrencia.id) ?? [];
       const fotosOcorrencia = anexosOcorrencia.map((anexo) => anexo.caminhoArquivo);
       const setorNome = ocorrencia.setor?.nome ?? 'N/A';
       const responsavelNome = ocorrencia.reportadoPor?.nomeCompleto ?? 'N/A';
@@ -452,6 +498,21 @@ export class DashboardKpiService {
         anexos: fotosOcorrencia,
       };
     });
+
+    const resumo = resumoRows.map((row) => ({
+      setorId: row.setorId,
+      setor: row.setor ?? 'N/A',
+      plantaId: row.plantaId === 'PLANTA_DESCONHECIDA' ? null : row.plantaId,
+      planta: row.planta ?? 'N/A',
+      gravidade: row.gravidade,
+      quantidade: Number(row.quantidade ?? 0),
+    }));
+
+    return {
+      itens,
+      total: resumo.reduce((acumulado, row) => acumulado + row.quantidade, 0),
+      resumo,
+    };
   }
 
   private async calcularKpiC(escopo: EscopoPlantasDashboard, filtros: FiltrosDashboardInput) {

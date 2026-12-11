@@ -22,6 +22,10 @@ import {
 } from '../services/route-integrity.service';
 import { TrackingDomainError, trackingStateMachine } from '../services/tracking-state-machine.service';
 import { Setor } from '../entities/Setor';
+import {
+  getSetorCorteOpcaoIdsDaOrdem,
+  mapearSubsetoresParaTiposDeSetorEmLote,
+} from '../services/ordem-pecas.service';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
@@ -871,7 +875,7 @@ export class InspecoesController {
 
       const setoresAtivos = await AppDataSource.getRepository(Setor).find({
         where: { id: In(setorIdsUnicos), ativo: true },
-        select: { id: true, nome: true, plantaId: true },
+        select: { id: true, nome: true, plantaId: true, tipoOpcaoId: true },
       });
       if (setoresAtivos.length !== setorIdsUnicos.length) {
         return res.status(409).json({
@@ -880,6 +884,7 @@ export class InspecoesController {
         });
       }
       const nomePorSetor = new Map(setoresAtivos.map((s) => [s.id, s.nome]));
+      const setorPorId = new Map(setoresAtivos.map((setor) => [setor.id, setor]));
 
       let transicaoFinalBatch: {
         ordemId: string;
@@ -925,8 +930,37 @@ export class InspecoesController {
           throw error;
         }
 
+        const etapasRotaIds = new Set(etapasRota.map((etapa) => etapa.setorId));
+        const exigeValidacaoDeCorte = setorIdsUnicos.some((setorId) => !etapasRotaIds.has(setorId));
+        let pecasDaOrdem: Peca[] = [];
+        let tiposSetorCorteIds: string[] = [];
+
+        if (exigeValidacaoDeCorte) {
+          pecasDaOrdem = await transactionalEntityManager.getRepository(Peca).find({
+            where: { modeloId: ordem.modeloId, plantaId: ordem.plantaId },
+            select: { id: true, setorCorteOpcaoId: true },
+          });
+
+          const subsetorOpcaoIds = getSetorCorteOpcaoIdsDaOrdem(ordem, pecasDaOrdem);
+          if (subsetorOpcaoIds.length > 0) {
+            const tipoSetorPorSubsetor = await mapearSubsetoresParaTiposDeSetorEmLote(
+              transactionalEntityManager,
+              subsetorOpcaoIds,
+            );
+            tiposSetorCorteIds = [...new Set(tipoSetorPorSubsetor.values())];
+          }
+        }
+
         for (const sId of setorIdsUnicos) {
-          if (!await setorPertenceARotaOuCorte(transactionalEntityManager, ordem, sId, etapasRota)) {
+          if (!await setorPertenceARotaOuCorte(
+            transactionalEntityManager,
+            ordem,
+            sId,
+            etapasRota,
+            pecasDaOrdem,
+            setorPorId.get(sId) ?? null,
+            tiposSetorCorteIds,
+          )) {
             throw new TrackingDomainError(
               `O setor ${nomePorSetor.get(sId) || sId} não pertence à rota efetiva desta ordem.`,
               'ROTA_INVALIDA',

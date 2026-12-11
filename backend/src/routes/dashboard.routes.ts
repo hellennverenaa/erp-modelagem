@@ -141,6 +141,14 @@ router.get(
  *                   type: array
  *                   items:
  *                     type: object
+ *                 kpiBTotal:
+ *                   type: integer
+ *                   description: Total real de ocorrências abertas ou em análise no escopo filtrado
+ *                 kpiBResumo:
+ *                   type: array
+ *                   description: Contagens completas por setor e gravidade; kpiB contém até 200 detalhes recentes
+ *                   items:
+ *                     type: object
  *                 kpiC:
  *                   type: object
  *                   properties:

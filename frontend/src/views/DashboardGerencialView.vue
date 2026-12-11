@@ -10,7 +10,7 @@ import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
 import DashboardDetailModal from '../components/DashboardDetailModal.vue'
-import type { DashboardDetailModalPayload, DashboardFilterOptions, FpyInspecaoDetalhe, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, LeadTimeLoteDetalhe, RetrabalhoCasoDetalhe, RetrabalhoSetor, WipOrdemItem } from '../types/dashboardGerencial'
+import type { DashboardDetailModalPayload, DashboardFilterOptions, FpyInspecaoDetalhe, FpySetor, GargaloItem, KpiAData, KpiBResumoItem, KpiCData, KpiDData, LeadTimeLoteDetalhe, RetrabalhoCasoDetalhe, RetrabalhoSetor, WipOrdemItem } from '../types/dashboardGerencial'
 import {
   Image as ImageIcon,
   X,
@@ -67,6 +67,8 @@ const kpiA = ref<KpiAData>({
 })
 
 const kpiB = ref<GargaloItem[]>([])
+const kpiBTotal = ref(0)
+const kpiBResumo = ref<KpiBResumoItem[] | null>(null)
 
 const kpiC = ref<KpiCData>({
   fpyGlobal: null,
@@ -267,6 +269,17 @@ async function fetchKpis() {
       fotos: b.fotos ?? [],
       anexos: b.anexos ?? b.fotos ?? []
     }))
+    kpiBTotal.value = Math.max(kpiB.value.length, Number(raw.kpiBTotal ?? kpiB.value.length) || 0)
+    kpiBResumo.value = Array.isArray(raw.kpiBResumo)
+      ? raw.kpiBResumo.map((item: any): KpiBResumoItem => ({
+          setorId: item.setorId ?? null,
+          setor: item.setor ?? 'N/A',
+          plantaId: item.plantaId ?? null,
+          planta: item.planta ?? 'N/A',
+          gravidade: item.gravidade ?? 'BAIXA',
+          quantidade: Number(item.quantidade) || 0
+        }))
+      : null
 
     kpiC.value = {
       fpyGlobal: raw.kpiC?.fpyGlobal ?? null,
@@ -733,6 +746,8 @@ onUnmounted(() => {
         v-else-if="hasSuccessfulFetch"
         :kpi-a="kpiA"
         :kpi-b="kpiB"
+        :kpi-b-total="kpiBTotal"
+        :kpi-b-resumo="kpiBResumo"
         :kpi-c="kpiC"
         :kpi-d="kpiD"
         :format-hour="formatHour"
