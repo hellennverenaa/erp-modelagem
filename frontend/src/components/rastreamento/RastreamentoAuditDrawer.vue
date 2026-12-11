@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AuthenticatedImage from '../common/AuthenticatedImage.vue'
 import { Cpu, Image as ImageIcon, User, X } from '@lucide/vue'
 import {
   formatEstacao,
@@ -140,7 +141,7 @@ const emit = defineEmits<{
                   <ImageIcon :size="12" /> Evidências Técnicas:
                 </span>
                 <div class="flex flex-wrap gap-2">
-                  <img
+                  <AuthenticatedImage
                     v-for="anx in oc.anexos"
                     :key="anx.id"
                     :src="anx.url"

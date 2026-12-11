@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { isRedisReady } from '../config/redis';
+import { getRedisClient, isRedisReady } from '../config/redis';
 import { cacheService } from '../services/cache.service';
 import { logger } from '../config/logger';
 
@@ -39,6 +39,22 @@ function pruneMemoryStore(now: number): void {
     const oldestKey = memoryStore.keys().next().value;
     if (oldestKey) memoryStore.delete(oldestKey);
   }
+}
+
+async function claimRecord(cacheKey: string, ttlSeconds: number): Promise<boolean> {
+  const record: IdempotencyRecord = { status: 'IN_PROGRESS', createdAt: Date.now() };
+  if (isRedisReady()) {
+    const client = getRedisClient();
+    if (!client) throw new Error('Redis indisponível');
+    return await client.set(`erp:${cacheKey}`, JSON.stringify(record), 'EX', ttlSeconds, 'NX') === 'OK';
+  }
+  // Sem await entre a consulta e a reserva no fallback local.
+  const now = Date.now();
+  const entry = memoryStore.get(cacheKey);
+  if (entry && entry.expiresAt > now) return false;
+  pruneMemoryStore(now);
+  memoryStore.set(cacheKey, { record, expiresAt: now + ttlSeconds * 1000 });
+  return true;
 }
 
 async function readRecord(cacheKey: string): Promise<IdempotencyRecord | null> {
@@ -116,9 +132,10 @@ export function idempotencyMiddleware(options: IdempotencyOptions = {}) {
     const cacheKey = `idempotency:${plantaScope}:${userId}:${req.method}:${routePath}:${rawKey}`;
 
     try {
-      const existing = await readRecord(cacheKey);
-      if (existing) {
-        if (existing.status === 'IN_PROGRESS') {
+      const claimed = await claimRecord(cacheKey, inProgressTtlSeconds);
+      if (!claimed) {
+        const existing = await readRecord(cacheKey);
+        if (!existing || existing.status === 'IN_PROGRESS') {
           res.status(409).json({
             error: 'Requisição com esta Idempotency-Key já está em processamento.',
             code: 'IDEMPOTENCY_IN_PROGRESS',
@@ -129,11 +146,9 @@ export function idempotencyMiddleware(options: IdempotencyOptions = {}) {
         res.status(existing.statusCode).json(existing.body);
         return;
       }
-
-      await writeRecord(cacheKey, { status: 'IN_PROGRESS', createdAt: Date.now() }, inProgressTtlSeconds);
     } catch (err: any) {
-      logger.warn({ err: err?.message, cacheKey }, '[Idempotency] Falha ao consultar chave; prosseguindo sem bloqueio.');
-      next();
+      logger.warn({ err: err?.message, cacheKey }, '[Idempotency] Falha ao reservar chave.');
+      res.status(503).json({ error: 'Idempotência temporariamente indisponível.', code: 'IDEMPOTENCY_UNAVAILABLE' });
       return;
     }
 

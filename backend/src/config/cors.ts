@@ -32,7 +32,7 @@ export const corsOptions: CorsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Cache-Control', 'X-Requested-With', 'X-Planta-Id', 'X-Dass-Unit'],
+  allowedHeaders: ['Idempotency-Key', 'Content-Type', 'Authorization', 'Accept', 'Cache-Control', 'X-Requested-With', 'X-Planta-Id', 'X-Dass-Unit'],
   exposedHeaders: ['X-Total-Count', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
   maxAge: 86400, // Preflight cache: 24h
 };

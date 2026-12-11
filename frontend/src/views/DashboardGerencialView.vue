@@ -2,7 +2,8 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
-import api, { getApiOrigin } from '../api/axios'
+import api from '../api/axios'
+import AuthenticatedImage from '../components/common/AuthenticatedImage.vue'
 import { getProductionSocket, subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 import PageHeader from '../components/ui/PageHeader.vue'
@@ -407,13 +408,6 @@ function scheduleWsRefresh() {
 // ==========================================
 // GALERIA DE FOTOS (PRESERVADA 100%)
 // ==========================================
-function getFotoUrl(path: string) {
-  if (!path) return ''
-  if (path.startsWith('http')) return path
-  const base = getApiOrigin()
-  return `${base}/${path.replace(/^\//, '')}`
-}
-
 async function abrirGaleria(fotos: string[]) {
   if (!fotos?.length) return
   lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -799,8 +793,8 @@ onUnmounted(() => {
 
             <!-- Área Central da Foto -->
             <div class="relative bg-slate-100/80 flex items-center justify-center min-h-[340px] max-h-[62vh] select-none overflow-hidden p-4">
-              <img
-                :src="getFotoUrl(modalGaleriaFotos[fotoIndexAtiva])"
+              <AuthenticatedImage
+                :src="modalGaleriaFotos[fotoIndexAtiva] || ''"
                 alt="Foto do desvio de qualidade"
                 class="max-w-full max-h-[58vh] object-contain block rounded-xl border border-slate-200/80 bg-white transition-opacity duration-200 shadow-sm"
               />
@@ -838,7 +832,7 @@ onUnmounted(() => {
                 :aria-current="fotoIndexAtiva === i ? 'true' : undefined"
                 @click="fotoIndexAtiva = i"
               >
-                <img :src="getFotoUrl(foto)" :alt="`Miniatura da foto ${i + 1}`" class="w-full h-full object-cover" />
+                <AuthenticatedImage :src="foto" :alt="`Miniatura da foto ${i + 1}`" class="w-full h-full object-cover" />
               </button>
             </div>
 

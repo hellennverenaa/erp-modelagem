@@ -41,8 +41,8 @@ API REST para rastreamento de testes de produção calçadista.
         description: 'Desenvolvimento',
       },
       {
-        url: 'http://10.100.1.43:3001',
-        description: 'Homologação',
+        url: process.env.SWAGGER_SERVER_URL || '/',
+        description: 'Servidor configurado',
       },
     ],
     components: {

@@ -4,9 +4,12 @@ import { logger } from './logger';
 const isTest = process.env.NODE_ENV === 'test';
 const isRedisExplicitlyDisabled = process.env.REDIS_ENABLED === 'false';
 
-const redisHost = process.env.REDIS_HOST || '172.18.0.2';
+const redisHost = process.env.REDIS_HOST?.trim() || '127.0.0.1';
+if (process.env.NODE_ENV === 'production' && !isRedisExplicitlyDisabled && !process.env.REDIS_HOST?.trim()) {
+  throw new Error('REDIS_HOST é obrigatório em produção; use REDIS_ENABLED=false para desativar explicitamente.');
+}
 const redisPort = Number(process.env.REDIS_PORT) || 6379;
-const redisPassword = process.env.REDIS_PASSWORD || 'erp_redis_secret';
+const redisPassword = process.env.REDIS_PASSWORD;
 
 let redisInstance: Redis | null = null;
 let isConnected = false;
