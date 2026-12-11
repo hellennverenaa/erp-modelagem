@@ -37,7 +37,7 @@ export async function serveAuthenticatedUpload(req: Request, res: Response, next
     }
     const filename = req.path.slice(1);
     const decoded = decodeURIComponent(filename);
-    if (!decoded || decoded !== path.basename(decoded) || /[\\/\x00]/.test(decoded) || decoded === '.' || decoded === '..') {
+    if (!decoded || decoded !== path.basename(decoded) || /[\\/]/.test(decoded) || decoded.includes('\0') || decoded === '.' || decoded === '..') {
       res.sendStatus(400);
       return;
     }

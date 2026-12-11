@@ -19,7 +19,7 @@ watch(() => props.src, async (src, _previous, onCleanup) => {
     const match = pathname.match(/(?:^|\/)uploads\/([^/]+)$/)
     if (!match?.[1]) return
     const filename = decodeURIComponent(match[1])
-    if (/[\\/\x00]/.test(filename) || filename === '.' || filename === '..') return
+    if (/[\\/]/.test(filename) || filename.includes('\0') || filename === '.' || filename === '..') return
     const { data } = await api.get<Blob>(`uploads/${encodeURIComponent(filename)}`, {
       responseType: 'blob', signal: controller.signal,
     })
