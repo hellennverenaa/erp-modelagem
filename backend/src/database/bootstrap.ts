@@ -124,54 +124,59 @@ async function ensureConfigCategoriasEOpcoes(manager: EntityManager): Promise<vo
     );
   }
 
-  const opcoesSetorExistentes = await opcaoRepo.find({ where: { categoriaId: catSetorTipo.id } });
-  const setorOpcaoPorValor = new Map(
-    opcoesSetorExistentes.map((op) => [op.valor.trim().toUpperCase(), op]),
-  );
+  const plantas = await manager.getRepository(Planta).find();
+  for (const planta of plantas) {
+    const opcoesSetorExistentes = await opcaoRepo.find({ where: { plantaId: planta.id, categoriaId: catSetorTipo.id } });
+    const setorOpcaoPorValor = new Map(
+      opcoesSetorExistentes.map((op) => [op.valor.trim().toUpperCase(), op]),
+    );
 
-  const novasOpcoesSetor: ConfigOpcao[] = [];
-  for (const cfg of SETORES_OPERACIONAIS_PADRAO) {
-    const key = cfg.tipo.toUpperCase();
-    if (!setorOpcaoPorValor.has(key)) {
-      novasOpcoesSetor.push(
-        opcaoRepo.create({
-          categoriaId: catSetorTipo.id,
-          valor: cfg.tipo,
-          label: cfg.nome,
-          ordem: cfg.ordem,
-          ativo: true,
-        }),
-      );
+    const novasOpcoesSetor: ConfigOpcao[] = [];
+    for (const cfg of SETORES_OPERACIONAIS_PADRAO) {
+      const key = cfg.tipo.toUpperCase();
+      if (!setorOpcaoPorValor.has(key)) {
+        novasOpcoesSetor.push(
+          opcaoRepo.create({
+            plantaId: planta.id,
+            categoriaId: catSetorTipo.id,
+            valor: cfg.tipo,
+            label: cfg.nome,
+            ordem: cfg.ordem,
+            ativo: true,
+          }),
+        );
+      }
     }
-  }
-  if (novasOpcoesSetor.length > 0) {
-    await opcaoRepo.save(novasOpcoesSetor);
-  }
-
-  const opcoesCorteExistentes = await opcaoRepo.find({
-    where: { categoriaId: catSubsetorCorte.id },
-  });
-  const corteOpcaoPorValor = new Map(
-    opcoesCorteExistentes.map((op) => [op.valor.trim().toLowerCase(), op]),
-  );
-
-  const novasOpcoesCorte: ConfigOpcao[] = [];
-  for (let i = 0; i < SUBSETORES_CORTE_PADRAO.length; i++) {
-    const valor = SUBSETORES_CORTE_PADRAO[i];
-    if (!corteOpcaoPorValor.has(valor.toLowerCase())) {
-      novasOpcoesCorte.push(
-        opcaoRepo.create({
-          categoriaId: catSubsetorCorte.id,
-          valor,
-          label: valor,
-          ordem: i + 1,
-          ativo: true,
-        }),
-      );
+    if (novasOpcoesSetor.length > 0) {
+      await opcaoRepo.save(novasOpcoesSetor);
     }
-  }
-  if (novasOpcoesCorte.length > 0) {
-    await opcaoRepo.save(novasOpcoesCorte);
+
+    const opcoesCorteExistentes = await opcaoRepo.find({
+      where: { plantaId: planta.id, categoriaId: catSubsetorCorte.id },
+    });
+    const corteOpcaoPorValor = new Map(
+      opcoesCorteExistentes.map((op) => [op.valor.trim().toLowerCase(), op]),
+    );
+
+    const novasOpcoesCorte: ConfigOpcao[] = [];
+    for (let i = 0; i < SUBSETORES_CORTE_PADRAO.length; i++) {
+      const valor = SUBSETORES_CORTE_PADRAO[i];
+      if (!corteOpcaoPorValor.has(valor.toLowerCase())) {
+        novasOpcoesCorte.push(
+          opcaoRepo.create({
+            plantaId: planta.id,
+            categoriaId: catSubsetorCorte.id,
+            valor,
+            label: valor,
+            ordem: i + 1,
+            ativo: true,
+          }),
+        );
+      }
+    }
+    if (novasOpcoesCorte.length > 0) {
+      await opcaoRepo.save(novasOpcoesCorte);
+    }
   }
 }
 
@@ -384,7 +389,7 @@ async function ensureConditionalSectors(manager: EntityManager): Promise<void> {
 
 /**
  * Executa o provisionamento idempotente e seguro para produção:
- * 1) Categorias/opções base e upsert das 6 unidades oficiais
+ * 1) Upsert das 6 unidades oficiais, categorias globais e opções por planta
  * 2) Setores operacionais com SLA padrão de 24h (1440 min)
  * 3) Carga/sincronização das 969 peças do catálogo técnico
  * 4) Sincronização do catálogo RBAC e configurações padrão do sistema
@@ -393,8 +398,15 @@ export async function runBootstrap(dataSource: DataSource = AppDataSource): Prom
   logger.info('[Bootstrap] Iniciando provisionamento idempotente de produção...');
 
   const summary = await dataSource.transaction(async (manager) => {
-    await ensureConfigCategoriasEOpcoes(manager);
     const unidades = await upsertUnidadesOficiais(manager);
+    await ensureConfigCategoriasEOpcoes(manager);
+    for (const nome of ['ADMIN', 'GESTOR', 'MODELAGEM', 'QUALIDADE', 'OPERADOR']) {
+      await manager.query(
+        `INSERT INTO "${getSchemaName(manager)}"."perfis" ("nome", "ativo")
+         VALUES ($1, TRUE) ON CONFLICT ("nome") DO NOTHING`,
+        [nome],
+      );
+    }
     await garantirSetoresOperacionaisPlantas(manager, undefined, { incluirInativas: true });
     await ensureConditionalSectors(manager);
     const pecas = await syncCatalogoPecas(manager);

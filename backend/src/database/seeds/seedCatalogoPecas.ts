@@ -3,6 +3,7 @@ import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { logger } from '../../config/logger';
 import * as fs from 'fs';
 import * as path from 'path';
+import { parseCsv } from '../importCatalogoPecas';
 
 export interface ParsedCatalogoPecaRow {
   numero: string;
@@ -18,94 +19,23 @@ export interface SyncCatalogoPecasResult {
   inalterados: number;
 }
 
-/**
- * Resolve o caminho canônico da fixture de peças, com fallback para docs/Dados.csv.
- */
+/** Resolve exclusivamente a fixture canônica, inclusive na distribuição compilada. */
 export function resolveCatalogoPecasCsvPath(): string {
-  const candidates = [
-    path.resolve(__dirname, 'fixtures', 'catalogo-pecas.csv'),
-    path.resolve(process.cwd(), 'src', 'database', 'seeds', 'fixtures', 'catalogo-pecas.csv'),
-    path.resolve(__dirname, '..', '..', '..', '..', 'docs', 'Dados.csv'),
-    path.resolve(process.cwd(), '..', 'docs', 'Dados.csv'),
-    path.resolve(process.cwd(), 'docs', 'Dados.csv'),
-    path.resolve(__dirname, 'fixtures', 'Dados.csv'),
-  ];
-
-  const found = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!found) {
-    throw new Error(
-      `Arquivo de catálogo de peças não encontrado. Caminhos verificados: ${candidates.join(', ')}`,
-    );
+  const csvPath = path.resolve(__dirname, 'fixtures', 'Dados.csv');
+  if (!fs.existsSync(csvPath)) {
+    throw new Error(`Arquivo de catálogo de peças não encontrado: ${csvPath}`);
   }
-  return found;
+  return csvPath;
 }
 
-/**
- * Faz o parsing do CSV canônico de peças técnicas sem duplicar números.
- */
 export function parseCatalogoPecasCsv(csvPath: string): ParsedCatalogoPecaRow[] {
-  const fileContent = fs.readFileSync(csvPath, 'utf8').replace(/^\uFEFF/, '');
-  const lines = fileContent.split(/\r?\n/);
-  const rows: ParsedCatalogoPecaRow[] = [];
-  const seenNumbers = new Set<string>();
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i].trim();
-    if (!rawLine) {
-      continue;
-    }
-
-    const delimiter = rawLine.includes(';') ? ';' : ',';
-    const parts = rawLine.split(delimiter).map((p) => p.replace(/^"|"$/g, '').trim());
-
-    // Ignora linha de cabeçalho caso exista
-    if (i === 0 && parts[0]?.toLowerCase() === 'col1') {
-      continue;
-    }
-
-    if (parts.length < 3) {
-      logger.warn({ line: i + 1, rawLine }, 'Ignorando linha por formato insuficiente (< 3 colunas)');
-      continue;
-    }
-
-    const infoVital = parts[2];
-    const matchNumero = infoVital ? infoVital.match(/^(\d+)/) : null;
-    if (!infoVital || !matchNumero || !matchNumero[1]) {
-      logger.warn({ line: i + 1, rawLine }, 'Ignorando linha por falha no Regex de número');
-      continue;
-    }
-
-    const numero = matchNumero[1];
-    if (seenNumbers.has(numero)) {
-      continue;
-    }
-    seenNumbers.add(numero);
-
-    const matchNomeRaw = infoVital.match(/^\d+(.+)$/);
-    const rawTextName = matchNomeRaw ? matchNomeRaw[1].trim() : '';
-
-    let nome = parts[4] && !parts[4].endsWith('_') && parts[4] !== `${numero}_` ? parts[4] : '';
-    if (!nome && rawTextName) {
-      nome = rawTextName;
-    }
-    if (!nome && parts[3] && !parts[3].endsWith('_')) {
-      nome = parts[3];
-    }
-    if (!nome) {
-      nome = `PECA-${numero}`;
-    }
-
-    const codigoOriginal = parts[3] || parts[1] || null;
-
-    rows.push({
-      numero,
-      nome,
-      codigoOriginal,
-      descricao: `Peça Técnica ${numero} - ${nome}`,
-    });
+  const parsed = parseCsv(csvPath);
+  for (const rejected of parsed.rejected) {
+    logger.warn(rejected, '[CatalogoPecas] Linha rejeitada pelo parser do importador');
   }
-
-  return rows;
+  return parsed.rows.map(({ numero, nome, codigoOriginal, descricao }) => ({
+    numero, nome, codigoOriginal, descricao,
+  }));
 }
 
 /**

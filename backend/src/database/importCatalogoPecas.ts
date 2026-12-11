@@ -76,7 +76,7 @@ function detectarDelimitador(headerLine: string): string {
   return (headerLine.match(/;/g) || []).length > (headerLine.match(/,/g) || []).length ? ';' : ',';
 }
 
-function parseCsv(filePath: string): ParsedFile {
+export function parseCsv(filePath: string): ParsedFile {
   const contents = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   const lines = contents.split(/\r?\n/);
   const headerIndex = lines.findIndex((line) => line.trim().length > 0);
@@ -272,7 +272,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  logger.error({ err: error?.message || error }, `[Importador de catálogo] ${error.message || error}`);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    logger.error({ err: error?.message || error }, `[Importador de catálogo] ${error.message || error}`);
+    process.exitCode = 1;
+  });
+}

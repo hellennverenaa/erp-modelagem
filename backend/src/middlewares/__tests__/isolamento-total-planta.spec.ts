@@ -219,17 +219,18 @@ describe('Regressão — Isolamento Total por Unidade (ADMIN_AUTOMACAO SEST -> I
     expect(resRotas.json).toHaveBeenCalledWith([]);
   });
 
-  it('Catálogo de Peças (PecasController.getCatalogoPecas): filtra por Itapipoca e retorna vazio sem vazar peças de SEST', async () => {
+  it('Catálogo de Peças (PecasController.getCatalogoPecas): consulta catálogo global sem filtro de planta', async () => {
     const req = await autenticarAdminNaUnidade(PLANTA_ITAPIPOCA);
     const controller = new PecasController();
     const res = createResponseMock();
 
+    const pecasGlobais = [{ id: 'peca-global', numero: '123', nome: 'Peça global' }];
     const catalogoQb: any = {
       where: vi.fn().mockReturnThis(),
       andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       addOrderBy: vi.fn().mockReturnThis(),
-      getMany: vi.fn().mockResolvedValue([]),
+      getMany: vi.fn().mockResolvedValue(pecasGlobais),
     };
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
@@ -239,10 +240,12 @@ describe('Regressão — Isolamento Total por Unidade (ADMIN_AUTOMACAO SEST -> I
 
     await controller.getCatalogoPecas(req, res);
 
-    expect(catalogoQb.andWhere).toHaveBeenCalledWith('p.plantaId = :plantaId', {
-      plantaId: PLANTA_ITAPIPOCA,
-    });
-    expect(res.json).toHaveBeenCalledWith([]);
+    expect(catalogoQb.getMany).toHaveBeenCalledOnce();
+    expect(catalogoQb.where).toHaveBeenCalledWith('p.ativo = true');
+    for (const mock of [catalogoQb.where, catalogoQb.andWhere]) {
+      expect(mock.mock.calls.some(([sql]: [string]) => /planta/i.test(sql))).toBe(false);
+    }
+    expect(res.json).toHaveBeenCalledWith(pecasGlobais);
   });
 
   it('Marcas (AdminController.getMarcas e getTodasMarcas): filtra por Itapipoca e retorna vazio sem vazar marcas de SEST', async () => {
