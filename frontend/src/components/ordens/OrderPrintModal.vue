@@ -1,5 +1,5 @@
-import { devError } from '../../utils/devLog'
 <script setup lang="ts">
+import { devError } from '../../utils/devLog'
 import { ref, watch } from 'vue'
 import {
   Printer,

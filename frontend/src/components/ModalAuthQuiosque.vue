@@ -1,5 +1,5 @@
-import { devWarn } from '../utils/devLog'
 <script setup lang="ts">
+import { devWarn } from '../utils/devLog'
 import { ref, onMounted, onUnmounted } from 'vue'
 import {
   ShieldAlert,

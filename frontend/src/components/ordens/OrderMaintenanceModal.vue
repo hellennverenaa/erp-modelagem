@@ -1,5 +1,5 @@
-import { devError, devWarn } from '../../utils/devLog'
 <script setup lang="ts">
+import { devError, devWarn } from '../../utils/devLog'
 import { ref, watch } from 'vue'
 import {
   Settings,
