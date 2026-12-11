@@ -35,7 +35,7 @@ export class Checklist {
   }
 
   // Ordem de teste que está sendo checada
-  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

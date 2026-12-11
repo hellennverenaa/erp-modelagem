@@ -61,7 +61,8 @@ export class Usuario {
   @Column({ type: 'varchar', length: 100 })
   cargo: string;
 
-  // Código do crachá para autenticação por aproximação no Modo Quiosque
+  // Código do crachá para autenticação por aproximação no Modo Quiosque.
+  // A busca case-insensitive usa índices funcionais UPPER(...) criados na migration 1792607200000.
   // Suporta leitura agnóstica de hardware (Leitores RFID e Leitores de Código de Barras)
   @Column({ name: 'codigo_crachao', type: 'varchar', length: 50, unique: true, nullable: true })
   codigoCrachao: string | null;

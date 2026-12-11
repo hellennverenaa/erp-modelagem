@@ -17,7 +17,7 @@ export class ValidacaoSetor {
   id: string;
 
   // Ordem de teste que está sendo validada
-  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

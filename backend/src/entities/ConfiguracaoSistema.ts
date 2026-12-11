@@ -21,8 +21,7 @@ export type EscopoConfiguracao = 'global' | 'planta' | 'setor';
 @Entity({ name: 'configuracoes_sistema', schema: 'erp_modelagem' })
 @Index('uq_configuracoes_sistema_planta_chave', ['plantaId', 'chave'], { unique: true })
 @Index('idx_configuracoes_sistema_planta_categoria', ['plantaId', 'categoria', 'ativo'])
-@Index(['categoria', 'ativo'])
-@Index(['escopo', 'escopoId'])
+@Index('idx_configuracoes_sistema_escopo', ['escopo', 'escopoId'])
 export class ConfiguracaoSistema {
   @PrimaryColumn('uuid')
   id: string;
@@ -97,9 +96,9 @@ export class ConfiguracaoSistema {
   @OneToMany(() => ConfiguracaoHistorico, (historico) => historico.configuracao)
   historicos: ConfiguracaoHistorico[];
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 }

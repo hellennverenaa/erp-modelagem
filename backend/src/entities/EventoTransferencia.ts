@@ -22,7 +22,8 @@ export enum DeclaracaoTransferencia {
 
 @Entity({ name: 'eventos_transferencia' })
 @Index('idx_eventos_transferencia_ordem_lote', ['ordemTesteId', 'tipoLote', 'createdAt'])
-@Index('idx_eventos_transferencia_idempotencia', ['chaveIdempotencia'], { unique: true })
+@Index('idx_eventos_transferencia_origem_destino', ['setorOrigemId', 'setorDestinoId'])
+@Index('idx_eventos_transferencia_planta_created_at', ['plantaId', 'createdAt'])
 export class EventoTransferencia {
   @PrimaryColumn('uuid')
   id: string;
@@ -37,7 +38,7 @@ export class EventoTransferencia {
   @Column({ name: 'chave_idempotencia', type: 'varchar', length: 100, unique: true })
   chaveIdempotencia: string;
 
-  @ManyToOne(() => OrdemTeste, (ordem) => ordem.eventosTransferencia, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, (ordem) => ordem.eventosTransferencia, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 
@@ -81,6 +82,6 @@ export class EventoTransferencia {
   @Column({ type: 'text', nullable: true })
   observacao: string | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

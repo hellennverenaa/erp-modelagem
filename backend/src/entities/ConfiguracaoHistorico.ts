@@ -13,7 +13,7 @@ import { ConfiguracaoSistema } from './ConfiguracaoSistema';
 import { Usuario } from './Usuario';
 
 @Entity({ name: 'configuracao_historico', schema: 'erp_modelagem' })
-@Index(['configuracaoId', 'createdAt'])
+@Index('idx_configuracao_historico_config_created', ['configuracaoId', 'createdAt'])
 export class ConfiguracaoHistorico {
   @PrimaryColumn('uuid')
   id: string;
@@ -28,7 +28,7 @@ export class ConfiguracaoHistorico {
   @Column({ name: 'configuracao_id', type: 'uuid' })
   configuracaoId: string;
 
-  @ManyToOne(() => ConfiguracaoSistema, (config) => config.historicos, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => ConfiguracaoSistema, (config) => config.historicos, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'configuracao_id' })
   configuracao: ConfiguracaoSistema;
 
@@ -51,6 +51,6 @@ export class ConfiguracaoHistorico {
   @Column({ type: 'text', nullable: true })
   justificativa: string | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

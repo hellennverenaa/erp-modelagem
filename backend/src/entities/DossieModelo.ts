@@ -25,7 +25,7 @@ export class DossieModelo {
   id: string;
 
   // Relação 1:1 com a Ordem de Teste correspondente (único dossiê por teste)
-  @OneToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })
+  @OneToOne(() => OrdemTeste, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

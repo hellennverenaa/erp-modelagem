@@ -36,7 +36,7 @@ export class Retrabalho {
   divergenciaId: string;
 
   // Ordem de teste correspondente
-  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

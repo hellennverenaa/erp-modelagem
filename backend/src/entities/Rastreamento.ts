@@ -41,7 +41,7 @@ export class Rastreamento {
   }
 
   // Ordem de teste associada
-  @ManyToOne(() => OrdemTeste, (ordemTeste) => ordemTeste.rastreamentos, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, (ordemTeste) => ordemTeste.rastreamentos, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

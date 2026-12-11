@@ -30,7 +30,7 @@ export class Divergencia {
   }
 
   // Ordem de teste afetada
-  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

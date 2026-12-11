@@ -38,7 +38,7 @@ export class EtapaCorte {
   }
 
   // Rastreamento correspondente ao subsetor do corte
-  @ManyToOne(() => Rastreamento, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => Rastreamento, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'rastreamento_id' })
   rastreamento: Rastreamento;
 

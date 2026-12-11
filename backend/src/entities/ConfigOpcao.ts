@@ -13,7 +13,6 @@ import { Planta } from './Planta';
 
 @Entity({ name: 'config_opcoes' })
 @Index('uq_config_opcoes_planta_categoria_valor', ['plantaId', 'categoriaId', 'valor'], { unique: true })
-@Index('idx_config_opcoes_planta_categoria', ['plantaId', 'categoriaId'])
 export class ConfigOpcao {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -26,7 +25,7 @@ export class ConfigOpcao {
   plantaId: string;
 
   // Categoria pai desta opção
-  @ManyToOne(() => ConfigCategoria, (categoria) => categoria.opcoes, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => ConfigCategoria, (categoria) => categoria.opcoes, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'categoria_id' })
   categoria: ConfigCategoria;
 

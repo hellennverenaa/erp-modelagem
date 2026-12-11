@@ -27,7 +27,7 @@ export class AprovacaoFinal {
   id: string;
 
   // Ordem de teste que está sendo decidida
-  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

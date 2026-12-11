@@ -29,7 +29,7 @@ export class Email {
   id: string;
 
   // Ordem de teste associada ao disparo
-  @ManyToOne(() => OrdemTeste, { nullable: true, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, { nullable: true, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste | null;
 

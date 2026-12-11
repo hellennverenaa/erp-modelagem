@@ -19,7 +19,6 @@ import { Setor } from './Setor';
 @Unique('uq_tickets_setor_ordem_setor_tipo_lote', ['ordemTesteId', 'setorId', 'tipoLote'])
 @Unique('uq_tickets_setor_codigo_barras', ['codigoBarras'])
 @Index('idx_tickets_setor_ordem_etapa', ['ordemTesteId', 'ordemEtapa'])
-@Index('idx_tickets_setor_codigo_setor', ['codigoBarras', 'setorId'])
 export class TicketSetor {
   @PrimaryColumn('uuid')
   id: string;
@@ -27,7 +26,7 @@ export class TicketSetor {
   @Column({ name: 'codigo_barras', type: 'varchar', length: 64 })
   codigoBarras: string;
 
-  @ManyToOne(() => OrdemTeste, (ordemTeste) => ordemTeste.ticketsSetor, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => OrdemTeste, (ordemTeste) => ordemTeste.ticketsSetor, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'ordem_teste_id' })
   ordemTeste: OrdemTeste;
 

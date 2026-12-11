@@ -14,7 +14,6 @@ import { Planta } from './Planta';
 
 @Entity({ name: 'transicoes_fluxo' })
 @Index('idx_transicoes_fluxo_planta_origem_destino', ['plantaId', 'statusOrigem', 'statusDestino'])
-@Index('idx_transicoes_origem_destino', ['statusOrigem', 'statusDestino'])
 @Index('idx_transicoes_acao', ['acaoNecessaria'])
 export class TransicaoFluxo {
   @PrimaryColumn('uuid')
@@ -64,9 +63,9 @@ export class TransicaoFluxo {
   @Column({ type: 'int', default: 0 })
   ordem: number;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 }
