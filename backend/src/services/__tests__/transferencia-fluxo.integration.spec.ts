@@ -544,6 +544,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
     const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
       AppDataSource.getRepository(EstacaoTrabalho).create({
+        plantaId: cenario.planta.id,
         setorId: cenario.setor1.id,
         codigo: `EST-INT-${Date.now()}`,
         descricao: 'Estação Teste Integração',
@@ -750,6 +751,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
     const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
       AppDataSource.getRepository(EstacaoTrabalho).create({
+        plantaId: cenario.planta.id,
         setorId: cenario.setor1.id,
         codigo: `EST-REV-${Date.now()}`,
         descricao: 'Estação Reversibilidade',
