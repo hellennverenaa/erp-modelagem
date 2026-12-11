@@ -1,7 +1,9 @@
 import api, {
   clearStoredAuth,
+  getSelectedPlantaId,
   isTransientApiFailure,
   revokeRemoteSession,
+  setSelectedPlantaId,
   storeAccessToken,
 } from './axios'
 import axios from 'axios'
@@ -16,13 +18,29 @@ export interface UsuarioLogado {
   perfilNome?: string | null
   permissoes?: Record<string, boolean>
   podeInterromperSla?: boolean
+  acessoMultiPlanta?: boolean
   setorId?: string | null
   plantaId?: string | null
+  plantaCodigo?: string | null
+  plantaNome?: string | null
 }
 
 const token = ref<string | null>(localStorage.getItem('erp_token'))
 const userRaw = localStorage.getItem('erp_user')
-const user = ref<UsuarioLogado | null>(userRaw ? JSON.parse(userRaw) : null)
+let initialUser: UsuarioLogado | null = null
+if (userRaw) {
+  try {
+    initialUser = JSON.parse(userRaw) as UsuarioLogado
+  } catch {
+    localStorage.removeItem('erp_user')
+    localStorage.removeItem('erp_token')
+    localStorage.removeItem('token')
+    localStorage.removeItem('jwt_token')
+  }
+}
+const user = ref<UsuarioLogado | null>(initialUser)
+const selectedPlantaId = ref<string | null>(getSelectedPlantaId())
+const plantaSwitchVersion = ref(0)
 let retrySessionEndpointAfter = 0
 const sessionValidationIntervalMs = 30_000
 const transientRetryDelayMs = 10_000
@@ -39,20 +57,49 @@ window.addEventListener('erp:auth-session-ended', () => {
   retrySessionEndpointAfter = 0
   token.value = null
   user.value = null
+  selectedPlantaId.value = null
 })
 
-const contasAdminAutomacao = new Set([
-  'hellen.magalhaes',
-  'jose.falcao',
-  'leone.santana',
-])
+window.addEventListener('erp:planta-context-invalid', () => {
+  selectedPlantaId.value = null
+  plantaSwitchVersion.value += 1
+})
 
 const isAdminAutomacao = computed(() => {
   if (!user.value) return false
   const perfil = user.value.perfilNome?.trim().toUpperCase()
-  const usuario = user.value.usuario?.trim().toLowerCase()
-  return perfil === 'ADMIN_AUTOMACAO' && !!usuario && contasAdminAutomacao.has(usuario)
+  return perfil === 'ADMIN_AUTOMACAO'
 })
+
+const isMultiPlanta = computed(() => {
+  if (!user.value) return false
+  if (typeof user.value.acessoMultiPlanta === 'boolean') {
+    return user.value.acessoMultiPlanta && isAdminAutomacao.value
+  }
+  return isAdminAutomacao.value
+})
+
+const plantaAtivaId = computed(() =>
+  isMultiPlanta.value ? selectedPlantaId.value || user.value?.plantaId || null : user.value?.plantaId || null,
+)
+
+function setPlantaAtiva(plantaId: string | null): void {
+  const normalized = plantaId?.trim() || null
+  if (!isMultiPlanta.value) {
+    setSelectedPlantaId(null)
+    selectedPlantaId.value = null
+    return
+  }
+
+  const prev = plantaAtivaId.value
+  setSelectedPlantaId(normalized)
+  selectedPlantaId.value = normalized
+
+  if (plantaAtivaId.value !== prev) {
+    plantaSwitchVersion.value += 1
+    window.dispatchEvent(new CustomEvent('erp:planta-changed', { detail: plantaAtivaId.value }))
+  }
+}
 
 const podeInterromperSla = computed(() =>
   isAdminAutomacao.value || user.value?.podeInterromperSla === true,
@@ -64,9 +111,9 @@ function hasPermission(acao: string): boolean {
   return user.value.permissoes?.[acao] === true
 }
 
-async function refreshCurrentUser(): Promise<void> {
+async function refreshCurrentUser(force = false): Promise<void> {
   if (!token.value) return
-  if (user.value && Date.now() < retrySessionEndpointAfter) return
+  if (!force && user.value && Date.now() < retrySessionEndpointAfter) return
 
   try {
     const { data } = await api.get<UsuarioLogado>('/auth/me')
@@ -95,6 +142,13 @@ function login(newToken: string, userData: UsuarioLogado) {
   user.value = userData
   storeAccessToken(newToken)
   localStorage.setItem('erp_user', JSON.stringify(userData))
+  if (isMultiPlanta.value && userData.plantaId) {
+    setSelectedPlantaId(userData.plantaId)
+    selectedPlantaId.value = userData.plantaId
+  } else {
+    setSelectedPlantaId(null)
+    selectedPlantaId.value = null
+  }
 }
 
 function logout() {
@@ -107,8 +161,13 @@ export const authStore = {
   token,
   user,
   isAdminAutomacao,
+  isMultiPlanta,
+  selectedPlantaId,
+  plantaAtivaId,
+  plantaSwitchVersion,
   podeInterromperSla,
   hasPermission,
+  setPlantaAtiva,
   refreshCurrentUser,
   login,
   logout

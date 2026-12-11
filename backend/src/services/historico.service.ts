@@ -1,6 +1,7 @@
 import { AppDataSource } from '../config/database';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
+import { FORBIDDEN_PLANT_SCOPE_CODE, PlantaScopeError } from '../middlewares/planta-scope';
 
 export type CategoriaHistorico =
   | 'CONFIGURACAO'
@@ -10,7 +11,18 @@ export type CategoriaHistorico =
   | 'OCORRENCIA'
   | 'RETRABALHO'
   | 'CHECKLIST'
-  | 'CORTE_APOIO';
+  | 'CORTE_APOIO'
+  | 'MODELAGEM_ROTAS'
+  | 'RBAC';
+
+export type ModuloHistorico =
+  | 'TODOS'
+  | 'PRODUCAO'
+  | 'MODELAGEM_ROTAS'
+  | 'ORDENS'
+  | 'QUALIDADE'
+  | 'CONFIGURACOES'
+  | 'RBAC';
 
 export interface EscopoHistorico {
   acessoTodasPlantas: boolean;
@@ -24,7 +36,8 @@ export interface FiltrosHistorico {
   dataFim?: string;
   plantaId?: string;
   setorId?: string;
-  categoria?: CategoriaHistorico;
+  categoria?: CategoriaHistorico | ModuloHistorico;
+  modulo?: ModuloHistorico;
   busca?: string;
 }
 
@@ -56,27 +69,65 @@ WITH eventos AS (
   SELECT
     'auditoria:' || auditoria.id::text AS id,
     auditoria.created_at AS data_hora,
-    'CONFIGURACAO'::text AS categoria,
+    CASE
+      WHEN auditoria.acao LIKE 'RBAC\\_%' ESCAPE '\\' OR auditoria.entidade_tipo IN ('perfis', 'perfil_permissoes', 'usuarios') THEN 'RBAC'
+      WHEN auditoria.acao LIKE 'ROTA\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'MODELO\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'PECAS\\_MODELO\\_%' ESCAPE '\\' OR auditoria.acao LIKE 'PECA\\_CATALOGO\\_%' ESCAPE '\\' THEN 'MODELAGEM_ROTAS'
+      WHEN auditoria.acao IN ('VEREDITO_FINAL_REGISTRADO') THEN 'QUALIDADE'
+      WHEN auditoria.acao LIKE 'ORDEM\\_%' ESCAPE '\\' OR auditoria.acao IN ('SLA_ALTERADO', 'PECA_REMANEJADA', 'MODO_FLUXO_ALTERADO') THEN 'ORDEM'
+      ELSE 'CONFIGURACAO'
+    END::text AS categoria,
     auditoria.acao,
-    CASE auditoria.acao
-      WHEN 'MODELO_CRIADO' THEN 'Modelo criado'
-      WHEN 'MODELO_PREVISAO_CORTE_ALTERADA' THEN 'Previsão de corte alterada'
-      WHEN 'PECAS_MODELO_CRIADAS' THEN 'Peças do modelo cadastradas'
-      WHEN 'PECAS_MODELO_ALTERADAS' THEN 'Peças do modelo alteradas'
-      WHEN 'ROTA_CRIADA' THEN 'Rota criada'
-      WHEN 'ROTA_ATUALIZADA' THEN 'Rota atualizada'
-      WHEN 'PECA_CATALOGO_CRIADA' THEN 'Peça adicionada ao catálogo'
-      WHEN 'SLA_ALTERADO' THEN 'SLA da ordem alterado'
-      WHEN 'PECA_REMANEJADA' THEN 'Peça remanejada na ordem'
-      WHEN 'SETOR_REABERTO_FLUXO_PARCIAL' THEN 'Setor reaberto no fluxo parcial'
-      ELSE 'Alteração de configuração registrada'
-    END AS descricao,
+    COALESCE(
+      NULLIF(BTRIM(auditoria.dados_novos->>'descricao'), ''),
+      CASE auditoria.acao
+        WHEN 'MODELO_CRIADO' THEN 'Modelo criado'
+        WHEN 'MODELO_PREVISAO_CORTE_ALTERADA' THEN 'Previsão de corte alterada'
+        WHEN 'MODELO_FICHA_TECNICA_IMPORTADA' THEN 'Ficha técnica importada'
+        WHEN 'PECAS_MODELO_CRIADAS' THEN 'Peças do modelo cadastradas'
+        WHEN 'PECAS_MODELO_ALTERADAS' THEN 'Peças do modelo alteradas'
+        WHEN 'ROTA_CRIADA' THEN 'Rota criada'
+        WHEN 'ROTA_ATUALIZADA' THEN 'Rota atualizada'
+        WHEN 'ROTA_MODELO_ATUALIZADA' THEN 'Rota do modelo atualizada'
+        WHEN 'PECA_CATALOGO_CRIADA' THEN 'Peça adicionada ao catálogo'
+        WHEN 'PECA_CATALOGO_ATUALIZADA' THEN 'Peça do catálogo atualizada'
+        WHEN 'PECA_CATALOGO_INATIVADA' THEN 'Peça do catálogo inativada'
+        WHEN 'SLA_ALTERADO' THEN 'SLA da ordem alterado'
+        WHEN 'PECA_REMANEJADA' THEN 'Peça remanejada na ordem'
+        WHEN 'MODO_FLUXO_ALTERADO' THEN 'Modo de fluxo alterado'
+        WHEN 'SETOR_REABERTO_FLUXO_PARCIAL' THEN 'Setor reaberto no fluxo parcial'
+        WHEN 'ORDEM_LIBERADA_MODELAGEM' THEN 'Ordem liberada pela Modelagem'
+        WHEN 'ORDEM_AGUARDANDO_RESULTADO_FINAL' THEN 'Ordem aguardando avaliação final'
+        WHEN 'VEREDITO_FINAL_REGISTRADO' THEN 'Veredito final registrado'
+        WHEN 'CONCLUSAO_ULTIMA_ETAPA' THEN 'Conclusão da última etapa'
+        WHEN 'TRANSICAO_FLUXO_CRIADA' THEN 'Transição de fluxo criada'
+        WHEN 'TRANSICAO_FLUXO_EXCLUIDA' THEN 'Transição de fluxo excluída'
+        WHEN 'SETOR_ATUALIZADO' THEN 'Setor atualizado'
+        WHEN 'PLANTA_ATUALIZADA' THEN 'Planta atualizada'
+        WHEN 'CONFIGURACAO_SISTEMA_ATUALIZADA' THEN 'Configuração do sistema atualizada'
+        WHEN 'CONFIG_OPCAO_CRIADA' THEN 'Opção de configuração criada'
+        WHEN 'CONFIG_OPCAO_ATUALIZADA' THEN 'Opção de configuração atualizada'
+        WHEN 'CONFIG_OPCAO_INATIVADA' THEN 'Opção de configuração inativada'
+        WHEN 'MARCA_CRIADA' THEN 'Marca cadastrada'
+        WHEN 'MARCA_ATUALIZADA' THEN 'Marca atualizada'
+        WHEN 'MARCA_INATIVADA' THEN 'Marca inativada'
+        WHEN 'MARCA_EXCLUIDA' THEN 'Marca excluída'
+        WHEN 'MARCA_CRIADA_AUTOMATICAMENTE' THEN 'Marca criada automaticamente'
+        WHEN 'MARCA_REATIVADA_AUTOMATICAMENTE' THEN 'Marca reativada automaticamente'
+        WHEN 'RBAC_PERFIL_CRIADO' THEN 'Perfil RBAC criado'
+        WHEN 'RBAC_PERFIL_ATUALIZADO' THEN 'Perfil RBAC atualizado'
+        WHEN 'RBAC_PERFIL_EXCLUIDO' THEN 'Perfil RBAC excluído'
+        WHEN 'RBAC_PERMISSAO_ALTERADA' THEN 'Permissão RBAC alterada'
+        WHEN 'RBAC_USUARIO_ATUALIZADO' THEN 'Perfil/setor de usuário atualizado'
+        WHEN 'RBAC_USUARIO_PAUSA_SLA_ALTERADA' THEN 'Permissão de pausa de SLA alterada'
+        ELSE 'Alteração de configuração registrada'
+      END
+    ) AS descricao,
     auditoria.usuario_id::text AS usuario_id,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario) AS usuario_nome,
     auditoria.planta_id::text AS planta_id,
     planta.nome AS planta_nome,
-    NULL::text AS setor_id,
-    NULL::text AS setor_nome,
+    setor.id::text AS setor_id,
+    setor.nome AS setor_nome,
     ordem.id::text AS ordem_id,
     ordem.codigo_barras AS codigo_ordem,
     auditoria.entidade_tipo,
@@ -88,8 +139,20 @@ WITH eventos AS (
   FROM audit_log auditoria
   LEFT JOIN usuarios usuario ON usuario.id = auditoria.usuario_id
   LEFT JOIN plantas planta ON planta.id = auditoria.planta_id
+  LEFT JOIN setores setor ON auditoria.entidade_tipo = 'setores' AND setor.id = auditoria.entidade_id
   LEFT JOIN ordens_teste ordem
     ON auditoria.entidade_tipo = 'ordens_teste' AND ordem.id = auditoria.entidade_id
+  WHERE auditoria.acao NOT IN (
+    'BIPAGEM_ENTRADA_REGISTRADA',
+    'BIPAGEM_SAIDA_REGISTRADA',
+    'TRANSFERENCIA_REGISTRADA',
+    'CONCLUSAO_ULTIMO_SETOR',
+    'INSPECAO_REGISTRADA',
+    'OCORRENCIA_REGISTRADA',
+    'OCORRENCIA_RESOLVIDA',
+    'RETRABALHO_REGISTRADO',
+    'ORDEM_PCP_CRIADA'
+  )
 
   UNION ALL
 
@@ -256,7 +319,8 @@ WITH eventos AS (
       'tipo', ocorrencia.tipo_ocorrencia,
       'gravidade', ocorrencia.gravidade,
       'descricao', ocorrencia.descricao,
-      'interrompeSla', ocorrencia.interrompe_sla
+      'interrompeSla', ocorrencia.interrompe_sla,
+      'pecasAfetadas', COALESCE(ocorrencia.pecas_afetadas, '[]'::jsonb)
     )),
     NULL::text
   FROM ocorrencias_producao ocorrencia
@@ -706,7 +770,7 @@ WITH eventos AS (
     NULL::jsonb,
     jsonb_strip_nulls(jsonb_build_object(
       'declaracao', evento_tx.declaracao,
-      'tipoLote', evento_tx."tipoLote",
+      'tipoLote', evento_tx.tipo_lote,
       'setorOrigemId', evento_tx.setor_origem_id,
       'setorOrigem', origem.nome,
       'setorDestinoId', evento_tx.setor_destino_id,
@@ -725,6 +789,7 @@ WITH eventos AS (
 
 const rotulosCategorias: Array<{ chave: CategoriaHistorico; nome: string }> = [
   { chave: 'CONFIGURACAO', nome: 'Configuração' },
+  { chave: 'MODELAGEM_ROTAS', nome: 'Modelagem e Rotas' },
   { chave: 'ORDEM', nome: 'Ordem' },
   { chave: 'BIPAGEM', nome: 'Bipagem' },
   { chave: 'QUALIDADE', nome: 'Qualidade' },
@@ -732,9 +797,23 @@ const rotulosCategorias: Array<{ chave: CategoriaHistorico; nome: string }> = [
   { chave: 'RETRABALHO', nome: 'Retrabalho' },
   { chave: 'CHECKLIST', nome: 'Checklist' },
   { chave: 'CORTE_APOIO', nome: 'Corte e Apoio' },
+  { chave: 'RBAC', nome: 'RBAC e Acessos' },
+];
+
+const rotulosModulos: Array<{ chave: ModuloHistorico; nome: string }> = [
+  { chave: 'TODOS', nome: 'Todos os Módulos' },
+  { chave: 'PRODUCAO', nome: 'Produção e Bipagem' },
+  { chave: 'MODELAGEM_ROTAS', nome: 'Modelagem e Rotas' },
+  { chave: 'ORDENS', nome: 'Ordens de Teste' },
+  { chave: 'QUALIDADE', nome: 'Qualidade e Ocorrências' },
+  { chave: 'CONFIGURACOES', nome: 'Configurações do Sistema' },
+  { chave: 'RBAC', nome: 'RBAC e Acessos' },
 ];
 
 export async function buscarOpcoesHistorico(escopo: EscopoHistorico) {
+  if (!escopo.acessoTodasPlantas && !escopo.plantaId) {
+    throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+  }
   const plantaRepository = AppDataSource.getRepository(Planta);
   const setorRepository = AppDataSource.getRepository(Setor);
   const plantas = escopo.plantaId
@@ -753,8 +832,11 @@ export async function buscarOpcoesHistorico(escopo: EscopoHistorico) {
     plantas: plantas.map(({ id, nome, ativo }) => ({ id, nome, ativo })),
     setores: setores.map(({ id, nome, plantaId }) => ({ id, nome, plantaId })),
     categorias: rotulosCategorias,
+    modulos: rotulosModulos,
   };
 }
+
+const MODULOS_FILTER_ONLY = new Set<string>(['TODOS', 'PRODUCAO', 'ORDENS', 'CONFIGURACOES']);
 
 function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   const valores: unknown[] = [];
@@ -767,7 +849,7 @@ function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   if (escopo.plantaId) {
     const planta = parametro(escopo.plantaId);
     condicoes.push(`(evento.planta_id = ${planta} OR (
-      evento.planta_id IS NULL AND evento.entidade_tipo IN ('modelos', 'catalogo_pecas')
+      evento.planta_id IS NULL AND evento.entidade_tipo IN ('modelos', 'catalogo_pecas', 'marcas', 'config_opcoes', 'configuracoes_sistema', 'perfis', 'perfil_permissoes')
     ))`);
   }
 
@@ -780,7 +862,27 @@ function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   if (filtros.dataFim) {
     condicoes.push(`evento.data_hora < (${parametro(filtros.dataFim)}::date + INTERVAL '1 day')`);
   }
-  if (filtros.categoria) {
+
+  const moduloAtivo = filtros.modulo
+    ?? (filtros.categoria && MODULOS_FILTER_ONLY.has(filtros.categoria)
+      ? (filtros.categoria as ModuloHistorico)
+      : undefined);
+
+  if (moduloAtivo && moduloAtivo !== 'TODOS') {
+    if (moduloAtivo === 'PRODUCAO') {
+      condicoes.push(`evento.categoria IN ('BIPAGEM', 'CORTE_APOIO', 'CHECKLIST')`);
+    } else if (moduloAtivo === 'MODELAGEM_ROTAS') {
+      condicoes.push(`evento.categoria = 'MODELAGEM_ROTAS'`);
+    } else if (moduloAtivo === 'ORDENS') {
+      condicoes.push(`evento.categoria = 'ORDEM'`);
+    } else if (moduloAtivo === 'QUALIDADE') {
+      condicoes.push(`evento.categoria IN ('QUALIDADE', 'OCORRENCIA', 'RETRABALHO')`);
+    } else if (moduloAtivo === 'CONFIGURACOES') {
+      condicoes.push(`evento.categoria = 'CONFIGURACAO'`);
+    } else if (moduloAtivo === 'RBAC') {
+      condicoes.push(`evento.categoria = 'RBAC'`);
+    }
+  } else if (filtros.categoria && filtros.categoria !== 'TODOS') {
     condicoes.push(`evento.categoria = ${parametro(filtros.categoria)}`);
   }
   if (filtros.busca) {
@@ -803,7 +905,68 @@ function prepararFiltros(escopo: EscopoHistorico, filtros: FiltrosHistorico) {
   return { valores, where: condicoes.length ? condicoes.join(' AND ') : 'TRUE' };
 }
 
-function rotularAcao(acao: string): string {
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const TRADUCOES_ENUM_TEXTO: Record<string, string> = {
+  CAIXA_TESTE: 'Caixa Teste',
+  LOTE_PRINCIPAL: 'Lote Principal',
+  AGUARDANDO_RESULTADO_FINAL: 'Aguardando Avaliação',
+  LIBERADO_PRODUCAO: 'Liberado para Produção',
+  APROVACAO_CONCESSAO: 'Aprovação com Concessão',
+  APROVADO_CONCESSAO: 'Aprovado com Concessão',
+  APROVADO_PARCIAL: 'Aprovado Parcialmente',
+  APROVADO: 'Aprovado',
+  REPROVADO: 'Reprovado',
+  REUNIAO_CONSENSO: 'Reunião de Consenso',
+  SAIDA_SETOR: 'Saída de Setor',
+  LABORATORIO_APOIO: 'Laboratório de Apoio',
+};
+
+const ENUM_TOKEN_REGEX = new RegExp(`\\b(${Object.keys(TRADUCOES_ENUM_TEXTO).join('|')})\\b`, 'g');
+
+export function humanizarDescricao(descricao: string): string {
+  if (!descricao) return '';
+  return descricao.replace(ENUM_TOKEN_REGEX, (token) => TRADUCOES_ENUM_TEXTO[token] ?? token);
+}
+
+const CHAVES_INTERNAS_OCULTAS = new Set([
+  'id',
+  'passwordHash',
+  'senhaHash',
+  'createdAt',
+  'updatedAt',
+  'created_at',
+  'updated_at',
+  'descricao',
+]);
+
+const TIPOS_TECNICOS_OCULTOS = new Set([
+  'REUNIAO_CONSENSO',
+  'INTERMEDIARIA',
+  'SAIDA_SETOR',
+  'FORMAL',
+  'LABORATORIO',
+  'LABORATORIO_APOIO',
+]);
+
+function sanitizarCamposAuditoria(
+  obj: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const limpo: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(obj)) {
+    if (CHAVES_INTERNAS_OCULTAS.has(chave)) continue;
+    if (chave.endsWith('Id') || chave.endsWith('_id')) continue;
+    if (typeof valor === 'string' && UUID_REGEX.test(valor.trim())) continue;
+    if (chave === 'tipo' && typeof valor === 'string' && TIPOS_TECNICOS_OCULTOS.has(valor.trim().toUpperCase())) {
+      continue;
+    }
+    limpo[chave] = valor;
+  }
+  return Object.keys(limpo).length > 0 ? limpo : null;
+}
+
+export function rotularAcao(acao: string): string {
   const rotulos: Record<string, string> = {
     ORDEM_CRIADA: 'Ordem criada',
     BIPAGEM_ENTRADA: 'Entrada bipada',
@@ -814,6 +977,11 @@ function rotularAcao(acao: string): string {
     CHECKLIST_PREENCHIDO: 'Checklist preenchido',
     SETOR_VALIDADO: 'Validação de setor',
     APROVACAO_FINAL: 'Aprovação final',
+    VEREDITO_FINAL_REGISTRADO: 'Veredito final registrado',
+    ORDEM_AGUARDANDO_RESULTADO_FINAL: 'Ordem aguardando avaliação final',
+    CONCLUSAO_ULTIMA_ETAPA: 'Conclusão da última etapa',
+    TRANSICAO_FLUXO_CRIADA: 'Transição de fluxo criada',
+    TRANSICAO_FLUXO_EXCLUIDA: 'Transição de fluxo excluída',
     DIVERGENCIA_REGISTRADA: 'Divergência registrada',
     DIVERGENCIA_RESOLVIDA: 'Divergência resolvida',
     RETRABALHO_REGISTRADO: 'Retrabalho registrado',
@@ -827,14 +995,52 @@ function rotularAcao(acao: string): string {
     TRANSFERENCIA_FINAL: 'Transferência final',
     TRANSFERENCIA_CONCLUSAO_FINAL: 'Conclusão final do último setor',
     SETOR_REABERTO_FLUXO_PARCIAL: 'Setor reaberto no fluxo parcial',
+    ROTA_CRIADA: 'Rota criada',
+    ROTA_ATUALIZADA: 'Rota atualizada',
+    ROTA_MODELO_ATUALIZADA: 'Rota do modelo atualizada',
+    MODELO_CRIADO: 'Modelo criado',
+    MODELO_PREVISAO_CORTE_ALTERADA: 'Previsão de corte alterada',
+    MODELO_FICHA_TECNICA_IMPORTADA: 'Ficha técnica importada',
+    PECAS_MODELO_CRIADAS: 'Peças do modelo cadastradas',
+    PECAS_MODELO_ALTERADAS: 'Peças do modelo alteradas',
+    PECA_CATALOGO_CRIADA: 'Peça adicionada ao catálogo',
+    PECA_CATALOGO_ATUALIZADA: 'Peça do catálogo atualizada',
+    PECA_CATALOGO_INATIVADA: 'Peça do catálogo inativada',
+    SLA_ALTERADO: 'SLA da ordem alterado',
+    PECA_REMANEJADA: 'Peça remanejada na ordem',
+    MODO_FLUXO_ALTERADO: 'Modo de fluxo alterado',
+    ORDEM_LIBERADA_MODELAGEM: 'Ordem liberada pela Modelagem',
+    SETOR_ATUALIZADO: 'Setor atualizado',
+    PLANTA_ATUALIZADA: 'Planta atualizada',
+    CONFIGURACAO_SISTEMA_ATUALIZADA: 'Configuração do sistema atualizada',
+    CONFIG_OPCAO_CRIADA: 'Opção de configuração criada',
+    CONFIG_OPCAO_ATUALIZADA: 'Opção de configuração atualizada',
+    CONFIG_OPCAO_INATIVADA: 'Opção de configuração inativada',
+    MARCA_CRIADA: 'Marca cadastrada',
+    MARCA_ATUALIZADA: 'Marca atualizada',
+    MARCA_INATIVADA: 'Marca inativada',
+    MARCA_EXCLUIDA: 'Marca excluída',
+    MARCA_CRIADA_AUTOMATICAMENTE: 'Marca criada automaticamente',
+    MARCA_REATIVADA_AUTOMATICAMENTE: 'Marca reativada automaticamente',
+    RBAC_PERFIL_CRIADO: 'Perfil RBAC criado',
+    RBAC_PERFIL_ATUALIZADO: 'Perfil RBAC atualizado',
+    RBAC_PERFIL_EXCLUIDO: 'Perfil RBAC excluído',
+    RBAC_PERMISSAO_ALTERADA: 'Permissão RBAC alterada',
+    RBAC_USUARIO_ATUALIZADO: 'Perfil/setor de usuário atualizado',
+    RBAC_USUARIO_PAUSA_SLA_ALTERADA: 'Permissão de pausa de SLA alterada',
   };
-  return rotulos[acao] ?? acao.toLocaleLowerCase('pt-BR').replace(/_/g, ' ');
+  if (rotulos[acao]) return rotulos[acao];
+  const texto = acao.toLocaleLowerCase('pt-BR').replace(/_/g, ' ').trim();
+  return texto ? texto.charAt(0).toLocaleUpperCase('pt-BR') + texto.slice(1) : 'Evento registrado';
 }
 
 export async function buscarMovimentacoes(
   escopo: EscopoHistorico,
   filtros: FiltrosHistorico,
 ) {
+  if (!escopo.acessoTodasPlantas && !escopo.plantaId) {
+    throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+  }
   const { valores, where } = prepararFiltros(escopo, filtros);
   const paginaSql = `${EVENTOS_SQL}
     SELECT evento.*, COUNT(*) OVER()::bigint AS total_linhas FROM eventos evento
@@ -860,7 +1066,7 @@ export async function buscarMovimentacoes(
       categoria: evento.categoria,
       acao: evento.acao,
       rotuloAcao: rotularAcao(evento.acao),
-      descricao: evento.descricao,
+      descricao: humanizarDescricao(evento.descricao),
       usuario: evento.usuario_id || evento.usuario_nome
         ? { id: evento.usuario_id, nome: evento.usuario_nome }
         : null,
@@ -875,17 +1081,68 @@ export async function buscarMovimentacoes(
         ? { id: evento.ordem_id, codigoBarras: evento.codigo_ordem }
         : null,
       entidade: { tipo: evento.entidade_tipo, id: evento.entidade_id },
-      dadosAnteriores: evento.dados_anteriores,
-      dadosNovos: evento.dados_novos,
-      detalhes: evento.dados_anteriores || evento.dados_novos || !evento.detalhes || Object.keys(evento.detalhes).length === 0
-        ? null
-        : evento.detalhes,
+      dadosAnteriores: sanitizarCamposAuditoria(evento.dados_anteriores),
+      dadosNovos: sanitizarCamposAuditoria(evento.dados_novos),
+      detalhes:
+        evento.dados_anteriores ||
+        evento.dados_novos
+          ? null
+          : sanitizarCamposAuditoria(evento.detalhes),
     })),
     pagina: filtros.pagina,
     limite: filtros.limite,
     total,
     totalPaginas: Math.ceil(total / filtros.limite),
   };
+}
+
+export async function exportarMovimentacoesCsv(
+  escopo: EscopoHistorico,
+  filtros: FiltrosHistorico,
+): Promise<string> {
+  if (!escopo.acessoTodasPlantas && !escopo.plantaId) {
+    throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+  }
+  const { valores, where } = prepararFiltros(escopo, filtros);
+  const limiteExportacao = Math.min(Math.max(filtros.limite || 1000, 1), 5000);
+  const sql = `${EVENTOS_SQL}
+    SELECT evento.*, 0::bigint AS total_linhas FROM eventos evento
+    WHERE ${where}
+    ORDER BY evento.data_hora DESC, evento.id DESC
+    LIMIT $${valores.length + 1}`;
+  const linhas = await AppDataSource.query(sql, [...valores, limiteExportacao]) as LinhaEvento[];
+
+  const escapeCsv = (valor: unknown): string => {
+    const str = String(valor ?? '').replace(/\r?\n/g, ' ');
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
+  const cabecalho = [
+    'Data/Hora',
+    'Categoria',
+    'Ação',
+    'Descrição',
+    'Usuário',
+    'Planta',
+    'Setor',
+    'Ordem',
+    'Entidade',
+  ].join(';');
+
+  const corpo = linhas.map((evento) => [
+    evento.data_hora instanceof Date ? evento.data_hora.toISOString() : String(evento.data_hora),
+    evento.categoria,
+    rotularAcao(evento.acao),
+    humanizarDescricao(evento.descricao),
+    evento.usuario_nome ?? '',
+    evento.planta_nome ?? '',
+    evento.setor_nome ?? '',
+    evento.codigo_ordem ?? '',
+    `${evento.entidade_tipo}:${evento.entidade_id}`,
+  ].map(escapeCsv).join(';'));
+
+  return [cabecalho, ...corpo].join('\n');
 }
 
 export async function buscarSetorHistorico(setorId: string) {

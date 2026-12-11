@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { devError, devWarn } from '../../utils/devLog'
 import { ref, watch } from 'vue'
 import {
   Settings,
@@ -132,7 +133,7 @@ async function inicializarModal(ordem: OrdemTeste) {
         Object.assign(modeloSlaMap, modeloData.slasPorSetor)
       }
     } catch (err) {
-      console.warn('[OrderMaintenanceModal] Erro ao buscar rota do modelo:', err)
+      devWarn('[OrderMaintenanceModal] Erro ao buscar rota do modelo:', err)
     }
   }
 
@@ -166,7 +167,7 @@ async function inicializarModal(ordem: OrdemTeste) {
         pecasList = m.pecas
       }
     } catch (err) {
-      console.warn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
+      devWarn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
     }
   }
 
@@ -196,7 +197,7 @@ async function inicializarModal(ordem: OrdemTeste) {
       valor: m.valor,
     }))
   } catch (err) {
-    console.error('[OrderMaintenanceModal] Erro ao buscar máquinas de corte:', err)
+    devError('[OrderMaintenanceModal] Erro ao buscar máquinas de corte:', err)
   }
 }
 
@@ -216,13 +217,13 @@ async function loadHistorico() {
   if (auditoriaResult.status === 'fulfilled') {
     logsAuditoria.value = auditoriaResult.value.data || []
   } else {
-    console.error('[loadHistorico] Erro ao buscar auditoria de configuração:', auditoriaResult.reason)
+    devError('[loadHistorico] Erro ao buscar auditoria de configuração:', auditoriaResult.reason)
     falhas.push('alterações de configuração')
   }
   if (rastreamentoResult.status === 'fulfilled') {
     manutencaoRastreamentos.value = rastreamentoResult.value.data.historico || []
   } else {
-    console.error('[loadHistorico] Erro ao buscar rastreamentos da ordem:', rastreamentoResult.reason)
+    devError('[loadHistorico] Erro ao buscar rastreamentos da ordem:', rastreamentoResult.reason)
     falhas.push('movimentações por setor')
   }
   if (falhas.length) {
@@ -333,7 +334,7 @@ async function salvar() {
     emit('saved', loteAtualizado)
     fechar()
   } catch (err: any) {
-    console.error('[OrderMaintenanceModal] Erro:', err)
+    devError('[OrderMaintenanceModal] Erro:', err)
     emit('error', err.response?.data?.error || 'Erro ao salvar configuração da ordem.')
   } finally {
     loadingManutencao.value = false
@@ -599,7 +600,7 @@ async function salvar() {
                       <span class="text-xs font-bold text-slate-800">
                         {{ item.setor?.nome || 'Setor desconhecido' }}
                       </span>
-                      <span class="text-[10px] font-bold text-slate-500">
+                      <span class="text-xs font-bold text-slate-500">
                         {{ getRastreamentoStatus(item.status).label }}
                       </span>
                     </div>
@@ -801,8 +802,8 @@ async function salvar() {
   gap: 0.4rem;
   padding: 0.5625rem 1.125rem;
   border-radius: 0.5rem;
-  border: 1px solid #1d4ed8;
-  background: #1d4ed8;
+  border: 1px solid #2563eb;
+  background: #2563eb;
   color: #ffffff;
   font-size: 0.8125rem;
   font-weight: 700;
@@ -811,8 +812,8 @@ async function salvar() {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #1e40af;
-  border-color: #1e40af;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-primary:disabled {

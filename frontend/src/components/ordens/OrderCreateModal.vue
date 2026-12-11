@@ -1,20 +1,23 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import {
   Plus,
   X,
   AlertCircle,
   ChevronDown,
   Loader2,
+  Calendar,
+  Scissors,
+  Route,
 } from '@lucide/vue'
 import api from '../../api/axios'
-import { formatDateOnly } from '../../utils/date'
-import type { Modelo, Planta } from './types'
+import { authStore } from '../../api/auth.store'
+import { toDateInputValue } from '../../utils/date'
+import type { Modelo } from './types'
 
 const props = defineProps<{
   modelValue: boolean
   modelos: Modelo[]
-  plantas: Planta[]
 }>()
 
 const emit = defineEmits<{
@@ -26,28 +29,113 @@ const emit = defineEmits<{
 
 const form = ref({
   modeloId: '',
-  plantaId: '',
-  prioridadePcp: '',
+  dataCorte: '',
   permitirAvancoParcial: false,
   observacoes: '',
 })
 
 const formErrors = ref<Record<string, string>>({})
 const loadingCreate = ref(false)
+const loadingResumo = ref(false)
+const resumoPecas = ref<Array<{ id: string; numero: string; nome: string }>>([])
+const resumoRota = ref<Array<{ setorId: string; setorNome: string; ordem: number; slaAlvoMin: number }>>([])
+let resumoAbortController: AbortController | null = null
 
-const modeloFormSelecionado = computed(() =>
-  props.modelos.find((m) => m.id === form.value.modeloId)
-)
+const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
+
+function formatSla(min: number): string {
+  const safe = Math.max(1, Math.round(min || 1))
+  const h = Math.floor(safe / 60)
+  const m = safe % 60
+  if (h > 0 && m > 0) return `${h}h ${String(m).padStart(2, '0')}m`
+  if (h > 0) return `${h}h`
+  return `${m}m`
+}
+
+async function carregarResumoModelo(modeloId: string) {
+  resumoAbortController?.abort()
+  resumoPecas.value = []
+  resumoRota.value = []
+  if (!modeloId) return
+
+  const controller = new AbortController()
+  resumoAbortController = controller
+  loadingResumo.value = true
+
+  try {
+    const plantaId = plantaAtivaId.value
+    const [modeloRes, rotaRes] = await Promise.all([
+      api.get(`/admin/modelos/${modeloId}`, { signal: controller.signal }),
+      plantaId
+        ? api
+            .get<{ rota?: any[] }>(`/rotas/${modeloId}`, {
+              params: { plantaId },
+              signal: controller.signal,
+            })
+            .catch(() => ({ data: { rota: [] } }))
+        : Promise.resolve({ data: { rota: [] } }),
+    ])
+
+    const mData = modeloRes.data
+    if (mData?.dataCorte && !form.value.dataCorte) {
+      form.value.dataCorte = toDateInputValue(mData.dataCorte)
+    }
+    resumoPecas.value = (mData?.pecas || []).map((p: any) => ({
+      id: p.id || p.catalogoPecaId || p.nome,
+      numero: p.catalogoPeca?.numero || p.numero || '—',
+      nome: p.catalogoPeca?.nome || p.nome || 'Peça',
+    }))
+    const rotaBruta = Array.isArray(rotaRes.data?.rota) ? rotaRes.data.rota : []
+    resumoRota.value = [...rotaBruta]
+      .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
+      .map((r: any, idx: number) => ({
+        setorId: r.setorId || r.setor?.id || '',
+        setorNome: r.setor?.nome || r.setorNome || `Etapa ${idx + 1}`,
+        ordem: r.ordem ?? idx + 1,
+        slaAlvoMin: Number(r.slaAlvoMin) || Number(r.setor?.slaPadraoMin) || 480,
+      }))
+  } catch (err: any) {
+    if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+      return
+    }
+  } finally {
+    if (resumoAbortController === controller) {
+      loadingResumo.value = false
+    }
+  }
+}
 
 watch(
   () => props.modelValue,
   (isOpen) => {
     if (isOpen) {
-      form.value = { modeloId: '', plantaId: '', prioridadePcp: '', permitirAvancoParcial: false, observacoes: '' }
+      form.value = {
+        modeloId: '',
+        dataCorte: '',
+        permitirAvancoParcial: false,
+        observacoes: '',
+      }
       formErrors.value = {}
+      resumoPecas.value = []
+      resumoRota.value = []
+    } else {
+      resumoAbortController?.abort()
     }
   }
 )
+
+watch(
+  () => form.value.modeloId,
+  (newId) => {
+    const mod = props.modelos.find((m) => m.id === newId)
+    form.value.dataCorte = mod?.dataCorte ? toDateInputValue(mod.dataCorte) : ''
+    void carregarResumoModelo(newId)
+  }
+)
+
+onUnmounted(() => {
+  resumoAbortController?.abort()
+})
 
 function closeModal() {
   emit('update:modelValue', false)
@@ -57,25 +145,28 @@ async function handleCreateOrdem() {
   formErrors.value = {}
 
   if (!form.value.modeloId) formErrors.value.modeloId = 'Selecione um modelo.'
-  if (!form.value.plantaId) formErrors.value.plantaId = 'Selecione uma planta.'
-  if (!form.value.prioridadePcp) formErrors.value.prioridadePcp = 'Selecione a prioridade.'
-  const modeloSelecionado = props.modelos.find((modelo) => modelo.id === form.value.modeloId)
-  if (modeloSelecionado && !modeloSelecionado.dataCorte) {
-    formErrors.value.modeloId = 'Cadastre a previsão de corte do modelo antes de criar a ordem.'
+  if (!form.value.dataCorte) {
+    formErrors.value.dataCorte = 'Informe a previsão de corte do modelo.'
   }
 
   if (Object.keys(formErrors.value).length > 0) return
+
+  const plantaId = plantaAtivaId.value
+  if (!plantaId) {
+    emit('error', 'Nenhuma unidade ativa identificada na sessão.')
+    return
+  }
 
   loadingCreate.value = true
   try {
     await api.post('/ordens-teste/wizard/ordem', {
       modeloId: form.value.modeloId,
-      plantaId: form.value.plantaId,
-      prioridadePcp: form.value.prioridadePcp,
+      plantaId,
+      dataCorte: form.value.dataCorte,
       permitirAvancoParcial: Boolean(form.value.permitirAvancoParcial),
       observacoes: form.value.observacoes || null,
     })
-    emit('success', 'Ordem criada com status Aguardando Modelagem.')
+    emit('success', 'Ordem criada com sucesso.')
     emit('created')
     closeModal()
   } catch (err: any) {
@@ -138,7 +229,7 @@ async function handleCreateOrdem() {
           <!-- Modal Body -->
           <div class="modal-body">
             <p class="modal-description">
-              Selecione o modelo de calçado, a planta industrial e a prioridade PCP para gerar automaticamente o código de barras da ordem de rastreamento.
+              Selecione o modelo e informe a previsão de corte para gerar automaticamente a ordem de rastreamento.
             </p>
 
             <!-- Modelo -->
@@ -164,58 +255,44 @@ async function handleCreateOrdem() {
                 <AlertCircle :size="12" aria-hidden="true" />
                 {{ formErrors.modeloId }}
               </span>
-              <span v-else-if="form.modeloId" class="form-help">
-                Previsão de corte: {{ formatDateOnly(modeloFormSelecionado?.dataCorte) }}
-              </span>
             </div>
 
-            <!-- Planta -->
-            <div class="form-field">
-              <label for="sel-planta" class="form-label">
-                Planta Industrial <span class="required-star" aria-hidden="true">*</span>
-              </label>
-              <div class="select-wrap">
-                <select
-                  id="sel-planta"
-                  v-model="form.plantaId"
-                  class="form-select"
-                  :class="{ 'form-select--error': formErrors.plantaId }"
-                >
-                  <option value="" disabled>Selecione uma planta...</option>
-                  <option v-for="p in plantas" :key="p.id" :value="p.id">
-                    {{ p.nome }}<template v-if="p.cidade"> — {{ p.cidade }}{{ p.estado ? `/${p.estado}` : '' }}</template>
-                  </option>
-                </select>
-                <ChevronDown :size="14" class="select-chevron" aria-hidden="true" />
+            <!-- Resumo automático da Ficha Técnica -->
+            <div v-if="form.modeloId && (loadingResumo || resumoPecas.length > 0 || resumoRota.length > 0)" class="resumo-ficha-card">
+              <div v-if="loadingResumo" class="resumo-loading">
+                <Loader2 :size="14" class="spin-anim" aria-hidden="true" />
+                <span>Carregando peças e rota da ficha técnica...</span>
               </div>
-              <span v-if="formErrors.plantaId" class="form-error" role="alert">
-                <AlertCircle :size="12" aria-hidden="true" />
-                {{ formErrors.plantaId }}
-              </span>
+              <template v-else>
+                <div v-if="resumoPecas.length > 0" class="resumo-line">
+                  <Scissors :size="13" aria-hidden="true" />
+                  <span><strong>{{ resumoPecas.length }} peças</strong> vinculadas</span>
+                </div>
+                <div v-if="resumoRota.length > 0" class="resumo-line">
+                  <Route :size="13" aria-hidden="true" />
+                  <span>
+                    <strong>Rota pronta ({{ resumoRota.length }} etapas):</strong>
+                    {{ resumoRota.map((r) => `${r.setorNome} (${formatSla(r.slaAlvoMin)})`).join(' → ') }}
+                  </span>
+                </div>
+              </template>
             </div>
 
-            <!-- Prioridade PCP -->
+            <!-- Previsão de Corte -->
             <div class="form-field">
-              <label for="sel-prioridade" class="form-label">
-                Prioridade PCP <span class="required-star" aria-hidden="true">*</span>
+              <label for="inp-data-corte" class="form-label">
+                <Calendar :size="13" aria-hidden="true" /> Previsão de Corte <span class="required-star" aria-hidden="true">*</span>
               </label>
-              <div class="select-wrap">
-                <select
-                  id="sel-prioridade"
-                  v-model="form.prioridadePcp"
-                  class="form-select"
-                  :class="{ 'form-select--error': formErrors.prioridadePcp }"
-                >
-                  <option value="" disabled>Selecione a prioridade...</option>
-                  <option value="ALTA">Alta — Entrega urgente</option>
-                  <option value="MEDIA">Média — Prazo padrão</option>
-                  <option value="BAIXA">Baixa — Sem urgência</option>
-                </select>
-                <ChevronDown :size="14" class="select-chevron" aria-hidden="true" />
-              </div>
-              <span v-if="formErrors.prioridadePcp" class="form-error" role="alert">
+              <input
+                id="inp-data-corte"
+                v-model="form.dataCorte"
+                type="date"
+                class="form-select"
+                :class="{ 'form-select--error': formErrors.dataCorte }"
+              />
+              <span v-if="formErrors.dataCorte" class="form-error" role="alert">
                 <AlertCircle :size="12" aria-hidden="true" />
-                {{ formErrors.prioridadePcp }}
+                {{ formErrors.dataCorte }}
               </span>
             </div>
 
@@ -477,6 +554,26 @@ async function handleCreateOrdem() {
   font-style: italic;
 }
 
+.resumo-ficha-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  background: #f8fafc;
+  font-size: 0.75rem;
+  color: #334155;
+}
+
+.resumo-loading,
+.resumo-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  line-height: 1.4;
+}
+
 .info-tip {
   display: flex;
   align-items: flex-start;
@@ -511,8 +608,8 @@ async function handleCreateOrdem() {
   gap: 0.4rem;
   padding: 0.5625rem 1.125rem;
   border-radius: 0.5rem;
-  border: 1px solid #1d4ed8;
-  background: #1d4ed8;
+  border: 1px solid #2563eb;
+  background: #2563eb;
   color: #ffffff;
   font-size: 0.8125rem;
   font-weight: 700;
@@ -521,8 +618,8 @@ async function handleCreateOrdem() {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #1e40af;
-  border-color: #1e40af;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-primary:disabled {

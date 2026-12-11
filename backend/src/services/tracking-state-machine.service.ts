@@ -1,15 +1,19 @@
-import { EntityManager, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { Setor } from '../entities/Setor';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
+import { ConfiguracaoSistema } from '../entities/ConfiguracaoSistema';
 import { Inspecao, TipoInspecao, ResultadoInspecao } from '../entities/Inspecao';
 import { OcorrenciaProducao } from '../entities/OcorrenciaProducao';
 import { RotaModelo } from '../entities/RotaModelo';
 import { TicketSetor } from '../entities/TicketSetor';
+import { TransicaoFluxo } from '../entities/TransicaoFluxo';
 import { getPersistedModelRoute, validatePersistedModelRoute, RouteIntegrityError } from './route-integrity.service';
 import { getTipoSetorIdsCorteDaOrdem } from './ordem-pecas.service';
+import { registrarAuditoria } from './auditoria.service';
+import { sanitizeRastreamentoUsuarios } from '../utils/usuario-dto';
 
 export const SETORES_HANDOFF_AUTOMATICO_VALORES = [
   'ALMOXARIFADO_MODELAGEM',
@@ -48,9 +52,17 @@ export interface ValidarSaidaDTO {
 
 export interface CalculoSlaResult {
   tempoTotalMin: number;
+  tempoBrutoMin: number;
   tempoPausadoMin: number;
+  tempoLiquidoMin: number;
   tempoPermanenciaMin: number;
   ocorrenciasPausadoras: number;
+}
+
+export function calcularTempoLiquidoSlaMin(tempoBrutoMin: number, tempoPausadoMin: number): number {
+  const bruto = Math.max(0, Number(tempoBrutoMin) || 0);
+  const pausado = Math.min(bruto, Math.max(0, Number(tempoPausadoMin) || 0));
+  return Math.max(0, bruto - pausado);
 }
 
 export interface HandoffResult {
@@ -90,6 +102,85 @@ export class TrackingStateMachine {
         400
       );
     }
+  }
+
+  /**
+   * Resolve hierarquicamente se QUALIDADE_CHECKLIST_BLOQUEANTE está ativo
+   * (prioridade: setor -> planta -> global).
+   */
+  public async isQualidadeChecklistBloqueanteAtiva(
+    manager: EntityManager = this.defaultManager,
+    plantaId?: string,
+    setorId?: string,
+  ): Promise<boolean> {
+    const configs = await manager.getRepository(ConfiguracaoSistema).find({
+      where: { chave: 'QUALIDADE_CHECKLIST_BLOQUEANTE', ativo: true },
+    });
+
+    if (configs.length === 0) {
+      return false;
+    }
+
+    const selecionada =
+      (setorId ? configs.find((c) => c.escopo === 'setor' && c.escopoId === setorId) : undefined) ??
+      (plantaId ? configs.find((c) => c.escopo === 'planta' && c.escopoId === plantaId) : undefined) ??
+      configs.find((c) => c.escopo === 'global');
+
+    if (!selecionada) {
+      return false;
+    }
+
+    return selecionada.valorJson === true || String(selecionada.valorJson).toLowerCase() === 'true';
+  }
+
+  /**
+   * Identifica quais setores exigem aprovação de qualidade a partir de ConfigOpcao
+   * e regras ativas de TransicaoFluxo (sem hardcode por nome de setor).
+   */
+  public async resolverSetoresQueExigemQualidade(
+    manager: EntityManager = this.defaultManager,
+    setores: Array<{ id: string; tipoOpcaoId?: string | null }>,
+  ): Promise<Set<string>> {
+    const exigirQualidadeIds = new Set<string>();
+    if (setores.length === 0) {
+      return exigirQualidadeIds;
+    }
+
+    const tipoOpcaoIds = [...new Set(setores.map((s) => s.tipoOpcaoId).filter((id): id is string => Boolean(id)))];
+    const [opcoes, transicoesExigemChecklist] = await Promise.all([
+      tipoOpcaoIds.length > 0
+        ? manager.getRepository(ConfigOpcao).find({
+            where: { id: In(tipoOpcaoIds) },
+            select: { id: true, valor: true },
+          })
+        : Promise.resolve([]),
+      manager.getRepository(TransicaoFluxo).find({
+        where: { ativo: true, exigeChecklist: true },
+        select: { id: true, setorTipo: true },
+      }),
+    ]);
+
+    const tipoValorPorId = new Map(opcoes.map((op) => [op.id, op.valor]));
+    const tiposComChecklistObrigatorio = new Set(
+      transicoesExigemChecklist
+        .map((t) => t.setorTipo?.trim().toUpperCase())
+        .filter((v): v is string => Boolean(v)),
+    );
+
+    for (const s of setores) {
+      if (!s.tipoOpcaoId) continue;
+      const tipoValor = tipoValorPorId.get(s.tipoOpcaoId);
+      if (!tipoValor) continue;
+
+      const exigePorCategoria = !SETORES_HANDOFF_AUTOMATICO_VALORES.includes(tipoValor);
+      const exigePorTransicao = tiposComChecklistObrigatorio.has(tipoValor.trim().toUpperCase());
+
+      if (exigePorCategoria || exigePorTransicao) {
+        exigirQualidadeIds.add(s.id);
+      }
+    }
+
+    return exigirQualidadeIds;
   }
 
   /**
@@ -178,8 +269,40 @@ export class TrackingStateMachine {
 
     const rastreamentoRepo = manager.getRepository(Rastreamento);
 
-    // 6. Anti-Retrocesso (se não estiver em retrabalho)
-    if (dto.status !== RastreamentoStatus.EM_RETRABALHO) {
+    // Consulta o último registro do setor antes das travas para detectar reativação por retrabalho
+    const registroExistente = await rastreamentoRepo.findOne({
+      where: {
+        ordemTesteId: dto.ordemTesteId,
+        setorId: dto.setorId,
+        tipoLote: dto.tipoLote,
+        ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
+      },
+      order: { id: 'DESC' },
+    });
+
+    if (registroExistente?.status === RastreamentoStatus.EM_RETRABALHO) {
+      if (registroExistente.dataEntrada !== null) {
+        throw new TrackingDomainError(
+          'Esta OP já possui uma entrada ativa neste setor e aguarda fechamento/saída.',
+          'ENTRY_ALREADY_ACTIVE',
+          409
+        );
+      }
+
+      return {
+        ordem,
+        setor,
+        registroPendente: registroExistente,
+        etapasRotaAtiva,
+        ordemSetorAtual,
+      };
+    }
+
+    const setoresMesmaOrdem = etapasRotaAtiva.filter((e) => e.ordem === ordemSetorAtual);
+    const isEtapaParalela = setoresMesmaOrdem.length > 1;
+
+    // 6. Anti-Retrocesso (se não estiver em retrabalho, etapa paralela ou fluxo parcial)
+    if (dto.status !== RastreamentoStatus.EM_RETRABALHO && !isEtapaParalela && !ordem.permitirAvancoParcial) {
       const qbRetrocesso = rastreamentoRepo.createQueryBuilder('r')
         .innerJoin(
           RotaModelo,
@@ -209,45 +332,156 @@ export class TrackingStateMachine {
       }
     }
 
-    // 7. Trava Estrita de Sequência (Anti-Teletransporte)
-    if (ordemSetorAtual > 1) {
-      const rotaAnterior = etapasRotaAtiva
-        .filter((etapa) => etapa.ordem < ordemSetorAtual)
-        .sort((a, b) => b.ordem - a.ordem)[0];
+    // 7. Trava Estrita de Sequência (Etapas Paralelas no Fluxo Total) e Qualidade Bloqueante
+    const etapasAnteriores = etapasRotaAtiva
+      .filter((etapa) => etapa.ordem < ordemSetorAtual)
+      .sort((a, b) => a.ordem - b.ordem);
 
-      if (rotaAnterior) {
-        const rastreamentoAnterior = await rastreamentoRepo.findOne({
-          where: {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: rotaAnterior.setorId,
-            status: RastreamentoStatus.CONCLUIDO,
-            tipoLote: dto.tipoLote,
-            ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
-          },
-          order: { id: 'DESC' },
-        });
+    if (etapasAnteriores.length > 0) {
+      const setorIdsAnteriores = [...new Set(etapasAnteriores.map((e) => e.setorId))];
 
-        if (!rastreamentoAnterior || !rastreamentoAnterior.dataSaida) {
+      const rastreamentosConcluidos = await rastreamentoRepo.find({
+        where: {
+          ordemTesteId: dto.ordemTesteId,
+          setorId: In(setorIdsAnteriores),
+          status: RastreamentoStatus.CONCLUIDO,
+          tipoLote: dto.tipoLote,
+          ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
+        },
+        order: { id: 'DESC' },
+        select: { id: true, setorId: true, status: true, dataEntrada: true, dataSaida: true },
+      });
+
+      const ultimaEntradaConcluidaPorSetor = new Map<string, Date>();
+      for (const r of rastreamentosConcluidos) {
+        if (r.status === RastreamentoStatus.CONCLUIDO && r.dataSaida && !ultimaEntradaConcluidaPorSetor.has(r.setorId)) {
+          if (r.dataEntrada) {
+            ultimaEntradaConcluidaPorSetor.set(r.setorId, new Date(r.dataEntrada));
+          }
+        }
+      }
+
+      const setoresConcluidos = new Set(
+        rastreamentosConcluidos
+          .filter((r) => r.status === RastreamentoStatus.CONCLUIDO && Boolean(r.dataSaida))
+          .map((r) => r.setorId),
+      );
+
+      const etapasAnterioresObrigatorias = etapasAnteriores.filter((e) => e.obrigatorio !== false);
+
+      if (!ordem.permitirAvancoParcial && etapasAnterioresObrigatorias.length > 0) {
+        const etapaPendente = etapasAnterioresObrigatorias.find((e) => !setoresConcluidos.has(e.setorId));
+        if (etapaPendente) {
+          let nomeSetorPendente = etapaPendente.setor?.nome;
+          if (!nomeSetorPendente) {
+            const setorAnterior = await setorRepo.findOne({
+              where: { id: etapaPendente.setorId },
+              select: { id: true, nome: true },
+            });
+            nomeSetorPendente = setorAnterior?.nome || etapaPendente.setorId;
+          }
           throw new TrackingDomainError(
-            'Falha de Sequência: A peça não pode entrar neste setor pois não teve a saída registrada no setor anterior da rota.',
+            `Não é possível iniciar ${setor.nome}: o setor ${nomeSetorPendente} (Etapa ${etapaPendente.ordem}) ainda não teve saída registrada.`,
             'SEQUENCIA_INVALIDA',
-            403
+            400
           );
+        }
+      }
+
+      const etapasParaValidarQualidade = etapasAnteriores.filter(
+        (e) => e.obrigatorio !== false || setoresConcluidos.has(e.setorId),
+      );
+
+      const qualidadeBloqueanteAtiva =
+        etapasParaValidarQualidade.length > 0
+          ? await this.isQualidadeChecklistBloqueanteAtiva(manager, ordem.plantaId, dto.setorId)
+          : false;
+
+      if (qualidadeBloqueanteAtiva) {
+        const setoresCarregados = new Map<string, { id: string; nome?: string; tipoOpcaoId?: string | null }>();
+        const setoresFaltantesIds: string[] = [];
+
+        for (const etapa of etapasParaValidarQualidade) {
+          if (etapa.setor?.id && etapa.setor?.tipoOpcaoId) {
+            setoresCarregados.set(etapa.setor.id, etapa.setor);
+          } else if (!setoresCarregados.has(etapa.setorId)) {
+            setoresFaltantesIds.push(etapa.setorId);
+          }
+        }
+
+        if (setoresFaltantesIds.length > 0) {
+          const setoresBanco = await setorRepo.find({
+            where: { id: In(setoresFaltantesIds) },
+            select: { id: true, nome: true, tipoOpcaoId: true },
+          });
+          for (const sb of setoresBanco) {
+            setoresCarregados.set(sb.id, sb);
+          }
+        }
+
+        const setoresQueExigemQualidade = await this.resolverSetoresQueExigemQualidade(
+          manager,
+          Array.from(setoresCarregados.values()),
+        );
+
+        const etapasComQualidade = etapasParaValidarQualidade.filter((e) =>
+          setoresQueExigemQualidade.has(e.setorId),
+        );
+
+        if (etapasComQualidade.length > 0) {
+          const inspecoesAnteriores = await manager.getRepository(Inspecao).find({
+            where: {
+              ordemTesteId: dto.ordemTesteId,
+              tipoLote: dto.tipoLote,
+              setorId: In(etapasComQualidade.map((e) => e.setorId)),
+            },
+            order: { dataInspecao: 'DESC', createdAt: 'DESC' },
+            select: { id: true, setorId: true, resultado: true, dataInspecao: true, createdAt: true },
+          });
+
+          const ultimaInspecaoPorSetor = new Map<string, { resultado: ResultadoInspecao; data: Date }>();
+          for (const insp of inspecoesAnteriores) {
+            if (!ultimaInspecaoPorSetor.has(insp.setorId)) {
+              ultimaInspecaoPorSetor.set(insp.setorId, {
+                resultado: insp.resultado,
+                data: new Date(insp.dataInspecao ?? insp.createdAt),
+              });
+            }
+          }
+
+          const etapaSemAprovacao = etapasComQualidade.find((e) => {
+            const ultimaInspecao = ultimaInspecaoPorSetor.get(e.setorId);
+            if (!ultimaInspecao) return true;
+            if (
+              ultimaInspecao.resultado !== ResultadoInspecao.APROVADO &&
+              ultimaInspecao.resultado !== ResultadoInspecao.APROVADO_CONCESSAO
+            ) {
+              return true;
+            }
+            const dataEntradaEtapa = ultimaEntradaConcluidaPorSetor.get(e.setorId);
+            if (dataEntradaEtapa && ultimaInspecao.data.getTime() < dataEntradaEtapa.getTime()) {
+              return true;
+            }
+            return false;
+          });
+
+          if (etapaSemAprovacao) {
+            const nomeEtapa =
+              etapaSemAprovacao.setor?.nome ||
+              setoresCarregados.get(etapaSemAprovacao.setorId)?.nome ||
+              etapaSemAprovacao.setorId;
+
+            throw new TrackingDomainError(
+              `Aguardando aprovação da Inspeção de Qualidade na etapa ${nomeEtapa}.`,
+              'AGUARDANDO_INSPECAO_QUALIDADE',
+              400
+            );
+          }
         }
       }
     }
 
     // 8. Trava de Duplicidade / Idempotência
-    const registroExistente = await rastreamentoRepo.findOne({
-      where: {
-        ordemTesteId: dto.ordemTesteId,
-        setorId: dto.setorId,
-        tipoLote: dto.tipoLote,
-        ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
-      },
-      order: { id: 'DESC' },
-    });
-
     if (registroExistente) {
       if (registroExistente.status === RastreamentoStatus.CONCLUIDO) {
         throw new TrackingDomainError(
@@ -295,6 +529,7 @@ export class TrackingStateMachine {
     setor: Setor;
     rastreamento: Rastreamento;
     isSetorHandoffAutomatico: boolean;
+    aguardandoQualidade: boolean;
     inspecaoSaidaId: string | null;
     etapasRotaAtiva: Awaited<ReturnType<typeof getPersistedModelRoute>>['etapas'];
   }> {
@@ -364,40 +599,19 @@ export class TrackingStateMachine {
       );
     }
 
-    // 5. Trava de Idempotência de Saída
+    // 5 e 6. Valida o registro mais recente do setor (suporta EM_PROCESSO e EM_RETRABALHO)
     const rastreamentoRepo = manager.getRepository(Rastreamento);
-    const rastreamentoConcluido = await rastreamentoRepo.findOne({
+    const ultimoRastreamento = await rastreamentoRepo.findOne({
       where: {
         ordemTesteId: dto.ordemTesteId,
         setorId: dto.setorId,
         tipoLote: dto.tipoLote,
-        ...(dto.pecaId ? { pecaId: dto.pecaId } : {}),
-        status: RastreamentoStatus.CONCLUIDO,
+        ...(dto.pecaId ? { pecaId: dto.pecaId } : { pecaId: IsNull() }),
       },
       order: { id: 'DESC' },
     });
 
-    if (rastreamentoConcluido) {
-      throw new TrackingDomainError(
-        'A saída desta OP já foi registrada neste setor. Ação duplicada negada.',
-        'SAIDA_JA_REGISTRADA',
-        409
-      );
-    }
-
-    // 6. Rastreamento ativo
-    const rastreamento = await rastreamentoRepo.findOne({
-      where: {
-        ordemTesteId: dto.ordemTesteId,
-        setorId: dto.setorId,
-        tipoLote: dto.tipoLote,
-        ...(dto.pecaId ? { pecaId: dto.pecaId } : {}),
-        status: RastreamentoStatus.EM_PROCESSO,
-      },
-      order: { id: 'DESC' },
-    });
-
-    if (!rastreamento || rastreamento.dataEntrada === null) {
+    if (!ultimoRastreamento) {
       throw new TrackingDomainError(
         'Não é possível registrar a saída. O lote ainda não possui registro de entrada neste setor.',
         'SAIDA_SEM_ENTRADA',
@@ -405,73 +619,79 @@ export class TrackingStateMachine {
       );
     }
 
+    if (ultimoRastreamento.status === RastreamentoStatus.CONCLUIDO) {
+      throw new TrackingDomainError(
+        'A saída desta OP já foi registrada neste setor. Ação duplicada negada.',
+        'SAIDA_JA_REGISTRADA',
+        409
+      );
+    }
+
+    if (
+      (ultimoRastreamento.status !== RastreamentoStatus.EM_PROCESSO &&
+        ultimoRastreamento.status !== RastreamentoStatus.EM_RETRABALHO) ||
+      ultimoRastreamento.dataEntrada === null
+    ) {
+      throw new TrackingDomainError(
+        'Não é possível registrar a saída. O lote ainda não possui registro de entrada neste setor.',
+        'SAIDA_SEM_ENTRADA',
+        400
+      );
+    }
+
+    const rastreamento = ultimoRastreamento;
+
     // 7. Gate de Qualidade Seletiva
-    const configOpcaoRepo = manager.getRepository(ConfigOpcao);
-    const tipoOpcao = await configOpcaoRepo.findOne({ where: { id: setor.tipoOpcaoId } });
-    const isSetorHandoffAutomatico =
-      tipoOpcao !== null && SETORES_HANDOFF_AUTOMATICO_VALORES.includes(tipoOpcao.valor);
+    const setoresExigemQualidade = await this.resolverSetoresQueExigemQualidade(manager, [setor]);
+    const exigeQualidadeSetor = setoresExigemQualidade.has(setor.id);
+    const qualidadeBloqueanteAtiva = exigeQualidadeSetor
+      ? await this.isQualidadeChecklistBloqueanteAtiva(manager, ordem.plantaId, setor.id)
+      : false;
+    const isSetorHandoffAutomatico = !exigeQualidadeSetor;
 
     let inspecaoSaidaId: string | null = null;
-    if (!isSetorHandoffAutomatico) {
-      // Categoria B: Gate Obrigatório
+    if (exigeQualidadeSetor) {
+      // Categoria B: Gate Obrigatório — avalia sempre a última inspeção cronológica
       const inspecaoRepo = manager.getRepository(Inspecao);
-      const inspecaoAprovada = await inspecaoRepo.findOne({
-        where: [
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.SAIDA_SETOR,
-            resultado: ResultadoInspecao.APROVADO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.SAIDA_SETOR,
-            resultado: ResultadoInspecao.APROVADO_CONCESSAO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO,
-            resultado: ResultadoInspecao.APROVADO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO,
-            resultado: ResultadoInspecao.APROVADO_CONCESSAO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO_APOIO,
-            resultado: ResultadoInspecao.APROVADO,
-          },
-          {
-            ordemTesteId: dto.ordemTesteId,
-            setorId: dto.setorId,
-            tipoLote: dto.tipoLote,
-            tipoInspecao: TipoInspecao.LABORATORIO_APOIO,
-            resultado: ResultadoInspecao.APROVADO_CONCESSAO,
-          },
-        ],
+      const ultimaInspecao = await inspecaoRepo.findOne({
+        where: {
+          ordemTesteId: dto.ordemTesteId,
+          setorId: dto.setorId,
+          tipoLote: dto.tipoLote,
+          tipoInspecao: In([
+            TipoInspecao.SAIDA_SETOR,
+            TipoInspecao.LABORATORIO,
+            TipoInspecao.LABORATORIO_APOIO,
+          ]),
+        },
+        order: { dataInspecao: 'DESC', createdAt: 'DESC' },
       });
 
-      if (inspecaoAprovada) {
-        inspecaoSaidaId = inspecaoAprovada.id;
+      const dataInspecaoMs = ultimaInspecao
+        ? new Date(ultimaInspecao.dataInspecao ?? ultimaInspecao.createdAt).getTime()
+        : 0;
+      const dataEntradaMs = rastreamento.dataEntrada
+        ? new Date(rastreamento.dataEntrada).getTime()
+        : 0;
+
+      if (
+        ultimaInspecao &&
+        (ultimaInspecao.resultado === ResultadoInspecao.APROVADO ||
+          ultimaInspecao.resultado === ResultadoInspecao.APROVADO_CONCESSAO) &&
+        (!rastreamento.dataEntrada || dataInspecaoMs >= dataEntradaMs)
+      ) {
+        inspecaoSaidaId = ultimaInspecao.id;
       }
     }
+
+    const aguardandoQualidade = exigeQualidadeSetor && qualidadeBloqueanteAtiva && !inspecaoSaidaId;
 
     return {
       ordem,
       setor,
       rastreamento,
       isSetorHandoffAutomatico,
+      aguardandoQualidade,
       inspecaoSaidaId,
       etapasRotaAtiva,
     };
@@ -489,7 +709,7 @@ export class TrackingStateMachine {
     const dataSaidaMs = dataSaida.getTime();
     const diferencaBrutaMin = Math.floor(Math.max(0, dataSaidaMs - dataEntradaMs) / 60_000);
 
-    let totalMsPausados = 0;
+    const intervalos: Array<[number, number]> = [];
     for (const oc of ocorrenciasPausadoras) {
       const occStartMs = new Date(oc.dataOcorrencia).getTime();
       const occEndMs = oc.dataResolucao ? new Date(oc.dataResolucao).getTime() : dataSaidaMs;
@@ -498,17 +718,42 @@ export class TrackingStateMachine {
       const endIntersecao = Math.min(dataSaidaMs, occEndMs);
 
       if (endIntersecao > startIntersecao) {
-        totalMsPausados += endIntersecao - startIntersecao;
+        intervalos.push([startIntersecao, endIntersecao]);
       }
     }
 
+    intervalos.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+    let totalMsPausados = 0;
+    let cursorInicio = -1;
+    let cursorFim = -1;
+    for (const [inicio, fim] of intervalos) {
+      if (cursorFim === -1) {
+        cursorInicio = inicio;
+        cursorFim = fim;
+      } else if (inicio <= cursorFim) {
+        cursorFim = Math.max(cursorFim, fim);
+      } else {
+        totalMsPausados += cursorFim - cursorInicio;
+        cursorInicio = inicio;
+        cursorFim = fim;
+      }
+    }
+    if (cursorFim !== -1) {
+      totalMsPausados += cursorFim - cursorInicio;
+    }
+
     const tempoTotalMin = diferencaBrutaMin;
-    const tempoPausadoMin = Math.floor(totalMsPausados / 60_000);
-    const tempoPermanenciaMin = tempoTotalMin;
+    const tempoBrutoMin = diferencaBrutaMin;
+    const tempoPausadoMin = Math.min(tempoBrutoMin, Math.floor(totalMsPausados / 60_000));
+    const tempoLiquidoMin = calcularTempoLiquidoSlaMin(tempoBrutoMin, tempoPausadoMin);
+    const tempoPermanenciaMin = tempoBrutoMin;
 
     return {
       tempoTotalMin,
+      tempoBrutoMin,
       tempoPausadoMin,
+      tempoLiquidoMin,
       tempoPermanenciaMin,
       ocorrenciasPausadoras: ocorrenciasPausadoras.length,
     };
@@ -602,18 +847,137 @@ export class TrackingStateMachine {
         });
 
         const salvo = await rastreamentoRepo.save(proximo);
-        const populado = await rastreamentoRepo.findOne({
-          where: { id: salvo.id },
-          relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
-        }) || salvo;
+        const populadoRaw =
+          (await rastreamentoRepo
+            .createQueryBuilder('r')
+            .leftJoinAndSelect('r.setor', 'setor')
+            .leftJoinAndSelect('r.estacao', 'estacao')
+            .leftJoin('r.operadorEntrada', 'operadorEntrada')
+            .leftJoin('r.operadorSaida', 'operadorSaida')
+            .addSelect([
+              'operadorEntrada.id',
+              'operadorEntrada.nomeCompleto',
+              'operadorEntrada.usuario',
+              'operadorSaida.id',
+              'operadorSaida.nomeCompleto',
+              'operadorSaida.usuario',
+            ])
+            .where('r.id = :id', { id: salvo.id })
+            .getOne()) || salvo;
 
-        proximosRastreamentos.push(populado);
+        proximosRastreamentos.push(sanitizeRastreamentoUsuarios(populadoRaw));
       }
     }
 
     return {
       aguardandoParalelos: false,
       proximosRastreamentos,
+    };
+  }
+
+  /**
+   * Avalia se a conclusão da etapa atual encerra a última etapa da rota do Lote Principal
+   * e transiciona automaticamente a OrdemTeste para AGUARDANDO_RESULTADO_FINAL.
+   */
+  public async avaliarTransicaoAguardandoResultadoFinal(params: {
+    ordem: OrdemTeste;
+    setorId: string;
+    tipoLote: TipoLote;
+    aguardandoQualidade: boolean;
+    operadorId: string;
+    etapasRotaAtiva: Array<{ setorId: string; ordem: number; nome?: string }>;
+    manager?: EntityManager;
+  }): Promise<{
+    transicionou: boolean;
+    statusAnterior?: OrdemTesteStatus;
+    statusNovo?: OrdemTesteStatus;
+  }> {
+    const {
+      ordem,
+      setorId,
+      tipoLote,
+      aguardandoQualidade,
+      operadorId,
+      etapasRotaAtiva,
+      manager = this.defaultManager,
+    } = params;
+
+    if (tipoLote !== TipoLote.LOTE_PRINCIPAL || aguardandoQualidade) {
+      return { transicionou: false };
+    }
+
+    const statusBloqueados = new Set<OrdemTesteStatus>([
+      OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
+      OrdemTesteStatus.APROVADO,
+      OrdemTesteStatus.APROVACAO_CONCESSAO,
+      OrdemTesteStatus.LIBERADO_PRODUCAO,
+      OrdemTesteStatus.REPROVADO,
+    ]);
+
+    if (statusBloqueados.has(ordem.status)) {
+      return { transicionou: false };
+    }
+
+    const etapas: Array<{ setorId: string; ordem: number; nome?: string }> =
+      ordem.rotaSnapshot?.etapas?.length ? ordem.rotaSnapshot.etapas : etapasRotaAtiva;
+
+    if (!etapas || etapas.length === 0) {
+      return { transicionou: false };
+    }
+
+    const maxOrdem = etapas.reduce((maior, etapa) => Math.max(maior, etapa.ordem), -Infinity);
+    const etapasUltimaOrdem = etapas.filter((etapa) => etapa.ordem === maxOrdem);
+    const etapaAtual = etapasUltimaOrdem.find((etapa) => etapa.setorId === setorId);
+
+    if (!etapaAtual) {
+      return { transicionou: false };
+    }
+
+    if (etapasUltimaOrdem.length > 1) {
+      const setorIdsFinais = etapasUltimaOrdem.map((e) => e.setorId);
+      const rastreamentosFinaisConcluidos = await manager.getRepository(Rastreamento).find({
+        where: {
+          ordemTesteId: ordem.id,
+          tipoLote: TipoLote.LOTE_PRINCIPAL,
+          setorId: In(setorIdsFinais),
+          status: RastreamentoStatus.CONCLUIDO,
+          dataSaida: Not(IsNull()),
+        },
+        select: { id: true, setorId: true },
+      });
+
+      const concluidosIds = new Set(rastreamentosFinaisConcluidos.map((r) => r.setorId));
+      concluidosIds.add(setorId);
+
+      const todosFinaisConcluidos = setorIdsFinais.every((id) => concluidosIds.has(id));
+      if (!todosFinaisConcluidos) {
+        return { transicionou: false };
+      }
+    }
+
+    const statusAnterior = ordem.status;
+    ordem.status = OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL;
+    await manager.getRepository(OrdemTeste).save(ordem);
+
+    await registrarAuditoria(manager, {
+      usuarioId: operadorId,
+      plantaId: ordem.plantaId,
+      acao: 'ORDEM_AGUARDANDO_RESULTADO_FINAL',
+      entidadeTipo: 'ordens_teste',
+      entidadeId: ordem.id,
+      dadosAnteriores: { status: statusAnterior },
+      dadosNovos: {
+        status: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
+        setorId,
+        setorNome: etapaAtual.nome ?? null,
+        descricao: `Ordem ${ordem.codigoBarras} concluiu a última etapa da rota e aguarda avaliação final da Modelagem.`,
+      },
+    });
+
+    return {
+      transicionou: true,
+      statusAnterior,
+      statusNovo: OrdemTesteStatus.AGUARDANDO_RESULTADO_FINAL,
     };
   }
 }

@@ -5,9 +5,36 @@ import { RotaModelo } from '../entities/RotaModelo';
 import { Peca } from '../entities/Peca';
 import { Rastreamento } from '../entities/Rastreamento';
 import { AuditLog } from '../entities/AuditLog';
+import { DossieModelo } from '../entities/DossieModelo';
+import { AprovacaoFinal } from '../entities/AprovacaoFinal';
+import {
+  assertPlantaScopeMatch,
+  FORBIDDEN_PLANT_SCOPE_CODE,
+  PlantaScopeError,
+} from '../middlewares/planta-scope';
+import { CORTE_AUTOMATICO_SLA_KEY } from './ficha-tecnica-import.service';
+import { sanitizeRastreamentoUsuarios, toUsuarioResumoDTO } from '../utils/usuario-dto';
+
+function resolveOrderSlas(lote: OrdemTeste): Record<string, number> | null {
+  const slas = lote.slasPorSetor ? { ...lote.slasPorSetor } : null;
+  const slaCorteModelo = lote.modelo?.slaCorteAutomaticoMin;
+  if (
+    typeof slaCorteModelo === 'number' &&
+    Number.isFinite(slaCorteModelo) &&
+    slaCorteModelo > 0 &&
+    (!slas || slas[CORTE_AUTOMATICO_SLA_KEY] === undefined)
+  ) {
+    return {
+      ...(slas || {}),
+      [CORTE_AUTOMATICO_SLA_KEY]: slaCorteModelo,
+    };
+  }
+  return slas;
+}
 
 export const STATUS_FINAIS_ORDEM = [
   OrdemTesteStatus.APROVADO,
+  OrdemTesteStatus.APROVACAO_CONCESSAO,
   OrdemTesteStatus.REPROVADO,
   OrdemTesteStatus.LIBERADO_PRODUCAO,
 ];
@@ -51,10 +78,11 @@ export class LoteQueryService {
     limit?: number;
     status?: OrdemTesteStatus;
     ativosOnly?: boolean;
+    compact?: boolean;
     q?: string;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const queryBuilder = AppDataSource.getRepository(OrdemTeste)
@@ -62,9 +90,50 @@ export class LoteQueryService {
       .leftJoinAndSelect('ordem.modelo', 'modelo')
       .leftJoinAndSelect('modelo.marca', 'marca')
       .leftJoinAndSelect('ordem.planta', 'planta')
-      .leftJoinAndSelect('ordem.criadoPor', 'criadoPor');
+      .leftJoin('ordem.criadoPor', 'criadoPor')
+      .addSelect(['criadoPor.id', 'criadoPor.nomeCompleto', 'criadoPor.usuario']);
 
-    if (!params.acessoTodasPlantas && params.plantaUsuarioId) {
+    if (params.compact) {
+      queryBuilder.select([
+        'ordem.id',
+        'ordem.modeloId',
+        'ordem.plantaId',
+        'ordem.criadoPorId',
+        'ordem.codigoBarras',
+        'ordem.dataInicio',
+        'ordem.dataFimPrevista',
+        'ordem.dataFimReal',
+        'ordem.prioridadePcp',
+        'ordem.status',
+        'ordem.liberadoProducao',
+        'ordem.possuiCaixaTeste',
+        'ordem.permitirAvancoParcial',
+        'ordem.observacoes',
+        'ordem.slasPorSetor',
+        'ordem.rotaVersao',
+        'ordem.pecasRemanejadas',
+        'ordem.createdAt',
+        'ordem.updatedAt',
+        'modelo.id',
+        'modelo.nome',
+        'modelo.codigoProduto',
+        'modelo.dataCorte',
+        'modelo.temporada',
+        'modelo.status',
+        'modelo.slaCorteAutomaticoMin',
+        'marca.id',
+        'marca.nome',
+        'marca.corHex',
+        'planta.id',
+        'planta.nome',
+        'planta.codigo',
+        'criadoPor.id',
+        'criadoPor.nomeCompleto',
+        'criadoPor.usuario',
+      ]);
+    }
+
+    if (params.plantaUsuarioId) {
       queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
     }
 
@@ -80,6 +149,37 @@ export class LoteQueryService {
         { q: `%${params.q}%` },
       );
     }
+
+    const statusAprovados = [
+      OrdemTesteStatus.APROVADO,
+      OrdemTesteStatus.APROVACAO_CONCESSAO,
+      OrdemTesteStatus.LIBERADO_PRODUCAO,
+    ];
+    const kpiRow =
+      typeof queryBuilder.clone === 'function'
+        ? await queryBuilder
+            .clone()
+            .select('COUNT(ordem.id)', 'total')
+            .addSelect(
+              'SUM(CASE WHEN ordem.status NOT IN (:...statusFinaisKpi) THEN 1 ELSE 0 END)',
+              'emAndamento',
+            )
+            .addSelect(
+              'SUM(CASE WHEN ordem.status IN (:...statusAprovadosKpi) THEN 1 ELSE 0 END)',
+              'aprovados',
+            )
+            .setParameters({
+              statusFinaisKpi: STATUS_FINAIS_ORDEM,
+              statusAprovadosKpi: statusAprovados,
+            })
+            .getRawOne<{ total?: string | number; emAndamento?: string | number; aprovados?: string | number }>()
+        : null;
+
+    const kpis = {
+      total: Number(kpiRow?.total ?? 0),
+      emAndamento: Number(kpiRow?.emAndamento ?? 0),
+      aprovados: Number(kpiRow?.aprovados ?? 0),
+    };
 
     queryBuilder.orderBy('ordem.createdAt', 'DESC');
 
@@ -101,26 +201,60 @@ export class LoteQueryService {
       const ordemIds = lotes.map((l) => l.id);
       const modeloIds = [...new Set(lotes.map((l) => l.modeloId).filter(Boolean))];
 
-      const [pecas, rotas, rastreamentos] = await Promise.all([
-        modeloIds.length > 0
+      const [pecas, rotas, rastreamentos, dossies, aprovacoes] = await Promise.all([
+        !params.compact && modeloIds.length > 0
           ? AppDataSource.getRepository(Peca).find({
               where: { modeloId: In(modeloIds) },
               relations: { setorCorteOpcao: true },
             })
           : Promise.resolve([]),
-        modeloIds.length > 0
+        !params.compact && modeloIds.length > 0
           ? AppDataSource.getRepository(RotaModelo).find({
-              where: { modeloId: In(modeloIds) },
+              where: {
+                modeloId: In(modeloIds),
+                ...(params.plantaUsuarioId ? { plantaId: params.plantaUsuarioId } : {}),
+              },
               relations: { setor: true },
               order: { ordem: 'ASC' },
             })
           : Promise.resolve([]),
-        AppDataSource.getRepository(Rastreamento).find({
+        !params.compact
+          ? AppDataSource.getRepository(Rastreamento)
+              .createQueryBuilder('r')
+              .leftJoinAndSelect('r.setor', 'setor')
+              .leftJoinAndSelect('r.estacao', 'estacao')
+              .leftJoin('r.operadorEntrada', 'operadorEntrada')
+              .leftJoin('r.operadorSaida', 'operadorSaida')
+              .addSelect([
+                'operadorEntrada.id',
+                'operadorEntrada.nomeCompleto',
+                'operadorEntrada.usuario',
+                'operadorSaida.id',
+                'operadorSaida.nomeCompleto',
+                'operadorSaida.usuario',
+              ])
+              .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
+              .orderBy('r.dataEntrada', 'ASC')
+              .getMany()
+          : Promise.resolve([]),
+        AppDataSource.getRepository(DossieModelo).find({
           where: { ordemTesteId: In(ordemIds) },
-          relations: { setor: true, estacao: true, operadorEntrada: true, operadorSaida: true },
-          order: { dataEntrada: 'ASC' },
+          select: { id: true, ordemTesteId: true, status: true, geradoEm: true, tamanhoBytes: true },
+        }),
+        AppDataSource.getRepository(AprovacaoFinal).find({
+          where: { ordemTesteId: In(ordemIds) },
+          relations: { aprovador: true },
+          order: { dataAprovacao: 'DESC', createdAt: 'DESC' },
         }),
       ]);
+
+      const dossiePorOrdem = new Map(dossies.map((d) => [d.ordemTesteId, d]));
+      const aprovacaoPorOrdem = new Map<string, AprovacaoFinal>();
+      for (const ap of aprovacoes) {
+        if (!aprovacaoPorOrdem.has(ap.ordemTesteId)) {
+          aprovacaoPorOrdem.set(ap.ordemTesteId, ap);
+        }
+      }
 
       const pecasPorModelo = new Map<string, Peca[]>();
       for (const peca of pecas) {
@@ -144,8 +278,32 @@ export class LoteQueryService {
       }
 
       for (const lote of lotes) {
-        lote.rastreamentos = rastPorOrdem.get(lote.id) ?? [];
-        if (lote.modelo) {
+        if (!params.compact) {
+          lote.rastreamentos = (rastPorOrdem.get(lote.id) ?? []).map((rast) =>
+            sanitizeRastreamentoUsuarios(rast),
+          );
+        }
+        (lote as any).criadoPor = toUsuarioResumoDTO(lote.criadoPor);
+        const dossieOrdem = dossiePorOrdem.get(lote.id);
+        const apOrdem = aprovacaoPorOrdem.get(lote.id);
+        (lote as any).dossie = dossieOrdem
+          ? {
+              id: dossieOrdem.id,
+              status: dossieOrdem.status,
+              geradoEm: dossieOrdem.geradoEm,
+              tamanhoBytes: dossieOrdem.tamanhoBytes,
+            }
+          : null;
+        (lote as any).aprovacaoFinal = apOrdem
+          ? {
+              id: apOrdem.id,
+              resultado: apOrdem.resultado,
+              justificativa: apOrdem.justificativa,
+              dataAprovacao: apOrdem.dataAprovacao,
+              aprovador: toUsuarioResumoDTO(apOrdem.aprovador),
+            }
+          : null;
+        if (!params.compact && lote.modelo) {
           lote.modelo.pecas = pecasPorModelo.get(lote.modeloId) ?? [];
           const rotasDaPlanta = (rotasPorModelo.get(lote.modeloId) ?? []).filter(
             (rota) => rota.plantaId === lote.plantaId,
@@ -159,8 +317,9 @@ export class LoteQueryService {
     }
 
     return {
-      lotes: lotes.map((l) => ({ ...l, slasPorSetor: l.slasPorSetor || null })),
+      lotes: lotes.map((l) => ({ ...l, slasPorSetor: resolveOrderSlas(l) })),
       total,
+      kpis,
     };
   }
 
@@ -172,7 +331,17 @@ export class LoteQueryService {
     ordemTesteId?: string;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
+    }
+
+    if (params.ordemTesteId && !params.acessoTodasPlantas) {
+      const ordemAlvo = await AppDataSource.getRepository(OrdemTeste).findOne({
+        where: { id: params.ordemTesteId },
+        select: { id: true, plantaId: true },
+      });
+      if (ordemAlvo) {
+        assertPlantaScopeMatch(params.plantaUsuarioId, ordemAlvo.plantaId, false);
+      }
     }
 
     const skip = (params.page - 1) * params.limit;
@@ -201,7 +370,7 @@ export class LoteQueryService {
       ])
       .where('ordem.status NOT IN (:...statusFinais)', { statusFinais: STATUS_FINAIS_ORDEM });
 
-    if (!params.acessoTodasPlantas && params.plantaUsuarioId) {
+    if (params.plantaUsuarioId) {
       queryBuilder.andWhere('ordem.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
     }
     if (params.ordemTesteId) {
@@ -225,40 +394,47 @@ export class LoteQueryService {
         ),
       ];
 
+      const rastreamentoQb = AppDataSource.getRepository(Rastreamento)
+        .createQueryBuilder('r')
+        .leftJoin('r.setor', 'setor')
+        .leftJoin('r.estacao', 'estacao')
+        .leftJoin('r.operadorEntrada', 'operadorEntrada')
+        .leftJoin('r.operadorSaida', 'operadorSaida')
+        .select([
+          'r.id',
+          'r.ordemTesteId',
+          'r.setorId',
+          'r.tipoLote',
+          'r.status',
+          'r.dataEntrada',
+          'r.dataSaida',
+          'r.tempoPermanenciaMin',
+          'setor.id',
+          'setor.nome',
+          'estacao.id',
+          'estacao.codigo',
+          'estacao.descricao',
+          'operadorEntrada.id',
+          'operadorEntrada.nomeCompleto',
+          'operadorEntrada.usuario',
+          'operadorSaida.id',
+          'operadorSaida.nomeCompleto',
+          'operadorSaida.usuario',
+        ])
+        .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds });
+
+      if (params.plantaUsuarioId) {
+        rastreamentoQb.andWhere('r.plantaId = :plantaId', { plantaId: params.plantaUsuarioId });
+      }
+
       const [rastreamentos, rotas] = await Promise.all([
-        AppDataSource.getRepository(Rastreamento)
-          .createQueryBuilder('r')
-          .leftJoin('r.setor', 'setor')
-          .leftJoin('r.estacao', 'estacao')
-          .leftJoin('r.operadorEntrada', 'operadorEntrada')
-          .leftJoin('r.operadorSaida', 'operadorSaida')
-          .select([
-            'r.id',
-            'r.ordemTesteId',
-            'r.setorId',
-            'r.tipoLote',
-            'r.status',
-            'r.dataEntrada',
-            'r.dataSaida',
-            'r.tempoPermanenciaMin',
-            'setor.id',
-            'setor.nome',
-            'estacao.id',
-            'estacao.codigo',
-            'estacao.descricao',
-            'operadorEntrada.id',
-            'operadorEntrada.nomeCompleto',
-            'operadorEntrada.usuario',
-            'operadorSaida.id',
-            'operadorSaida.nomeCompleto',
-            'operadorSaida.usuario',
-          ])
-          .where('r.ordemTesteId IN (:...ordemIds)', { ordemIds })
-          .orderBy('r.dataEntrada', 'ASC')
-          .getMany(),
+        rastreamentoQb.orderBy('r.dataEntrada', 'ASC').getMany(),
         modeloIdsSemSnapshot.length > 0
           ? AppDataSource.getRepository(RotaModelo).find({
-              where: { modeloId: In(modeloIdsSemSnapshot) },
+              where: {
+                modeloId: In(modeloIdsSemSnapshot),
+                ...(params.plantaUsuarioId ? { plantaId: params.plantaUsuarioId } : {}),
+              },
               relations: { setor: true },
               order: { ordem: 'ASC' },
             })
@@ -319,11 +495,11 @@ export class LoteQueryService {
     plantaUsuarioId?: string | null;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const lote = await AppDataSource.getRepository(OrdemTeste).findOne({
-      where: params.acessoTodasPlantas ? { id: params.id } : { id: params.id, plantaId: params.plantaUsuarioId! },
+      where: { id: params.id },
       relations: {
         modelo: { pecas: { setorCorteOpcao: true }, marca: true, rotas: { setor: true } },
         planta: true,
@@ -335,22 +511,53 @@ export class LoteQueryService {
       throw new LoteQueryError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
     }
 
+    assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
+
     if (lote.modelo?.rotas) {
       const rotasDaPlanta = lote.modelo.rotas.filter((rota) => rota.plantaId === lote.plantaId);
       const versao = lote.rotaVersao ?? rotasDaPlanta.reduce((maior, rota) => Math.max(maior, rota.versao || 1), 0);
       lote.modelo.rotas = rotasDaPlanta.filter((rota) => (rota.versao || 1) === versao);
     }
 
-    const auditLogs = await AppDataSource.getRepository(AuditLog).find({
-      where: { entidadeId: params.id },
-      relations: { usuario: true },
-      order: { createdAt: 'DESC' },
-    });
+    const [auditLogs, dossieOrdem, aprovacaoOrdem] = await Promise.all([
+      AppDataSource.getRepository(AuditLog).find({
+        where: { entidadeId: params.id },
+        relations: { usuario: true },
+        order: { createdAt: 'DESC' },
+      }),
+      AppDataSource.getRepository(DossieModelo).findOne({
+        where: { ordemTesteId: params.id },
+        select: { id: true, ordemTesteId: true, status: true, geradoEm: true, tamanhoBytes: true },
+      }),
+      AppDataSource.getRepository(AprovacaoFinal).findOne({
+        where: { ordemTesteId: params.id },
+        relations: { aprovador: true },
+        order: { dataAprovacao: 'DESC', createdAt: 'DESC' },
+      }),
+    ]);
 
     return {
       ...lote,
-      slasPorSetor: lote.slasPorSetor || null,
+      criadoPor: toUsuarioResumoDTO(lote.criadoPor),
+      slasPorSetor: resolveOrderSlas(lote),
       auditLogs: auditLogs.map(formatarAuditLogLote),
+      dossie: dossieOrdem
+        ? {
+            id: dossieOrdem.id,
+            status: dossieOrdem.status,
+            geradoEm: dossieOrdem.geradoEm,
+            tamanhoBytes: dossieOrdem.tamanhoBytes,
+          }
+        : null,
+      aprovacaoFinal: aprovacaoOrdem
+        ? {
+            id: aprovacaoOrdem.id,
+            resultado: aprovacaoOrdem.resultado,
+            justificativa: aprovacaoOrdem.justificativa,
+            dataAprovacao: aprovacaoOrdem.dataAprovacao,
+            aprovador: toUsuarioResumoDTO(aprovacaoOrdem.aprovador),
+          }
+        : null,
     };
   }
 
@@ -360,18 +567,17 @@ export class LoteQueryService {
     plantaUsuarioId?: string | null;
   }) {
     if (!params.acessoTodasPlantas && !params.plantaUsuarioId) {
-      throw new LoteQueryError(403, 'PLANTA_REQUIRED', 'Usuário sem planta associada.');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
-    if (!params.acessoTodasPlantas) {
-      const lote = await AppDataSource.getRepository(OrdemTeste).findOne({
-        where: { id: params.id, plantaId: params.plantaUsuarioId! },
-        select: { id: true },
-      });
-      if (!lote) {
-        throw new LoteQueryError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
-      }
+    const lote = await AppDataSource.getRepository(OrdemTeste).findOne({
+      where: { id: params.id },
+      select: { id: true, plantaId: true },
+    });
+    if (!lote) {
+      throw new LoteQueryError(404, 'LOTE_NOT_FOUND', 'Ordem de teste não encontrada.');
     }
+    assertPlantaScopeMatch(params.plantaUsuarioId, lote.plantaId, params.acessoTodasPlantas);
 
     const logs = await AppDataSource.getRepository(AuditLog).find({
       where: { entidadeId: params.id, entidadeTipo: 'ordens_teste' },

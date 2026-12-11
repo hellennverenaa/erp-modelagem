@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
   CheckCheck,
   Loader2,
   RotateCcw,
   Save,
+  X,
 } from '@lucide/vue'
 import {
   useRouteBuilder,
@@ -28,8 +30,6 @@ const emit = defineEmits<{
 
 const {
   podeSalvarRota,
-  plantas,
-  selectedPlantaId,
   plantaEfetivaId,
   plantaSelecionadaNome,
   floatingAvailable,
@@ -40,17 +40,19 @@ const {
   zoneEntreCosturaMontagem,
   zoneJuntoMontagem,
   zonePosMontagem,
+  toggleCorteDublagem,
+  toggleApoio,
   toggleSerigrafia,
   toggleVulcanizado,
-  toggleCorteCN,
-  toggleCorteCouro,
-  toggleCorteLaser,
   fixedStartDescription,
   maquinasAtivas,
+  maquinasAtivasLista,
+  savingRota,
   selectedModeloId,
   modelos,
   loadingModelos,
   activeModeloId,
+  modeloSelecionado,
   isDragging,
   toastMsg,
   toastType,
@@ -66,6 +68,57 @@ const {
   resetDraft,
   salvarRota,
 } = useRouteBuilder(props, (payload) => emit('rota-salva', payload))
+
+const showConfirmSalvar = ref(false)
+const showConfirmRedefinir = ref(false)
+
+function abrirConfirmacaoSalvar() {
+  if (!podeSalvarRota.value || savingRota.value) return
+  if ((!props.isWizardMode && !activeModeloId.value) || !plantaEfetivaId.value) {
+    void salvarRota()
+    return
+  }
+  showConfirmSalvar.value = true
+}
+
+async function confirmarSalvarRota() {
+  await salvarRota()
+  showConfirmSalvar.value = false
+}
+
+function abrirConfirmacaoRedefinir() {
+  if (!podeSalvarRota.value || savingRota.value) return
+  showConfirmRedefinir.value = true
+}
+
+function confirmarRedefinirRota() {
+  resetarRota()
+  showConfirmRedefinir.value = false
+}
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (showConfirmSalvar.value && !savingRota.value) {
+    showConfirmSalvar.value = false
+  }
+  if (showConfirmRedefinir.value) {
+    showConfirmRedefinir.value = false
+  }
+}
+
+onMounted(() => {
+  if (!props.modeloId && !props.isWizardMode && typeof window !== 'undefined') {
+    const queryModeloId = new URLSearchParams(window.location.search).get('modeloId')?.trim()
+    if (queryModeloId) {
+      selectedModeloId.value = queryModeloId
+    }
+  }
+  window.addEventListener('keydown', handleEscapeKey)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscapeKey)
+})
 
 defineExpose({
   salvarRota,
@@ -97,7 +150,8 @@ defineExpose({
           class="btn-reset"
           type="button"
           title="Redefinir Rota"
-          @click="resetarRota()"
+          :disabled="savingRota"
+          @click="abrirConfirmacaoRedefinir"
         >
           <RotateCcw :size="16" aria-hidden="true" />
           <span>Redefinir</span>
@@ -107,10 +161,12 @@ defineExpose({
           class="btn-save"
           :class="{ 'btn-save--success': saveSuccess }"
           type="button"
-          @click="salvarRota"
+          :disabled="savingRota"
+          @click="abrirConfirmacaoSalvar"
         >
-          <Save :size="16" aria-hidden="true" />
-          <span>{{ saveSuccess ? 'Rota Salva!' : 'Salvar Rota' }}</span>
+          <Loader2 v-if="savingRota" :size="16" class="animate-spin" aria-hidden="true" />
+          <Save v-else :size="16" aria-hidden="true" />
+          <span>{{ savingRota ? 'Salvando...' : saveSuccess ? 'Rota Salva!' : 'Salvar Rota' }}</span>
         </button>
       </template>
     </PageHeader>
@@ -161,20 +217,6 @@ defineExpose({
           Buscando...
         </span>
       </div>
-      <label for="planta-select" class="field-label" style="font-weight: 800; color: #475569">
-        Planta da Rota *
-      </label>
-      <select
-        id="planta-select"
-        v-model="selectedPlantaId"
-        class="field-input"
-        style="padding: 0.625rem 0.875rem"
-      >
-        <option value="">-- Selecione a planta --</option>
-        <option v-for="planta in plantas" :key="planta.id" :value="planta.id">
-          {{ planta.nome }}
-        </option>
-      </select>
     </div>
 
     <!-- ══ BLOCKED OVERLAY ══════════════════════════════════════════════ -->
@@ -200,7 +242,11 @@ defineExpose({
         Aguardando Seleção de Modelo
       </span>
       <span style="font-size: 0.8125rem; color: #64748b">
-        Selecione o modelo e a planta para habilitar o Construtor de Rota de Produção.
+        {{
+          !plantaEfetivaId
+            ? 'Selecione uma unidade ativa na barra lateral para habilitar o Construtor de Rota de Produção.'
+            : 'Selecione o modelo para habilitar o Construtor de Rota de Produção.'
+        }}
       </span>
     </div>
 
@@ -208,12 +254,11 @@ defineExpose({
     <div v-else class="rb-layout">
       <RouteTransitionRulesPanel
         :floating-available="floatingAvailable"
+        v-model:toggle-corte-dublagem="toggleCorteDublagem"
+        v-model:toggle-apoio="toggleApoio"
         v-model:toggle-serigrafia="toggleSerigrafia"
         v-model:toggle-vulcanizado="toggleVulcanizado"
-        v-model:toggle-corte-c-n="toggleCorteCN"
-        v-model:toggle-corte-couro="toggleCorteCouro"
-        v-model:toggle-corte-laser="toggleCorteLaser"
-        :maquinas-ativas="maquinasAtivas"
+        :maquinas-ativas-lista="maquinasAtivasLista"
         @drag-start="isDragging = true"
         @drag-end="isDragging = false"
       />
@@ -222,10 +267,13 @@ defineExpose({
         :full-timeline="fullTimeline"
         :planta-selecionada-nome="plantaSelecionadaNome"
         :fixed-start-description="fixedStartDescription"
+        :toggle-corte-dublagem="toggleCorteDublagem"
+        :toggle-apoio="toggleApoio"
         :toggle-serigrafia="toggleSerigrafia"
         :toggle-vulcanizado="toggleVulcanizado"
         :is-dragging="isDragging"
         :maquinas-ativas="maquinasAtivas"
+        :maquinas-ativas-lista="maquinasAtivasLista"
         :zone-antes-apoio="zoneAntesApoio"
         :zone-junto-apoio="zoneJuntoApoio"
         :zone-entre-apoio-costura="zoneEntreApoioCostura"
@@ -242,6 +290,136 @@ defineExpose({
         @update-sla-unidade="updateSlaUnidade"
       />
     </div>
+
+    <!-- ══ MODAL DE CONFIRMAÇÃO: SALVAR ROTA ════════════════════════════ -->
+    <div
+      v-if="showConfirmSalvar"
+      class="rb-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rb-modal-salvar-title"
+      @click.self="!savingRota && (showConfirmSalvar = false)"
+    >
+      <div class="rb-modal-card">
+        <div class="rb-modal-header">
+          <div class="rb-modal-title-wrap">
+            <div class="rb-modal-icon rb-modal-icon--info">
+              <Save :size="18" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="rb-modal-salvar-title" class="rb-modal-title">Confirmar salvamento da rota</h2>
+              <p class="rb-modal-subtitle">
+                Esta ação atualizará a rota de produção do modelo na unidade selecionada.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="rb-modal-close"
+            aria-label="Fechar"
+            :disabled="savingRota"
+            @click="showConfirmSalvar = false"
+          >
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
+
+        <dl class="rb-modal-summary">
+          <div class="rb-modal-summary-row">
+            <dt>Modelo</dt>
+            <dd>
+              {{
+                modeloSelecionado
+                  ? `${modeloSelecionado.nome} (${modeloSelecionado.codigoProduto})`
+                  : activeModeloId
+              }}
+            </dd>
+          </div>
+          <div class="rb-modal-summary-row">
+            <dt>Unidade</dt>
+            <dd>{{ plantaSelecionadaNome }}</dd>
+          </div>
+          <div class="rb-modal-summary-row">
+            <dt>Etapas configuradas</dt>
+            <dd>{{ fullTimeline.length }} etapas</dd>
+          </div>
+        </dl>
+
+        <div class="rb-modal-actions">
+          <button
+            type="button"
+            class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="savingRota"
+            @click="showConfirmSalvar = false"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            class="bg-blue-600 hover:bg-blue-700 text-white rounded-lg inline-flex items-center justify-center gap-2 h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="savingRota"
+            @click="confirmarSalvarRota"
+          >
+            <Loader2 v-if="savingRota" :size="16" class="animate-spin" aria-hidden="true" />
+            <Save v-else :size="16" aria-hidden="true" />
+            <span>{{ savingRota ? 'Salvando...' : 'Confirmar e Salvar' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ MODAL DE CONFIRMAÇÃO: REDEFINIR ROTA ═════════════════════════ -->
+    <div
+      v-if="showConfirmRedefinir"
+      class="rb-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rb-modal-redefinir-title"
+      @click.self="showConfirmRedefinir = false"
+    >
+      <div class="rb-modal-card">
+        <div class="rb-modal-header">
+          <div class="rb-modal-title-wrap">
+            <div class="rb-modal-icon rb-modal-icon--neutral">
+              <RotateCcw :size="18" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="rb-modal-redefinir-title" class="rb-modal-title">Redefinir rota</h2>
+              <p class="rb-modal-subtitle">
+                As alterações não salvas e a configuração atual serão redefinidas para o padrão da unidade
+                <strong>{{ plantaSelecionadaNome }}</strong>.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="rb-modal-close"
+            aria-label="Fechar"
+            @click="showConfirmRedefinir = false"
+          >
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="rb-modal-actions">
+          <button
+            type="button"
+            class="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            @click="showConfirmRedefinir = false"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            class="bg-blue-600 hover:bg-blue-700 text-white rounded-lg inline-flex items-center justify-center gap-2 h-9 px-4 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            @click="confirmarRedefinirRota"
+          >
+            <RotateCcw :size="16" aria-hidden="true" />
+            <span>Confirmar Redefinição</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -249,7 +427,7 @@ defineExpose({
 .rb-root {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1rem;
   width: 100%;
   min-width: 0;
   position: relative;
@@ -339,31 +517,33 @@ defineExpose({
   font-weight: 600;
   font-family: inherit;
   color: #ffffff;
-  background: linear-gradient(135deg, #0f172a, #1e40af);
+  background: #2563eb;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   transition:
-    opacity 0.15s,
-    transform 0.1s cubic-bezier(0.32, 0.72, 0, 1),
-    box-shadow 0.15s;
+    background-color 0.15s,
+    transform 0.1s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform;
 }
 
 .btn-save:hover {
-  opacity: 0.9;
-  box-shadow: 0 6px 20px rgba(30, 64, 175, 0.3);
-  transform: translateY(-1px);
+  background: #1d4ed8;
 }
 .btn-save:active {
   transform: scale(0.97);
 }
 .btn-save:focus-visible {
-  outline: 3px solid #1e40af;
+  outline: 3px solid #2563eb;
   outline-offset: 2px;
 }
+.btn-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
 .btn-save--success {
-  background: linear-gradient(135deg, #166534, #15803d) !important;
+  background: #15803d !important;
 }
 
 .rb-layout {
@@ -572,11 +752,11 @@ defineExpose({
 }
 
 .toggle-btn:focus-visible {
-  outline: 2px solid #1e40af;
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 .t-icon-on {
-  color: #1e40af;
+  color: #2563eb;
 }
 .t-icon-off {
   color: #94a3b8;
@@ -605,8 +785,8 @@ defineExpose({
 }
 
 .field-input:focus {
-  border-color: #1e40af;
-  box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.08);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .rb-timeline-area {
@@ -678,7 +858,7 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem 1rem;
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
@@ -699,24 +879,24 @@ defineExpose({
 
 .tl-block--flutuante {
   border-style: dashed;
-  border-color: #ddd6fe;
-  background: #faf5ff;
+  border-color: #cbd5e1;
+  background: #ffffff;
   flex: 1;
 }
 
 .tl-block--flutuante:hover {
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.1);
-  border-color: #a78bfa;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  border-color: #94a3b8;
 }
 
 .tl-block--condicional {
-  border-color: #fed7aa;
-  background: #fff7ed;
+  border-color: #e2e8f0;
+  background: #ffffff;
 }
 
 .tl-block--end {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
+  border-color: #e2e8f0;
+  background: #ffffff;
 }
 
 .tl-block--parallel {
@@ -731,9 +911,9 @@ defineExpose({
 .tl-block-left {
   display: flex;
   align-items: center;
-  gap: 0.875rem;
+  gap: 0.75rem;
   min-width: 0;
-  flex: 1 1 12rem;
+  flex: 1 1 13rem;
 }
 
 .tl-block-icon {
@@ -750,6 +930,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .tl-block-name {
@@ -771,13 +952,18 @@ defineExpose({
   align-items: flex-end;
   gap: 0.25rem;
   min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .flex-row-layout {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 0.625rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .btn-remove-sector {
@@ -847,7 +1033,7 @@ defineExpose({
 
 .tl-parallel-wrapper {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 0.75rem;
   width: 100%;
@@ -856,6 +1042,7 @@ defineExpose({
 
 .tl-parallel-wrapper--active {
   position: relative;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
 }
 
 .tl-block--parallel .tl-drag-handle {
@@ -872,6 +1059,10 @@ defineExpose({
   transition: all 0.2s ease;
   min-width: 0;
   width: 100%;
+}
+
+.parallel-drop-area:not(.parallel-drop-area--active):not(.parallel-drop-area--visible) {
+  display: none;
 }
 
 .parallel-drop-area--active {
@@ -912,46 +1103,26 @@ defineExpose({
   white-space: nowrap;
 }
 
-.badge--fixo {
-  background: #f1f5f9;
+.badge--fixo,
+.badge--end,
+.badge--flutuante,
+.badge--condicional,
+.badge--parallel {
+  background: #f8fafc;
   color: #475569;
   border: 1px solid #e2e8f0;
 }
 
-.badge--end {
-  background: #f0fdf4;
-  color: #166534;
-  border-color: #bbf7d0;
-}
-
-.badge--flutuante {
-  background: #f5f3ff;
-  color: #7c3aed;
-  border: 1px solid #ddd6fe;
-}
-
-.badge--condicional {
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fed7aa;
-}
-
-.badge--parallel {
-  background: #fff7ed;
-  color: #ea580c;
-  border: 1px solid #fdba74;
-}
-
 .drag-ghost {
   opacity: 0.4;
-  border: 2px dashed #818cf8 !important;
-  background: #eef2ff !important;
+  border: 2px dashed #2563eb !important;
+  background: #eff6ff !important;
 }
 
 .drag-active {
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.15) !important;
   transform: rotate(1.5deg) !important;
-  border-color: #818cf8 !important;
+  border-color: #2563eb !important;
   z-index: 100;
 }
 
@@ -993,28 +1164,18 @@ defineExpose({
   white-space: nowrap;
 }
 
-.summary-chip--fixo {
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #e2e8f0;
-}
-
-.summary-chip--flutuante {
-  background: #f5f3ff;
-  color: #6d28d9;
-  border: 1px solid #ddd6fe;
-}
-
+.summary-chip--fixo,
+.summary-chip--flutuante,
 .summary-chip--condicional {
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fed7aa;
+  background: #f8fafc;
+  color: #475569;
+  border: 1px solid #e2e8f0;
 }
 
 .chip-num {
   width: 1.125rem;
   height: 1.125rem;
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.08);
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -1025,7 +1186,7 @@ defineExpose({
 
 .chip-parallel-indicator {
   font-size: 0.625rem;
-  color: #ea580c;
+  color: #64748b;
   font-weight: 700;
   text-transform: uppercase;
   margin-left: 0.25rem;
@@ -1085,5 +1246,134 @@ defineExpose({
     font-size: 0.875rem;
     padding: 0.375rem 0.75rem;
   }
+}
+
+.rb-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.rb-modal-card {
+  width: 100%;
+  max-width: 28rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.875rem;
+  padding: 1.375rem;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 1.125rem;
+}
+
+.rb-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.rb-modal-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.rb-modal-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rb-modal-icon--info {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.rb-modal-icon--neutral {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.rb-modal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.rb-modal-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.rb-modal-close {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+  padding: 0.25rem;
+  border-radius: 0.375rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rb-modal-close:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.rb-modal-summary {
+  margin: 0;
+  padding: 0.75rem 0.875rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.rb-modal-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.rb-modal-summary-row dt {
+  color: #64748b;
+  font-weight: 600;
+}
+
+.rb-modal-summary-row dd {
+  margin: 0;
+  color: #0f172a;
+  font-weight: 700;
+  text-align: right;
+}
+
+.rb-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.625rem;
 }
 </style>

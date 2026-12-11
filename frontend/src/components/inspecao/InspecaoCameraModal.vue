@@ -17,7 +17,7 @@ const emit = defineEmits<{
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full text-white shadow-2xl relative">
         <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
           <div class="flex items-center gap-2.5">
-            <Camera :size="20" class="text-indigo-400" />
+            <Camera :size="20" class="text-blue-400" />
             <h3 class="text-sm font-bold">Scanner de Código de Barras</h3>
           </div>
           <button

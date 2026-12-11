@@ -2,6 +2,11 @@ import { AppDataSource } from '../config/database';
 import { OrdemTeste } from '../entities/OrdemTeste';
 import { TicketSetor } from '../entities/TicketSetor';
 import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
+import {
+  assertPlantaScopeMatch,
+  FORBIDDEN_PLANT_SCOPE_CODE,
+  PlantaScopeError,
+} from '../middlewares/planta-scope';
 
 export class TicketServiceError extends Error {
   constructor(
@@ -29,6 +34,7 @@ export interface RespostaTicketsOrdemDTO {
   codigoBarras: string;
   modeloNome: string;
   rotaCongelada: boolean;
+  possuiCaixaTeste: boolean;
   permitirAvancoParcial?: boolean;
   tickets: TicketSetorDTO[];
 }
@@ -62,17 +68,19 @@ export class TicketService {
     }
 
     if (!acessoTodasPlantas && !usuarioPlantaId) {
-      throw new TicketServiceError('Usuário sem planta associada.', 403, 'PLANTA_REQUIRED');
+      throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
     }
 
     const ordem = await AppDataSource.getRepository(OrdemTeste).findOne({
-      where: acessoTodasPlantas ? { id: ordemId } : { id: ordemId, plantaId: usuarioPlantaId },
+      where: { id: ordemId },
       relations: { modelo: true },
     });
 
     if (!ordem) {
       throw new TicketServiceError('Ordem de teste não encontrada.', 404, 'LOTE_NOT_FOUND');
     }
+
+    assertPlantaScopeMatch(usuarioPlantaId, ordem.plantaId, acessoTodasPlantas);
 
     const rotaCongelada = Boolean(ordem.rotaSnapshot?.etapas?.length);
     if (rotaCongelada) {
@@ -85,13 +93,18 @@ export class TicketService {
       where: { ordemTesteId: ordemId },
       relations: { setor: true },
       order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
-    }).then((registros) => registros.filter((ticket) => ticket.setor?.ativo));
+    }).then((registros) =>
+      registros.filter(
+        (ticket) => ticket.setor?.ativo && (ordem.possuiCaixaTeste || ticket.tipoLote !== 'CAIXA_TESTE'),
+      ),
+    );
 
     return {
       ordemTesteId: ordem.id,
       codigoBarras: ordem.codigoBarras,
       modeloNome: ordem.modelo?.nome ?? 'Modelo não informado',
       rotaCongelada,
+      possuiCaixaTeste: Boolean(ordem.possuiCaixaTeste),
       permitirAvancoParcial: Boolean(ordem.permitirAvancoParcial),
       tickets: tickets.map((ticket) => ({
         id: ticket.id,
@@ -131,9 +144,7 @@ export class TicketService {
       throw new TicketServiceError('Ticket de setor não encontrado.', 404, 'TICKET_SETOR_NOT_FOUND');
     }
 
-    if (!acessoTodasPlantas && ticket.ordemTeste.plantaId !== usuarioPlantaId) {
-      throw new TicketServiceError('Ticket de setor não encontrado.', 404, 'TICKET_SETOR_NOT_FOUND');
-    }
+    assertPlantaScopeMatch(usuarioPlantaId, ticket.ordemTeste.plantaId, acessoTodasPlantas);
 
     if (ticket.tipoLote === 'CAIXA_TESTE' && !ticket.ordemTeste.possuiCaixaTeste) {
       throw new TicketServiceError('A ordem não possui Caixa Teste ativa.', 409, 'CAIXA_TESTE_INATIVA');

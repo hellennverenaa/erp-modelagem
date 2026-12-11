@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { finalizarNovoTeste, NovoTesteServiceError } from '../novo-teste.service';
 import { AppDataSource } from '../../config/database';
 import { Marca } from '../../entities/Marca';
-import { Modelo } from '../../entities/Modelo';
+import { Modelo, ModeloStatus } from '../../entities/Modelo';
 import { Planta } from '../../entities/Planta';
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
@@ -31,6 +31,13 @@ vi.mock('../ticket-setor.service', () => ({
 
 vi.mock('../auditoria.service', () => ({
   registrarAuditoria: vi.fn(),
+}));
+
+vi.mock('../cache.service', () => ({
+  cacheService: {
+    del: vi.fn().mockResolvedValue(undefined),
+    delByPattern: vi.fn().mockResolvedValue(undefined),
+  },
 }));
 
 describe('NovoTesteService - finalizarNovoTeste', () => {
@@ -142,8 +149,8 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
 
     mockSetorRepo = {
       find: vi.fn().mockResolvedValue([
-        { id: '44444444-4444-4444-8444-444444444441', nome: 'Corte Lectra', ativo: true },
-        { id: '44444444-4444-4444-8444-444444444442', nome: 'Costura', ativo: true },
+        { id: '44444444-4444-4444-8444-444444444441', nome: 'Corte Lectra', slaPadraoMin: 240, ativo: true },
+        { id: '44444444-4444-4444-8444-444444444442', nome: 'Costura', slaPadraoMin: 480, ativo: true },
       ]),
     };
 
@@ -292,6 +299,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
       );
 
       expect(mockModeloRepo.create).toHaveBeenCalledWith({
+        plantaId: baseInput.ordem.plantaId,
         marcaId: baseInput.modelo.marcaId,
         codigoProduto: 'PROD-2026-001',
         nome: 'Tênis Runner Pro',
@@ -299,6 +307,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
         dataCorte: null,
         mfmReferenciaUrl: null,
         fichaTecnicaUrl: null,
+        status: ModeloStatus.EM_TESTE,
         ativo: true,
       });
 
@@ -318,7 +327,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
         plantaId: baseInput.ordem.plantaId,
         setorId: '44444444-4444-4444-8444-444444444442',
         ordem: 2,
-        slaAlvoMin: 120, // fallback default 120 min quando não informado em slasPorSetor
+        slaAlvoMin: 480, // slaPadraoMin real do setor Costura quando não informado em slasPorSetor
         obrigatorio: true,
         tipoExecucao: TipoExecucao.PARALELO,
         bipagemApenasSaida: true,
@@ -347,7 +356,7 @@ describe('NovoTesteService - finalizarNovoTeste', () => {
         ],
         slasPorSetor: {
           '44444444-4444-4444-8444-444444444441': 90,
-          '44444444-4444-4444-8444-444444444442': 120,
+          '44444444-4444-4444-8444-444444444442': 480,
         },
       };
 

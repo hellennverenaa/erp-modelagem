@@ -120,7 +120,7 @@ export class OrdemTeste {
   @Column({ name: 'data_fim_real', type: 'timestamp', nullable: true })
   dataFimReal: Date | null;
 
-  @Column({ name: 'prioridade_pcp', type: 'varchar', length: 20 })
+  @Column({ name: 'prioridade_pcp', type: 'varchar', length: 20, default: 'NORMAL' })
   prioridadePcp: string;
 
   @Column({ type: 'enum', enum: OrdemTesteStatus, default: OrdemTesteStatus.AGUARDANDO_MATERIAL })

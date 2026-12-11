@@ -1,8 +1,8 @@
-import { In, IsNull } from 'typeorm';
+import { IsNull } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { Usuario } from '../entities/Usuario';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { cacheService } from './cache.service';
 
 export async function obterPermissoesGlobais(perfilId: string): Promise<Record<string, boolean>> {
@@ -18,38 +18,21 @@ export async function obterPermissoesGlobais(perfilId: string): Promise<Record<s
 
 export async function perfilPossuiPermissao(perfilId: string, acao: string): Promise<boolean> {
   const permissoes = await obterPermissoesGlobais(perfilId);
-  if (permissoes && permissoes[acao] !== undefined) {
-    return permissoes[acao] === true;
-  }
-  const row = await AppDataSource.getRepository(PerfilPermissao).findOne({
-    where: { perfilId, setorId: IsNull(), acao, permitido: true },
-    select: { id: true },
-  });
-  return !!row;
+  return permissoes?.[acao] === true;
 }
 
 export async function perfilPossuiAlgumaPermissao(perfilId: string, acoes: string[]): Promise<boolean> {
   if (acoes.length === 0) return false;
   const permissoes = await obterPermissoesGlobais(perfilId);
-  if (permissoes) {
-    for (const acao of acoes) {
-      if (permissoes[acao] === true) return true;
-    }
-  }
-  const row = await AppDataSource.getRepository(PerfilPermissao).findOne({
-    where: { perfilId, setorId: IsNull(), acao: In(acoes), permitido: true },
-    select: { id: true },
-  });
-  return !!row;
+  return acoes.some((acao) => permissoes?.[acao] === true);
 }
 
 export async function usuarioPodeInterromperSla(
   userId: string,
-  usuario: string,
+  _usuario: string,
   perfilNome?: string | null,
 ): Promise<boolean> {
-  const perfilAdminAutomacao = perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO;
-  if (perfilAdminAutomacao && ehUsuarioAdminAutomacao(usuario)) return true;
+  if (ehPerfilAdminAutomacao(perfilNome)) return true;
 
   const user = await AppDataSource.getRepository(Usuario).findOne({
     where: { id: userId, ativo: true },

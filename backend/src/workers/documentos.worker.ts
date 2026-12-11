@@ -33,20 +33,25 @@ export async function processarJobDocumento(job: { id?: string; data: DocumentoJ
       await processarGeracaoDossie(data.dossieId);
 
       const dossieRepo = AppDataSource.getRepository(DossieModelo);
-      const dossie = await dossieRepo.findOne({ where: { id: data.dossieId } });
+      const dossie = await dossieRepo.findOne({
+        where: { id: data.dossieId },
+        relations: { ordemTeste: true },
+      });
+      const plantaIdDossie = data.plantaId ?? dossie?.ordemTeste?.plantaId;
 
       if (dossie && dossie.status === DossieStatus.CONCLUIDO) {
         const payload = {
           jobId: id,
           dossieId: data.dossieId,
           ordemTesteId: dossie.ordemTesteId,
+          plantaId: plantaIdDossie,
           status: 'CONCLUIDO',
           downloadUrl: `/api/dossies/download/${data.dossieId}`,
           tamanhoBytes: dossie.tamanhoBytes,
           duracaoMs: Date.now() - startTime,
         };
 
-        webSocketService.emit('dossie:concluido', payload);
+        webSocketService.emit('dossie:concluido', payload, plantaIdDossie);
         if (data.userId) {
           webSocketService.emitToUser(data.userId, 'dossie:concluido', payload);
         }
@@ -58,11 +63,12 @@ export async function processarJobDocumento(job: { id?: string; data: DocumentoJ
         const payloadErro = {
           jobId: id,
           dossieId: data.dossieId,
+          plantaId: plantaIdDossie,
           status: 'ERRO',
           erro: erroMsg,
         };
 
-        webSocketService.emit('dossie:erro', payloadErro);
+        webSocketService.emit('dossie:erro', payloadErro, plantaIdDossie);
         if (data.userId) {
           webSocketService.emitToUser(data.userId, 'dossie:erro', payloadErro);
         }
@@ -74,10 +80,11 @@ export async function processarJobDocumento(job: { id?: string; data: DocumentoJ
       const payloadErro = {
         jobId: id,
         dossieId: data.dossieId,
+        plantaId: data.plantaId,
         status: 'ERRO',
         erro: err.message || String(err),
       };
-      webSocketService.emit('dossie:erro', payloadErro);
+      webSocketService.emit('dossie:erro', payloadErro, data.plantaId);
       if (data.userId) {
         webSocketService.emitToUser(data.userId, 'dossie:erro', payloadErro);
       }
@@ -100,6 +107,7 @@ export async function processarJobDocumento(job: { id?: string; data: DocumentoJ
       const downloadUrl = `/api/etiquetas/jobs/${id}/download`;
       const payload = {
         jobId: id,
+        plantaId: data.plantaId,
         status: 'CONCLUIDO',
         downloadUrl,
         totalEtiquetas: data.etiquetas.length,
@@ -107,7 +115,7 @@ export async function processarJobDocumento(job: { id?: string; data: DocumentoJ
         duracaoMs: Date.now() - startTime,
       };
 
-      webSocketService.emit('etiquetas:concluida', payload);
+      webSocketService.emit('etiquetas:concluida', payload, data.plantaId);
       if (data.userId) {
         webSocketService.emitToUser(data.userId, 'etiquetas:concluida', payload);
       }
@@ -118,10 +126,11 @@ export async function processarJobDocumento(job: { id?: string; data: DocumentoJ
       logger.error({ jobId: id, err: err.message, total: data.etiquetas.length }, '[DocumentosWorker] Erro ao gerar etiquetas:');
       const payloadErro = {
         jobId: id,
+        plantaId: data.plantaId,
         status: 'ERRO',
         erro: err.message || String(err),
       };
-      webSocketService.emit('etiquetas:erro', payloadErro);
+      webSocketService.emit('etiquetas:erro', payloadErro, data.plantaId);
       if (data.userId) {
         webSocketService.emitToUser(data.userId, 'etiquetas:erro', payloadErro);
       }

@@ -1,9 +1,8 @@
 import { In } from 'typeorm';
-import { AppDataSource } from '../config/database';
 import { CatalogoPeca } from '../entities/CatalogoPeca';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Marca } from '../entities/Marca';
-import { Modelo } from '../entities/Modelo';
+import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
 import { Planta } from '../entities/Planta';
@@ -13,6 +12,9 @@ import { garantirTicketsSetorDaOrdem } from './ticket-setor.service';
 import { FinalizarNovoTesteInput } from '../schemas/novo-teste.schema';
 import { validateRouteIntegrity } from './route-integrity.service';
 import { registrarAuditoria } from './auditoria.service';
+import { resolveSectorSla } from './setor.service';
+import { cacheService } from './cache.service';
+import { runWithPostCommit } from '../utils/post-commit';
 
 export class NovoTesteServiceError extends Error {
   constructor(
@@ -27,16 +29,16 @@ export class NovoTesteServiceError extends Error {
 }
 
 export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuarioId: string, ipAddress?: string | null) {
-  return AppDataSource.transaction(async (manager) => {
+  return runWithPostCommit(async (manager, onCommit) => {
     const marca = await manager.getRepository(Marca).findOne({
-      where: { id: input.modelo.marcaId, ativo: true },
+      where: { id: input.modelo.marcaId, plantaId: input.ordem.plantaId, ativo: true },
     });
     if (!marca) {
       throw new NovoTesteServiceError('Marca não encontrada ou inativa.', 404, 'MARCA_NOT_FOUND');
     }
 
     const modeloExistente = await manager.getRepository(Modelo).findOne({
-      where: { codigoProduto: input.modelo.codigoProduto },
+      where: { codigoProduto: input.modelo.codigoProduto, plantaId: input.ordem.plantaId },
       select: { id: true },
     });
     if (modeloExistente) {
@@ -72,6 +74,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       .createQueryBuilder('opcao')
       .innerJoin('opcao.categoria', 'categoria')
       .where('opcao.id IN (:...opcaoIds)', { opcaoIds })
+      .andWhere('opcao.plantaId = :plantaId', { plantaId: input.ordem.plantaId })
       .andWhere('opcao.ativo = TRUE')
       .andWhere('categoria.slug = :slug', { slug: 'subsetor_corte' })
       .andWhere('categoria.ativo = TRUE')
@@ -86,8 +89,8 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
 
     const setorIds = [...new Set(input.rota.map((etapa) => etapa.setorId))];
     const setores = await manager.getRepository(Setor).find({
-      where: { id: In(setorIds), ativo: true },
-      select: { id: true, nome: true },
+      where: { id: In(setorIds), plantaId: input.ordem.plantaId, ativo: true },
+      select: { id: true, nome: true, slaPadraoMin: true },
     });
     if (setores.length !== setorIds.length) {
       throw new NovoTesteServiceError(
@@ -96,10 +99,12 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
         'ROUTE_SECTORS_INVALID',
       );
     }
+    const slaPadraoPorSetorId = new Map(setores.map((s) => [s.id, resolveSectorSla(s.slaPadraoMin)]));
     await validateRouteIntegrity(manager, input.rota, input.pecas, input.ordem.plantaId);
 
     const modeloRepo = manager.getRepository(Modelo);
     const modelo = await modeloRepo.save(modeloRepo.create({
+      plantaId: input.ordem.plantaId,
       marcaId: input.modelo.marcaId,
       codigoProduto: input.modelo.codigoProduto,
       nome: input.modelo.nome,
@@ -107,6 +112,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       dataCorte: null,
       mfmReferenciaUrl: null,
       fichaTecnicaUrl: null,
+      status: ModeloStatus.EM_TESTE,
       ativo: true,
     }));
 
@@ -122,6 +128,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
         );
       }
       return pecasRepo.create({
+        plantaId: input.ordem.plantaId,
         modeloId: modelo.id,
         catalogoPecaId: item.catalogoPecaId,
         nome: itemCatalogo.nome,
@@ -159,7 +166,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       plantaId: input.ordem.plantaId,
       setorId: etapa.setorId,
       ordem: etapa.ordem,
-      slaAlvoMin: input.ordem.slasPorSetor?.[etapa.setorId] ?? 120,
+      slaAlvoMin: input.ordem.slasPorSetor?.[etapa.setorId] ?? slaPadraoPorSetorId.get(etapa.setorId) ?? resolveSectorSla(null),
       obrigatorio: etapa.obrigatorio,
       tipoExecucao: etapa.tipoExecucao,
       bipagemApenasSaida: etapa.bipagemApenasSaida,
@@ -209,7 +216,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
       criadoPorId: usuarioId,
       codigoBarras: `OT-${Date.now()}`,
       dataInicio: new Date(),
-      prioridadePcp: input.ordem.prioridadePcp,
+      prioridadePcp: input.ordem.prioridadePcp || 'NORMAL',
       status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
       liberadoProducao: false,
       possuiCaixaTeste: input.ordem.possuiCaixaTeste,
@@ -221,6 +228,12 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
     }));
 
     await garantirTicketsSetorDaOrdem(manager, ordem);
+
+    onCommit(async () => {
+      await cacheService.del(`modelos:ativos:${input.ordem.plantaId}`);
+      await cacheService.del(`pecas:modelo:${input.ordem.plantaId}:${modelo.id}`);
+      await cacheService.del(`rota:${modelo.id}:${input.ordem.plantaId}`);
+    });
 
     return { modelo, ordem, totalPecas: pecas.length, totalEtapasRota: rota.length };
   });

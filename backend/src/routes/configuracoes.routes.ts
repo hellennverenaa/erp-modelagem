@@ -1,8 +1,15 @@
 import { Router } from 'express';
 import { ConfiguracoesController } from '../controllers/configuracoes.controller';
-import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
-import { atualizarConfiguracaoSchema, filtrosConfiguracaoSchema } from '../schemas/configuracoes.schema';
+import {
+  atualizarConfiguracaoSchema,
+  atualizarOpcaoBodySchema,
+  criarOpcaoBodySchema,
+  filtrosConfiguracaoSchema,
+  historicoQuerySchema,
+  opcaoIdParamSchema,
+} from '../schemas/configuracoes.schema';
 
 const router = Router();
 const configuracoesController = new ConfiguracoesController();
@@ -14,6 +21,8 @@ const LEITURA_CONFIGURACOES_PERMISSOES = [
   'TELA_BIPAGEM',
   'TELA_GESTAO_RBAC',
   'TELA_TORRE_CONTROLE',
+  'TELA_CONFIGURACOES',
+  'ADMINISTRAR_CONFIGURACOES',
 ];
 
 const ESCRITA_CONFIGURACOES_PERMISSOES = [
@@ -34,7 +43,7 @@ const ESCRITA_CONFIGURACOES_PERMISSOES = [
  *       - in: query
  *         name: categoria
  *         schema: { type: string }
- *         description: Filtrar por categoria (ex: sla, qualidade, etiquetas)
+ *         description: "Filtrar por categoria (ex: sla, qualidade, etiquetas)"
  *       - in: query
  *         name: escopo
  *         schema: { type: string, enum: [global, planta, setor] }
@@ -46,7 +55,7 @@ const ESCRITA_CONFIGURACOES_PERMISSOES = [
  */
 router.get(
   '/',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   validateRequest({ query: filtrosConfiguracaoSchema }),
   configuracoesController.getConfiguracoes.bind(configuracoesController)
 );
@@ -67,6 +76,7 @@ router.get(
 router.get(
   '/historico',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ query: historicoQuerySchema }),
   configuracoesController.getHistoricoGeral.bind(configuracoesController)
 );
 
@@ -83,7 +93,7 @@ router.get(
  */
 router.get(
   '/categorias',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   configuracoesController.getCategorias.bind(configuracoesController)
 );
 
@@ -98,6 +108,7 @@ router.get(
 router.post(
   '/opcoes',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ body: criarOpcaoBodySchema }),
   configuracoesController.criarOpcao.bind(configuracoesController)
 );
 
@@ -112,14 +123,43 @@ router.post(
 router.patch(
   '/opcoes/:id',
   exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ params: opcaoIdParamSchema, body: atualizarOpcaoBodySchema }),
   configuracoesController.atualizarOpcao.bind(configuracoesController)
+);
+
+/**
+ * @swagger
+ * /api/configuracoes/opcoes/{id}:
+ *   delete:
+ *     summary: Exclui uma opção auxiliar não vinculada a registros existentes
+ *     tags:
+ *       - configuracoes
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Opção excluída com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Opção não encontrada }
+ *       409: { description: Opção em uso por registros vinculados }
+ */
+router.delete(
+  '/opcoes/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(ESCRITA_CONFIGURACOES_PERMISSOES),
+  validateRequest({ params: opcaoIdParamSchema }),
+  configuracoesController.excluirOpcao.bind(configuracoesController)
 );
 
 /**
  * @swagger
  * /api/configuracoes/opcoes/{categoria}:
  *   get:
- *     summary: Retorna opções de cadastro por categoria (ex: subsetor_corte)
+ *     summary: "Retorna opções de cadastro por categoria (ex: subsetor_corte)"
  *     tags:
  *       - configuracoes
  *     parameters:
@@ -133,7 +173,7 @@ router.patch(
  */
 router.get(
   '/opcoes/:categoria',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   configuracoesController.getOpcoesPorCategoria.bind(configuracoesController)
 );
 
@@ -157,7 +197,7 @@ router.get(
  */
 router.get(
   '/:chave',
-  exigirAlgumaPermissao(LEITURA_CONFIGURACOES_PERMISSOES),
+  exigirAlgumaPermissaoOuAdminAutomacao(LEITURA_CONFIGURACOES_PERMISSOES),
   configuracoesController.getConfiguracaoPorChave.bind(configuracoesController)
 );
 

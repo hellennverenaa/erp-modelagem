@@ -22,7 +22,7 @@ import type {
   PecaSelecionada,
 } from '../../composables/useGestaoModelos'
 
-defineProps<{
+const props = defineProps<{
   showModal: boolean
   editingModeloId: string
   modalStep: number
@@ -34,6 +34,7 @@ defineProps<{
   pecasSelecionadas: PecaSelecionada[]
   catalogoPecas: CatalogoItem[]
   filteredCatalogo: CatalogoItem[]
+  loadingCatalogoPecas?: boolean
   maquinasCorte: MaquinaOpcao[]
   searchPecaText: string
   showAutocomplete: boolean
@@ -43,15 +44,21 @@ const emit = defineEmits<{
   (e: 'update:modalStep', value: number): void
   (e: 'update:searchPecaText', value: string): void
   (e: 'update:showAutocomplete', value: boolean): void
+  (e: 'update:form', value: ModeloFormState): void
   (e: 'close'): void
   (e: 'openBrandManager'): void
   (e: 'sanitizeCodigo', event: Event): void
   (e: 'advanceStep2'): void
+  (e: 'searchCatalogoImmediate'): void
   (e: 'addPeca', item: CatalogoItem): void
   (e: 'vincularPeca', peca: PecaSelecionada, catalogoPecaId: string): void
   (e: 'removePeca', index: number): void
   (e: 'submit'): void
 }>()
+
+function updateFormField<K extends keyof ModeloFormState>(field: K, value: ModeloFormState[K]) {
+  emit('update:form', { ...props.form, [field]: value })
+}
 
 const autocompleteRef = ref<HTMLElement | null>(null)
 
@@ -132,9 +139,10 @@ onUnmounted(() => {
               <div class="select-wrap">
                 <select
                   id="sel-marca"
-                  v-model="form.marcaId"
+                  :value="form.marcaId"
                   class="form-select"
                   :class="{ 'form-select--error': formErrors.marcaId }"
+                  @change="updateFormField('marcaId', ($event.target as HTMLSelectElement).value)"
                 >
                   <option value="" disabled>
                     {{ marcas.length ? 'Selecione uma marca...' : 'Nenhuma marca ativa cadastrada' }}
@@ -157,11 +165,9 @@ onUnmounted(() => {
                 id="inp-codigo"
                 :value="form.codigoProduto"
                 type="text"
-                inputmode="numeric"
-                pattern="[0-9]*"
                 class="form-input"
                 :class="{ 'form-input--error': formErrors.codigoProduto }"
-                placeholder="Ex: 502698"
+                placeholder="Ex: 502698 ou RUN-01"
                 maxlength="50"
                 @input="emit('sanitizeCodigo', $event)"
               />
@@ -177,12 +183,13 @@ onUnmounted(() => {
               </label>
               <input
                 id="inp-nome"
-                v-model="form.nome"
+                :value="form.nome"
                 type="text"
                 class="form-input"
                 :class="{ 'form-input--error': formErrors.nome }"
                 placeholder="Ex: AIR MAX EXCELLENCE"
                 maxlength="150"
+                @input="updateFormField('nome', ($event.target as HTMLInputElement).value)"
               />
               <span v-if="formErrors.nome" class="form-error" role="alert">
                 <AlertCircle :size="12" aria-hidden="true" />
@@ -196,9 +203,10 @@ onUnmounted(() => {
               </label>
               <input
                 id="inp-datacorte"
-                v-model="form.dataCorte"
+                :value="form.dataCorte"
                 type="date"
                 class="form-input"
+                @input="updateFormField('dataCorte', ($event.target as HTMLInputElement).value)"
               />
               <span class="field-hint">Previsão da data de corte para programação da OP.</span>
             </div>
@@ -218,24 +226,40 @@ onUnmounted(() => {
                 <input
                   type="text"
                   :value="searchPecaText"
-                  @input="emit('update:searchPecaText', ($event.target as HTMLInputElement).value)"
+                  @input="emit('update:searchPecaText', ($event.target as HTMLInputElement).value); emit('update:showAutocomplete', true)"
                   @focus="emit('update:showAutocomplete', true)"
+                  @keydown.enter.prevent="emit('searchCatalogoImmediate')"
                   placeholder="Buscar por número (ex: 026) ou nome (ex: GÁSPEA)..."
                   class="ac-input"
                 />
               </div>
 
-              <div v-if="showAutocomplete && filteredCatalogo.length > 0" class="ac-dropdown">
-                <div
-                  v-for="item in filteredCatalogo"
-                  :key="item.id"
-                  class="ac-item"
-                  @mousedown.prevent="emit('addPeca', item)"
-                >
-                  <span class="ac-badge">{{ item.numero }}</span>
-                  <span class="ac-name">{{ item.nome }}</span>
-                  <span v-if="item.codigoOriginal" class="ac-ref">Ref: {{ item.codigoOriginal }}</span>
+              <div
+                v-if="showAutocomplete && (loadingCatalogoPecas || filteredCatalogo.length > 0 || searchPecaText.trim().length > 0)"
+                class="ac-dropdown"
+              >
+                <div v-if="loadingCatalogoPecas" class="ac-status">
+                  <Loader2 :size="14" class="spin-anim" aria-hidden="true" />
+                  <span>Buscando peças no catálogo...</span>
                 </div>
+                <div v-else-if="searchPecaText.trim().length < 2 && filteredCatalogo.length === 0" class="ac-status">
+                  <span>Digite ao menos 2 caracteres ou pressione Enter para buscar.</span>
+                </div>
+                <div v-else-if="filteredCatalogo.length === 0" class="ac-status">
+                  <span>Nenhuma peça encontrada para "{{ searchPecaText.trim() }}".</span>
+                </div>
+                <template v-else>
+                  <div
+                    v-for="item in filteredCatalogo"
+                    :key="item.id"
+                    class="ac-item"
+                    @mousedown.prevent="emit('addPeca', item)"
+                  >
+                    <span class="ac-badge">{{ item.numero }}</span>
+                    <span class="ac-name">{{ item.nome }}</span>
+                    <span v-if="item.codigoOriginal" class="ac-ref">Ref: {{ item.codigoOriginal }}</span>
+                  </div>
+                </template>
               </div>
             </div>
 
@@ -391,7 +415,7 @@ onUnmounted(() => {
 .modal-icon-wrap {
   width: 2.25rem;
   height: 2.25rem;
-  background: #0f172a;
+  background: #2563eb;
   border-radius: 0.5rem;
   display: flex;
   align-items: center;
@@ -446,8 +470,8 @@ onUnmounted(() => {
   box-sizing: border-box;
 }
 .form-select { padding-right: 2.25rem; appearance: none; cursor: pointer; }
-.form-select:focus, .form-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
-.form-select--error, .form-input--error { border-color: #0f172a; }
+.form-select:focus, .form-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.18); }
+.form-select--error, .form-input--error { border-color: #dc2626; }
 .form-input::placeholder { color: #94a3b8; }
 .select-chevron { position: absolute; right: 0.75rem; top: 50%; transform: translateY(-50%); color: #94a3b8; pointer-events: none; }
 .form-error { display: flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 600; color: #0f172a; }
@@ -462,7 +486,7 @@ onUnmounted(() => {
   border-radius: 0.5rem;
   outline: none;
 }
-.ac-input:focus { border-color: #0f172a; box-shadow: 0 0 0 3px rgba(15,23,42,0.1); }
+.ac-input:focus { border-color: #1d4ed8; box-shadow: 0 0 0 3px rgba(29,78,216,0.18); }
 .ac-dropdown {
   position: absolute;
   top: 100%;
@@ -486,10 +510,19 @@ onUnmounted(() => {
   font-size: 0.875rem;
 }
 .ac-item:hover { background: #f8fafc; }
+.ac-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  font-size: 0.8125rem;
+  color: #64748b;
+}
 .ac-badge {
   padding: 0.15rem 0.4rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;
@@ -540,8 +573,9 @@ onUnmounted(() => {
 .peca-row td { padding: 0.5rem 0.625rem; border-bottom: 1px solid #f1f5f9; }
 .peca-badge {
   padding: 0.15rem 0.4rem;
-  background: #0f172a;
-  color: #ffffff;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
   font-weight: 800;
   font-family: monospace;
   border-radius: 0.25rem;
@@ -583,14 +617,14 @@ onUnmounted(() => {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #0f172a;
+  background: #2563eb;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
   transition: background 0.2s, transform 0.15s;
   white-space: nowrap;
 }
-.btn-primary:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-outline {
@@ -602,7 +636,7 @@ onUnmounted(() => {
   font-weight: 600;
   font-family: inherit;
   color: #475569;
-  background: transparent;
+  background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
   cursor: pointer;

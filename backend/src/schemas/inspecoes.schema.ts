@@ -21,6 +21,8 @@ export const createInspecaoBodySchema = z
     tipoDivergencia: z.string().optional().default('QUALIDADE'),
     gravidade: z.string().optional().default('ALTA'),
     descricaoDefeito: z.string().optional().nullable(),
+    codigoCrachao: z.string().trim().min(1).max(120).optional().nullable(),
+    inspetorId: z.string().uuid({ message: 'inspetorId deve ser um UUID válido.' }).optional().nullable(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -49,6 +51,33 @@ export const createRetrabalhoBodySchema = z
   })
   .strict();
 
+export const getPendentesQuerySchema = z
+  .object({
+    plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }).optional(),
+    setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }).optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+  })
+  .strict();
+
+export const createInspecoesBatchBodySchema = z
+  .object({
+    ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
+    setorIds: z
+      .array(z.string().uuid({ message: 'setorId deve ser um UUID válido.' }))
+      .min(1, { message: 'Informe ao menos um setor.' })
+      .max(30, { message: 'Máximo de 30 setores por lote.' }),
+    tipoInspecao: z.nativeEnum(TipoInspecao),
+    tipoLote: z.nativeEnum(TipoLote),
+    resultado: z.enum([ResultadoInspecao.APROVADO, ResultadoInspecao.APROVADO_CONCESSAO]),
+    observacoes: z.string().optional().nullable(),
+    codigoCrachao: z.string().trim().min(1).max(120).optional().nullable(),
+    inspetorId: z.string().uuid({ message: 'inspetorId deve ser um UUID válido.' }).optional().nullable(),
+  })
+  .strict();
+
 export type InspecaoIdParam = z.infer<typeof inspecaoIdParamSchema>;
 export type CreateInspecaoBody = z.infer<typeof createInspecaoBodySchema>;
+export type CreateInspecoesBatchBody = z.infer<typeof createInspecoesBatchBodySchema>;
 export type CreateRetrabalhoBody = z.infer<typeof createRetrabalhoBodySchema>;
+export type GetPendentesQuery = z.infer<typeof getPendentesQuerySchema>;

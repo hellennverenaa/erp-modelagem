@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { ModelPiecesError } from '../services/model-pieces.service';
 import { PecasServiceError, pecasService } from '../services/pecas.service';
+import { PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 
 const salvarPecasModeloSchema = z.object({
@@ -9,16 +10,20 @@ const salvarPecasModeloSchema = z.object({
     id: z.string().uuid().optional(),
     catalogoPecaId: z.string().uuid(),
     setorCorteOpcaoId: z.string().uuid(),
-  })).min(2),
+  })).min(1),
 });
 
 export class PecasController {
   public getPecasPorModelo = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const plantaId = resolvePlantaScope(req);
       const modeloId = req.params.modeloId as string;
-      const pecas = await pecasService.listarPecasDoModelo(modeloId);
+      const pecas = await pecasService.listarPecasDoModelo(modeloId, plantaId);
       return res.json(pecas);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, params: req.params }, '[PecasController] Erro ao buscar pecas do modelo:');
       return res.status(500).json({ error: 'Erro ao buscar peças do modelo.' });
     }
@@ -35,13 +40,17 @@ export class PecasController {
     }
 
     try {
-      const result = await pecasService.salvarPecasDoModelo(modeloId.data, parsed.data.pecas, {
+      const plantaId = resolvePlantaScope(req);
+      const result = await pecasService.salvarPecasDoModelo(modeloId.data, parsed.data.pecas, plantaId, {
         usuarioId: req.user?.userId ?? null,
-        plantaId: null,
+        plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,
       });
       return res.status(201).json(result);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       if (error instanceof ModelPiecesError) {
         return res.status(400).json({ error: error.message, code: error.code });
       }
@@ -53,6 +62,7 @@ export class PecasController {
     }
   };
 
+  /** Catálogo global: leitura compartilhada entre plantas (acesso controlado por RBAC na rota). */
   public getCatalogoPecas = async (req: Request, res: Response): Promise<Response> => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
@@ -76,6 +86,9 @@ export class PecasController {
 
       return res.json(pecas);
     } catch (error) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[PecasController] Erro ao buscar catálogo de peças:');
       return res.status(500).json({ error: 'Erro ao buscar catálogo de peças.' });
     }
@@ -83,6 +96,7 @@ export class PecasController {
 
   public createCatalogoPeca = async (req: Request, res: Response): Promise<Response> => {
     try {
+      const plantaId = resolvePlantaScope(req);
       const { numero, nome, codigoOriginal, descricao } = req.body;
       if (!numero || !nome) {
         return res.status(400).json({ error: 'Campos "numero" e "nome" são obrigatórios.' });
@@ -97,15 +111,89 @@ export class PecasController {
         },
         {
           usuarioId: req.user?.userId ?? null,
-          plantaId: null,
+          plantaId,
           ipAddress: req.ip || req.socket.remoteAddress || null,
         },
       );
 
       return res.status(201).json(saved);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof PecasServiceError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      const pgCode = error?.code ?? error?.driverError?.code;
+      if (pgCode === '23505') {
+        return res.status(409).json({
+          error: 'Já existe uma peça cadastrada com este número.',
+          code: 'PECA_CATALOGO_DUPLICATE_NUMERO',
+        });
+      }
       logger.error({ err: error, requestId: req.requestId, body: req.body }, '[PecasController] Erro ao criar peça no catálogo:');
       return res.status(400).json({ error: error.message || 'Erro ao cadastrar peça no catálogo.' });
+    }
+  };
+
+  public updateCatalogoPeca = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const plantaId = resolvePlantaScope(req);
+      const id = String(req.params.id);
+      const { numero, nome, codigoOriginal, descricao } = req.body ?? {};
+      const updated = await pecasService.atualizarPecaCatalogo(
+        id,
+        {
+          ...(numero !== undefined ? { numero: String(numero) } : {}),
+          ...(nome !== undefined ? { nome: String(nome) } : {}),
+          ...(codigoOriginal !== undefined ? { codigoOriginal: codigoOriginal ? String(codigoOriginal) : null } : {}),
+          ...(descricao !== undefined ? { descricao: descricao ? String(descricao) : null } : {}),
+        },
+        {
+          usuarioId: req.user?.userId ?? null,
+          plantaId,
+          ipAddress: req.ip || req.socket.remoteAddress || null,
+        },
+      );
+      return res.json(updated);
+    } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof PecasServiceError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      const pgCode = error?.code ?? error?.driverError?.code;
+      if (pgCode === '23505') {
+        return res.status(409).json({
+          error: 'Já existe uma peça cadastrada com este número.',
+          code: 'PECA_CATALOGO_DUPLICATE_NUMERO',
+        });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params, body: req.body }, '[PecasController] Erro ao atualizar peça no catálogo:');
+      return res.status(400).json({ error: error.message || 'Erro ao atualizar peça no catálogo.' });
+    }
+  };
+
+  public deleteCatalogoPeca = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const plantaId = resolvePlantaScope(req);
+      const id = String(req.params.id);
+      const inativada = await pecasService.inativarPecaCatalogo(id, {
+        usuarioId: req.user?.userId ?? null,
+        plantaId,
+        ipAddress: req.ip || req.socket.remoteAddress || null,
+      });
+      return res.json({ message: 'Peça inativada com sucesso.', peca: inativada });
+    } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      if (error instanceof PecasServiceError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId, params: req.params }, '[PecasController] Erro ao inativar peça no catálogo:');
+      return res.status(400).json({ error: error.message || 'Erro ao inativar peça no catálogo.' });
     }
   };
 }

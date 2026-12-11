@@ -41,8 +41,8 @@ API REST para rastreamento de testes de produção calçadista.
         description: 'Desenvolvimento',
       },
       {
-        url: 'http://10.100.1.43:3001',
-        description: 'Homologação',
+        url: process.env.SWAGGER_SERVER_URL || '/',
+        description: 'Servidor configurado',
       },
     ],
     components: {
@@ -279,6 +279,7 @@ API REST para rastreamento de testes de produção calçadista.
           required: ['nome'],
           properties: {
             nome: { type: 'string', minLength: 1, maxLength: 100, example: 'Fila' },
+            corHex: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', nullable: true, example: '#2563eb' },
           },
         },
         AdminUpdateMarcaInput: {
@@ -286,6 +287,7 @@ API REST para rastreamento de testes de produção calçadista.
           additionalProperties: false,
           properties: {
             nome: { type: 'string', minLength: 1, maxLength: 100 },
+            corHex: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', nullable: true, example: '#2563eb' },
             ativo: { type: 'boolean' },
           },
         },
@@ -363,6 +365,7 @@ API REST para rastreamento de testes de produção calçadista.
             nome: { type: 'string', minLength: 1, maxLength: 100 },
             ordemFluxo: { type: 'integer', minimum: 0, maximum: 10000 },
             isCondicional: { type: 'boolean' },
+            slaPadraoMin: { type: 'integer', minimum: 1, maximum: 10080, example: 480 },
           },
         },
         AdminPatchPlantaInput: {
@@ -374,6 +377,23 @@ API REST para rastreamento de testes de produção calçadista.
             endereco: { type: 'string', maxLength: 255, nullable: true },
             cidade: { type: 'string', maxLength: 100, nullable: true },
             estado: { type: 'string', maxLength: 2, nullable: true },
+          },
+        },
+        AdminCriarTransicaoInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['statusOrigem', 'statusDestino', 'acaoNecessaria'],
+          properties: {
+            statusOrigem: { type: 'string', minLength: 2, maxLength: 50 },
+            statusDestino: { type: 'string', minLength: 2, maxLength: 50 },
+            acaoNecessaria: { type: 'string', minLength: 2, maxLength: 100 },
+            permissaoNecessaria: { type: 'string', maxLength: 100, nullable: true },
+            exigeChecklist: { type: 'boolean', default: false },
+            bloqueiaSeDivergencia: { type: 'boolean', default: false },
+            setorTipo: { type: 'string', maxLength: 50, nullable: true },
+            descricao: { type: 'string', maxLength: 500, nullable: true },
+            ordem: { type: 'integer', minimum: 0, maximum: 10000 },
+            ativo: { type: 'boolean', default: true },
           },
         },
         AdminAtualizarTransicaoInput: {
@@ -430,6 +450,7 @@ API REST para rastreamento de testes de produção calçadista.
           properties: {
             usuario: { type: 'string', minLength: 1, maxLength: 100, example: 'admin.erp' },
             senha: { type: 'string', minLength: 1, maxLength: 255, example: 'SenhaSegura123!' },
+            unidade: { type: 'string', minLength: 1, maxLength: 20, example: 'SEST' },
           },
         },
         AuthValidarCrachaInput: {
@@ -641,18 +662,24 @@ API REST para rastreamento de testes de produção calçadista.
             slasPorSetor: {
               type: 'object',
               nullable: true,
-              additionalProperties: { type: 'integer', minimum: 0 },
+              additionalProperties: { type: 'integer', minimum: 1, maximum: 10080 },
+            },
+            slaCorteAutomaticoMin: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 10080,
+              nullable: true,
             },
           },
         },
         LoteCriarOrdemPcpInput: {
           type: 'object',
           additionalProperties: false,
-          required: ['modeloId', 'plantaId', 'prioridadePcp'],
+          required: ['modeloId', 'plantaId'],
           properties: {
             modeloId: { type: 'string', format: 'uuid' },
             plantaId: { type: 'string', format: 'uuid' },
-            prioridadePcp: { type: 'string', enum: ['BAIXA', 'MEDIA', 'ALTA', 'URGENTE'] },
+            prioridadePcp: { type: 'string', enum: ['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE'], default: 'NORMAL' },
             permitirAvancoParcial: { type: 'boolean', default: false },
             dataCorte: { type: 'string', format: 'date', nullable: true },
             observacoes: { type: 'string', nullable: true },
@@ -727,10 +754,10 @@ API REST para rastreamento de testes de produção calçadista.
             ordem: {
               type: 'object',
               additionalProperties: false,
-              required: ['plantaId', 'prioridadePcp'],
+              required: ['plantaId'],
               properties: {
                 plantaId: { type: 'string', format: 'uuid' },
-                prioridadePcp: { type: 'string', enum: ['BAIXA', 'MEDIA', 'ALTA', 'URGENTE'] },
+                prioridadePcp: { type: 'string', enum: ['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE'], default: 'NORMAL' },
                 possuiCaixaTeste: { type: 'boolean', default: false },
                 permitirAvancoParcial: { type: 'boolean', default: false },
                 observacoes: { type: 'string', nullable: true },
@@ -746,11 +773,11 @@ API REST para rastreamento de testes de produção calçadista.
         LoteCreateInput: {
           type: 'object',
           additionalProperties: false,
-          required: ['modeloId', 'plantaId', 'prioridadePcp'],
+          required: ['modeloId', 'plantaId'],
           properties: {
             modeloId: { type: 'string', format: 'uuid' },
             plantaId: { type: 'string', format: 'uuid' },
-            prioridadePcp: { type: 'string' },
+            prioridadePcp: { type: 'string', default: 'NORMAL' },
             possuiCaixaTeste: { type: 'boolean', default: false },
             permitirAvancoParcial: { type: 'boolean', default: false },
             observacoes: { type: 'string', nullable: true },
@@ -852,6 +879,159 @@ API REST para rastreamento de testes de produção calçadista.
           properties: {
             ordemTesteId: { type: 'string', format: 'uuid', example: '550e8400-e29b-41d4-a716-446655440000' },
             descricaoAnalise: { type: 'string', maxLength: 500, nullable: true, example: 'Teste de tração e adesão do solado' },
+          },
+        },
+        FichaTecnicaPreviewResponse: {
+          type: 'object',
+          properties: {
+            modelo: {
+              type: 'object',
+              properties: {
+                codigoProduto: { type: 'string', example: '1176158' },
+                referencia: { type: 'string', nullable: true, example: '1176158' },
+                nome: { type: 'string', example: 'TENIS NIKE AIR MAX' },
+                cor: { type: 'string', nullable: true, example: 'PRETO/BRANCO' },
+                existenteId: { type: 'string', format: 'uuid', nullable: true },
+              },
+            },
+            marca: {
+              type: 'object',
+              nullable: true,
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                nome: { type: 'string', example: 'NIKE' },
+              },
+            },
+            pecas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  catalogoPecaId: { type: 'string', format: 'uuid' },
+                  numero: { type: 'string', example: '026' },
+                  codigoPecaErp: { type: 'string', example: '2026' },
+                  nome: { type: 'string', example: 'GASPEA-1' },
+                  descricao: { type: 'string', nullable: true },
+                  camadas: { type: 'string', nullable: true },
+                  componenteOrigem: { type: 'string', nullable: true },
+                  setorCorteOpcaoId: { type: 'string', format: 'uuid' },
+                  setorCorteOpcaoValor: { type: 'string', example: 'Lectra' },
+                  setorCorteOpcaoLabel: { type: 'string', example: 'Lectra' },
+                },
+              },
+            },
+            rotaSugerida: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  setorId: { type: 'string', format: 'uuid' },
+                  setorNome: { type: 'string', example: 'Costura' },
+                  setorTipo: { type: 'string', nullable: true, example: 'COSTURA' },
+                  ordem: { type: 'integer', example: 1 },
+                  slaAlvoMin: { type: 'integer', example: 480 },
+                  obrigatorio: { type: 'boolean' },
+                  tipoExecucao: { type: 'string', enum: ['SEQUENCIAL', 'PARALELO'] },
+                  bipagemApenasSaida: { type: 'boolean' },
+                  origemProcesso: { type: 'string', example: 'COSTURA' },
+                },
+              },
+            },
+            incluirPreFabricado: { type: 'boolean' },
+            incluirVulcanizado: { type: 'boolean' },
+            alertas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  tipo: { type: 'string' },
+                  mensagem: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        FichaTecnicaImportJsonInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['marcaId', 'modelo', 'pecas', 'rota'],
+          properties: {
+            plantaId: { type: 'string', format: 'uuid' },
+            marcaId: { type: 'string', format: 'uuid' },
+            modelo: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['codigoProduto', 'nome'],
+              properties: {
+                codigoProduto: { type: 'string', example: '1176158' },
+                nome: { type: 'string', example: 'TENIS NIKE AIR MAX' },
+                referencia: { type: 'string', nullable: true },
+                cor: { type: 'string', nullable: true },
+              },
+            },
+            pecas: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['catalogoPecaId', 'setorCorteOpcaoId'],
+                properties: {
+                  catalogoPecaId: { type: 'string', format: 'uuid' },
+                  setorCorteOpcaoId: { type: 'string', format: 'uuid' },
+                  descricao: { type: 'string', nullable: true },
+                },
+              },
+            },
+            rota: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['setorId', 'ordem'],
+                properties: {
+                  setorId: { type: 'string', format: 'uuid' },
+                  ordem: { type: 'integer', minimum: 1 },
+                  slaAlvoMin: { type: 'integer', minimum: 1, maximum: 10080 },
+                  obrigatorio: { type: 'boolean' },
+                  tipoExecucao: { type: 'string', enum: ['SEQUENCIAL', 'PARALELO'] },
+                  bipagemApenasSaida: { type: 'boolean' },
+                },
+              },
+            },
+            incluirPreFabricado: { type: 'boolean' },
+            incluirVulcanizado: { type: 'boolean' },
+          },
+        },
+        FichaTecnicaImportResponse: {
+          type: 'object',
+          properties: {
+            operacao: { type: 'string', enum: ['CRIADO', 'ATUALIZADO'] },
+            modelo: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                codigoProduto: { type: 'string' },
+                nome: { type: 'string' },
+                marcaId: { type: 'string', format: 'uuid' },
+                marcaNome: { type: 'string' },
+              },
+            },
+            plantaId: { type: 'string', format: 'uuid' },
+            totalPecas: { type: 'integer' },
+            totalEtapasRota: { type: 'integer' },
+            rotaVersao: { type: 'integer' },
+            alertas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  tipo: { type: 'string' },
+                  mensagem: { type: 'string' },
+                },
+              },
+            },
           },
         },
       },

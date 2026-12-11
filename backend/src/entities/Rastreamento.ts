@@ -15,7 +15,7 @@ import { Setor } from './Setor';
 import { EstacaoTrabalho } from './EstacaoTrabalho';
 import { Usuario } from './Usuario';
 import { Planta } from './Planta';
-import { TipoLote } from './TipoLote';
+import { TipoLote } from './enums/tipo-lote.enum';
 import { uuidv7 } from 'uuidv7';
 
 export { TipoLote };
@@ -53,8 +53,9 @@ export class Rastreamento {
   @JoinColumn({ name: 'planta_id' })
   planta: Planta;
 
-  @Column({ name: 'planta_id', type: 'uuid', nullable: true })
-  plantaId?: string | null;
+  // NOT NULL no banco; quando omitida no INSERT, o trigger preenche a partir de ordens_teste.
+  @Column({ name: 'planta_id', type: 'uuid', nullable: false })
+  plantaId: string;
 
   // Peça específica (nula se for rastreamento/bipagem do lote completo pós-corte)
   @ManyToOne(() => Peca, (peca) => peca.rastreamentos, { nullable: true, onDelete: 'SET NULL' })

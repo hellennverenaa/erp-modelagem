@@ -17,11 +17,16 @@ const scannerPanelRef = ref<InstanceType<typeof InspecaoScannerPanel> | null>(nu
 
 const {
   codigoLeitura,
-  opAgrupadaAtiva,
+  opAtiva,
+  etapaSelecionadaId,
+  etapaSelecionada,
+  aplicarEmTodasEtapas,
   setoresList,
+  setorFiltroId,
+  setorUsuarioNome,
+  podeFiltrarPorSetor,
   loadingSubmissao,
   resultadoDecisao,
-  setorOrigemFalhaId,
   observacaoDivergencia,
   fotosEvidencias,
   fotosPendentes,
@@ -35,12 +40,14 @@ const {
   toastType,
   isReprovado,
   podeSubmeter,
-  opsPendentesAgrupadas,
+  opsNaFila,
   modalQuiosqueSubtitulo,
   forcarFocoInput,
   iniciarCamera,
   pararCamera,
-  selecionarOpAgrupada,
+  atualizarFiltroSetor,
+  selecionarOp,
+  selecionarEtapa,
   buscarEAtivarLote,
   resetarOrdemAtiva,
   resetarFormularioDecisao,
@@ -66,7 +73,7 @@ const {
       </div>
     </Transition>
 
-    <div class="w-full max-w-6xl space-y-6">
+    <div class="w-full space-y-4">
       <div v-if="fotosPendentes.length" role="alert" class="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900">
         <p>Inspeção registrada. {{ fotosPendentes.length }} foto(s) não foram enviadas; elas permanecem apenas nesta sessão.</p>
         <button type="button" class="mt-2 underline font-semibold" :disabled="loadingFotosPendentes || !inspecaoFotosPendentesId" @click="reenviarFotosPendentes">
@@ -79,15 +86,14 @@ const {
         title="Central de Inspeção de Qualidade"
         subtitle="Avaliação técnica de lote, liberação de produção e retrabalho cirúrgico"
         :breadcrumbs="[{ label: 'Produção' }, { label: 'Inspeção de Qualidade' }]"
-        :badges="[{ label: 'Posto Ativo', status: 'ONLINE', dot: true }]"
       >
         <template #actions>
           <button
             type="button"
-            class="inline-flex h-9 items-center justify-center gap-2 px-4 rounded-control bg-brand-primary-dark hover:bg-slate-800 text-xs font-semibold text-white transition shadow-card cursor-pointer"
+            class="btn-primary"
             @click="forcarFocoInput"
           >
-            <Scan :size="16" class="text-indigo-300" aria-hidden="true" />
+            <Scan :size="16" aria-hidden="true" />
             <span>Focar Leitor (Scanner)</span>
           </button>
         </template>
@@ -97,26 +103,33 @@ const {
       <InspecaoScannerPanel
         ref="scannerPanelRef"
         v-model:codigo-leitura="codigoLeitura"
-        :op-agrupada-ativa="opAgrupadaAtiva"
-        :ops-pendentes-agrupadas="opsPendentesAgrupadas"
+        :op-ativa="opAtiva"
+        :ops-na-fila="opsNaFila"
+        :setores-list="setoresList"
+        :setor-filtro-id="setorFiltroId"
+        :pode-filtrar-por-setor="podeFiltrarPorSetor"
+        :setor-usuario-nome="setorUsuarioNome"
+        @update:setor-filtro-id="atualizarFiltroSetor"
         @buscar="buscarEAtivarLote"
         @resetar="resetarOrdemAtiva"
         @iniciar-camera="iniciarCamera"
-        @selecionar-op="selecionarOpAgrupada"
+        @selecionar-op="selecionarOp"
       />
 
       <!-- ══ DETALHES DA OP SELECIONADA & AVALIAÇÃO DE QUALIDADE ════════════ -->
       <InspecaoAvaliacaoPanel
-        v-if="opAgrupadaAtiva"
-        :op-agrupada-ativa="opAgrupadaAtiva"
+        v-if="opAtiva && etapaSelecionada"
+        :op-ativa="opAtiva"
+        :etapa-selecionada="etapaSelecionada"
+        :etapa-selecionada-id="etapaSelecionadaId"
+        v-model:aplicar-em-todas-etapas="aplicarEmTodasEtapas"
         v-model:resultado-decisao="resultadoDecisao"
         :is-reprovado="isReprovado"
-        :setores-list="setoresList"
-        v-model:setor-origem-falha-id="setorOrigemFalhaId"
         v-model:observacao-divergencia="observacaoDivergencia"
         :fotos-evidencias="fotosEvidencias"
         :pode-submeter="podeSubmeter"
         :loading-submissao="loadingSubmissao"
+        @selecionar-etapa="selecionarEtapa"
         @resetar-ordem="resetarOrdemAtiva"
         @resetar-formulario="resetarFormularioDecisao"
         @adicionar-fotos="processarArquivosFotos"
@@ -147,7 +160,7 @@ const {
 .iq-root {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: flex-start;
   width: 100%;
   min-height: calc(100vh - 8rem);

@@ -14,6 +14,7 @@ export interface Planta {
 export interface Marca {
   id: string
   nome: string
+  corHex?: string | null
   ativo?: boolean
 }
 
@@ -48,6 +49,7 @@ export interface Modelo {
   plantaId?: string
   planta?: Planta
   pecas?: PecaInfo[]
+  pecasCount?: number
   rotas?: RotaModeloItem[]
   slasPorSetor?: Record<string, number> | null
 }
@@ -56,7 +58,12 @@ export interface Setor {
   id: string
   nome: string
   tipo?: string
+  tipoOpcaoValor?: string | null
+  tipoOpcaoLabel?: string | null
+  ordemFluxo?: number
+  isCondicional?: boolean
   plantaId?: string
+  slaPadraoMin?: number
   ativo?: boolean
 }
 
@@ -130,9 +137,15 @@ async function executeWithCache<T>(
 
 async function getPlantas(force = false): Promise<Planta[]> {
   return executeWithCache(cache.plantas, async () => {
-    const { data } = await api.get<Planta[]>('/admin/plantas')
+    const { data } = await api.get<Planta[]>('/admin/plantas', { skipPlantaContext: true })
     return data || []
   }, force)
+}
+
+function setPlantasCache(plantas: Planta[]) {
+  cache.plantas.data.value = Array.isArray(plantas) ? [...plantas] : []
+  cache.plantas.lastFetched = Date.now()
+  cache.plantas.inFlight = null
 }
 
 async function getMarcas(force = false): Promise<Marca[]> {
@@ -231,6 +244,12 @@ if (typeof window !== 'undefined') {
   window.addEventListener('erp:auth-session-ended', () => {
     invalidateAll(true)
   })
+  window.addEventListener('erp:planta-changed', () => {
+    invalidateSetores(true)
+    invalidateModelos(true)
+    invalidateMaquinasCorte(true)
+    invalidateMarcas(true)
+  })
 }
 
 // ─── Helpers Utilitários de Resolução ───────────────────────────────────
@@ -278,6 +297,7 @@ export const configStore = {
   getMaquinasCorte,
 
   // Invalidações
+  setPlantasCache,
   invalidatePlantas,
   invalidateMarcas,
   invalidateModelos,

@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextFunction, Request, Response } from 'express';
-import { exigirAlgumaPermissao, exigirPermissao } from '../rbac.middleware';
+import { AppDataSource } from '../../config/database';
+import {
+  exigirAlgumaPermissao,
+  exigirAlgumaPermissaoOuAdminAutomacao,
+  exigirPermissao,
+  verificarPermissaoSetor,
+} from '../rbac.middleware';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../../services/rbac.service';
+import { cacheService } from '../../services/cache.service';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -12,6 +19,12 @@ vi.mock('../../config/database', () => ({
 vi.mock('../../services/rbac.service', () => ({
   perfilPossuiPermissao: vi.fn(),
   perfilPossuiAlgumaPermissao: vi.fn(),
+}));
+
+vi.mock('../../services/cache.service', () => ({
+  cacheService: {
+    remember: vi.fn((_key: string, _ttl: number, fetcher: () => Promise<unknown>) => fetcher()),
+  },
 }));
 
 function createMockRes() {
@@ -131,13 +144,13 @@ describe('rbac.middleware - REABRIR_SETOR_FLUXO e retrocompatibilidade', () => {
     expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-lider', 'ADMINISTRAR_BIPAGEM');
   });
 
-  it('permite acesso por retrocompatibilidade para ator autorizado de ADMIN_AUTOMACAO sem consultar banco', async () => {
+  it('permite acesso por retrocompatibilidade para ator autorizado de ADMIN_AUTOMACAO sem consultar banco (independente do username)', async () => {
     const middleware = exigirPermissao('REABRIR_SETOR_FLUXO');
     const req = {
       requestId: 'req-5',
       user: {
         userId: 'usr-auto',
-        usuario: 'jose.falcao',
+        usuario: 'qualquer.colaborador',
         perfilId: 'perfil-auto',
         perfilNome: 'ADMIN_AUTOMACAO',
       },
@@ -175,5 +188,174 @@ describe('rbac.middleware - REABRIR_SETOR_FLUXO e retrocompatibilidade', () => {
     expect(next).toHaveBeenCalledTimes(1);
     expect(perfilPossuiAlgumaPermissao).toHaveBeenCalledWith('perfil-lider', ['REABRIR_SETOR_FLUXO']);
     expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-lider', 'ADMINISTRAR_BIPAGEM');
+  });
+});
+
+describe('rbac.middleware - Perfis customizados lidos dinamicamente do banco (zero hardcode)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('libera acesso em exigirPermissao para perfil customizado que possui a permissão no banco', async () => {
+    vi.mocked(perfilPossuiPermissao).mockImplementation(async (perfilId, acao) => {
+      return perfilId === 'perfil-auditor-custom' && acao === 'TELA_GESTAO_ORDENS';
+    });
+
+    const middleware = exigirPermissao('TELA_GESTAO_ORDENS');
+    const req = {
+      requestId: 'req-custom-1',
+      user: {
+        userId: 'usr-custom',
+        usuario: 'ana.auditora',
+        perfilId: 'perfil-auditor-custom',
+        perfilNome: 'AUDITOR_MODELAGEM_CUSTOM',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+    expect(perfilPossuiPermissao).toHaveBeenCalledWith('perfil-auditor-custom', 'TELA_GESTAO_ORDENS');
+  });
+
+  it('nega acesso com 403 quando perfil customizado não possui a permissão no banco', async () => {
+    vi.mocked(perfilPossuiPermissao).mockResolvedValue(false);
+
+    const middleware = exigirPermissao('EDITAR_TELA_GESTAO_ORDENS');
+    const req = {
+      requestId: 'req-custom-2',
+      user: {
+        userId: 'usr-custom',
+        usuario: 'ana.auditora',
+        perfilId: 'perfil-auditor-custom',
+        perfilNome: 'AUDITOR_MODELAGEM_CUSTOM',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.payload).toMatchObject({ code: 'RBAC_PERMISSION_DENIED' });
+  });
+
+  it('libera exigirAlgumaPermissaoOuAdminAutomacao para perfil customizado com TELA_GESTAO_RBAC salva no banco', async () => {
+    vi.mocked(perfilPossuiAlgumaPermissao).mockImplementation(async (perfilId, acoes) => {
+      return perfilId === 'perfil-gestor-custom' && acoes.includes('TELA_GESTAO_RBAC');
+    });
+
+    const middleware = exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']);
+    const req = {
+      requestId: 'req-custom-3',
+      user: {
+        userId: 'usr-gestor-custom',
+        usuario: 'carlos.gestor',
+        perfilId: 'perfil-gestor-custom',
+        perfilNome: 'GESTOR_ACESSOS_CUSTOM',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('ADMINISTRAR_BIPAGEM NÃO faz bypass em verificarPermissaoSetor(INSPECIONAR_SETOR)', async () => {
+    vi.mocked(perfilPossuiPermissao).mockImplementation(async (_perfilId, acao) => {
+      return acao === 'ADMINISTRAR_BIPAGEM';
+    });
+
+    const findMock = vi.fn().mockResolvedValue([]);
+    vi.mocked(AppDataSource.getRepository).mockReturnValue({
+      find: findMock,
+    } as any);
+
+    const middleware = verificarPermissaoSetor('INSPECIONAR_SETOR', 'body');
+    const req = {
+      requestId: 'req-insp-bypass',
+      body: { setorId: 'setor-1' },
+      user: {
+        userId: 'usr-bip',
+        usuario: 'lider.bipagem',
+        perfilId: 'perfil-lider',
+        perfilNome: 'LIDER_PRODUCAO',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.payload).toMatchObject({ code: 'RBAC_FORBIDDEN' });
+    expect(cacheService.remember).toHaveBeenCalledWith(
+      'rbac:permissoes_setor:perfil-lider',
+      1800,
+      expect.any(Function),
+    );
+    expect(findMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('verificarPermissaoSetor usa cache Redis rbac:permissoes_setor:${perfilId} em hit sem consultar banco', async () => {
+    vi.mocked(cacheService.remember).mockResolvedValueOnce({
+      'setor-1|INSPECIONAR_SETOR': true,
+    });
+    const findMock = vi.fn();
+    vi.mocked(AppDataSource.getRepository).mockReturnValue({
+      find: findMock,
+    } as any);
+
+    const middleware = verificarPermissaoSetor('INSPECIONAR_SETOR', 'body');
+    const req = {
+      requestId: 'req-insp-cache-hit',
+      body: { setorId: 'setor-1' },
+      user: {
+        userId: 'usr-insp',
+        usuario: 'inspetor',
+        perfilId: 'perfil-insp',
+        perfilNome: 'INSPETOR',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(findMock).not.toHaveBeenCalled();
+  });
+
+  it('ADMINISTRAR_BIPAGEM continua fazendo bypass em verificarPermissaoSetor(BIPAR_ENTRADA)', async () => {
+    vi.mocked(perfilPossuiPermissao).mockImplementation(async (_perfilId, acao) => {
+      return acao === 'ADMINISTRAR_BIPAGEM';
+    });
+
+    const middleware = verificarPermissaoSetor('BIPAR_ENTRADA', 'body');
+    const req = {
+      requestId: 'req-bip-bypass',
+      body: { setorId: 'setor-1' },
+      user: {
+        userId: 'usr-bip',
+        usuario: 'lider.bipagem',
+        perfilId: 'perfil-lider',
+        perfilNome: 'LIDER_PRODUCAO',
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
   });
 });

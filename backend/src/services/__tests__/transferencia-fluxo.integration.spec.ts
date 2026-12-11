@@ -46,6 +46,8 @@ import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { EstacaoTrabalho } from '../../entities/EstacaoTrabalho';
 import { EtapaCorte, EtapaCorteTipo } from '../../entities/EtapaCorte';
 import { EtapaApoio, EtapaApoioStatus, EtapaApoioTipo } from '../../entities/EtapaApoio';
+import { AdicionaPermissaoReabrirSetorFluxo1792605900000 } from '../../migrations/1792605900000-AdicionaPermissaoReabrirSetorFluxo';
+import { ParticionamentoRastreamentosEStorageTuning1792605800000 } from '../../migrations/1792605800000-ParticionamentoRastreamentosEStorageTuning';
 import {
   GravidadeOcorrencia,
   OcorrenciaProducao,
@@ -184,6 +186,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     return AppDataSource.transaction(async (manager) => {
       const planta = await manager.getRepository(Planta).save(
         manager.getRepository(Planta).create({
+          codigo: `T${uuidv7().replace(/-/g, '').slice(0, 19)}`,
           nome: `Planta Teste ${suffix}`,
           ativo: true,
         }),
@@ -204,6 +207,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
       const opcaoHandoffAuto = await manager.getRepository(ConfigOpcao).save(
         manager.getRepository(ConfigOpcao).create({
+          plantaId: planta.id,
           categoriaId: cat.id,
           valor: 'ALMOXARIFADO_MODELAGEM',
           label: 'Almoxarifado da Modelagem',
@@ -257,6 +261,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
       const marca = await manager.getRepository(Marca).save(
         manager.getRepository(Marca).create({
+          plantaId: planta.id,
           nome: `Marca ${suffix}`,
           ativo: true,
         }),
@@ -264,6 +269,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
       const modelo = await manager.getRepository(Modelo).save(
         manager.getRepository(Modelo).create({
+          plantaId: planta.id,
           marcaId: marca.id,
           codigoProduto: `${Math.floor(100000 + Math.random() * 899999)}`,
           nome: `Modelo Integração ${suffix}`,
@@ -313,6 +319,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       await manager.getRepository(Rastreamento).save(
         manager.getRepository(Rastreamento).create({
           ordemTesteId: ordem.id,
+          plantaId: planta.id,
           setorId: setor1.id,
           tipoLote: TipoLote.LOTE_PRINCIPAL,
           operadorEntradaId: usuario.id,
@@ -537,6 +544,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
     const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
       AppDataSource.getRepository(EstacaoTrabalho).create({
+        plantaId: cenario.planta.id,
         setorId: cenario.setor1.id,
         codigo: `EST-INT-${Date.now()}`,
         descricao: 'Estação Teste Integração',
@@ -624,6 +632,16 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       ),
     ).rejects.toMatchObject({ code: '23503' });
 
+    await expect(
+      AppDataSource.query(
+        `DELETE FROM "${SCHEMA}"."rastreamentos" WHERE "id" = $1 AND "created_at" = $2::timestamp`,
+        [rast1.id, rast1.created_at],
+      ),
+    ).rejects.toMatchObject({ code: '23503' });
+
+    // As FKs históricas agora usam RESTRICT: remova os registros filhos explicitamente.
+    await AppDataSource.query(`DELETE FROM "${SCHEMA}"."etapas_corte" WHERE "id" = $1`, [etapaCorteRow.id]);
+    await AppDataSource.query(`DELETE FROM "${SCHEMA}"."etapas_apoio" WHERE "id" = $1`, [etapaApoioRow.id]);
     await AppDataSource.query(
       `DELETE FROM "${SCHEMA}"."rastreamentos" WHERE "id" = $1 AND "created_at" = $2::timestamp`,
       [rast1.id, rast1.created_at],
@@ -651,6 +669,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
     const modeloSemSnapshot = await AppDataSource.getRepository(Modelo).save(
       AppDataSource.getRepository(Modelo).create({
+        plantaId: cenario.planta.id,
         marcaId: cenario.modelo.marcaId,
         codigoProduto: `${Math.floor(100000 + Math.random() * 899999)}`,
         nome: `Modelo KPI Sem Snapshot ${Date.now()}`,
@@ -727,11 +746,12 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     );
   });
 
-  it('valida reversibilidade da migration 1792605800000 (undoLastMigration -> runMigrations) preservando registros', async () => {
+  it('valida reversibilidade da migration 1792605800000 preservando registros', async () => {
     const cenario = await seedCenarioTransferencia('REVERT');
 
     const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
       AppDataSource.getRepository(EstacaoTrabalho).create({
+        plantaId: cenario.planta.id,
         setorId: cenario.setor1.id,
         codigo: `EST-REV-${Date.now()}`,
         descricao: 'Estação Reversibilidade',
@@ -797,8 +817,13 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     )) as Array<{ chave: string }>;
     expect(rbacCatalogoAntes?.chave).toBe('REABRIR_SETOR_FLUXO');
 
-    // Reverte 1792605900000-AdicionaPermissaoReabrirSetorFluxo primeiro
-    await AppDataSource.undoLastMigration();
+    const reversibilityRunner = AppDataSource.createQueryRunner();
+    await reversibilityRunner.connect();
+    const migration590 = new AdicionaPermissaoReabrirSetorFluxo1792605900000();
+    const migration580 = new ParticionamentoRastreamentosEStorageTuning1792605800000();
+
+    // Executa diretamente as duas migrations alvo sem alterar o histórico mais recente.
+    await migration590.down(reversibilityRunner);
 
     const [rbacCatalogoPosUndo] = (await AppDataSource.query(
       `SELECT "chave" FROM "${SCHEMA}"."rbac_catalogo" WHERE "chave" = 'REABRIR_SETOR_FLUXO'`,
@@ -809,8 +834,8 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     expect(rbacCatalogoPosUndo).toBeUndefined();
     expect(perfilPermissaoPosUndo.total).toBe(0);
 
-    // Reverte 1792605800000-ParticionaRastreamentosMensal
-    await AppDataSource.undoLastMigration();
+    // Reverte a migration de particionamento em teste, sem desfazer a migration 1792607100000.
+    await migration580.down(reversibilityRunner);
 
     const [relkindPosUndo] = (await AppDataSource.query(`
       SELECT c.relkind::text AS relkind
@@ -829,7 +854,9 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     `)) as Array<{ rast_count: number; ec_count: number; ea_count: number; oc_count: number }>;
     expect(contagemPosUndo).toEqual(contagemAntes);
 
-    await AppDataSource.runMigrations();
+    await migration580.up(reversibilityRunner);
+    await migration590.up(reversibilityRunner);
+    await reversibilityRunner.release();
 
     const [relkindPosRedo] = (await AppDataSource.query(`
       SELECT c.relkind::text AS relkind

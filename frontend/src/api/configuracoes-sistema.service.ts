@@ -91,8 +91,16 @@ export interface SetorItem {
   tipoOpcaoLabel?: string | null
   ordemFluxo: number
   isCondicional: boolean
+  slaPadraoMin: number
   ativo: boolean
   createdAt: string
+}
+
+export interface MarcaItem {
+  id: string
+  nome: string
+  corHex?: string | null
+  ativo: boolean
 }
 
 export const configuracoesSistemaService = {
@@ -134,6 +142,24 @@ export const configuracoesSistemaService = {
     return data || []
   },
 
+  async criarTransicao(payload: {
+    statusOrigem: string
+    statusDestino: string
+    acaoNecessaria: string
+    permissaoNecessaria?: string | null
+    exigeChecklist?: boolean
+    bloqueiaSeDivergencia?: boolean
+    descricao?: string | null
+    ordem?: number
+    ativo?: boolean
+  }): Promise<{ mensagem: string; transicao: TransicaoFluxoItem }> {
+    const { data } = await api.post<{ mensagem: string; transicao: TransicaoFluxoItem }>(
+      '/admin/transicoes-fluxo',
+      payload
+    )
+    return data
+  },
+
   async atualizarTransicao(
     id: string,
     payload: Partial<Pick<TransicaoFluxoItem, 'ativo' | 'exigeChecklist' | 'bloqueiaSeDivergencia' | 'descricao' | 'ordem'>>
@@ -142,6 +168,14 @@ export const configuracoesSistemaService = {
       `/admin/transicoes-fluxo/${encodeURIComponent(id)}`,
       payload
     )
+    return data
+  },
+
+  async excluirTransicao(id: string): Promise<{ mensagem: string; transicao: Pick<TransicaoFluxoItem, 'id' | 'statusOrigem' | 'statusDestino' | 'acaoNecessaria'> }> {
+    const { data } = await api.delete<{
+      mensagem: string
+      transicao: Pick<TransicaoFluxoItem, 'id' | 'statusOrigem' | 'statusDestino' | 'acaoNecessaria'>
+    }>(`/admin/transicoes-fluxo/${encodeURIComponent(id)}`)
     return data
   },
 
@@ -171,9 +205,17 @@ export const configuracoesSistemaService = {
     return data
   },
 
+  async excluirOpcao(id: string): Promise<{ mensagem: string; opcao: ConfigOpcaoItem }> {
+    const { data } = await api.delete<{ mensagem: string; opcao: ConfigOpcaoItem }>(
+      `/configuracoes/opcoes/${encodeURIComponent(id)}`
+    )
+    return data
+  },
+
   async listarPlantas(incluirInativas = true): Promise<PlantaItem[]> {
     const { data } = await api.get<PlantaItem[]>('/admin/plantas', {
-      params: { incluirInativas }
+      params: { incluirInativas },
+      skipPlantaContext: true,
     })
     return data || []
   },
@@ -189,20 +231,57 @@ export const configuracoesSistemaService = {
     return data
   },
 
-  async listarSetores(incluirInativos = true): Promise<SetorItem[]> {
-    const { data } = await api.get<SetorItem[]>('/admin/setores', {
-      params: { incluirInativos }
-    })
+  async listarSetores(incluirInativos = true, plantaId?: string): Promise<SetorItem[]> {
+    const params: Record<string, unknown> = { incluirInativos }
+    if (plantaId) {
+      params.plantaId = plantaId
+    }
+    const { data } = await api.get<SetorItem[]>('/admin/setores', { params })
     return data || []
   },
 
   async atualizarSetor(
     id: string,
-    payload: Partial<Pick<SetorItem, 'nome' | 'ordemFluxo' | 'isCondicional' | 'ativo'>>
+    payload: Partial<Pick<SetorItem, 'nome' | 'ordemFluxo' | 'isCondicional' | 'ativo' | 'slaPadraoMin'>>
   ): Promise<{ mensagem: string; setor: SetorItem }> {
     const { data } = await api.patch<{ mensagem: string; setor: SetorItem }>(
       `/admin/setores/${encodeURIComponent(id)}`,
       payload
+    )
+    return data
+  },
+
+  async listarMarcas(): Promise<MarcaItem[]> {
+    try {
+      const { data } = await api.get<MarcaItem[]>('/admin/marcas/gerenciamento')
+      return Array.isArray(data) ? data : []
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        try {
+          const { data } = await api.get<MarcaItem[]>('/admin/marcas')
+          return Array.isArray(data) ? data : []
+        } catch {
+          return []
+        }
+      }
+      return []
+    }
+  },
+
+  async atualizarMarca(
+    id: string,
+    payload: { nome?: string; corHex?: string | null; ativo?: boolean }
+  ): Promise<MarcaItem> {
+    const { data } = await api.patch<MarcaItem>(
+      `/admin/marcas/${encodeURIComponent(id)}`,
+      payload
+    )
+    return data
+  },
+
+  async excluirMarca(id: string): Promise<{ mensagem: string; marca: MarcaItem }> {
+    const { data } = await api.delete<{ mensagem: string; marca: MarcaItem }>(
+      `/admin/marcas/${encodeURIComponent(id)}`
     )
     return data
   }

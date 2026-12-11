@@ -96,7 +96,7 @@ const router = createRouter({
           path: 'gerencial',
           name: 'gerencial',
           component: () => import('../views/DashboardGerencialView.vue'),
-          meta: { requiresAuth: true, permission: 'TELA_TORRE_CONTROLE', fullBleed: true },
+          meta: { requiresAuth: true, permission: 'TELA_TORRE_CONTROLE' },
         },
         {
           path: 'historico',
@@ -125,17 +125,11 @@ const router = createRouter({
         {
           path: 'acesso-negado',
           name: 'acesso-negado',
-          component: {
-            template: `
-              <div class="acesso-negado-container">
-                <h1>Acesso Negado</h1>
-                <p>Voce nao possui as permissoes necessarias para acessar esta tela.</p>
-              </div>
-            `
-          }
+          component: () => import('../views/AcessoNegadoView.vue')
         }
       ],
     },
+    { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundView.vue') },
   ],
 })
 

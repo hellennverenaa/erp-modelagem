@@ -7,11 +7,14 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { uuidv7 } from 'uuidv7';
 import { Usuario } from './Usuario';
+import { Planta } from './Planta';
 
 @Entity({ name: 'anexos' })
+@Index('idx_anexos_entidade', ['entidadeTipo', 'entidadeId'])
 export class Anexo {
   @PrimaryColumn('uuid')
   id: string;
@@ -50,6 +53,14 @@ export class Anexo {
 
   @Column({ name: 'uploaded_por_id', type: 'uuid' })
   uploadedPorId: string;
+
+  // Planta dona do anexo (isolamento direto; nula apenas para legados sem vínculo resolvível)
+  @ManyToOne(() => Planta, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta | null;
+
+  @Column({ name: 'planta_id', type: 'uuid', nullable: true })
+  plantaId: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

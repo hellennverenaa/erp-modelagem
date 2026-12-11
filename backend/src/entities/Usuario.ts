@@ -55,7 +55,7 @@ export class Usuario {
   @Column({ type: 'varchar', length: 50, unique: true })
   usuario: string;
 
-  @Column({ name: 'senha_hash', type: 'varchar', length: 255 })
+  @Column({ name: 'senha_hash', type: 'varchar', length: 255, select: false })
   senhaHash: string;
 
   @Column({ type: 'varchar', length: 100 })

@@ -37,15 +37,6 @@ vi.mock('socket.io-client', () => ({
   io: ioMock,
 }))
 
-vi.mock('gsap', () => ({
-  gsap: {
-    killTweensOf: vi.fn(),
-    set: vi.fn(),
-    to: vi.fn(),
-    fromTo: vi.fn(),
-  },
-}))
-
 vi.mock('../../api/axios', () => ({
   default: {
     get: apiGetMock,
@@ -53,11 +44,20 @@ vi.mock('../../api/axios', () => ({
   expireAuthSession: vi.fn(),
   getApiOrigin: () => 'http://localhost:3000',
   getApiSocketPath: () => '/socket.io',
+  getSelectedPlantaId: vi.fn(() => null),
   isAuthSessionRejected: vi.fn(() => false),
   refreshAccessToken: vi.fn(),
 }))
 
-import { sortNodesByRoute, useRastreamentoTv, type NodeTrackItem } from '../useRastreamentoTv'
+import {
+  getIndustrialOrdemStatusMeta,
+  isNodeCompleted,
+  partitionTrackNodes,
+  sortNodesByRoute,
+  TV_ROTATION_INTERVAL_MS,
+  useRastreamentoTv,
+  type NodeTrackItem,
+} from '../useRastreamentoTv'
 
 function mountRastreamentoTv() {
   let exposed!: ReturnType<typeof useRastreamentoTv>
@@ -395,5 +395,203 @@ describe('useRastreamentoTv', () => {
     ])
 
     expect(sorted.map((n) => n.key)).toEqual(['init', 'rota-1', 'rota-2', 'extra-1', 'extra-2'])
+  })
+
+  it('partitionTrackNodes mantém todas visíveis quando há até 4 etapas e recolhe concluídas antigas quando excede', () => {
+    const makeNode = (ordem: number, status: string, dataSaida: string | null = null): NodeTrackItem => ({
+      key: `n-${ordem}`,
+      setorId: `s-${ordem}`,
+      nome: `Setor ${ordem}`,
+      dataEntrada: `2026-11-30T0${ordem}:00:00.000Z`,
+      dataSaida,
+      status,
+      ordem,
+    })
+
+    const fourNodes = [
+      makeNode(1, 'CONCLUIDO', '2026-11-30T01:30:00.000Z'),
+      makeNode(2, 'CONCLUIDO', '2026-11-30T02:30:00.000Z'),
+      makeNode(3, 'CONCLUIDO', '2026-11-30T03:30:00.000Z'),
+      makeNode(4, 'EM_PROCESSO'),
+    ]
+    expect(partitionTrackNodes(fourNodes)).toEqual({
+      hiddenCompletedNodes: [],
+      visibleNodes: fourNodes,
+    })
+
+    const sixNodes = [
+      makeNode(1, 'CONCLUIDO', '2026-11-30T01:30:00.000Z'),
+      makeNode(2, 'CONCLUIDO', '2026-11-30T02:30:00.000Z'),
+      makeNode(3, 'CONCLUIDO', '2026-11-30T03:30:00.000Z'),
+      makeNode(4, 'CONCLUIDO', '2026-11-30T04:30:00.000Z'),
+      makeNode(5, 'CONCLUIDO', '2026-11-30T05:30:00.000Z'),
+      makeNode(6, 'EM_PROCESSO'),
+    ]
+    const partitioned = partitionTrackNodes(sixNodes)
+    expect(partitioned.hiddenCompletedNodes.map((n) => n.key)).toEqual(['n-1', 'n-2'])
+    expect(partitioned.visibleNodes.map((n) => n.key)).toEqual(['n-3', 'n-4', 'n-5', 'n-6'])
+
+    const activeFirst = [
+      makeNode(1, 'EM_PROCESSO'),
+      makeNode(2, 'CONCLUIDO', '2026-11-30T02:30:00.000Z'),
+      makeNode(3, 'CONCLUIDO', '2026-11-30T03:30:00.000Z'),
+      makeNode(4, 'CONCLUIDO', '2026-11-30T04:30:00.000Z'),
+      makeNode(5, 'EM_PROCESSO'),
+    ]
+    const activeFirstPartition = partitionTrackNodes(activeFirst)
+    expect(activeFirstPartition.hiddenCompletedNodes).toEqual([])
+    expect(activeFirstPartition.visibleNodes).toHaveLength(5)
+    expect(isNodeCompleted(activeFirst[0])).toBe(false)
+    expect(isNodeCompleted(activeFirst[1])).toBe(true)
+  })
+
+  it('alterna estado de expansão por trilha com isTrackExpanded e toggleTrackExpanded', () => {
+    const { tv, unmount } = mountRastreamentoTv()
+
+    expect(tv.isTrackExpanded('op-1:lp')).toBe(false)
+    tv.toggleTrackExpanded('op-1:lp')
+    expect(tv.isTrackExpanded('op-1:lp')).toBe(true)
+    tv.toggleTrackExpanded('op-1:lp')
+    expect(tv.isTrackExpanded('op-1:lp')).toBe(false)
+
+    unmount()
+  })
+
+  it('enquadra 1 modelo por vez no Modo TV, navega manualmente e rotaciona automaticamente apenas quando ativo e não pausado', async () => {
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        { id: 'op-1', codigoBarras: 'OP-001', status: 'EM_ANDAMENTO', possuiCaixaTeste: false, rastreamentos: [] },
+        { id: 'op-2', codigoBarras: 'OP-002', status: 'EM_ANDAMENTO', possuiCaixaTeste: false, rastreamentos: [] },
+        { id: 'op-3', codigoBarras: 'OP-003', status: 'EM_ANDAMENTO', possuiCaixaTeste: false, rastreamentos: [] },
+      ],
+    })
+
+    const { tv, unmount } = mountRastreamentoTv()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(tv.activeTvOrdem.value?.id).toBe('op-1')
+    expect(tv.tvCurrentIndex.value).toBe(0)
+
+    vi.advanceTimersByTime(TV_ROTATION_INTERVAL_MS)
+    expect(tv.tvCurrentIndex.value).toBe(0)
+
+    tv.isTvMode.value = true
+    vi.advanceTimersByTime(TV_ROTATION_INTERVAL_MS)
+    expect(tv.tvCurrentIndex.value).toBe(1)
+    expect(tv.activeTvOrdem.value?.id).toBe('op-2')
+
+    tv.toggleTvAutoRotate()
+    expect(tv.tvAutoRotatePaused.value).toBe(true)
+    vi.advanceTimersByTime(TV_ROTATION_INTERVAL_MS)
+    expect(tv.tvCurrentIndex.value).toBe(1)
+
+    tv.nextTvOrdem()
+    expect(tv.tvCurrentIndex.value).toBe(2)
+    expect(tv.activeTvOrdem.value?.id).toBe('op-3')
+
+    tv.nextTvOrdem()
+    expect(tv.tvCurrentIndex.value).toBe(0)
+
+    tv.prevTvOrdem()
+    expect(tv.tvCurrentIndex.value).toBe(2)
+
+    unmount()
+  })
+
+  it('getIndustrialOrdemStatusMeta mapeia status reais para placas industriais neutras sem fundo pastel amarelo/laranja', () => {
+    const material = getIndustrialOrdemStatusMeta('AGUARDANDO_MATERIAL')
+    expect(material.label).toBe('Aguardando Material')
+    expect(material.plateClass).toContain('bg-slate-50')
+    expect(material.plateClass).not.toContain('bg-amber-')
+    expect(material.indicatorClass).toBe('bg-amber-600')
+
+    const modelagem = getIndustrialOrdemStatusMeta('AGUARDANDO_MODELAGEM')
+    expect(modelagem.label).toBe('Aguardando Modelagem')
+    expect(modelagem.plateClass).toContain('bg-slate-50')
+
+    const andamento = getIndustrialOrdemStatusMeta('EM_ANDAMENTO')
+    expect(andamento.label).toBe('Em Andamento')
+    expect(andamento.indicatorClass).toBe('bg-brand-primary')
+
+    const reprovado = getIndustrialOrdemStatusMeta('REPROVADO')
+    expect(reprovado.label).toBe('Reprovado')
+    expect(reprovado.indicatorClass).toBe('bg-red-600')
+
+    const desconhecido = getIndustrialOrdemStatusMeta('STATUS_CUSTOM')
+    expect(desconhecido.label).toBe('STATUS_CUSTOM')
+    expect(desconhecido.indicatorClass).toBe('bg-slate-400')
+  })
+
+  it('filtra ordens por nome do modelo (sem acento/case-insensitive), codigoBarras, referencia e selecao direta', async () => {
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'op-1',
+          codigoBarras: 'OT-1001',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm1', nome: 'Tênis Nike Downshifter', referencia: 'NK-014' },
+          rastreamentos: [],
+        },
+        {
+          id: 'op-2',
+          codigoBarras: 'OT-2002',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm2', nome: 'Tênis Fila Speedrocker', referencia: 'FL-900' },
+          rastreamentos: [],
+        },
+        {
+          id: 'op-3',
+          codigoBarras: 'OT-3003',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm3', nome: 'Sapatênis Casual', referencia: 'SC-300' },
+          rastreamentos: [],
+        },
+      ],
+    })
+
+    const { tv, unmount } = mountRastreamentoTv()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(tv.filteredOrdens.value).toHaveLength(3)
+    expect(tv.hasActiveFilter.value).toBe(false)
+
+    tv.searchQuery.value = 'tenis fila'
+    expect(tv.hasActiveFilter.value).toBe(true)
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-2'])
+    expect(tv.activeTvOrdem.value?.id).toBe('op-2')
+
+    tv.searchQuery.value = 'NK-014'
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-1'])
+
+    tv.searchQuery.value = 'OT-3003'
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-3'])
+
+    tv.clearFilters()
+    expect(tv.hasActiveFilter.value).toBe(false)
+    expect(tv.filteredOrdens.value).toHaveLength(3)
+
+    tv.selectedFilterOrdemId.value = 'op-2'
+    expect(tv.hasActiveFilter.value).toBe(true)
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-2'])
+    expect(tv.activeTvOrdem.value?.id).toBe('op-2')
+
+    apiGetMock.mockResolvedValueOnce({
+      data: [
+        {
+          id: 'op-1',
+          codigoBarras: 'OT-1001',
+          status: 'EM_ANDAMENTO',
+          modelo: { id: 'm1', nome: 'Tênis Nike Downshifter', referencia: 'NK-014' },
+          rastreamentos: [],
+        },
+      ],
+    })
+    await tv.fetchOrdensEPosicoes()
+    expect(tv.selectedFilterOrdemId.value).toBe('')
+    expect(tv.filteredOrdens.value.map((o) => o.id)).toEqual(['op-1'])
+
+    unmount()
   })
 })

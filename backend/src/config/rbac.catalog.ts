@@ -18,6 +18,7 @@ export const RBAC_SCREENS: RbacScreenDefinition[] = [
   { routeName: 'rastreamento-ordem', routePath: '/dashboard/rastreamento', label: 'Rastreamento', viewPermission: 'TELA_RASTREAMENTO' },
   { routeName: 'novo-teste', routePath: '/dashboard/novo-teste', label: 'Nova Ordem de Teste', viewPermission: 'TELA_NOVA_ORDEM_TESTE', editPermission: 'EDITAR_TELA_NOVA_ORDEM_TESTE' },
   { routeName: 'historico-movimentacoes', routePath: '/dashboard/historico', label: 'Histórico de Movimentações', viewPermission: 'TELA_HISTORICO_MOVIMENTACOES' },
+  { routeName: 'configuracoes-sistema', routePath: '/dashboard/configuracoes', label: 'Configurações do Sistema', viewPermission: 'TELA_CONFIGURACOES' },
 ];
 
 export const RBAC_GLOBAL_ACTIONS: Array<{ acao: string; label: string }> = [
@@ -28,6 +29,9 @@ export const RBAC_GLOBAL_ACTIONS: Array<{ acao: string; label: string }> = [
   { acao: 'ADMINISTRAR_BIPAGEM', label: 'Administrar dados operacionais da bipagem' },
   { acao: 'REABRIR_SETOR_FLUXO', label: 'Reabrir setor encerrado no fluxo parcial' },
   { acao: 'ADMINISTRAR_CONFIGURACOES', label: 'Administrar configurações do sistema' },
+  { acao: 'ADMINISTRAR_MODELOS', label: 'Administrar modelos, fichas técnicas e catálogo de peças' },
+  { acao: 'REGISTRAR_VEREDICTO_FINAL', label: 'Registrar veredicto final de ordens de teste' },
+  { acao: 'ADMINISTRAR_RBAC', label: 'Administrar perfis e permissões RBAC' },
 ];
 
 export const RBAC_SECTOR_ACTIONS: Array<{ acao: string; label: string }> = [

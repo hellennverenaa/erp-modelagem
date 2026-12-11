@@ -14,6 +14,10 @@ export class Planta {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  // Chave natural da unidade (usada no bootstrap e integrações): obrigatória.
+  @Column({ type: 'varchar', length: 20, unique: true, nullable: false })
+  codigo: string;
+
   @Column({ type: 'varchar', length: 150 })
   nome: string;
 

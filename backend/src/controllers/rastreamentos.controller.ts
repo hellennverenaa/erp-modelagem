@@ -1,11 +1,12 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
-import { RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
+import { TipoLote } from '../entities/Rastreamento';
 import { DeclaracaoTransferencia } from '../entities/EventoTransferencia';
 import { TrackingDomainError } from '../services/tracking-state-machine.service';
 import { FechamentoEncadeadoBloqueadoError } from '../services/transferencia-fluxo.service';
 import { rastreamentoOperacaoService } from '../services/rastreamento-operacao.service';
 import { logger } from '../config/logger';
+import { PlantaScopeError } from '../middlewares/planta-scope';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -14,7 +15,6 @@ const biparEntradaSchema = z.object({
   ordemTesteId: z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }),
   setorId: z.string().uuid({ message: 'setorId deve ser um UUID válido.' }),
   tipoLote: z.nativeEnum(TipoLote),
-  status: z.nativeEnum(RastreamentoStatus).optional(),
   operadorId: z.string().uuid({ message: 'operadorId deve ser um UUID válido.' }).optional().nullable(),
   operadorEntradaId: z.string().uuid({ message: 'operadorEntradaId deve ser um UUID válido.' }).optional().nullable(),
   codigoCrachao: z.string().optional().nullable(),
@@ -83,7 +83,7 @@ function responderErroDominio(res: Response, error: unknown, req: Request, conte
     });
   }
 
-  if (error instanceof TrackingDomainError) {
+  if (error instanceof TrackingDomainError || error instanceof PlantaScopeError) {
     return res.status(error.statusCode).json({
       error: error.message,
       code: error.code,
@@ -108,7 +108,7 @@ export class RastreamentosController {
       });
     }
 
-    const { ordemTesteId, setorId, tipoLote, pecaId, estacaoId, codigoCrachao, codigoTicket, status } = parseResult.data;
+    const { ordemTesteId, setorId, tipoLote, pecaId, estacaoId, codigoCrachao, codigoTicket } = parseResult.data;
     let operadorId = req.user?.userId;
     if (!operadorId) {
       return res.status(401).json({ error: 'Usuário não autenticado.', code: 'UNAUTHENTICATED' });
@@ -118,19 +118,16 @@ export class RastreamentosController {
     if (localOperadorId) operadorId = localOperadorId;
 
     try {
-      if (codigoCrachao) {
-        operadorId = await rastreamentoOperacaoService.resolverOperadorPorCracha(codigoCrachao);
-      }
-
       const { salvoPopulado, statusHttp } = await rastreamentoOperacaoService.executarBipagemEntrada({
         ordemTesteId,
         setorId,
         tipoLote,
-        status,
         pecaId,
         estacaoId,
         codigoTicket,
+        codigoCrachao,
         operadorId,
+        user: req.user,
       });
 
       return res.status(statusHttp).json({
@@ -163,14 +160,11 @@ export class RastreamentosController {
     if (localOperadorId) operadorId = localOperadorId;
 
     try {
-      if (codigoCrachao) {
-        operadorId = await rastreamentoOperacaoService.resolverOperadorPorCracha(codigoCrachao);
-      }
-
       const {
         atualizadoPopulado,
         sla,
         isSetorHandoffAutomatico,
+        aguardandoQualidade,
         handoffResult,
       } = await rastreamentoOperacaoService.executarBipagemSaida({
         ordemTesteId,
@@ -178,8 +172,19 @@ export class RastreamentosController {
         tipoLote,
         pecaId,
         codigoTicket,
+        codigoCrachao,
         operadorId,
+        user: req.user,
       });
+
+      if (aguardandoQualidade) {
+        return res.status(200).json({
+          message: 'Bipagem de saída registrada com sucesso. Aguardando aprovação da Inspeção de Qualidade.',
+          rastreamento: atualizadoPopulado,
+          sla,
+          aguardandoQualidade: true,
+        });
+      }
 
       if (isSetorHandoffAutomatico && handoffResult?.aguardandoParalelos) {
         return res.status(200).json({
@@ -206,7 +211,7 @@ export class RastreamentosController {
     }
 
     try {
-      const resultado = await rastreamentoOperacaoService.buscarHistoricoOrdem(ordemTesteId);
+      const resultado = await rastreamentoOperacaoService.buscarHistoricoOrdem(ordemTesteId, req.user);
       return res.status(200).json(resultado);
     } catch (error) {
       return responderErroDominio(res, error, req, 'getHistorico', 'Erro interno ao buscar histórico de rastreamento.');
@@ -231,6 +236,7 @@ export class RastreamentosController {
       const resultado = await rastreamentoOperacaoService.executarTransferencia({
         ...parseResult.data,
         observacao: parseResult.data.observacao ?? undefined,
+        user: req.user,
       });
 
       return res.status(200).json({
@@ -267,6 +273,7 @@ export class RastreamentosController {
       const resultado = await rastreamentoOperacaoService.executarConclusaoUltimoSetor({
         ...parseResult.data,
         observacao: parseResult.data.observacao ?? undefined,
+        user: req.user,
       });
 
       return res.status(200).json({
@@ -303,6 +310,7 @@ export class RastreamentosController {
       const resultado = await rastreamentoOperacaoService.executarReaberturaSetor({
         ...parseResult.data,
         ipAddress: req.ip || null,
+        user: req.user,
       });
 
       return res.status(200).json({
@@ -321,7 +329,7 @@ export class RastreamentosController {
     }
 
     try {
-      const estado = await rastreamentoOperacaoService.buscarEstadoFluxoOrdem(String(ordemTesteId));
+      const estado = await rastreamentoOperacaoService.buscarEstadoFluxoOrdem(String(ordemTesteId), req.user);
       return res.json(estado);
     } catch (error) {
       return responderErroDominio(res, error, req, 'getEstadoFluxoOrdem', 'Erro interno ao consultar estado de fluxo da ordem.');

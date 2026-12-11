@@ -6,8 +6,8 @@ import { Peca } from '../entities/Peca';
 export function getSetorCorteOpcaoEfetiva(
   ordem: Pick<OrdemTeste, 'pecasRemanejadas'>,
   peca: Pick<Peca, 'id' | 'setorCorteOpcaoId'>,
-): string {
-  return ordem.pecasRemanejadas?.[peca.id] || peca.setorCorteOpcaoId;
+): string | null {
+  return ordem.pecasRemanejadas?.[peca.id] || peca.setorCorteOpcaoId || null;
 }
 
 /** Resolve a opção de subsetor escolhida para o tipo de setor da planta. */
@@ -51,7 +51,7 @@ export async function mapearSubsetoresParaTiposDeSetor(
 }
 
 export function getSetorCorteOpcaoIdsDaOrdem(ordem: Pick<OrdemTeste, 'pecasRemanejadas'>, pecas: Peca[]): string[] {
-  return [...new Set(pecas.map((peca) => getSetorCorteOpcaoEfetiva(ordem, peca)).filter(Boolean))];
+  return [...new Set(pecas.map((peca) => getSetorCorteOpcaoEfetiva(ordem, peca)).filter((id): id is string => Boolean(id)))];
 }
 
 export async function getTipoSetorIdsCorteDaOrdem(

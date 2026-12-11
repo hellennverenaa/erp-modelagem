@@ -1,21 +1,19 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Plus,
   RefreshCw,
   Package,
-  AlertCircle,
   CheckCircle2,
   XCircle,
   BarChart3,
-  Activity,
-  Printer,
-  Settings,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
 } from '@lucide/vue'
 import api from '../api/axios'
+import { subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 import { configStore } from '../api/config.store'
 import { formatDate } from '../utils/date'
@@ -23,10 +21,12 @@ import OrderCreateModal from '../components/ordens/OrderCreateModal.vue'
 import OrderPrintModal from '../components/ordens/OrderPrintModal.vue'
 import OrderHistoryModal from '../components/ordens/OrderHistoryModal.vue'
 import OrderMaintenanceModal from '../components/ordens/OrderMaintenanceModal.vue'
+import OrderVerdictModal from '../components/ordens/OrderVerdictModal.vue'
+import OrderHubModal from '../components/ordens/OrderHubModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
-import type { OrdemTeste, Modelo, Planta } from '../components/ordens/types'
+import type { OrdemTeste, Modelo } from '../components/ordens/types'
 
 interface Toast {
   id: number
@@ -35,10 +35,10 @@ interface Toast {
 }
 
 // ─── Estado Reativo ────────────────────────────────────────────
+const route = useRoute()
 const router = useRouter()
 const ordens = ref<OrdemTeste[]>([])
 const modelos = computed<Modelo[]>(() => (configStore.modelos.value || []) as Modelo[])
-const plantas = computed<Planta[]>(() => (configStore.plantas.value || []) as Planta[])
 
 const loading = ref(true)
 const searchQuery = ref('')
@@ -59,6 +59,16 @@ const canPrintOrdens = computed(() =>
   authStore.hasPermission('EDITAR_TELA_NOVA_ORDEM_TESTE') ||
   authStore.hasPermission('EDITAR_TELA_BIPAGEM')
 )
+const canAvaliarVeredito = computed(() => {
+  const perfil = authStore.user.value?.perfilNome?.trim().toUpperCase()
+  return (
+    authStore.isAdminAutomacao.value ||
+    perfil === 'GERENTE_MODELAGEM' ||
+    authStore.hasPermission('REGISTRAR_VEREDICTO_FINAL') ||
+    authStore.hasPermission('ADMINISTRAR_RBAC') ||
+    authStore.hasPermission('ADMINISTRAR_CONFIGURACOES')
+  )
+})
 
 // ─── Resolução de Nomes do Catálogo via Cache ──────────────────
 function getModeloNome(modeloId: string) {
@@ -85,6 +95,27 @@ const acompanharOrdem = ref<OrdemTeste | null>(null)
 const showManutencaoModal = ref(false)
 const manutencaoOrdem = ref<OrdemTeste | null>(null)
 
+const showVereditoModal = ref(false)
+const vereditoOrdem = ref<OrdemTeste | null>(null)
+const vereditoModeloNome = computed(() =>
+  vereditoOrdem.value ? (vereditoOrdem.value.modelo?.nome || getModeloNome(vereditoOrdem.value.modeloId)) : ''
+)
+const downloadingDossieIds = ref<Record<string, boolean>>({})
+
+const showHubModal = ref(false)
+const hubOrdem = ref<OrdemTeste | null>(null)
+const hubModeloNome = computed(() =>
+  hubOrdem.value ? (hubOrdem.value.modelo?.nome || getModeloNome(hubOrdem.value.modeloId)) : ''
+)
+const hubModeloReferencia = computed(() =>
+  hubOrdem.value ? getModeloReferencia(hubOrdem.value.modeloId) : ''
+)
+
+function abrirHubOrdem(ordem: OrdemTeste) {
+  hubOrdem.value = ordem
+  showHubModal.value = true
+}
+
 function openModal() {
   showModal.value = true
 }
@@ -108,11 +139,75 @@ function abrirManutencao(ordem: OrdemTeste) {
   showManutencaoModal.value = true
 }
 
+function abrirVeredito(ordem: OrdemTeste) {
+  vereditoOrdem.value = ordem
+  showVereditoModal.value = true
+}
+
+function podeBaixarDossie(ordem: OrdemTeste): boolean {
+  return (
+    [
+      'AGUARDANDO_RESULTADO_FINAL',
+      'LIBERADO_PRODUCAO',
+      'APROVADO',
+      'APROVACAO_CONCESSAO',
+      'REPROVADO',
+    ].includes(ordem.status) ||
+    Boolean(ordem.aprovacaoFinal) ||
+    Boolean(ordem.dossie)
+  )
+}
+
+async function baixarDossiePdf(ordem: OrdemTeste, mode: 'download' | 'view' = 'download') {
+  if (downloadingDossieIds.value[ordem.id]) return
+  downloadingDossieIds.value = { ...downloadingDossieIds.value, [ordem.id]: true }
+
+  try {
+    const response = await api.get(`/dossies/ordem/${ordem.id}/pdf`, {
+      responseType: 'blob',
+    })
+    const blob = new Blob([response.data], { type: 'application/pdf' })
+    const url = window.URL.createObjectURL(blob)
+    if (mode === 'view') {
+      window.open(url, '_blank', 'noopener,noreferrer')
+      setTimeout(() => window.URL.revokeObjectURL(url), 60_000)
+    } else {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `dossie_${ordem.codigoBarras || ordem.id}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.URL.revokeObjectURL(url)
+      addToast('success', `Dossiê PDF da ordem ${ordem.codigoBarras} baixado com sucesso.`)
+    }
+  } catch (err: any) {
+    let message = 'Não foi possível gerar ou baixar o dossiê PDF.'
+    if (err?.response?.data instanceof Blob) {
+      try {
+        const text = await err.response.data.text()
+        const parsed = JSON.parse(text)
+        if (parsed?.error) message = parsed.error
+      } catch {
+        // Mantém mensagem padrão
+      }
+    } else if (err?.response?.data?.error) {
+      message = err.response.data.error
+    }
+    addToast('error', message)
+  } finally {
+    const next = { ...downloadingDossieIds.value }
+    delete next[ordem.id]
+    downloadingDossieIds.value = next
+  }
+}
+
 // ─── Paginação e Busca ──────────────────────────────────────────
 const currentPage = ref(1)
 const pageSize = ref(15)
 const totalItems = ref(0)
 const totalPages = ref(1)
+const kpis = ref<{ total: number; emAndamento: number; aprovados: number } | null>(null)
 
 async function onOrdemCreated() {
   currentPage.value = 1
@@ -126,15 +221,33 @@ function onManutencaoSaved(loteAtualizado: any) {
   }
 }
 
+async function onVereditoSaved(payload: { ordem: OrdemTeste }) {
+  const idx = ordens.value.findIndex(o => o.id === payload.ordem?.id)
+  if (idx !== -1) {
+    ordens.value[idx] = { ...ordens.value[idx], ...payload.ordem }
+  }
+  await fetchOrdens()
+}
+
 // ─── Computed ──────────────────────────────────────────────────
-const stats = computed(() => ({
-  total: totalItems.value,
-  emAndamento: ordens.value.filter(
-    (o) => !['APROVADO', 'REPROVADO', 'LIBERADO_PRODUCAO'].includes(o.status)
-  ).length,
-  aprovados: ordens.value.filter((o) => o.status === 'APROVADO' || o.status === 'LIBERADO_PRODUCAO').length,
-  alta: ordens.value.filter((o) => o.prioridadePcp === 'ALTA').length,
-}))
+const stats = computed(() => {
+  if (kpis.value) {
+    return {
+      total: kpis.value.total,
+      emAndamento: kpis.value.emAndamento,
+      aprovados: kpis.value.aprovados,
+    }
+  }
+  return {
+    total: totalItems.value,
+    emAndamento: ordens.value.filter(
+      (o) => !['APROVADO', 'APROVACAO_CONCESSAO', 'REPROVADO', 'LIBERADO_PRODUCAO'].includes(o.status)
+    ).length,
+    aprovados: ordens.value.filter((o) =>
+      ['APROVADO', 'APROVACAO_CONCESSAO', 'LIBERADO_PRODUCAO'].includes(o.status)
+    ).length,
+  }
+})
 
 // ─── Controles de Busca e Paginação ────────────────────────────
 function onSearchTriggered() {
@@ -185,6 +298,7 @@ async function fetchOrdens() {
       params: {
         page: currentPage.value,
         limit: pageSize.value,
+        compact: 'true',
         ...(q ? { q } : {})
       },
       signal: controller.signal
@@ -195,11 +309,20 @@ async function fetchOrdens() {
       totalItems.value = (data as any).total || 0
       totalPages.value = (data as any).totalPages || 1
       currentPage.value = (data as any).page || 1
+      kpis.value = (data as any).kpis ?? null
     } else {
       ordens.value = Array.isArray(data) ? (data as OrdemTeste[]) : []
       const headerTotal = headers['x-total-count']
       totalItems.value = headerTotal ? Number(headerTotal) : ordens.value.length
       totalPages.value = Math.max(1, Math.ceil(totalItems.value / pageSize.value))
+      kpis.value = null
+    }
+
+    if (hubOrdem.value) {
+      const atualizada = ordens.value.find((o) => o.id === hubOrdem.value?.id)
+      if (atualizada) {
+        hubOrdem.value = atualizada
+      }
     }
   } catch (err: any) {
     if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
@@ -217,7 +340,6 @@ async function fetchDropdownData() {
   try {
     await Promise.all([
       configStore.getModelos(),
-      configStore.getPlantas(),
       configStore.getCatalogoModelos(),
     ])
   } catch {
@@ -225,13 +347,51 @@ async function fetchDropdownData() {
   }
 }
 
-// ─── Lifecycle ─────────────────────────────────────────────────
+// ─── Lifecycle & WebSocket ─────────────────────────────────────
+let unsubscribeSocket: (() => void) | null = null
+let wsRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleSocketRefresh() {
+  if (wsRefreshTimer) return
+  wsRefreshTimer = setTimeout(() => {
+    wsRefreshTimer = null
+    void fetchOrdens()
+  }, 400)
+}
+
+function initWebSocket() {
+  unsubscribeSocket?.()
+  unsubscribeSocket = subscribeSocketEvents(
+    [
+      'ordem:status',
+      'ordem:atualizada',
+      'dossie:concluido',
+      'dossie:erro',
+      'rastreamento:atualizado',
+      'transferencia:realizada',
+      'transferencia:reaberta',
+      'gargalo:update',
+    ],
+    scheduleSocketRefresh,
+  )
+}
+
 onMounted(async () => {
+  if (typeof route.query.busca === 'string' && route.query.busca.trim()) {
+    searchQuery.value = route.query.busca.trim()
+  }
   await Promise.all([fetchOrdens(), fetchDropdownData()])
+  initWebSocket()
 })
 
 onUnmounted(() => {
   fetchOrdensAbortController?.abort()
+  if (wsRefreshTimer) {
+    clearTimeout(wsRefreshTimer)
+    wsRefreshTimer = null
+  }
+  unsubscribeSocket?.()
+  unsubscribeSocket = null
 })
 </script>
 
@@ -310,13 +470,6 @@ onUnmounted(() => {
           <span class="kpi-lbl">Aprovadas</span>
         </div>
       </div>
-      <div class="kpi-card">
-        <AlertCircle :size="18" class="kpi-icon kpi-icon--red" aria-hidden="true" />
-        <div class="kpi-data">
-          <span class="kpi-val">{{ stats.alta }}</span>
-          <span class="kpi-lbl">Prioridade Alta</span>
-        </div>
-      </div>
     </section>
 
     <!-- ── TOOLBAR ────────────────────────────────────────── -->
@@ -357,17 +510,27 @@ onUnmounted(() => {
         <table class="go-table">
           <thead>
             <tr>
-              <th scope="col">Código de Barras</th>
-              <th scope="col">ID do Modelo</th>
-              <th scope="col" class="text-center">Prioridade PCP</th>
+              <th scope="col">Ordem (OP)</th>
+              <th scope="col">Modelo</th>
               <th scope="col" class="text-center">Status</th>
               <th scope="col" class="text-center">Liberado</th>
               <th scope="col">Criado em</th>
-              <th scope="col" class="text-center">Ações</th>
+              <th scope="col" class="text-right"></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="ordem in ordens" :key="ordem.id" class="go-row">
+            <tr
+              v-for="ordem in ordens"
+              :key="ordem.id"
+              class="go-row go-row--clickable"
+              :class="{ 'go-row--awaiting-verdict': ordem.status === 'AGUARDANDO_RESULTADO_FINAL' }"
+              tabindex="0"
+              role="button"
+              :aria-label="`Abrir ações da ordem ${ordem.codigoBarras}`"
+              @click="abrirHubOrdem(ordem)"
+              @keydown.enter.prevent="abrirHubOrdem(ordem)"
+              @keydown.space.prevent="abrirHubOrdem(ordem)"
+            >
               <td>
                 <span class="barcode-cell">{{ ordem.codigoBarras }}</span>
                 <StatusBadge
@@ -386,53 +549,31 @@ onUnmounted(() => {
                 </div>
               </td>
               <td class="text-center">
-                <StatusBadge :status="ordem.prioridadePcp" size="xs" />
-              </td>
-              <td class="text-center">
                 <StatusBadge :status="ordem.status" size="xs" />
               </td>
               <td class="text-center">
                 <span
-                  class="liberado-dot"
-                  :class="ordem.liberadoProducao ? 'liberado-dot--yes' : 'liberado-dot--no'"
-                  :aria-label="ordem.liberadoProducao ? 'Liberado para produção' : 'Não liberado'"
-                ></span>
+                  class="liberado-text"
+                  :class="ordem.liberadoProducao ? 'liberado-text--yes' : 'liberado-text--no'"
+                >
+                  {{ ordem.liberadoProducao ? 'Sim' : '—' }}
+                </span>
               </td>
               <td class="date-cell">{{ formatDate(ordem.createdAt) }}</td>
-              <td class="text-center">
-                <div class="actions-flex">
+              <td class="text-right">
+                <div class="actions-flex-minimal">
                   <button
-                    v-if="canPrintOrdens"
+                    v-if="ordem.status === 'AGUARDANDO_RESULTADO_FINAL' && canAvaliarVeredito"
                     type="button"
-                    class="btn-action-print"
-                    @click="abrirTicketsSetor(ordem)"
-                    :aria-label="`Abrir etiquetas da ordem ${ordem.codigoBarras}`"
-                    title="Etiquetas do lote e dos setores"
+                    class="btn-action-verdict"
+                    @click.stop="abrirVeredito(ordem)"
+                    :aria-label="`Avaliar liberação da ordem ${ordem.codigoBarras}`"
+                    title="Abrir Dossiê e Avaliar Liberação"
                   >
-                    <Printer :size="14" aria-hidden="true" />
-                    <span>Etiquetas</span>
+                    <ClipboardCheck :size="14" aria-hidden="true" />
+                    <span>Avaliar</span>
                   </button>
-                  <button
-                    type="button"
-                    class="btn-action-timeline"
-                    @click="abrirAcompanhamento(ordem)"
-                    :aria-label="`Abrir opções de acompanhamento da ordem ${ordem.codigoBarras}`"
-                    title="Acompanhar ordem"
-                  >
-                    <Activity :size="14" aria-hidden="true" />
-                    <span>Acompanhar</span>
-                  </button>
-                  <button
-                    v-if="canConfigureOrdem"
-                    type="button"
-                    class="btn-action-timeline"
-                    style="background: #f1f5f9; color: #334155; border-color: #cbd5e1; padding: 4px 8px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; border: 1px solid #cbd5e1;"
-                    @click="abrirManutencao(ordem)"
-                    title="Configuração da Ordem (SLAs e Remanejamento)"
-                  >
-                    <Settings :size="14" aria-hidden="true" />
-                    <span>Configuração</span>
-                  </button>
+                  <ChevronRight :size="16" class="row-chevron" aria-hidden="true" />
                 </div>
               </td>
             </tr>
@@ -486,7 +627,6 @@ onUnmounted(() => {
     <OrderCreateModal
       v-model="showModal"
       :modelos="modelos"
-      :plantas="plantas"
       @created="onOrdemCreated"
       @success="msg => addToast('success', msg)"
       @error="msg => addToast('error', msg)"
@@ -520,6 +660,33 @@ onUnmounted(() => {
       @error="msg => addToast('error', msg)"
     />
 
+    <OrderVerdictModal
+      v-model="showVereditoModal"
+      :ordem="vereditoOrdem"
+      :modelo-nome="vereditoModeloNome"
+      @saved="onVereditoSaved"
+      @success="msg => addToast('success', msg)"
+      @error="msg => addToast('error', msg)"
+    />
+
+    <OrderHubModal
+      v-model="showHubModal"
+      :ordem="hubOrdem"
+      :modelo-nome="hubModeloNome"
+      :modelo-referencia="hubModeloReferencia"
+      :can-avaliar-veredito="canAvaliarVeredito"
+      :can-print-ordens="canPrintOrdens"
+      :can-configure-ordem="canConfigureOrdem"
+      :pode-baixar-dossie="hubOrdem ? podeBaixarDossie(hubOrdem) : false"
+      :downloading-dossie="hubOrdem ? Boolean(downloadingDossieIds[hubOrdem.id]) : false"
+      @avaliar="abrirVeredito"
+      @acompanhar="abrirAcompanhamento"
+      @etiquetas="abrirTicketsSetor"
+      @configurar="abrirManutencao"
+      @visualizar-dossie="o => baixarDossiePdf(o, 'view')"
+      @baixar-dossie="o => baixarDossiePdf(o, 'download')"
+    />
+
   </div>
 </template>
 
@@ -534,7 +701,8 @@ onUnmounted(() => {
 .go-root {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
+  width: 100%;
   min-height: 100%;
   font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
 }
@@ -600,7 +768,7 @@ onUnmounted(() => {
   font-weight: 700;
   font-family: inherit;
   color: #fff;
-  background: #0f172a;
+  background: #2563eb;
   border: none;
   border-radius: 0.5rem;
   cursor: pointer;
@@ -608,10 +776,10 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.btn-primary:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+.btn-primary:hover:not(:disabled) { background: #1d4ed8; transform: translateY(-1px); }
 .btn-primary:active:not(:disabled) { transform: translateY(0); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-.btn-primary:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+.btn-primary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
 .btn-outline {
   display: inline-flex;
@@ -652,7 +820,7 @@ onUnmounted(() => {
 /* ─── KPI Strip ────────────────────────────────────── */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 0.875rem;
 }
 
@@ -843,8 +1011,48 @@ onUnmounted(() => {
   border-bottom: 1px solid #f1f5f9;
   transition: background 0.12s;
 }
-.go-row:hover { background: #f8fafc; }
+.go-row--clickable {
+  cursor: pointer;
+}
+.go-row--clickable:hover,
+.go-row--clickable:focus-visible {
+  background: #f8fafc;
+  outline: none;
+}
+.go-row--awaiting-verdict {
+  background: #f8fafc;
+  box-shadow: inset 3px 0 0 #1d4ed8;
+}
 .go-row:last-child { border-bottom: none; }
+
+.text-right { text-align: right !important; }
+
+.actions-flex-minimal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.625rem;
+}
+
+.row-chevron {
+  color: #94a3b8;
+  transition: transform 0.15s, color 0.15s;
+}
+.go-row--clickable:hover .row-chevron {
+  color: #1d4ed8;
+  transform: translateX(2px);
+}
+
+.liberado-text {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.liberado-text--yes {
+  color: #0f172a;
+}
+.liberado-text--no {
+  color: #94a3b8;
+}
 
 .go-table td {
   padding: 0.875rem 1rem;
@@ -894,8 +1102,8 @@ onUnmounted(() => {
 .badge--amber  { background: #fef3c7; color: #b45309; }
 .badge--orange { background: #ffedd5; color: #c2410c; }
 .badge--blue   { background: #dbeafe; color: #1d4ed8; }
-.badge--indigo { background: #e0e7ff; color: #4338ca; }
-.badge--violet { background: #ede9fe; color: #6d28d9; }
+.badge--indigo { background: #eff6ff; color: #1d4ed8; }
+.badge--violet { background: #e0f2fe; color: #0369a1; }
 .badge--slate  { background: #f1f5f9; color: #475569; }
 
 /* Liberado dot indicator */
@@ -1011,6 +1219,106 @@ onUnmounted(() => {
 .btn-action-timeline:hover { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
 .btn-action-timeline:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
 
+.btn-action-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-family: inherit;
+  color: #ffffff;
+  background: #2563eb;
+  border: 1px solid #2563eb;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+.btn-action-verdict:hover { background: #1d4ed8; border-color: #1d4ed8; }
+.btn-action-verdict:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
+.btn-action-dossie {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-family: inherit;
+  color: #1e3a8a;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+.btn-action-dossie:hover:not(:disabled) { background: #dbeafe; border-color: #93c5fd; }
+.btn-action-dossie:disabled { opacity: 0.65; cursor: not-allowed; }
+.btn-action-dossie:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
+.btn-action-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn-action-more:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+.btn-action-more:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+
+.action-menu-dropdown {
+  position: fixed;
+  z-index: 80;
+  width: 216px;
+  padding: 0.375rem;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+}
+
+.action-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-family: inherit;
+  color: #1e293b;
+  background: transparent;
+  border: none;
+  border-radius: 0.375rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.action-menu-item:hover:not(:disabled) {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.action-menu-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* ─── Botão de Impressão e Layouts Extras ─────────────────── */
 .actions-flex {
   display: flex;
@@ -1046,6 +1354,7 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 0.125rem;
   text-align: left;
+  max-width: 280px;
 }
 .model-name-text {
   font-size: 0.8125rem;

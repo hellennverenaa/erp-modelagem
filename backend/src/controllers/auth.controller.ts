@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { AuthService, AuthError } from '../services/auth.service';
 import { obterPermissoesGlobais, usuarioPodeInterromperSla } from '../services/rbac.service';
+import { PlantaScopeError, resolvePlantaScope } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
 import {
   LoginBody,
@@ -23,6 +24,27 @@ export class AuthController {
     if (!forwardedNames.has('refreshToken')) res.clearCookie('refreshToken', { path: '/' });
   }
 
+  public unidades = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const catalogo = await AuthService.listarUnidadesDisponiveis();
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      return res.json(catalogo);
+    } catch (error: any) {
+      if (error instanceof AuthError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
+
+      logger.error({ err: error, requestId: req.requestId }, '[AuthController.unidades] Erro ao listar unidades disponíveis:');
+      return res.status(500).json({
+        error: 'Não foi possível carregar as unidades disponíveis.',
+        code: 'AUTH_UNITS_LOAD_FAILED',
+      });
+    }
+  };
+
   public me = async (req: Request, res: Response): Promise<Response> => {
     if (!req.user) {
       return res.status(401).json({ error: 'Usuário não autenticado.', code: 'RBAC_UNAUTHENTICATED' });
@@ -41,6 +63,7 @@ export class AuthController {
           req.user.usuario || '',
           req.user.perfilNome,
         ),
+        acessoMultiPlanta: Boolean(req.user.acessoMultiPlanta),
         setorId: req.user.setorId || null,
         plantaId: req.user.plantaId,
       });
@@ -86,9 +109,9 @@ export class AuthController {
         });
       }
 
-      const { usuario, senha } = validatedBody ?? loginBodySchema.parse(rawBody);
+      const { usuario, senha, unidade } = validatedBody ?? loginBodySchema.parse(rawBody);
 
-      const result = await AuthService.processarLogin(usuario, senha);
+      const result = await AuthService.processarLogin(usuario, senha, unidade);
       const { setCookies, ...response } = result;
       this.forwardSessionCookies(res, setCookies);
       return res.json(response);
@@ -180,10 +203,17 @@ export class AuthController {
       }
 
       const { codigoCredencial } = validatedBody ?? validarCrachaBodySchema.parse(rawBody);
+      const plantaId = resolvePlantaScope(req);
 
-      const result = await AuthService.validarCracha(codigoCredencial);
+      const result = await AuthService.validarCracha(codigoCredencial, plantaId);
       return res.json(result);
     } catch (error: any) {
+      if (error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+        });
+      }
       if (error instanceof ZodError) {
         return res.status(400).json({
           error: 'Dados de entrada inválidos.',

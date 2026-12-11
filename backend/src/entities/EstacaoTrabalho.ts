@@ -6,13 +6,24 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Setor } from './Setor';
+import { Planta } from './Planta';
 
 @Entity({ name: 'estacoes_trabalho' })
+@Index('uq_estacoes_trabalho_planta_codigo', ['plantaId', 'codigo'], { unique: true })
+@Index('idx_estacoes_trabalho_planta_setor', ['plantaId', 'setorId'])
 export class EstacaoTrabalho {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'planta_id' })
+  planta: Planta;
+
+  @Column({ name: 'planta_id', type: 'uuid' })
+  plantaId: string;
 
   // Setor ao qual esta estação de trabalho / máquina pertence
   @ManyToOne(() => Setor, (setor) => setor.estacoesTrabalho, { nullable: false, onDelete: 'RESTRICT' })
@@ -22,7 +33,7 @@ export class EstacaoTrabalho {
   @Column({ name: 'setor_id', type: 'uuid' })
   setorId: string;
 
-  @Column({ type: 'varchar', length: 50, unique: true })
+  @Column({ type: 'varchar', length: 50 })
   codigo: string;
 
   @Column({ type: 'varchar', length: 200, nullable: true })

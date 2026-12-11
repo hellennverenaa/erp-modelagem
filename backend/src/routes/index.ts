@@ -15,7 +15,11 @@ import pecasRoutes from './pecas.routes';
 import etiquetasRoutes from './etiquetas.routes';
 import historicoRoutes from './historico.routes';
 import { verificaToken } from '../middlewares/auth.middleware';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import {
+  exigirAlgumaPermissao,
+  exigirAlgumaPermissaoOuAdminAutomacao,
+  exigirPermissao,
+} from '../middlewares/rbac.middleware';
 
 const router = Router();
 
@@ -40,15 +44,17 @@ router.use('/corte', verificaToken, exigirPermissao('TELA_BIPAGEM'), corteRoutes
 router.use('/apoio', verificaToken, exigirPermissao('TELA_BIPAGEM'), apoioRoutes);
 router.use('/ocorrencias', verificaToken, exigirPermissao('TELA_BIPAGEM'), ocorrenciasRoutes);
 router.use('/dossies', verificaToken, exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']), dossieRoutes);
-router.use('/configuracoes', verificaToken, exigirAlgumaPermissao([
+router.use('/configuracoes', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC', 'TELA_CATALOGO_MODELOS',
 ]), configuracoesRoutes);
-router.use('/config', verificaToken, exigirAlgumaPermissao([
+router.use('/config', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+  'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC', 'TELA_CATALOGO_MODELOS',
 ]), configuracoesRoutes);
 router.use('/dashboard', verificaToken, exigirPermissao('TELA_TORRE_CONTROLE'), dashboardRoutes);
 router.use('/admin', verificaToken, adminRoutes);
-router.use('/rotas', verificaToken, exigirAlgumaPermissao([
+router.use('/rotas', verificaToken, exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_CONSTRUTOR_ROTA', 'TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE',
 ]), rotasRoutes);
 router.use('/pecas', verificaToken, exigirAlgumaPermissao([

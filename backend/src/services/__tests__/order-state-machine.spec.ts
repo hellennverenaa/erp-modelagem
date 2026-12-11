@@ -7,6 +7,7 @@ import {
   PermissaoInsuficienteTransicaoError,
 } from '../order-state-machine.service';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
+import { Modelo, ModeloStatus } from '../../entities/Modelo';
 import { TransicaoFluxo } from '../../entities/TransicaoFluxo';
 import { Checklist } from '../../entities/Checklist';
 import { Divergencia } from '../../entities/Divergencia';
@@ -32,6 +33,7 @@ describe('OrderStateMachine - Ciclo de Vida da Ordem e Regras de Transição', (
   let stateMachine: OrderStateMachine;
   let mockTransicaoRepo: any;
   let mockOrdemRepo: any;
+  let mockModeloRepo: any;
   let mockChecklistRepo: any;
   let mockDivergenciaRepo: any;
   let mockManager: any;
@@ -49,6 +51,10 @@ describe('OrderStateMachine - Ciclo de Vida da Ordem e Regras de Transição', (
       save: vi.fn((data: any) => Promise.resolve(data)),
     };
 
+    mockModeloRepo = {
+      update: vi.fn().mockResolvedValue({ affected: 1 }),
+    };
+
     mockChecklistRepo = {
       findOne: vi.fn(),
     };
@@ -61,6 +67,7 @@ describe('OrderStateMachine - Ciclo de Vida da Ordem e Regras de Transição', (
       getRepository: vi.fn((entity: any) => {
         if (entity === TransicaoFluxo) return mockTransicaoRepo;
         if (entity === OrdemTeste) return mockOrdemRepo;
+        if (entity === Modelo) return mockModeloRepo;
         if (entity === Checklist) return mockChecklistRepo;
         if (entity === Divergencia) return mockDivergenciaRepo;
         throw new Error(`Repositório não mockado: ${entity?.name}`);
@@ -279,12 +286,17 @@ describe('OrderStateMachine - Ciclo de Vida da Ordem e Regras de Transição', (
       expect(resultado.liberadoProducao).toBe(true);
       expect(resultado.dataFimReal).toBeInstanceOf(Date);
       expect(mockOrdemRepo.save).toHaveBeenCalled();
+      expect(mockModeloRepo.update).toHaveBeenCalledWith(
+        { id: ordem.modeloId, plantaId: ordem.plantaId },
+        { status: ModeloStatus.LIBERADO },
+      );
       expect(webSocketService.emit).toHaveBeenCalledWith(
         'ordem:status',
         expect.objectContaining({
           ordemId: 'ordem-1',
           statusNovo: OrdemTesteStatus.LIBERADO_PRODUCAO,
-        })
+        }),
+        undefined,
       );
     });
   });

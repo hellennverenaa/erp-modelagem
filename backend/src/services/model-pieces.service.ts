@@ -17,25 +17,38 @@ export class ModelPiecesError extends Error {
   }
 }
 
-export async function validateModelPieces(manager: EntityManager, pecas: ModelPieceInput[]) {
+export async function validateModelPieces(
+  manager: EntityManager,
+  pecas: ModelPieceInput[],
+  plantaId?: string,
+) {
   const catalogoIds = pecas.map((peca) => peca.catalogoPecaId);
-  if (pecas.length < 2 || new Set(catalogoIds).size !== catalogoIds.length) {
+  if (pecas.length < 1 || new Set(catalogoIds).size !== catalogoIds.length) {
     throw new ModelPiecesError('Informe peças distintas para o modelo.');
   }
   const opcoesIds = [...new Set(pecas.map((peca) => peca.setorCorteOpcaoId))];
   const [catalogo, opcoes] = await Promise.all([
-    manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), ativo: true } }),
-    manager.getRepository(ConfigOpcao).find({ where: { id: In(opcoesIds), ativo: true }, relations: { categoria: true } }),
+    // catalogo_pecas é global: apenas as opções de corte são isoladas por planta.
+    manager.getRepository(CatalogoPeca).find({
+      where: {
+        id: In(catalogoIds),
+        ativo: true,
+      },
+    }),
+    manager.getRepository(ConfigOpcao).find({
+      where: {
+        id: In(opcoesIds),
+        ativo: true,
+        ...(plantaId ? { plantaId } : {}),
+      },
+      relations: { categoria: true },
+    }),
   ]);
   if (catalogo.length !== catalogoIds.length) {
     throw new ModelPiecesError('Uma ou mais peças não existem no catálogo ativo.');
   }
   if (opcoes.length !== opcoesIds.length || opcoes.some((opcao) => opcao.categoria.slug !== 'subsetor_corte' || !opcao.categoria.ativo)) {
     throw new ModelPiecesError('Uma ou mais opções de corte não são válidas.');
-  }
-  const valores = new Set(opcoes.map((opcao) => opcao.valor.trim().toUpperCase()));
-  if (!valores.has('LECTRA') || !valores.has('PONTE')) {
-    throw new ModelPiecesError('O modelo precisa ter ao menos uma peça para Lectra e uma para Ponte.');
   }
   return new Map(catalogo.map((item) => [item.id, item]));
 }
@@ -58,10 +71,17 @@ export async function saveModelPieces(
   modeloId: string,
   pecas: ModelPieceInput[],
   contextoAuditoria?: ContextoAuditoria,
+  plantaId?: string,
 ) {
-  const catalogo = await validateModelPieces(manager, pecas);
+  const effectivePlantaId = plantaId ?? contextoAuditoria?.plantaId ?? undefined;
+  const catalogo = await validateModelPieces(manager, pecas, effectivePlantaId);
   const repo = manager.getRepository(Peca);
-  const existentes = await repo.find({ where: { modeloId } });
+  const existentes = await repo.find({
+    where: {
+      modeloId,
+      ...(effectivePlantaId ? { plantaId: effectivePlantaId } : {}),
+    },
+  });
   const snapshotAnterior = snapshotPecas(existentes);
   const idsExistentes = new Set(existentes.map((peca) => peca.id));
   const idsPecasRecebidos = pecas.map((peca) => peca.id).filter((id): id is string => Boolean(id));
@@ -79,10 +99,13 @@ export async function saveModelPieces(
     if (catalogoPeca.nome.length > 150) {
       throw new ModelPiecesError(`O nome da peça ${catalogoPeca.numero} excede 150 caracteres.`);
     }
-    const peca = item.id ? porId.get(item.id)! : repo.create({ modeloId });
+    const peca = item.id
+      ? porId.get(item.id)!
+      : repo.create({ modeloId, ...(effectivePlantaId ? { plantaId: effectivePlantaId } : {}) });
+    const mesmoCatalogo = Boolean(item.id && peca.catalogoPecaId === catalogoPeca.id);
     peca.catalogoPecaId = catalogoPeca.id;
     peca.nome = catalogoPeca.nome;
-    peca.descricao = catalogoPeca.descricao;
+    peca.descricao = mesmoCatalogo && peca.descricao ? peca.descricao : catalogoPeca.descricao;
     peca.setorCorteOpcaoId = item.setorCorteOpcaoId;
     return peca;
   });

@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import { devError } from '../utils/devLog'
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import axios from 'axios'
-import { io } from 'socket.io-client'
-import api, { getApiOrigin, getApiSocketPath } from '../api/axios'
+import api from '../api/axios'
+import AuthenticatedImage from '../components/common/AuthenticatedImage.vue'
+import { getProductionSocket, subscribeSocketEvents } from '../api/socket'
+import { authStore } from '../api/auth.store'
+import PageHeader from '../components/ui/PageHeader.vue'
 import DashboardGerencialMetrics from '../components/DashboardGerencialMetrics.vue'
-import type { DashboardFilterOptions, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, RetrabalhoSetor } from '../types/dashboardGerencial'
+import DashboardDetailModal from '../components/DashboardDetailModal.vue'
+import type { DashboardDetailModalPayload, DashboardFilterOptions, FpyInspecaoDetalhe, FpySetor, GargaloItem, KpiAData, KpiCData, KpiDData, LeadTimeLoteDetalhe, RetrabalhoCasoDetalhe, RetrabalhoSetor, WipOrdemItem } from '../types/dashboardGerencial'
 import {
   Image as ImageIcon,
   X,
@@ -22,10 +28,12 @@ const loading = ref(true)
 const fetchError = ref(false)
 const hasSuccessfulFetch = ref(false)
 const liveStatus = ref<'CONNECTED' | 'DISCONNECTED'>('DISCONNECTED')
-let socket: any = null
+let socket: ReturnType<typeof getProductionSocket> = null
+let unsubscribeSocketEvents: (() => void) | null = null
+let removeSocketStatusListeners: (() => void) | null = null
 
+const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 const filtros = ref({
-  plantaId: '',
   setorId: '',
   dataInicio: '',
   dataFim: ''
@@ -40,13 +48,12 @@ const opcoesFiltro = ref<DashboardFilterOptions>({
   setores: []
 })
 const setoresDisponiveis = computed(() => opcoesFiltro.value.setores.filter(
-  setor => !filtros.value.plantaId || setor.plantaId === filtros.value.plantaId
+  setor => !plantaAtivaId.value || setor.plantaId === plantaAtivaId.value
 ))
 const periodoInvalido = computed(() => Boolean(
   filtros.value.dataInicio && filtros.value.dataFim && filtros.value.dataInicio > filtros.value.dataFim
 ))
 const quantidadeFiltrosAtivos = computed(() => [
-  opcoesFiltro.value.acessoTodasPlantas && filtros.value.plantaId,
   filtros.value.setorId,
   filtros.value.dataInicio,
   filtros.value.dataFim
@@ -72,10 +79,12 @@ const kpiD = ref<KpiDData>({
   setores: []
 })
 
-// Modal Galeria de Fotos
+// Modal Galeria de Fotos & Modal Detalhes
+const router = useRouter()
 const modalGaleriaFotos = ref<string[] | null>(null)
 const fotoIndexAtiva = ref(0)
 const modalGaleriaDialogRef = ref<HTMLElement | null>(null)
+const detailModalPayload = ref<DashboardDetailModalPayload | null>(null)
 let lastFocusedElement: HTMLElement | null = null
 
 // Controle de rede e debounce para WebSocket
@@ -158,7 +167,7 @@ async function fetchFilterOptions() {
     }
   } catch (error) {
     erroOpcoesFiltro.value = true
-    console.error('[Dashboard] Erro ao carregar opções de filtro:', error)
+    devError('[Dashboard] Erro ao carregar opções de filtro:', error)
   } finally {
     opcoesFiltroCarregando.value = false
   }
@@ -175,7 +184,7 @@ async function fetchKpis() {
 
   try {
     const params: Record<string, string> = {}
-    if (opcoesFiltro.value.acessoTodasPlantas && filtros.value.plantaId) params.plantaId = filtros.value.plantaId
+    if (plantaAtivaId.value) params.plantaId = plantaAtivaId.value
     if (filtros.value.setorId) params.setorId = filtros.value.setorId
     if (filtros.value.dataInicio) params.dataInicio = filtros.value.dataInicio
     if (filtros.value.dataFim) params.dataFim = filtros.value.dataFim
@@ -188,30 +197,75 @@ async function fetchKpis() {
       mediaCaixaTeste: raw.kpiA?.mediaCaixaTeste ?? 0,
       mediaLotePrincipal: raw.kpiA?.mediaLotePrincipal ?? 0,
       grafico: (raw.kpiA?.grafico ?? []).map((g: any) => ({
+        ordemId: g.ordemId ?? null,
         codigoBarras: g.codigoBarras ?? '',
         tipoLote: g.tipoLote ?? '',
         leadTimeHoras: g.leadTimeHoras ?? 0,
         modelo: g.modelo ?? '',
         marca: g.marca ?? '',
-        dataInicio: g.dataInicio ?? ''
+        marcaCorHex: g.marcaCorHex ?? null,
+        dataInicio: g.dataInicio ?? '',
+        status: g.status ?? undefined,
+        etapaAtual: g.etapaAtual ?? undefined
+      })),
+      ordensAtivas: (raw.kpiA?.ordensAtivas ?? []).map((o: any): WipOrdemItem => ({
+        ordemId: o.ordemId ?? '',
+        ordemCodigo: o.ordemCodigo ?? 'N/A',
+        modeloNome: o.modeloNome ?? 'N/A',
+        marcaNome: o.marcaNome ?? 'N/A',
+        marcaCorHex: o.marcaCorHex ?? null,
+        tipoLote: o.tipoLote ?? 'LOTE_PRINCIPAL',
+        setorAtual: o.setorAtual ?? 'Aguardando entrada',
+        status: o.status ?? 'EM_ANDAMENTO',
+        dataInicio: o.dataInicio ?? ''
+      })),
+      lotesCaixaTeste: (raw.kpiA?.lotesCaixaTeste ?? []).map((l: any): LeadTimeLoteDetalhe => ({
+        ordemId: l.ordemId ?? '',
+        ordemCodigo: l.ordemCodigo ?? 'N/A',
+        modeloNome: l.modeloNome ?? 'N/A',
+        marcaNome: l.marcaNome ?? 'N/A',
+        marcaCorHex: l.marcaCorHex ?? null,
+        leadTimeHoras: l.leadTimeHoras ?? 0,
+        dataInicio: l.dataInicio ?? '',
+        dataFim: l.dataFim ?? null
+      })),
+      lotesLotePrincipal: (raw.kpiA?.lotesLotePrincipal ?? []).map((l: any): LeadTimeLoteDetalhe => ({
+        ordemId: l.ordemId ?? '',
+        ordemCodigo: l.ordemCodigo ?? 'N/A',
+        modeloNome: l.modeloNome ?? 'N/A',
+        marcaNome: l.marcaNome ?? 'N/A',
+        marcaCorHex: l.marcaCorHex ?? null,
+        leadTimeHoras: l.leadTimeHoras ?? 0,
+        dataInicio: l.dataInicio ?? '',
+        dataFim: l.dataFim ?? null
       }))
     }
 
     kpiB.value = (raw.kpiB ?? []).map((b: any) => ({
       id: b.id ?? '',
+      ordemId: b.ordemId ?? null,
+      ordemCodigo: b.ordemCodigo ?? 'N/A',
+      modeloNome: b.modeloNome ?? 'N/A',
+      marcaNome: b.marcaNome ?? 'N/A',
       titulo: b.titulo ?? '',
       descricao: b.descricao ?? '',
       tipoOcorrencia: b.tipoOcorrencia ?? '',
       gravidade: b.gravidade ?? 'BAIXA',
       status: b.status ?? '',
       dataOcorrencia: b.dataOcorrencia ?? '',
+      criadoEm: b.criadoEm ?? b.dataOcorrencia ?? '',
       setorId: b.setorId ?? '',
       setor: b.setor ?? 'N/A',
+      setorNome: b.setorNome ?? b.setor ?? 'N/A',
       plantaId: b.plantaId ?? null,
       planta: b.planta ?? 'N/A',
       reportadoPor: b.reportadoPor ?? 'N/A',
+      responsavelNome: b.responsavelNome ?? b.reportadoPor ?? 'N/A',
+      interrompeSla: Boolean(b.interrompeSla),
+      pecasAfetadas: Array.isArray(b.pecasAfetadas) ? b.pecasAfetadas : [],
       totalFotos: b.totalFotos ?? 0,
-      fotos: b.fotos ?? []
+      fotos: b.fotos ?? [],
+      anexos: b.anexos ?? b.fotos ?? []
     }))
 
     kpiC.value = {
@@ -225,6 +279,18 @@ async function fetchKpis() {
         totalInspecoes: s.totalInspecoes ?? 0,
         aprovadasPrimeira: s.aprovadasPrimeira ?? 0,
         fpyPercentual: s.fpyPercentual ?? 0
+      })),
+      inspecoes: (raw.kpiC?.inspecoes ?? []).map((i: any): FpyInspecaoDetalhe => ({
+        id: i.id ?? '',
+        ordemId: i.ordemId ?? null,
+        ordemCodigo: i.ordemCodigo ?? 'N/A',
+        modeloNome: i.modeloNome ?? 'N/A',
+        marcaNome: i.marcaNome ?? 'N/A',
+        setorId: i.setorId ?? '',
+        setorNome: i.setorNome ?? 'N/A',
+        resultado: i.resultado ?? '',
+        inspetoraNome: i.inspetoraNome ?? 'N/A',
+        dataInspecao: i.dataInspecao ?? ''
       }))
     }
 
@@ -239,6 +305,20 @@ async function fetchKpis() {
         tempoMedioMin: d.tempoMedioMin == null ? null : Number(d.tempoMedioMin),
         tiposDivergencia: d.tiposDivergencia ?? '',
         percentualDoTotal: d.percentualDoTotal ?? 0
+      })),
+      casos: (raw.kpiD?.casos ?? []).map((c: any): RetrabalhoCasoDetalhe => ({
+        id: c.id ?? '',
+        ordemId: c.ordemId ?? null,
+        ordemCodigo: c.ordemCodigo ?? 'N/A',
+        modeloNome: c.modeloNome ?? 'N/A',
+        marcaNome: c.marcaNome ?? 'N/A',
+        setorOrigemId: c.setorOrigemId ?? '',
+        setorOrigemNome: c.setorOrigemNome ?? 'N/A',
+        motivo: c.motivo ?? 'Não especificado',
+        pecaNome: c.pecaNome ?? 'Lote geral',
+        dataHora: c.dataHora ?? '',
+        tempoMin: c.tempoMin == null ? null : Number(c.tempoMin),
+        status: c.status ?? 'PENDENTE'
       }))
     }
     hasSuccessfulFetch.value = true
@@ -252,7 +332,7 @@ async function fetchKpis() {
       return
     }
     fetchError.value = true
-    console.error('[Dashboard] Erro ao buscar KPIs:', error)
+    devError('[Dashboard] Erro ao buscar KPIs:', error)
   } finally {
     if (kpiAbortController === controller) {
       kpiAbortController = null
@@ -261,14 +341,8 @@ async function fetchKpis() {
   }
 }
 
-function atualizarSetorSelecionado() {
-  if (filtros.value.setorId && !setoresDisponiveis.value.some(setor => setor.id === filtros.value.setorId)) {
-    filtros.value.setorId = ''
-  }
-}
-
 function limparFiltros() {
-  filtros.value = { plantaId: '', setorId: '', dataInicio: '', dataFim: '' }
+  filtros.value = { setorId: '', dataInicio: '', dataFim: '' }
   fetchKpis()
 }
 
@@ -276,34 +350,50 @@ function limparFiltros() {
 // WEBSOCKET (PRESERVADO 100%)
 // ==========================================
 function initWebSocket() {
-  const socketUrl = getApiOrigin()
-  const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
+  unsubscribeSocketEvents?.()
+  removeSocketStatusListeners?.()
 
-  socket = io(socketUrl, {
-    path: getApiSocketPath(),
-    transports: ['websocket', 'polling'],
-    reconnection: true,
-    reconnectionDelay: 1500,
-    withCredentials: true,
-    auth: { token }
-  })
+  socket = getProductionSocket()
+  if (!socket) {
+    liveStatus.value = 'DISCONNECTED'
+    return
+  }
 
-  socket.on('connect', () => { liveStatus.value = 'CONNECTED' })
-  socket.on('disconnect', () => { liveStatus.value = 'DISCONNECTED' })
-  socket.on('connect_error', (err: any) => {
+  liveStatus.value = socket.connected ? 'CONNECTED' : 'DISCONNECTED'
+
+  const onConnect = () => { liveStatus.value = 'CONNECTED' }
+  const onDisconnect = () => { liveStatus.value = 'DISCONNECTED' }
+  const onConnectError = (err: any) => {
     if (err?.message?.includes('token') || err?.message === 'TOKEN_EXPIRED') {
       liveStatus.value = 'DISCONNECTED'
-      socket?.disconnect()
     }
-  })
+  }
+
+  socket.on('connect', onConnect)
+  socket.on('disconnect', onDisconnect)
+  socket.on('connect_error', onConnectError)
+
+  const currentSocket = socket
+  removeSocketStatusListeners = () => {
+    currentSocket.off('connect', onConnect)
+    currentSocket.off('disconnect', onDisconnect)
+    currentSocket.off('connect_error', onConnectError)
+  }
 
   const refreshEvents = [
-    'peca:avanco', 'rastreamento:atualizado',
-    'gargalo:update', 'ocorrencia:criada',
-    'ocorrencia:atualizada', 'ocorrencia:resolvida',
-    'dashboard:update'
+    'peca:avanco',
+    'rastreamento:atualizado',
+    'gargalo:update',
+    'ocorrencia:criada',
+    'ocorrencia:atualizada',
+    'ocorrencia:resolvida',
+    'dashboard:update',
+    'ordem:status',
+    'ordem:atualizada',
+    'transferencia:realizada',
+    'transferencia:reaberta',
   ]
-  refreshEvents.forEach(evt => socket.on(evt, scheduleWsRefresh))
+  unsubscribeSocketEvents = subscribeSocketEvents(refreshEvents, scheduleWsRefresh)
 }
 
 function scheduleWsRefresh() {
@@ -319,13 +409,6 @@ function scheduleWsRefresh() {
 // ==========================================
 // GALERIA DE FOTOS (PRESERVADA 100%)
 // ==========================================
-function getFotoUrl(path: string) {
-  if (!path) return ''
-  if (path.startsWith('http')) return path
-  const base = getApiOrigin()
-  return `${base}/${path.replace(/^\//, '')}`
-}
-
 async function abrirGaleria(fotos: string[]) {
   if (!fotos?.length) return
   lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -342,17 +425,38 @@ function fecharGaleria() {
   lastFocusedElement = null
 }
 
+function abrirDetalhe(payload: DashboardDetailModalPayload) {
+  detailModalPayload.value = payload
+}
+
+function fecharDetalhe() {
+  detailModalPayload.value = null
+}
+
+function irParaOrdem(destino: { ordemId?: string | null; ordemCodigo: string }) {
+  detailModalPayload.value = null
+  const query = destino.ordemCodigo && destino.ordemCodigo !== 'N/A' ? { busca: destino.ordemCodigo } : {}
+  void router.push({ name: 'ordens', query })
+}
+
 function handleModalKeydown(event: KeyboardEvent) {
-  if (!modalGaleriaFotos.value) return
-  if (event.key === 'Escape') {
+  if (modalGaleriaFotos.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      fecharGaleria()
+    } else if (event.key === 'ArrowLeft' && modalGaleriaFotos.value.length > 1) {
+      event.preventDefault()
+      fotoAnterior()
+    } else if (event.key === 'ArrowRight' && modalGaleriaFotos.value.length > 1) {
+      event.preventDefault()
+      fotoProxima()
+    }
+    return
+  }
+
+  if (detailModalPayload.value && event.key === 'Escape') {
     event.preventDefault()
-    fecharGaleria()
-  } else if (event.key === 'ArrowLeft' && modalGaleriaFotos.value.length > 1) {
-    event.preventDefault()
-    fotoAnterior()
-  } else if (event.key === 'ArrowRight' && modalGaleriaFotos.value.length > 1) {
-    event.preventDefault()
-    fotoProxima()
+    fecharDetalhe()
   }
 }
 
@@ -400,194 +504,172 @@ onUnmounted(() => {
   }
   kpiAbortController?.abort()
   kpiAbortController = null
-  socket?.disconnect()
+  unsubscribeSocketEvents?.()
+  unsubscribeSocketEvents = null
+  removeSocketStatusListeners?.()
+  removeSocketStatusListeners = null
 })
 </script>
 
 <template>
-  <div class="tc-root min-h-full w-full bg-[#edf1f7] pb-6 text-slate-900 antialiased selection:bg-blue-700 selection:text-white">
-    <div class="mx-auto w-full max-w-[1720px] space-y-3.5 px-3.5 py-3 sm:px-5 sm:py-3.5">
-
-      <!-- Cabeçalho executivo escuro integrado -->
-      <header class="command-bar rounded-2xl px-4 py-3.5 text-slate-100 sm:px-5">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <!-- Esquerda: Título & Subtítulo -->
-          <div class="min-w-0">
-            <h1 class="text-lg font-bold tracking-[-0.025em] text-white sm:text-[21px]">
-              Torre de Controle de Produção
-            </h1>
-            <p class="mt-0.5 truncate text-xs font-normal text-slate-300/90">
-              Lead Time de calçados, Saúde Operacional, First Pass Yield (FPY) e retrabalho por setor
-            </p>
-          </div>
-
-          <!-- Direita: Presets + Botão Filtros + Live Sync + Atualizar -->
-          <div class="flex flex-wrap items-center gap-2">
-            <div
-              class="inline-flex items-center rounded-xl border border-slate-600/50 bg-slate-900/75 p-0.5"
-              role="group"
-              aria-label="Presets de período"
-            >
-              <button
-                v-for="preset in presetsPeriodo"
-                :key="preset.id"
-                type="button"
-                class="rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all active:scale-[0.97]"
-                :class="presetPeriodoAtivo === preset.id
-                  ? 'border-blue-300/35 bg-blue-600 text-white shadow-[0_2px_8px_rgba(37,99,235,0.4)]'
-                  : 'border-transparent text-slate-300 hover:text-white'"
-                :aria-pressed="presetPeriodoAtivo === preset.id"
-                @click="aplicarPresetPeriodo(preset.id)"
-              >
-                {{ preset.label }}
-              </button>
-            </div>
-
-            <button
-              type="button"
-              :aria-expanded="filtrosExpandidos"
-              aria-controls="dashboard-filtros-opcoes"
-              class="inline-flex items-center gap-1.5 rounded-xl border border-slate-600/60 bg-slate-800/70 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700/80"
-              @click="filtrosExpandidos = !filtrosExpandidos"
-            >
-              <SlidersHorizontal :size="14" class="text-sky-400" aria-hidden="true" />
-              <span>Filtros</span>
-              <span
-                v-if="quantidadeFiltrosAtivos > 0"
-                class="num-exec rounded bg-blue-500/30 px-1.5 py-0.5 text-[10px] font-bold text-sky-200"
-              >
-                {{ quantidadeFiltrosAtivos }}
-              </span>
-              <ChevronDown
-                :size="14"
-                class="text-slate-400 transition-transform duration-150"
-                :class="{ 'rotate-180': filtrosExpandidos }"
-                aria-hidden="true"
-              />
-            </button>
-
-            <span
-              class="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold"
-              :class="liveStatus === 'CONNECTED'
-                ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
-                : 'border-slate-600/60 bg-slate-800/80 text-slate-300'"
-            >
-              <span class="relative flex h-2 w-2 shrink-0">
-                <span
-                  v-if="liveStatus === 'CONNECTED'"
-                  class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"
-                ></span>
-                <span
-                  class="relative inline-flex h-2 w-2 rounded-full"
-                  :class="liveStatus === 'CONNECTED' ? 'bg-emerald-400' : 'bg-slate-400'"
-                ></span>
-              </span>
-              <span>{{ liveStatus === 'CONNECTED' ? 'Live Sync Ativo' : 'Offline' }}</span>
-            </span>
-
-            <button
-              type="button"
-              class="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-sm transition-colors hover:bg-slate-100 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60"
-              @click="fetchKpis"
-              :disabled="loading"
-              aria-label="Atualizar indicadores"
-            >
-              <RefreshCw :size="14" class="text-blue-600" :class="{ 'animate-spin': loading }" aria-hidden="true" />
-              <span>Atualizar</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Painel expansível de filtros -->
+  <div class="page-container">
+    <!-- Cabeçalho padrão claro da aplicação -->
+    <PageHeader
+      title="Torre de Controle de Produção"
+      subtitle="Lead Time de calçados, Saúde Operacional, First Pass Yield (FPY) e retrabalho por setor"
+      :breadcrumbs="[{ label: 'Acesso Rápido' }, { label: 'Torre de Controle' }]"
+    >
+      <template #actions>
         <div
-          v-show="filtrosExpandidos"
-          id="dashboard-filtros-opcoes"
-          class="mt-3 border-t border-slate-700/70 pt-3"
+          class="inline-flex items-center gap-1"
+          role="group"
+          aria-label="Presets de período"
         >
-          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]">
-            <label v-if="opcoesFiltro.acessoTodasPlantas" class="flex flex-col gap-1 text-[11px] font-medium text-slate-300">
-              Planta
-              <select
-                v-model="filtros.plantaId"
-                class="h-8 rounded-lg border border-slate-600/70 bg-slate-900/90 px-2.5 text-xs text-slate-100"
-                @change="atualizarSetorSelecionado"
-              >
-                <option value="">Todas as plantas</option>
-                <option v-for="planta in opcoesFiltro.plantas" :key="planta.id" :value="planta.id">
-                  {{ planta.nome }}{{ planta.ativo ? '' : ' (inativa)' }}
-                </option>
-              </select>
-            </label>
-
-            <label class="flex flex-col gap-1 text-[11px] font-medium text-slate-300">
-              Setor
-              <select
-                v-model="filtros.setorId"
-                class="h-8 rounded-lg border border-slate-600/70 bg-slate-900/90 px-2.5 text-xs text-slate-100"
-              >
-                <option value="">
-                  {{ opcoesFiltroCarregando ? 'Carregando setores...' : erroOpcoesFiltro ? 'Falha ao carregar setores' : 'Todos os setores' }}
-                </option>
-                <option v-if="!opcoesFiltroCarregando && !erroOpcoesFiltro && setoresDisponiveis.length === 0" disabled value="__sem_setores">
-                  Nenhum setor disponível
-                </option>
-                <option v-for="setor in setoresDisponiveis" :key="setor.id" :value="setor.id">
-                  {{ setor.nome }}{{ opcoesFiltro.acessoTodasPlantas && !filtros.plantaId ? ` — ${setor.planta}` : '' }}{{ setor.ativo ? '' : ' (inativo)' }}
-                </option>
-              </select>
-            </label>
-
-            <label class="flex flex-col gap-1 text-[11px] font-medium text-slate-300">
-              Data inicial
-              <input
-                v-model="filtros.dataInicio"
-                type="date"
-                class="h-8 rounded-lg border border-slate-600/70 bg-slate-900/90 px-2.5 font-mono text-xs text-slate-100"
-              />
-            </label>
-
-            <label class="flex flex-col gap-1 text-[11px] font-medium text-slate-300">
-              Data final
-              <input
-                v-model="filtros.dataFim"
-                type="date"
-                class="h-8 rounded-lg border border-slate-600/70 bg-slate-900/90 px-2.5 font-mono text-xs text-slate-100"
-              />
-            </label>
-
-            <div class="flex items-end gap-2">
-              <button
-                type="button"
-                class="h-8 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="periodoInvalido || loading"
-                @click="fetchKpis"
-              >
-                Aplicar
-              </button>
-              <button
-                type="button"
-                class="h-8 rounded-lg border border-slate-600 bg-slate-800 px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-50"
-                :disabled="loading"
-                @click="limparFiltros"
-              >
-                Limpar
-              </button>
-            </div>
-          </div>
-
-          <div v-if="erroOpcoesFiltro" role="alert" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-rose-300">
-            <span>Não foi possível carregar os setores. Confira a conexão com a API.</span>
-            <button type="button" class="font-semibold underline underline-offset-2" :disabled="opcoesFiltroCarregando" @click="fetchFilterOptions">
-              Tentar novamente
-            </button>
-          </div>
-          <p v-else-if="!opcoesFiltroCarregando && setoresDisponiveis.length === 0" class="mt-2 text-[11px] text-slate-400">
-            Nenhum setor disponível para este escopo.
-          </p>
-          <p v-if="periodoInvalido" class="mt-2 text-[11px] font-medium text-rose-300">A data inicial deve ser anterior ou igual à data final.</p>
-          <p v-else class="mt-2 text-[11px] text-slate-400">Período inclusivo; o setor filtra os registros conforme a regra de cada indicador.</p>
+          <button
+            v-for="preset in presetsPeriodo"
+            :key="preset.id"
+            type="button"
+            class="rounded-lg border px-3 py-1.5 text-xs transition-colors"
+            :class="presetPeriodoAtivo === preset.id
+              ? 'border-blue-200 bg-blue-50 font-semibold text-blue-700'
+              : 'border-slate-200 bg-white font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'"
+            :aria-pressed="presetPeriodoAtivo === preset.id"
+            @click="aplicarPresetPeriodo(preset.id)"
+          >
+            {{ preset.label }}
+          </button>
         </div>
-      </header>
+
+        <button
+          type="button"
+          :aria-expanded="filtrosExpandidos"
+          aria-controls="dashboard-filtros-opcoes"
+          class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+          :class="filtrosExpandidos || quantidadeFiltrosAtivos > 0
+            ? 'border-blue-200 bg-blue-50 text-blue-700'
+            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'"
+          @click="filtrosExpandidos = !filtrosExpandidos"
+        >
+          <SlidersHorizontal :size="14" class="text-slate-500" aria-hidden="true" />
+          <span>Filtros</span>
+          <span
+            v-if="quantidadeFiltrosAtivos > 0"
+            class="num-exec rounded border border-blue-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-blue-700"
+          >
+            {{ quantidadeFiltrosAtivos }}
+          </span>
+          <ChevronDown
+            :size="14"
+            class="text-slate-400 transition-transform duration-150"
+            :class="{ 'rotate-180': filtrosExpandidos }"
+            aria-hidden="true"
+          />
+        </button>
+
+        <span
+          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600"
+        >
+          <span class="relative flex h-2 w-2 shrink-0">
+            <span
+              v-if="liveStatus === 'CONNECTED'"
+              class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"
+            ></span>
+            <span
+              class="relative inline-flex h-2 w-2 rounded-full"
+              :class="liveStatus === 'CONNECTED' ? 'bg-emerald-500' : 'bg-slate-400'"
+            ></span>
+          </span>
+          <span>{{ liveStatus === 'CONNECTED' ? 'Live Sync Ativo' : 'Offline' }}</span>
+        </span>
+
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+          @click="fetchKpis"
+          :disabled="loading"
+          aria-label="Atualizar indicadores"
+        >
+          <RefreshCw :size="14" class="text-slate-500" :class="{ 'animate-spin': loading }" aria-hidden="true" />
+          <span>Atualizar</span>
+        </button>
+      </template>
+    </PageHeader>
+
+    <!-- Painel expansível de filtros -->
+    <div
+      v-show="filtrosExpandidos"
+      id="dashboard-filtros-opcoes"
+      class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+    >
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]">
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-600">
+          Setor
+          <select
+            v-model="filtros.setorId"
+            class="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="">
+              {{ opcoesFiltroCarregando ? 'Carregando setores...' : erroOpcoesFiltro ? 'Falha ao carregar setores' : 'Todos os setores' }}
+            </option>
+            <option v-if="!opcoesFiltroCarregando && !erroOpcoesFiltro && setoresDisponiveis.length === 0" disabled value="__sem_setores">
+              Nenhum setor disponível
+            </option>
+            <option v-for="setor in setoresDisponiveis" :key="setor.id" :value="setor.id">
+              {{ setor.nome }}{{ setor.ativo ? '' : ' (inativo)' }}
+            </option>
+          </select>
+        </label>
+
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-600">
+          Data inicial
+          <input
+            v-model="filtros.dataInicio"
+            type="date"
+            class="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          />
+        </label>
+
+        <label class="flex flex-col gap-1 text-xs font-medium text-slate-600">
+          Data final
+          <input
+            v-model="filtros.dataFim"
+            type="date"
+            class="h-9 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+          />
+        </label>
+
+        <div class="flex items-end gap-2">
+          <button
+            type="button"
+            class="h-9 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="periodoInvalido || loading"
+            @click="fetchKpis"
+          >
+            Aplicar
+          </button>
+          <button
+            type="button"
+            class="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
+            :disabled="loading"
+            @click="limparFiltros"
+          >
+            Limpar
+          </button>
+        </div>
+      </div>
+
+      <div v-if="erroOpcoesFiltro" role="alert" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-rose-600">
+        <span>Não foi possível carregar os setores. Confira a conexão com o servidor.</span>
+        <button type="button" class="font-semibold underline underline-offset-2" :disabled="opcoesFiltroCarregando" @click="fetchFilterOptions">
+          Tentar novamente
+        </button>
+      </div>
+      <p v-else-if="!opcoesFiltroCarregando && setoresDisponiveis.length === 0" class="mt-2 text-xs text-slate-500">
+        Nenhum setor disponível para este escopo.
+      </p>
+      <p v-if="periodoInvalido" class="mt-2 text-xs font-medium text-rose-600">A data inicial deve ser anterior ou igual à data final.</p>
+      <p v-else class="mt-2 text-xs text-slate-500">Período inclusivo; o setor filtra os registros conforme a regra de cada indicador.</p>
+    </div>
 
       <!-- Erro de comunicação -->
       <div
@@ -656,15 +738,24 @@ onUnmounted(() => {
         :format-hour="formatHour"
         :format-date="formatDate"
         @abrir-galeria="abrirGaleria"
+        @abrir-detalhe="abrirDetalhe"
+      />
+
+      <DashboardDetailModal
+        :payload="detailModalPayload"
+        :format-hour="formatHour"
+        @fechar="fecharDetalhe"
+        @abrir-galeria="abrirGaleria"
+        @ir-para-ordem="irParaOrdem"
       />
 
       <!-- ══════════════════════════════════════════════════════════════ -->
-      <!-- MODAL · GALERIA DE FOTOS DO DESVIO (PADRÃO DARKROOM/STUDIO)    -->
+      <!-- MODAL · GALERIA DE FOTOS DO DESVIO (PALETA CLARA/AZUL-NEUTRO)  -->
       <!-- ══════════════════════════════════════════════════════════════ -->
       <Transition name="tc-modal-fade">
         <div
           v-if="modalGaleriaFotos"
-          class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6"
           @click.self="fecharGaleria"
         >
           <div
@@ -673,19 +764,19 @@ onUnmounted(() => {
             aria-modal="true"
             aria-labelledby="galeria-modal-titulo"
             tabindex="-1"
-            class="bg-slate-900 text-white rounded-3xl border border-slate-800 shadow-2xl max-w-5xl w-full overflow-hidden flex flex-col animate-scale-in focus:outline-none"
+            class="bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-xl max-w-4xl w-full overflow-hidden flex flex-col animate-scale-in focus:outline-none"
           >
             <!-- Header do Modal -->
-            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/90">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-white">
               <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-xl bg-slate-800 text-slate-200 flex items-center justify-center">
+                <div class="w-8 h-8 rounded-lg border border-blue-200 bg-blue-50 text-blue-600 flex items-center justify-center">
                   <ImageIcon :size="16" />
                 </div>
                 <div>
-                  <h3 id="galeria-modal-titulo" class="text-sm font-bold text-white">
+                  <h3 id="galeria-modal-titulo" class="text-sm font-bold text-slate-900">
                     Registro de Não Conformidade
                   </h3>
-                  <span class="text-[11px] tabular-nums text-slate-400">
+                  <span class="text-xs tabular-nums text-slate-500">
                     Foto {{ fotoIndexAtiva + 1 }} de {{ modalGaleriaFotos.length }}
                   </span>
                 </div>
@@ -693,7 +784,7 @@ onUnmounted(() => {
 
               <button
                 type="button"
-                class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-500/20 hover:text-rose-400 text-slate-400 flex items-center justify-center transition-all cursor-pointer"
+                class="w-8 h-8 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
                 @click="fecharGaleria"
                 aria-label="Fechar galeria"
               >
@@ -701,59 +792,59 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <!-- Área Central da Foto (Darkroom Matte Black) -->
-            <div class="relative bg-black flex items-center justify-center min-h-[340px] max-h-[62vh] select-none overflow-hidden p-2">
-              <img
-                :src="getFotoUrl(modalGaleriaFotos[fotoIndexAtiva])"
+            <!-- Área Central da Foto -->
+            <div class="relative bg-slate-100/80 flex items-center justify-center min-h-[340px] max-h-[62vh] select-none overflow-hidden p-4">
+              <AuthenticatedImage
+                :src="modalGaleriaFotos[fotoIndexAtiva] || ''"
                 alt="Foto do desvio de qualidade"
-                class="max-w-full max-h-[60vh] object-contain block rounded-lg transition-opacity duration-200 shadow-xl"
+                class="max-w-full max-h-[58vh] object-contain block rounded-xl border border-slate-200/80 bg-white transition-opacity duration-200 shadow-sm"
               />
 
               <!-- Botões de Navegação Anterior/Próxima -->
               <button
                 v-if="modalGaleriaFotos.length > 1"
                 type="button"
-                class="absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white border border-slate-700/80 shadow-lg backdrop-blur-sm flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                class="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-200 shadow-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
                 @click="fotoAnterior"
                 aria-label="Foto anterior"
               >
-                <ChevronLeft :size="22" class="stroke-[2.5]" />
+                <ChevronLeft :size="20" class="stroke-[2.5]" />
               </button>
               <button
                 v-if="modalGaleriaFotos.length > 1"
                 type="button"
-                class="absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-slate-900/80 hover:bg-slate-800 text-white border border-slate-700/80 shadow-lg backdrop-blur-sm flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                class="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white text-slate-700 border border-slate-200 shadow-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
                 @click="fotoProxima"
                 aria-label="Próxima foto"
               >
-                <ChevronRight :size="22" class="stroke-[2.5]" />
+                <ChevronRight :size="20" class="stroke-[2.5]" />
               </button>
             </div>
 
             <!-- Barra de Miniaturas (Thumbnails) -->
-            <div v-if="modalGaleriaFotos.length > 1" class="flex gap-2 p-3.5 bg-slate-900 border-t border-slate-800 overflow-x-auto justify-center">
+            <div v-if="modalGaleriaFotos.length > 1" class="flex gap-2 p-3.5 bg-white border-t border-slate-100 overflow-x-auto justify-center">
               <button
                 v-for="(foto, i) in modalGaleriaFotos"
                 :key="i"
                 type="button"
                 class="w-12 h-12 rounded-xl overflow-hidden cursor-pointer transition-all border-2 flex-shrink-0"
-                :class="fotoIndexAtiva === i ? 'border-white ring-2 ring-white/20 scale-105 opacity-100' : 'border-transparent opacity-50 hover:opacity-100'"
+                :class="fotoIndexAtiva === i ? 'border-blue-600 ring-2 ring-blue-600/20 scale-105 opacity-100' : 'border-slate-200 opacity-70 hover:opacity-100'"
                 :aria-label="`Selecionar foto ${i + 1} de ${modalGaleriaFotos.length}`"
                 :aria-current="fotoIndexAtiva === i ? 'true' : undefined"
                 @click="fotoIndexAtiva = i"
               >
-                <img :src="getFotoUrl(foto)" :alt="`Miniatura da foto ${i + 1}`" class="w-full h-full object-cover" />
+                <AuthenticatedImage :src="foto" :alt="`Miniatura da foto ${i + 1}`" class="w-full h-full object-cover" />
               </button>
             </div>
 
             <!-- Footer do Modal -->
-            <div class="flex items-center justify-between px-6 py-3.5 border-t border-slate-800 bg-slate-900/90">
-              <span class="text-[11px] text-slate-400">
+            <div class="flex items-center justify-between px-5 py-3 border-t border-slate-100 bg-slate-50/70">
+              <span class="text-xs text-slate-500">
                 Evidência vinculada à Ordem de Produção
               </span>
               <button
                 type="button"
-                class="px-4 py-2 bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold rounded-xl transition-all active:scale-95 cursor-pointer shadow-xs"
+                class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg transition-colors active:scale-95 cursor-pointer"
                 @click="fecharGaleria"
               >
                 Fechar Visualização
@@ -762,21 +853,10 @@ onUnmounted(() => {
           </div>
         </div>
       </Transition>
-
-    </div>
   </div>
 </template>
 
 <style scoped>
-/* Dark industrial command header */
-.command-bar {
-  background: linear-gradient(125deg, #0b1320 0%, #132238 55%, #0f1b2e 100%);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 10px 26px -10px rgba(11, 19, 32, 0.45);
-}
-
 /* ═══════════════════════════════════════════════════════════
    MICRO-ANIMAÇÕES & TRANSIÇÕES DO MODAL
 ═══════════════════════════════════════════════════════════ */

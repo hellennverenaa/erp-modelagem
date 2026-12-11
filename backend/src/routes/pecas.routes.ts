@@ -1,13 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pecasController } from '../controllers/pecas.controller';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 
 const router = Router();
 
 const modeloIdParamsSchema = z.object({
   modeloId: z.string().uuid('modeloId deve ser um UUID válido.'),
+});
+
+const catalogoPecaIdParamsSchema = z.object({
+  id: z.string().uuid('id deve ser um UUID válido.'),
 });
 
 const listarCatalogoQuerySchema = z.object({
@@ -19,6 +23,13 @@ const listarCatalogoQuerySchema = z.object({
 const criarCatalogoPecaBodySchema = z.object({
   numero: z.string().trim().min(1, 'Número da peça é obrigatório.').max(20),
   nome: z.string().trim().min(1, 'Nome da peça é obrigatório.').max(150),
+  codigoOriginal: z.string().trim().max(60).optional().nullable(),
+  descricao: z.string().trim().max(500).optional().nullable(),
+});
+
+const atualizarCatalogoPecaBodySchema = z.object({
+  numero: z.string().trim().min(1, 'Número da peça é obrigatório.').max(20).optional(),
+  nome: z.string().trim().min(1, 'Nome da peça é obrigatório.').max(150).optional(),
   codigoOriginal: z.string().trim().max(60).optional().nullable(),
   descricao: z.string().trim().max(500).optional().nullable(),
 });
@@ -44,16 +55,30 @@ router.post(
 
 router.get(
   '/',
-  exigirAlgumaPermissao(['TELA_CATALOGO_PECAS', 'TELA_NOVA_ORDEM_TESTE']),
+  exigirAlgumaPermissao(['TELA_CATALOGO_PECAS', 'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE']),
   validateRequest({ query: listarCatalogoQuerySchema }),
   pecasController.getCatalogoPecas,
 );
 
 router.post(
   '/',
-  exigirPermissao('EDITAR_TELA_CATALOGO_PECAS'),
+  exigirAlgumaPermissaoOuAdminAutomacao(['EDITAR_TELA_CATALOGO_PECAS', 'ADMINISTRAR_MODELOS']),
   validateRequest({ body: criarCatalogoPecaBodySchema }),
   pecasController.createCatalogoPeca,
+);
+
+router.put(
+  '/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(['EDITAR_TELA_CATALOGO_PECAS', 'ADMINISTRAR_MODELOS']),
+  validateRequest({ params: catalogoPecaIdParamsSchema, body: atualizarCatalogoPecaBodySchema }),
+  pecasController.updateCatalogoPeca,
+);
+
+router.delete(
+  '/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(['EDITAR_TELA_CATALOGO_PECAS', 'ADMINISTRAR_MODELOS']),
+  validateRequest({ params: catalogoPecaIdParamsSchema }),
+  pecasController.deleteCatalogoPeca,
 );
 
 export default router;

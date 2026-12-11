@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import { AlertTriangle, AlertCircle, Check, X, Loader2 } from '@lucide/vue'
 
 export interface BloqueioInfo {
@@ -8,7 +9,7 @@ export interface BloqueioInfo {
   error?: string
 }
 
-defineProps<{
+const props = defineProps<{
   show: boolean
   bloqueioInfo: BloqueioInfo | null
   loadingBip: boolean
@@ -16,8 +17,25 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'converterParcial'): void
+  (e: 'converterParcial', observacao: string): void
 }>()
+
+const observacao = ref('')
+
+watch(
+  () => props.show,
+  (isOpen) => {
+    if (!isOpen) {
+      observacao.value = ''
+    }
+  },
+)
+
+function confirmarConversao() {
+  const texto = observacao.value.trim()
+  if (!texto || props.loadingBip) return
+  emit('converterParcial', texto)
+}
 </script>
 
 <template>
@@ -53,14 +71,28 @@ const emit = defineEmits<{
           <p class="bloqueio-subtext">
             Isso abrirá o setor de destino mantendo a origem em processo, permitindo que a produção continue sem bloqueios.
           </p>
+
+          <div class="bloqueio-obs-group">
+            <label for="bloqueio-observacao-parcial" class="bloqueio-obs-label">
+              Justificativa do Recebimento Parcial *
+            </label>
+            <textarea
+              id="bloqueio-observacao-parcial"
+              v-model="observacao"
+              rows="2"
+              :disabled="loadingBip"
+              class="bloqueio-obs-textarea"
+              placeholder="Informe o motivo da conversão para recebimento parcial..."
+            />
+          </div>
         </div>
 
         <div class="bloqueio-modal-footer">
           <button
             type="button"
-            class="btn-action btn-action--parcial"
-            :disabled="loadingBip"
-            @click="emit('converterParcial')"
+            class="btn-action btn-action--parcial bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+            :disabled="loadingBip || !observacao.trim()"
+            @click="confirmarConversao"
           >
             <Loader2 v-if="loadingBip" :size="20" class="spinner" aria-hidden="true" />
             <Check :size="20" v-else aria-hidden="true" />
@@ -69,7 +101,7 @@ const emit = defineEmits<{
 
           <button
             type="button"
-            class="btn-cancelar"
+            class="btn-cancelar bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
             :disabled="loadingBip"
             @click="emit('close')"
           >
@@ -185,6 +217,45 @@ const emit = defineEmits<{
   margin: 0;
 }
 
+.bloqueio-obs-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.bloqueio-obs-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.bloqueio-obs-textarea {
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  font-family: inherit;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 0.5rem;
+  outline: none;
+  resize: vertical;
+  transition: all 0.15s ease;
+}
+
+.bloqueio-obs-textarea:focus {
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.bloqueio-obs-textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .bloqueio-modal-footer {
   display: flex;
   flex-direction: column;
@@ -200,23 +271,23 @@ const emit = defineEmits<{
   justify-content: center;
   gap: 0.625rem;
   padding: 0.875rem 1.25rem;
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
   font-size: 0.9375rem;
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
-  border: none;
+  border: 1px solid #2563eb;
   transition: all 0.15s ease;
 }
 
 .btn-action--parcial {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1.5px solid #fcd34d;
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .btn-action--parcial:hover:not(:disabled) {
-  background: #fde68a;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-action:disabled {
@@ -230,10 +301,10 @@ const emit = defineEmits<{
   justify-content: center;
   gap: 0.5rem;
   padding: 0.625rem 1rem;
-  border-radius: 0.625rem;
-  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
-  color: #475569;
+  color: #334155;
   font-weight: 600;
   font-size: 0.875rem;
   cursor: pointer;
@@ -241,8 +312,9 @@ const emit = defineEmits<{
 }
 
 .btn-cancelar:hover:not(:disabled) {
-  background: #f1f5f9;
-  color: #1e293b;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 .spinner {

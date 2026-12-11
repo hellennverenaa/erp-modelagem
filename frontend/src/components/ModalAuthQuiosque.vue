@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { devWarn } from '../utils/devLog'
 import { ref, onMounted, onUnmounted } from 'vue'
 import {
   ShieldAlert,
@@ -17,6 +18,7 @@ interface GestorUsuario {
   perfilId: string
   perfilNome: string | null
   setorId: string | null
+  codigoCredencial?: string
 }
 
 const props = defineProps<{
@@ -101,12 +103,12 @@ async function processarCredencial(codigo: string) {
     if (data?.usuario) {
       manualCode.value = ''
       scannedBuffer = ''
-      emit('sucesso', data.usuario)
+      emit('sucesso', { ...data.usuario, codigoCredencial: codigo })
     } else {
       errorMessage.value = 'Credencial inválida ou sem permissão para este setor.'
     }
   } catch (err: any) {
-    console.warn('[ModalAuthQuiosque] Falha ao validar credencial:', err)
+    devWarn('[ModalAuthQuiosque] Falha ao validar credencial:', err)
     const status = err?.response?.status
     const serverMsg = err?.response?.data?.error
 
@@ -293,7 +295,7 @@ onUnmounted(() => {
 .quiosque-icon-wrap {
   width: 2.25rem;
   height: 2.25rem;
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   border-radius: 0.5rem;
   display: flex;
@@ -373,12 +375,12 @@ onUnmounted(() => {
   width: 4.5rem;
   height: 4.5rem;
   border-radius: 50%;
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 0 8px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 0 0 8px rgba(29, 78, 216, 0.12);
   transition: all 0.3s;
 }
 
@@ -449,12 +451,12 @@ onUnmounted(() => {
 }
 
 .manual-input:focus {
-  border-color: #0f172a;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.1);
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.18);
 }
 
 .btn-submit-manual {
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   border: none;
   padding: 0.5rem 0.875rem;
@@ -465,6 +467,10 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  transition: background 0.15s;
+}
+.btn-submit-manual:hover:not(:disabled) {
+  background: #1e40af;
 }
 
 .btn-submit-manual:disabled {

@@ -84,4 +84,20 @@ describe('auditoria das peças do modelo', () => {
 
     expect(auditoriaRepo.save).not.toHaveBeenCalled();
   });
+
+  it('aceita modelo com apenas uma peça em um único sub-setor de corte (ex: apenas LECTRA)', async () => {
+    const { manager } = criarContexto([], [
+      { id: 'catalogo-1', nome: 'BIQUEIRA', descricao: null },
+    ]);
+    (manager.getRepository(ConfigOpcao) as any).find = vi.fn().mockResolvedValue([
+      { id: 'opcao-lectra', valor: 'LECTRA', ativo: true, categoria: { slug: 'subsetor_corte', ativo: true } },
+    ]);
+
+    const salvas = await saveModelPieces(manager, 'modelo-1', [
+      { catalogoPecaId: 'catalogo-1', setorCorteOpcaoId: 'opcao-lectra' },
+    ]);
+
+    expect(salvas).toHaveLength(1);
+    expect(salvas[0].setorCorteOpcaoId).toBe('opcao-lectra');
+  });
 });

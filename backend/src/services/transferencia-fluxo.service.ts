@@ -3,7 +3,6 @@ import { AppDataSource } from '../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { Setor } from '../entities/Setor';
-import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Divergencia } from '../entities/Divergencia';
 import { Inspecao, ResultadoInspecao, TipoInspecao } from '../entities/Inspecao';
 import { OcorrenciaProducao } from '../entities/OcorrenciaProducao';
@@ -16,12 +15,12 @@ import {
   resolveEffectiveOrderRoute,
 } from './route-integrity.service';
 import {
-  SETORES_HANDOFF_AUTOMATICO_VALORES,
   TrackingDomainError,
   trackingStateMachine,
 } from './tracking-state-machine.service';
 import { registrarAuditoria } from './auditoria.service';
 import { webSocketService } from './websocket.service';
+import { sanitizeRastreamentoUsuarios } from '../utils/usuario-dto';
 import { uuidv7 } from 'uuidv7';
 
 export interface RegistrarTransferenciaDTO {
@@ -69,6 +68,13 @@ export interface ResultadoTransferencia {
   idempotente?: boolean;
   rastreamentoOrigem?: Rastreamento | null;
   rastreamentoDestino?: Rastreamento | null;
+  ordemTransicionadaFinal?: {
+    ordemId: string;
+    codigoBarras: string;
+    statusAnterior?: OrdemTesteStatus;
+    statusNovo?: OrdemTesteStatus;
+    usuarioId: string;
+  } | null;
 }
 
 export interface ResultadoReaberturaSetor {
@@ -208,13 +214,17 @@ export class TransferenciaFluxoService {
 
   /**
    * Gate de qualidade rígido antes de encerrar um setor em fluxo parcial.
+   * Avalia sempre a última inspeção cronológica (>= dataEntrada), respeitando
+   * QUALIDADE_CHECKLIST_BLOQUEANTE e TransicaoFluxo.exigeChecklist.
    */
   private async validarGateQualidadeEncerramento(
     manager: EntityManager,
     ordemTesteId: string,
+    plantaId: string,
     setorId: string,
     tipoLote: TipoLote,
     setorNome: string,
+    rastreamento: Rastreamento,
   ): Promise<string | null> {
     const divergenciaAberta = await manager.getRepository(Divergencia).findOne({
       where: {
@@ -238,23 +248,22 @@ export class TransferenciaFluxoService {
       select: { id: true, nome: true, tipoOpcaoId: true },
     });
 
-    if (!setor?.tipoOpcaoId) {
+    const setoresExigemQualidade = await trackingStateMachine.resolverSetoresQueExigemQualidade(
+      manager,
+      setor ? [setor] : [{ id: setorId, tipoOpcaoId: null }],
+    );
+
+    if (!setoresExigemQualidade.has(setorId)) {
       return null;
     }
 
-    const tipoOpcao = await manager.getRepository(ConfigOpcao).findOne({
-      where: { id: setor.tipoOpcaoId },
-      select: { id: true, valor: true },
-    });
+    const qualidadeBloqueanteAtiva = await trackingStateMachine.isQualidadeChecklistBloqueanteAtiva(
+      manager,
+      plantaId,
+      setorId,
+    );
 
-    const isCategoriaA =
-      tipoOpcao !== null && SETORES_HANDOFF_AUTOMATICO_VALORES.includes(tipoOpcao.valor);
-
-    if (isCategoriaA) {
-      return null;
-    }
-
-    const inspecaoAprovada = await manager.getRepository(Inspecao).findOne({
+    const ultimaInspecao = await manager.getRepository(Inspecao).findOne({
       where: {
         ordemTesteId,
         setorId,
@@ -264,16 +273,27 @@ export class TransferenciaFluxoService {
           TipoInspecao.LABORATORIO,
           TipoInspecao.LABORATORIO_APOIO,
         ]),
-        resultado: In([
-          ResultadoInspecao.APROVADO,
-          ResultadoInspecao.APROVADO_CONCESSAO,
-        ]),
       },
-      order: { dataInspecao: 'DESC' },
-      select: { id: true },
+      order: { dataInspecao: 'DESC', createdAt: 'DESC' },
+      select: { id: true, resultado: true, dataInspecao: true, createdAt: true },
     });
 
-    if (!inspecaoAprovada) {
+    const dataInspecaoMs = ultimaInspecao
+      ? new Date(ultimaInspecao.dataInspecao ?? ultimaInspecao.createdAt).getTime()
+      : 0;
+    const dataEntradaMs = rastreamento.dataEntrada
+      ? new Date(rastreamento.dataEntrada).getTime()
+      : 0;
+
+    const inspecaoValidaId =
+      ultimaInspecao &&
+      (ultimaInspecao.resultado === ResultadoInspecao.APROVADO ||
+        ultimaInspecao.resultado === ResultadoInspecao.APROVADO_CONCESSAO) &&
+      (!rastreamento.dataEntrada || dataInspecaoMs >= dataEntradaMs)
+        ? ultimaInspecao.id
+        : null;
+
+    if (qualidadeBloqueanteAtiva && !inspecaoValidaId) {
       throw new TrackingDomainError(
         `Bloqueio de Qualidade: O setor '${setor?.nome || setorNome}' exige inspeção de qualidade aprovada antes do encerramento final.`,
         'INSPECAO_OBRIGATORIA_PENDENTE',
@@ -281,7 +301,7 @@ export class TransferenciaFluxoService {
       );
     }
 
-    return inspecaoAprovada.id;
+    return inspecaoValidaId;
   }
 
   private async encerrarRastreamentoComSla(
@@ -321,6 +341,8 @@ export class TransferenciaFluxoService {
       return;
     }
 
+    const plantaId = resultado.evento.plantaId;
+
     webSocketService.emit('transferencia:realizada', {
       ordemTesteId: resultado.evento.ordemTesteId,
       tipoLote: resultado.evento.tipoLote,
@@ -331,13 +353,38 @@ export class TransferenciaFluxoService {
       setoresAbertos: resultado.setoresAbertos,
       setoresConcluidos: resultado.setoresConcluidos,
       timestamp: resultado.evento.createdAt.toISOString(),
-    });
+    }, plantaId);
 
     if (resultado.setorDestinoAberto && resultado.rastreamentoDestino) {
-      webSocketService.emit('peca:avanco', { action: 'entrada', data: resultado.rastreamentoDestino });
+      webSocketService.emit(
+        'peca:avanco',
+        { action: 'entrada', data: sanitizeRastreamentoUsuarios(resultado.rastreamentoDestino) },
+        plantaId,
+      );
     }
     if (resultado.origemEncerrada && resultado.rastreamentoOrigem) {
-      webSocketService.emit('peca:avanco', { action: 'saida', data: resultado.rastreamentoOrigem });
+      webSocketService.emit(
+        'peca:avanco',
+        { action: 'saida', data: sanitizeRastreamentoUsuarios(resultado.rastreamentoOrigem) },
+        plantaId,
+      );
+    }
+    if (resultado.ordemTransicionadaFinal) {
+      webSocketService.emit('ordem:status', {
+        ordemId: resultado.ordemTransicionadaFinal.ordemId,
+        codigoBarras: resultado.ordemTransicionadaFinal.codigoBarras,
+        statusAnterior: resultado.ordemTransicionadaFinal.statusAnterior,
+        statusNovo: resultado.ordemTransicionadaFinal.statusNovo,
+        acao: 'CONCLUSAO_ULTIMA_ETAPA',
+        usuarioId: resultado.ordemTransicionadaFinal.usuarioId,
+        timestamp: new Date().toISOString(),
+      }, plantaId);
+      webSocketService.emit('ordem:atualizada', {
+        ordemId: resultado.ordemTransicionadaFinal.ordemId,
+        codigoBarras: resultado.ordemTransicionadaFinal.codigoBarras,
+        status: resultado.ordemTransicionadaFinal.statusNovo,
+      }, plantaId);
+      webSocketService.emit('dashboard:update', {}, plantaId);
     }
   }
 
@@ -547,9 +594,11 @@ export class TransferenciaFluxoService {
       const inspecaoSaidaId = await this.validarGateQualidadeEncerramento(
         manager,
         ordemTesteId,
+        ordem.plantaId,
         setorOrigemId,
         tipoLote,
         setorOrigemNome,
+        rastreamentoOrigem,
       );
 
       rastreamentoOrigemSalvo = await this.encerrarRastreamentoComSla(
@@ -581,6 +630,24 @@ export class TransferenciaFluxoService {
     });
 
     const eventoSalvo = await eventoRepo.save(evento);
+
+    await registrarAuditoria(manager, {
+      usuarioId: dto.operadorId,
+      plantaId: ordem.plantaId,
+      acao: 'TRANSFERENCIA_REGISTRADA',
+      entidadeTipo: 'eventos_transferencia',
+      entidadeId: eventoSalvo.id,
+      dadosAnteriores: null,
+      dadosNovos: {
+        ordemTesteId,
+        tipoLote,
+        declaracao: dto.declaracao,
+        setorOrigemId,
+        setorDestinoId,
+        observacao: observacaoNormalizada,
+        descricao: `Transferência ${dto.declaracao.toLowerCase()} registrada na ordem ${ordem.codigoBarras}.`,
+      },
+    });
 
     // 10. Estado consolidado real após a operação
     const { setoresAbertos, setoresConcluidos } = await this.obterEstadoSetores(
@@ -729,9 +796,11 @@ export class TransferenciaFluxoService {
     const inspecaoSaidaId = await this.validarGateQualidadeEncerramento(
       manager,
       ordem.id,
+      ordem.plantaId,
       ticket.setorId,
       tipoLote,
       setorNome,
+      rastreamentoAtual,
     );
 
     const rastreamentoConcluido = await this.encerrarRastreamentoComSla(
@@ -759,6 +828,32 @@ export class TransferenciaFluxoService {
       createdAt: new Date(),
     }));
 
+    await registrarAuditoria(manager, {
+      usuarioId: dto.operadorId,
+      plantaId: ordem.plantaId,
+      acao: 'CONCLUSAO_ULTIMO_SETOR',
+      entidadeTipo: 'eventos_transferencia',
+      entidadeId: eventoSalvo.id,
+      dadosAnteriores: null,
+      dadosNovos: {
+        ordemTesteId: ordem.id,
+        tipoLote,
+        setorId: ticket.setorId,
+        observacao: dto.observacao?.trim() || null,
+        descricao: `Conclusão final do último setor registrada na ordem ${ordem.codigoBarras}.`,
+      },
+    });
+
+    const transicaoFinal = await trackingStateMachine.avaliarTransicaoAguardandoResultadoFinal({
+      ordem,
+      setorId: ticket.setorId,
+      tipoLote,
+      aguardandoQualidade: false,
+      operadorId: dto.operadorId,
+      etapasRotaAtiva: etapas,
+      manager,
+    });
+
     const { setoresAbertos, setoresConcluidos } = await this.obterEstadoSetores(
       manager,
       ordem.id,
@@ -774,6 +869,15 @@ export class TransferenciaFluxoService {
       idempotente: false,
       rastreamentoOrigem: rastreamentoConcluido,
       rastreamentoDestino: null,
+      ordemTransicionadaFinal: transicaoFinal.transicionou
+        ? {
+            ordemId: ordem.id,
+            codigoBarras: ordem.codigoBarras,
+            statusAnterior: transicaoFinal.statusAnterior,
+            statusNovo: transicaoFinal.statusNovo,
+            usuarioId: dto.operadorId,
+          }
+        : null,
     };
   }
 

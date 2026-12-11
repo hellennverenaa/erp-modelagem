@@ -1,8 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppDataSource } from '../config/database';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao, perfilPossuiPermissao } from '../services/rbac.service';
+import { cacheService } from '../services/cache.service';
 import { logger } from '../config/logger';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -19,6 +20,8 @@ import { logger } from '../config/logger';
  * @param acao - A ação a verificar (ex: 'BIPAR_ENTRADA', 'BIPAR_SAIDA')
  * @param setorSource - De onde extrair o setorId: 'body' | 'params' | 'query'
  */
+const ACOES_BYPASS_ADMINISTRAR_BIPAGEM = new Set(['BIPAR_ENTRADA', 'BIPAR_SAIDA']);
+
 export function verificarPermissaoSetor(
   acao: string,
   setorSource: 'body' | 'params' | 'query' = 'body'
@@ -34,6 +37,11 @@ export function verificarPermissaoSetor(
       return;
     }
 
+    if (ehAtorAdminAutomacaoAutorizado(user)) {
+      next();
+      return;
+    }
+
     // Extrai o setorId da fonte correta
     const setorId: string | undefined =
       setorSource === 'body' ? req.body?.setorId :
@@ -43,27 +51,36 @@ export function verificarPermissaoSetor(
     try {
       const perfilPermissaoRepo = AppDataSource.getRepository(PerfilPermissao);
 
-      if (await perfilPossuiPermissao(user.perfilId, 'ADMINISTRAR_BIPAGEM')) {
+      if (
+        ACOES_BYPASS_ADMINISTRAR_BIPAGEM.has(acao) &&
+        (await perfilPossuiPermissao(user.perfilId, 'ADMINISTRAR_BIPAGEM'))
+      ) {
         next();
         return;
       }
 
-      // Busca a permissão de forma dinâmica:
+      // Busca a permissão de forma dinâmica com cache em Redis por perfil:
       // Verifica se o perfil do usuário tem a ação permitida para:
       // 1) O setor específico da requisição (setorId)  OU
       // 2) Uma permissão global (setorId IS NULL) — ex: ADMINISTRAR_RBAC
-      const permissao = await perfilPermissaoRepo
-        .createQueryBuilder('pp')
-        .where('pp.perfilId = :perfilId', { perfilId: user.perfilId })
-        .andWhere('pp.acao = :acao', { acao })
-        .andWhere('pp.permitido = true')
-        .andWhere(
-          '(pp.setorId = :setorId OR pp.setorId IS NULL)',
-          { setorId: setorId || null }
-        )
-        .getOne();
+      const permissoesSetor = await cacheService.remember<Record<string, boolean>>(
+        `rbac:permissoes_setor:${user.perfilId}`,
+        1800,
+        async () => {
+          const rows = await perfilPermissaoRepo.find({
+            where: { perfilId: user.perfilId, permitido: true },
+            select: { setorId: true, acao: true },
+          });
+          return Object.fromEntries(rows.map((row) => [`${row.setorId ?? ''}|${row.acao}`, true]));
+        },
+      );
 
-      if (!permissao) {
+      const permitido = Boolean(
+        (setorId && permissoesSetor[`${setorId}|${acao}`]) ||
+          permissoesSetor[`|${acao}`],
+      );
+
+      if (!permitido) {
         res.status(403).json({
           error: `Permissão negada. A ação '${acao}' não está autorizada para este perfil neste setor.`,
           code: 'RBAC_FORBIDDEN',
@@ -89,11 +106,7 @@ export function verificarPermissaoSetor(
 }
 
 function ehAtorAdminAutomacaoAutorizado(user?: Request['user']): boolean {
-  return Boolean(
-    user &&
-      user.perfilNome?.trim().toUpperCase() === PERFIL_ADMIN_AUTOMACAO &&
-      ehUsuarioAdminAutomacao(user.usuario),
-  );
+  return Boolean(user && ehPerfilAdminAutomacao(user.perfilNome));
 }
 
 async function possuiRetrocompatibilidadeBipagem(perfilId: string, acoes: string[]): Promise<boolean> {
@@ -130,7 +143,7 @@ export function exigirPermissao(acao: string) {
       return;
     }
 
-    if (acao === 'REABRIR_SETOR_FLUXO' && ehAtorAdminAutomacaoAutorizado(req.user)) {
+    if (ehAtorAdminAutomacaoAutorizado(req.user)) {
       next();
       return;
     }
@@ -163,7 +176,7 @@ export function exigirAlgumaPermissao(acoes: string[]) {
       return;
     }
 
-    if (acoes.includes('REABRIR_SETOR_FLUXO') && ehAtorAdminAutomacaoAutorizado(req.user)) {
+    if (ehAtorAdminAutomacaoAutorizado(req.user)) {
       next();
       return;
     }
@@ -219,4 +232,41 @@ export function exigirAlgumaPermissaoOuAdminAutomacao(acoes: string[]) {
       res.status(500).json({ error: 'Erro interno ao verificar permissões.', code: 'RBAC_INTERNAL_ERROR' });
     }
   };
+}
+
+/** Autoriza o registro do veredito final (Gerente de Modelagem, permissão REGISTRAR_VEREDICTO_FINAL ou admin). */
+export function exigirPermissaoVereditoFinal(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Usuário não autenticado.', code: 'RBAC_UNAUTHENTICATED' });
+    return;
+  }
+
+  if (
+    ehAtorAdminAutomacaoAutorizado(req.user) ||
+    req.user.perfilNome?.trim().toUpperCase() === 'GERENTE_MODELAGEM'
+  ) {
+    next();
+    return;
+  }
+
+  void perfilPossuiAlgumaPermissao(req.user.perfilId, [
+    'REGISTRAR_VEREDICTO_FINAL',
+    'ADMINISTRAR_RBAC',
+    'ADMINISTRAR_CONFIGURACOES',
+  ])
+    .then((permitido) => {
+      if (!permitido) {
+        res.status(403).json({
+          error: "Acesso negado. Requer permissão 'REGISTRAR_VEREDICTO_FINAL' ou perfil Gerente de Modelagem.",
+          code: 'RBAC_PERMISSION_DENIED',
+          details: { perfilId: req.user?.perfilId, acao: 'REGISTRAR_VEREDICTO_FINAL' },
+        });
+        return;
+      }
+      next();
+    })
+    .catch((error) => {
+      logger.error({ err: error, requestId: req.requestId }, '[RBAC] Erro ao verificar permissão de veredito final:');
+      res.status(500).json({ error: 'Erro interno ao verificar permissões.', code: 'RBAC_INTERNAL_ERROR' });
+    });
 }

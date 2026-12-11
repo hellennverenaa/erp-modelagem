@@ -1,6 +1,8 @@
 import puppeteer, { Browser, PDFOptions } from 'puppeteer';
 import { logger } from '../config/logger';
 
+const RENDER_TIMEOUT_MS = 25000;
+
 /**
  * Serviço Singleton resiliente para gerenciamento do ciclo de vida do Puppeteer/Chromium.
  * 
@@ -36,8 +38,8 @@ export class PuppeteerService {
             '--disable-dev-shm-usage',
             '--disable-gpu',
             '--no-first-run',
-            '--no-zygote',
-            '--single-process'
+            '--disable-extensions',
+            '--disable-background-networking',
           ]
         });
 
@@ -93,13 +95,32 @@ export class PuppeteerService {
     const page = await browser.newPage();
 
     try {
-      await page.setContent(html, { waitUntil });
+      if (typeof page.setRequestInterception === 'function') {
+        await page.setRequestInterception(true);
+        page.on('request', (req) => {
+          const url = req.url();
+          if (url.startsWith('http://') || url.startsWith('https://')) {
+            req.abort().catch(() => undefined);
+            return;
+          }
+          req.continue().catch(() => undefined);
+        });
+      }
+
+      await page.setContent(html, { waitUntil, timeout: RENDER_TIMEOUT_MS });
       const pdfBuffer = await page.pdf({
         format: 'A4',
         printBackground: true,
+        timeout: RENDER_TIMEOUT_MS,
         ...options
       });
       return Buffer.from(pdfBuffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/timeout|timed out|target closed|protocol error|session closed/i.test(msg)) {
+        await this.close();
+      }
+      throw err;
     } finally {
       try {
         await page.close();

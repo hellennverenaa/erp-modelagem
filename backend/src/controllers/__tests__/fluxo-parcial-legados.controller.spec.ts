@@ -4,6 +4,7 @@ import { AppDataSource } from '../../config/database';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Peca } from '../../entities/Peca';
 import { Setor } from '../../entities/Setor';
+import { PerfilPermissao } from '../../entities/PerfilPermissao';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
 import { Inspecao, ResultadoInspecao, TipoInspecao } from '../../entities/Inspecao';
 import { CorteController } from '../corte.controller';
@@ -24,6 +25,7 @@ vi.mock('../../config/database', () => ({
 vi.mock('../../services/rbac.service', () => ({
   usuarioPodeInterromperSla: vi.fn().mockResolvedValue(true),
   perfilPossuiPermissao: vi.fn().mockResolvedValue(true),
+  perfilPossuiAlgumaPermissao: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock('../../services/websocket.service', () => ({
@@ -36,6 +38,7 @@ function criarResponseMock() {
   return {
     status: vi.fn().mockReturnThis(),
     json: vi.fn().mockReturnThis(),
+    setHeader: vi.fn(),
   } as unknown as Response;
 }
 
@@ -63,6 +66,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     const mockPecaRepo = { find: vi.fn().mockResolvedValue([{ id: 'peca-1', setorCorteOpcaoId: 'opt-lectra' }]) };
     const mockSetorRepo = { find: vi.fn().mockResolvedValue([{ id: 'setor-lectra', nome: 'Corte Lectra' }]) };
     const mockRastRepo = {
+      find: vi.fn().mockResolvedValue([]),
       findOne: vi.fn().mockResolvedValue(null),
       create: vi.fn((d: any) => d),
       save: vi.fn(async (d: any) => ({ ...d, id: 'rast-corte-1' })),
@@ -88,7 +92,10 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     vi.spyOn(ordemPecas, 'mapearSubsetoresParaTiposDeSetor').mockResolvedValue(new Map([['opt-lectra', 'tipo-lectra']]));
 
     const controller = new CorteController();
-    const req = { body: { ordemTesteId: ordemId } } as unknown as Request;
+    const req = {
+      user: { userId: 'usr-1', perfilNome: 'OPERADOR', plantaId: 'planta-1' },
+      body: { ordemTesteId: ordemId },
+    } as unknown as Request;
     const res = criarResponseMock();
 
     await controller.distribuirCorte(req, res);
@@ -107,10 +114,10 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === OrdemTeste) {
-        return { findOneBy: vi.fn().mockResolvedValue({ id: ordemId, status: OrdemTesteStatus.COSTURA }) } as any;
+        return { findOneBy: vi.fn().mockResolvedValue({ id: ordemId, plantaId: 'planta-1', status: OrdemTesteStatus.COSTURA }) } as any;
       }
       if (entity === Setor) {
-        return { findOneBy: vi.fn().mockResolvedValue({ id: setorId, ativo: true }) } as any;
+        return { findOneBy: vi.fn().mockResolvedValue({ id: setorId, plantaId: 'planta-1', ativo: true }) } as any;
       }
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
@@ -124,7 +131,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     const controller = new OcorrenciasController();
     const req = {
-      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin' },
+      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin', plantaId: 'planta-1' },
       body: {
         ordemTesteId: ordemId,
         setorId,
@@ -161,7 +168,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     const controller = new OcorrenciasController();
     const req = {
-      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin' },
+      user: { userId: 'usr-1', perfilNome: 'Admin', usuario: 'admin', plantaId },
       body: {
         ordemTesteId: ordemId,
         rastreamentoId,
@@ -184,10 +191,11 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'RASTREAMENTO_CONTEXTO_INVALIDO' }));
   });
 
-  it('InspecoesController.getPendentes inclui rastreamentos abertos em fluxo parcial na query', async () => {
+  it('InspecoesController.getPendentes inclui etapas concluídas e etapas abertas em fluxo parcial ordenadas por setor.ordemFluxo', async () => {
     const qbMock = {
       leftJoinAndSelect: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockReturnThis(),
       addOrderBy: vi.fn().mockReturnThis(),
       getMany: vi.fn().mockResolvedValue([]),
@@ -195,19 +203,27 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === Rastreamento) return { createQueryBuilder: vi.fn(() => qbMock) } as any;
       if (entity === Inspecao) return { find: vi.fn().mockResolvedValue([]) } as any;
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
 
     const controller = new InspecoesController();
-    const req = {} as Request;
+    const req = {
+      user: { userId: 'usr-1', perfilId: 'perf-1', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+      query: {},
+    } as unknown as Request;
     const res = criarResponseMock();
 
     await controller.getPendentes(req, res);
 
     expect(qbMock.where).toHaveBeenCalledWith(
       expect.stringContaining('ordemTeste.permitirAvancoParcial = TRUE'),
-      { statusEmProcesso: RastreamentoStatus.EM_PROCESSO },
+      {
+        statusConcluido: RastreamentoStatus.CONCLUIDO,
+        statusEmProcesso: RastreamentoStatus.EM_PROCESSO,
+      },
     );
+    expect(qbMock.orderBy).toHaveBeenCalledWith('setor.ordemFluxo', 'ASC');
     expect(res.json).toHaveBeenCalledWith([]);
   });
 
@@ -217,12 +233,14 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === Setor) return { find: vi.fn().mockResolvedValue([{ id: setorId }]) } as any;
+      if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
 
     const mockOrdemRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: ordemId,
+        plantaId: 'planta-1',
         status: OrdemTesteStatus.COSTURA,
         permitirAvancoParcial: true,
       }),
@@ -250,7 +268,7 @@ describe('Controllers Legados alinhados ao Fluxo Parcial e rotaSnapshot', () => 
 
     const controller = new InspecoesController();
     const req = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
       body: {
         ordemTesteId: ordemId,
         setorId,

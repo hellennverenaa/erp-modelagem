@@ -16,6 +16,16 @@ const dataIsoSchema = z
     return !Number.isNaN(data.getTime()) && data.toISOString().slice(0, 10) === valor;
   }, 'A data informada não existe.');
 
+export const moduloHistoricoSchema = z.enum([
+  'TODOS',
+  'PRODUCAO',
+  'MODELAGEM_ROTAS',
+  'ORDENS',
+  'QUALIDADE',
+  'CONFIGURACOES',
+  'RBAC',
+]);
+
 export const categoriaHistoricoSchema = z.enum([
   'CONFIGURACAO',
   'ORDEM',
@@ -25,6 +35,12 @@ export const categoriaHistoricoSchema = z.enum([
   'RETRABALHO',
   'CHECKLIST',
   'CORTE_APOIO',
+  'MODELAGEM_ROTAS',
+  'RBAC',
+  'TODOS',
+  'PRODUCAO',
+  'ORDENS',
+  'CONFIGURACOES',
 ]);
 
 export const filtrosOpcoesHistoricoQuerySchema = z
@@ -57,6 +73,7 @@ export const filtrosMovimentacoesHistoricoQuerySchema = z
       z.string().uuid({ message: 'setorId deve ser um UUID válido.' }).optional(),
     ),
     categoria: z.preprocess(emptyStringToUndefined, categoriaHistoricoSchema.optional()),
+    modulo: z.preprocess(emptyStringToUndefined, moduloHistoricoSchema.optional()),
     busca: z.preprocess(
       emptyStringToUndefined,
       z.string().trim().min(1).max(100, 'busca deve ter no máximo 100 caracteres.').optional(),

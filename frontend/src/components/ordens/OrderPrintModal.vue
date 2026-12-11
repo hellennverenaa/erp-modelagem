@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { devError } from '../../utils/devLog'
 import { ref, watch } from 'vue'
 import {
   Printer,
@@ -63,14 +64,14 @@ async function carregarTickets(ordem: OrdemTeste) {
     ticketsSetorModeloNome.value = data.modeloNome || ticketsSetorModeloNome.value
     rotaTicketsCongelada.value = typeof data.rotaCongelada === 'boolean' ? data.rotaCongelada : null
   } catch (err: any) {
-    console.error('[TicketsSetor] Erro ao carregar tickets da ordem:', err)
+    devError('[TicketsSetor] Erro ao carregar tickets da ordem:', err)
     const responseData = err?.response?.data
     const rotaAusente =
       err?.response?.status === 404 &&
       ((typeof responseData === 'string' && /Cannot GET|Cannot POST/i.test(responseData)) ||
         !responseData?.code)
     erroTicketsSetor.value = rotaAusente
-      ? 'A API em execução não reconheceu a rota de tickets por setor. Reinicie o backend e confirme que o gateway aponta para esta versão do projeto.'
+      ? 'O servidor não reconheceu a impressão de etiquetas por setor. Atualize o sistema e tente novamente.'
       : responseData?.error || 'Não foi possível carregar os tickets desta ordem.'
   } finally {
     loadingTicketsSetor.value = false
@@ -102,15 +103,21 @@ async function imprimirTickets(ordem: OrdemTeste, grupo: GrupoImpressaoTickets) 
     '<!doctype html><title>Gerando tickets...</title><p style="font:16px sans-serif;padding:24px">Gerando PDF dos tickets...</p>'
   )
   try {
-    const { data } = await api.post(endpoint, payload, { responseType: 'blob' })
+    const { data } = await api.post(endpoint, payload, {
+      responseType: 'blob',
+      timeout: 60000,
+    })
     const pdfUrl = window.URL.createObjectURL(new Blob([data], { type: 'application/pdf' }))
     printWindow.location.replace(pdfUrl)
     setTimeout(() => window.URL.revokeObjectURL(pdfUrl), 60000)
   } catch (err: any) {
     printWindow.close()
-    console.error(`[TicketsSetor] Erro ao gerar PDF do grupo ${grupo}:`, err)
+    devError(`[TicketsSetor] Erro ao gerar PDF do grupo ${grupo}:`, err)
     const responseData = err?.response?.data
-    let message = 'Não foi possível gerar o PDF dos tickets.'
+    let message =
+      err?.code === 'ECONNABORTED'
+        ? 'Tempo limite excedido ao gerar o PDF dos tickets. Tente novamente.'
+        : 'Não foi possível gerar o PDF dos tickets.'
     if (responseData instanceof Blob) {
       const responseText = await responseData.text()
       try {
@@ -118,7 +125,7 @@ async function imprimirTickets(ordem: OrdemTeste, grupo: GrupoImpressaoTickets) 
       } catch {
         if (err?.response?.status === 404 && /text\/html/i.test(responseData.type)) {
           message =
-            'A API em execução não reconheceu a rota de impressão. Reinicie o backend e confirme o destino do gateway.'
+            'O servidor não reconheceu a rota de impressão. Atualize o sistema e tente novamente.'
         }
       }
     }
@@ -237,7 +244,7 @@ function imprimirTodosTicketsSetor() {
               </div>
             </section>
 
-            <div class="mb-4 rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+            <div class="mb-4 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">
               A impressão completa reúne Lote Principal, Caixa Teste quando ativada e Corte em um PDF. O gabarito comporta 10 etiquetas por folha A4, em 2 colunas por 5 linhas, com início a 13 mm do topo.
             </div>
 
@@ -281,7 +288,7 @@ function imprimirTodosTicketsSetor() {
                 class="rounded-lg border border-slate-200 bg-white p-3"
               >
                 <div class="min-w-0">
-                  <p class="text-[10px] font-semibold uppercase tracking-wide text-indigo-600">
+                  <p class="text-xs font-semibold uppercase tracking-wide text-brand-primary">
                     {{ ticket.tipoLote === 'CAIXA_TESTE' ? 'Caixa Teste' : 'Lote Principal' }} · Etapa {{ ticket.ordemEtapa }} · Rota v{{ ticket.rotaVersao }}
                   </p>
                   <h3 class="mt-0.5 truncate text-sm font-semibold text-slate-900">{{ ticket.setorNomeSnapshot }}</h3>
@@ -420,8 +427,8 @@ function imprimirTodosTicketsSetor() {
   gap: 0.4rem;
   padding: 0.5625rem 1.125rem;
   border-radius: 0.5rem;
-  border: 1px solid #1d4ed8;
-  background: #1d4ed8;
+  border: 1px solid #2563eb;
+  background: #2563eb;
   color: #ffffff;
   font-size: 0.8125rem;
   font-weight: 700;
@@ -430,8 +437,8 @@ function imprimirTodosTicketsSetor() {
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #1e40af;
-  border-color: #1e40af;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .btn-primary:disabled {

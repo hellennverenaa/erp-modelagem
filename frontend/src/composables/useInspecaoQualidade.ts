@@ -1,6 +1,7 @@
+import { devError, devWarn } from '../utils/devLog'
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { Html5Qrcode } from 'html5-qrcode'
 import api from '../api/axios'
+import { subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
 
 export interface Setor {
@@ -10,22 +11,26 @@ export interface Setor {
   descricao?: string
 }
 
-export interface ItemRastreamentoSetor {
+export interface EtapaPendenteUI {
   rastreamentoId: string
   setorId: string
   setorNome: string
+  ordemFluxo: number
+  status: string
+  isParcialEmAndamento: boolean
   pecaId?: string
+  dataEntrada: string | null
+  dataSaida: string | null
 }
 
-export interface OpAgrupadaUI {
-  codigoBarras: string
+export interface OpFilaInspecaoUI {
+  chave: string
   ordemTesteId: string
-  quantidadePares: number
-  tipoLote: string
+  codigoBarras: string
   modeloNome: string
-  maquinasSetoresNomes: string[]
-  setorContextoTexto: string
-  items: ItemRastreamentoSetor[]
+  tipoLote: string
+  permitirAvancoParcial: boolean
+  etapas: EtapaPendenteUI[]
 }
 
 export interface FotoEvidencia {
@@ -46,22 +51,24 @@ const TIPOS_IMAGEM_PERMITIDOS = ['image/jpeg', 'image/png', 'image/gif', 'image/
 const TAMANHO_MAX_FOTO_BYTES = 10 * 1024 * 1024
 
 /**
- * Gerencia o estado, carregamento de fila pendente, fluxo de decisão/retrabalho
+ * Gerencia a fila única por OP, etapas ordenadas, fluxo contínuo de avaliação
  * e upload/reenvio de evidências fotográficas da Central de Inspeção de Qualidade.
  */
 export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) {
   const codigoLeitura = ref('')
-  const lotesDisponiveis = ref<any[]>([])
   const lotesPendentesInspecao = ref<any[]>([])
-  const opAgrupadaAtiva = ref<OpAgrupadaUI | null>(null)
+  const opAtiva = ref<OpFilaInspecaoUI | null>(null)
+  const etapaSelecionadaId = ref('')
+  const aplicarEmTodasEtapas = ref(false)
   const setoresList = ref<Setor[]>([])
+  const setorFiltroId = ref('')
 
   const loadingLotes = ref(false)
   const loadingSetores = ref(false)
   const loadingSubmissao = ref(false)
+  let pendentesAbortController: AbortController | null = null
 
   const resultadoDecisao = ref<ResultadoDecisao | null>(null)
-  const setorOrigemFalhaId = ref('')
   const observacaoDivergencia = ref('')
   const fotosEvidencias = ref<FotoEvidencia[]>([])
   const fotosPendentes = ref<FotoEvidencia[]>([])
@@ -74,7 +81,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
   const showCameraModal = ref(false)
   const cameraError = ref('')
   const isCameraActive = ref(false)
-  let html5QrcodeScanner: Html5Qrcode | null = null
+  let html5QrcodeScanner: import('html5-qrcode').Html5Qrcode | null = null
 
   const showToast = ref(false)
   const toastMsg = ref('')
@@ -85,70 +92,113 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
 
   const isReprovado = computed(() => resultadoDecisao.value === 'REPROVADO')
   const podeEditarInspecao = computed(() => authStore.hasPermission('EDITAR_TELA_INSPECAO_QUALIDADE'))
+  const usuarioSetorId = computed(() => authStore.user.value?.setorId || null)
+  const podeFiltrarPorSetor = computed(() => {
+    const isAdminGlobal =
+      authStore.isAdminAutomacao.value ||
+      authStore.hasPermission('ADMINISTRAR_BIPAGEM') ||
+      authStore.hasPermission('ADMINISTRAR_CONFIGURACOES') ||
+      authStore.hasPermission('TELA_GESTAO_RBAC')
+    return isAdminGlobal || !usuarioSetorId.value
+  })
+  const setorUsuarioNome = computed(() => {
+    if (!usuarioSetorId.value) return null
+    return setoresList.value.find((s) => s.id === usuarioSetorId.value)?.nome || null
+  })
+
+  const etapaSelecionada = computed<EtapaPendenteUI | null>(() => {
+    if (!opAtiva.value || opAtiva.value.etapas.length === 0) return null
+    return (
+      opAtiva.value.etapas.find((e) => e.setorId === etapaSelecionadaId.value) ??
+      opAtiva.value.etapas[0]
+    )
+  })
 
   const podeSubmeter = computed(() => {
-    if (!podeEditarInspecao.value || !opAgrupadaAtiva.value || !resultadoDecisao.value) return false
+    if (!podeEditarInspecao.value || !opAtiva.value || !etapaSelecionada.value || !resultadoDecisao.value) {
+      return false
+    }
     if (isReprovado.value) {
-      return Boolean(setorOrigemFalhaId.value && observacaoDivergencia.value.trim().length >= 5)
+      return observacaoDivergencia.value.trim().length >= 5
     }
     return true
   })
 
-  // Agrupa os rastreamentos pendentes de inspeção por OP (codigoBarras)
-  const opsPendentesAgrupadas = computed<OpAgrupadaUI[]>(() => {
-    const map = new Map<string, OpAgrupadaUI>()
+  // Agrupa pendências em 1 card por OP, mantendo as etapas ordenadas pela esteira
+  const opsNaFila = computed<OpFilaInspecaoUI[]>(() => {
+    const termo = codigoLeitura.value.trim().toUpperCase()
+    const map = new Map<string, OpFilaInspecaoUI>()
 
     for (const rast of lotesPendentesInspecao.value) {
-      const codigo = (rast.ordemTeste?.codigoBarras || rast.ordemTesteId || 'OP').toUpperCase()
+      const ordemTesteId = rast.ordemTesteId || rast.ordemTeste?.id
+      const codigo = (rast.ordemTeste?.codigoBarras || ordemTesteId || 'OP').toUpperCase()
+      const tipoLote = rast.tipoLote || 'LOTE_PRINCIPAL'
+      const setorId = rast.setorId || rast.setor?.id || ''
       const setorNome = rast.setor?.nome || 'Setor N/A'
-      const setorId = rast.setorId || rast.setor?.id
+      const ordemFluxo = Number(rast.setor?.ordemFluxo ?? 999)
 
-      if (!map.has(codigo)) {
-        map.set(codigo, {
+      if (setorFiltroId.value && setorId !== setorFiltroId.value) {
+        continue
+      }
+
+      const chaveOp = `${ordemTesteId}_${tipoLote}`
+      const etapaItem: EtapaPendenteUI = {
+        rastreamentoId: rast.id,
+        setorId,
+        setorNome,
+        ordemFluxo,
+        status: rast.status,
+        isParcialEmAndamento: !rast.dataSaida && Boolean(rast.dataEntrada),
+        pecaId: rast.pecaId || rast.peca?.id,
+        dataEntrada: rast.dataEntrada || null,
+        dataSaida: rast.dataSaida || null,
+      }
+
+      if (!map.has(chaveOp)) {
+        map.set(chaveOp, {
+          chave: chaveOp,
+          ordemTesteId,
           codigoBarras: codigo,
-          ordemTesteId: rast.ordemTesteId || rast.ordemTeste?.id,
-          quantidadePares: rast.ordemTeste?.quantidadePares || 0,
-          tipoLote: rast.tipoLote || 'LOTE_PRINCIPAL',
           modeloNome: rast.ordemTeste?.modelo?.nome || 'Modelo N/A',
-          maquinasSetoresNomes: [setorNome],
-          setorContextoTexto: setorNome,
-          items: [{
-            rastreamentoId: rast.id,
-            setorId,
-            setorNome,
-            pecaId: rast.pecaId || rast.peca?.id
-          }]
+          tipoLote,
+          permitirAvancoParcial: Boolean(rast.ordemTeste?.permitirAvancoParcial),
+          etapas: [etapaItem],
         })
       } else {
-        const grupo = map.get(codigo)!
-        if (!grupo.maquinasSetoresNomes.includes(setorNome)) {
-          grupo.maquinasSetoresNomes.push(setorNome)
-        }
-        if (!grupo.items.some(i => i.setorId === setorId)) {
-          grupo.items.push({
-            rastreamentoId: rast.id,
-            setorId,
-            setorNome,
-            pecaId: rast.pecaId || rast.peca?.id
-          })
+        const grupo = map.get(chaveOp)!
+        if (!grupo.etapas.some((e) => e.setorId === setorId)) {
+          grupo.etapas.push(etapaItem)
         }
       }
     }
 
-    for (const grupo of map.values()) {
-      if (grupo.maquinasSetoresNomes.length > 1) {
-        grupo.setorContextoTexto = `MÁQUINAS/SUBSETORES: ${grupo.maquinasSetoresNomes.join(', ')}`
-      } else {
-        grupo.setorContextoTexto = grupo.maquinasSetoresNomes[0] || 'Setor Operacional'
-      }
+    const lista = Array.from(map.values())
+    for (const op of lista) {
+      op.etapas.sort((a, b) => {
+        if (a.ordemFluxo !== b.ordemFluxo) return a.ordemFluxo - b.ordemFluxo
+        const tA = new Date(a.dataSaida || a.dataEntrada || 0).getTime()
+        const tB = new Date(b.dataSaida || b.dataEntrada || 0).getTime()
+        return tA - tB
+      })
     }
 
-    return Array.from(map.values())
+    if (termo && !opAtiva.value) {
+      return lista.filter(
+        (op) =>
+          op.codigoBarras.includes(termo) ||
+          op.etapas.some((e) => e.setorNome.toUpperCase().includes(termo)),
+      )
+    }
+
+    return lista
   })
 
   const modalQuiosqueSubtitulo = computed(() => {
-    const setoresTexto = opAgrupadaAtiva.value?.maquinasSetoresNomes.join(', ') || 'Setores Operacionais'
-    return `Aproxime seu crachá para validar a qualidade do(s) setor(es) ${setoresTexto}`
+    if (!opAtiva.value) return 'Aproxime seu crachá para validar a inspeção'
+    if (aplicarEmTodasEtapas.value && !isReprovado.value && opAtiva.value.etapas.length > 1) {
+      return `Aproxime seu crachá para aprovar ${opAtiva.value.etapas.length} etapas da ${opAtiva.value.codigoBarras}`
+    }
+    return `Aproxime seu crachá para validar a etapa ${etapaSelecionada.value?.setorNome || ''}`
   })
 
   function triggerToast(msg: string, type: ToastType = 'success') {
@@ -198,6 +248,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     await nextTick()
 
     try {
+      const { Html5Qrcode } = await import('html5-qrcode')
       html5QrcodeScanner = new Html5Qrcode('camera-reader-inspecao')
       await html5QrcodeScanner.start(
         { facingMode: 'environment' },
@@ -211,7 +262,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
       )
       isCameraActive.value = true
     } catch (err: any) {
-      console.error('[InspecaoQualidadeView] Erro ao acessar câmera:', err)
+      devError('[InspecaoQualidadeView] Erro ao acessar câmera:', err)
       cameraError.value = 'Não foi possível acessar a câmera do dispositivo. Verifique as permissões do navegador.'
     }
   }
@@ -222,7 +273,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
         await html5QrcodeScanner.stop()
         html5QrcodeScanner.clear()
       } catch (err) {
-        console.warn('[InspecaoQualidadeView] Aviso ao parar câmera:', err)
+        devWarn('[InspecaoQualidadeView] Aviso ao parar câmera:', err)
       }
     }
     isCameraActive.value = false
@@ -230,33 +281,67 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     forcarFocoInput()
   }
 
-  async function carregarDadosIniciais() {
-    loadingSetores.value = true
+  async function carregarPendentes() {
+    if (pendentesAbortController) {
+      pendentesAbortController.abort()
+    }
+    pendentesAbortController = new AbortController()
     loadingLotes.value = true
     try {
-      const [resSetores, resLotes, resPendentes] = await Promise.all([
-        api.get('/admin/setores'),
-        api.get('/lotes', { params: { ativosOnly: 'true', page: 1, limit: 100 } }),
-        api.get('/inspecoes/pendentes')
-      ])
-      setoresList.value = resSetores.data || []
-      lotesDisponiveis.value = Array.isArray(resLotes.data) ? resLotes.data : (resLotes.data?.data || [])
+      const params: Record<string, string> = {}
+      if (podeFiltrarPorSetor.value && setorFiltroId.value) {
+        params.setorId = setorFiltroId.value
+      }
+      const resPendentes = await api.get('/inspecoes/pendentes', {
+        params,
+        signal: pendentesAbortController.signal,
+      })
       lotesPendentesInspecao.value = resPendentes.data || []
     } catch (err: any) {
-      console.error('[InspecaoQualidadeView] Erro ao carregar dados iniciais:', err)
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+        return
+      }
+      devError('[InspecaoQualidadeView] Erro ao carregar fila pendente:', err)
       triggerToast('Não foi possível carregar a fila de inspeção de qualidade.', 'error')
     } finally {
-      loadingSetores.value = false
       loadingLotes.value = false
+    }
+  }
+
+  async function carregarDadosIniciais() {
+    loadingSetores.value = true
+    try {
+      const [resSetores] = await Promise.all([
+        api.get('/admin/setores'),
+        carregarPendentes(),
+      ])
+      setoresList.value = resSetores.data || []
+    } catch (err: any) {
+      devError('[InspecaoQualidadeView] Erro ao carregar setores:', err)
+      triggerToast('Não foi possível carregar os setores para inspeção.', 'error')
+    } finally {
+      loadingSetores.value = false
       forcarFocoInput()
     }
   }
 
-  function selecionarOpAgrupada(grupo: OpAgrupadaUI) {
-    opAgrupadaAtiva.value = grupo
-    codigoLeitura.value = grupo.codigoBarras
+  function atualizarFiltroSetor(novoSetorId: string) {
+    setorFiltroId.value = novoSetorId
+    opAtiva.value = null
+    etapaSelecionadaId.value = ''
+    void carregarPendentes()
+  }
+
+  function selecionarOp(op: OpFilaInspecaoUI) {
+    opAtiva.value = op
+    etapaSelecionadaId.value = op.etapas[0]?.setorId || ''
+    codigoLeitura.value = op.codigoBarras
     resetarFormularioDecisao()
-    triggerToast(`OP ${grupo.codigoBarras} selecionada com ${grupo.items.length} etapa(s) para inspeção.`, 'info')
+  }
+
+  function selecionarEtapa(setorId: string) {
+    etapaSelecionadaId.value = setorId
+    resetarFormularioDecisao()
   }
 
   function buscarEAtivarLote() {
@@ -267,47 +352,24 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
       return
     }
 
-    const grupoEncontrado = opsPendentesAgrupadas.value.find(
-      g => g.codigoBarras === codigo || g.ordemTesteId.toUpperCase() === codigo
+    const opEncontrada = opsNaFila.value.find(
+      (op) => op.codigoBarras === codigo || op.ordemTesteId.toUpperCase() === codigo
     )
 
-    if (grupoEncontrado) {
-      selecionarOpAgrupada(grupoEncontrado)
+    if (opEncontrada) {
+      selecionarOp(opEncontrada)
       return
     }
 
-    const loteEncontrado = lotesDisponiveis.value.find(
-      l => (l.codigoBarras || '').toUpperCase() === codigo || (l.id || '').toUpperCase() === codigo
-    )
-
-    if (loteEncontrado) {
-      const setorNome = loteEncontrado.setorAtual?.nome || 'Setor Operacional'
-      const setorId = loteEncontrado.setorAtual?.id || ''
-      opAgrupadaAtiva.value = {
-        codigoBarras: loteEncontrado.codigoBarras,
-        ordemTesteId: loteEncontrado.id,
-        quantidadePares: loteEncontrado.quantidadePares || 0,
-        tipoLote: loteEncontrado.tipoLote || 'LOTE_PRINCIPAL',
-        modeloNome: loteEncontrado.modelo?.nome || 'Modelo N/A',
-        maquinasSetoresNomes: [setorNome],
-        setorContextoTexto: setorNome,
-        items: [{
-          rastreamentoId: loteEncontrado.id,
-          setorId,
-          setorNome
-        }]
-      }
-      resetarFormularioDecisao()
-      triggerToast(`OP ${loteEncontrado.codigoBarras} selecionada para inspeção.`, 'info')
-    } else {
-      triggerToast(`Ordem de Teste com código "${codigo}" não foi localizada na fila.`, 'error')
-      opAgrupadaAtiva.value = null
-      forcarFocoInput()
-    }
+    triggerToast(`Nenhuma etapa pendente de inspeção para "${codigo}" no seu setor.`, 'error')
+    opAtiva.value = null
+    etapaSelecionadaId.value = ''
+    forcarFocoInput()
   }
 
   function resetarOrdemAtiva() {
-    opAgrupadaAtiva.value = null
+    opAtiva.value = null
+    etapaSelecionadaId.value = ''
     codigoLeitura.value = ''
     resetarFormularioDecisao()
     forcarFocoInput()
@@ -315,13 +377,13 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
 
   function resetarFormularioDecisao() {
     resultadoDecisao.value = null
-    setorOrigemFalhaId.value = ''
     observacaoDivergencia.value = ''
+    aplicarEmTodasEtapas.value = false
     limparFotosEvidencias()
   }
 
   function processarArquivosFotos(files: File[]) {
-    const imagens = files.filter(f => TIPOS_IMAGEM_PERMITIDOS.includes(f.type))
+    const imagens = files.filter((f) => TIPOS_IMAGEM_PERMITIDOS.includes(f.type))
     if (imagens.length === 0) {
       triggerToast('Selecione apenas arquivos de imagem válidos (PNG, JPG, WebP).', 'error')
       return
@@ -388,7 +450,7 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
   }
 
   function solicitarAutenticacaoESalvar() {
-    if (!opAgrupadaAtiva.value) {
+    if (!opAtiva.value || !etapaSelecionada.value) {
       triggerToast('Selecione uma Ordem de Teste para realizar a avaliação.', 'error')
       return
     }
@@ -398,15 +460,9 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
       return
     }
 
-    if (isReprovado.value) {
-      if (!setorOrigemFalhaId.value) {
-        triggerToast('Selecione o Setor de Origem da Falha para o Retrabalho Cirúrgico.', 'error')
-        return
-      }
-      if (!observacaoDivergencia.value.trim()) {
-        triggerToast('Descreva a divergência / defeito identificado no lote.', 'error')
-        return
-      }
+    if (isReprovado.value && observacaoDivergencia.value.trim().length < 5) {
+      triggerToast('Descreva o motivo da reprovação (mínimo 5 caracteres).', 'error')
+      return
     }
 
     showModalQuiosque.value = true
@@ -418,8 +474,8 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     await executarSubmissaoInspecao(inspetora)
   }
 
-  async function executarSubmissaoInspecao(_inspetora: any) {
-    if (!opAgrupadaAtiva.value || !resultadoDecisao.value) return
+  async function executarSubmissaoInspecao(inspetora: any) {
+    if (!opAtiva.value || !etapaSelecionada.value || !resultadoDecisao.value) return
 
     if (fotosPendentes.value.length) {
       triggerToast('Reenvie as fotos pendentes antes de registrar outra inspeção.', 'error')
@@ -427,64 +483,86 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     }
 
     loadingSubmissao.value = true
+    const chaveOpAtual = opAtiva.value.chave
+    const codigoOpAtual = opAtiva.value.codigoBarras
+    const emLote = aplicarEmTodasEtapas.value && !isReprovado.value && opAtiva.value.etapas.length > 1
+
     try {
       const resultadoEnum = resultadoDecisao.value === 'APROVADO_COM_CONCESSAO'
         ? 'APROVADO_CONCESSAO'
         : resultadoDecisao.value
 
-      const itemsParaInspecionar = opAgrupadaAtiva.value.items
+      let inspecaoId: string | undefined
 
-      // Dispara POST /api/inspecoes simultaneamente via Promise.all para todos os subsetores da OP
-      const promisesInspecao = itemsParaInspecionar.map(item => {
-        const payloadInspecao: any = {
-          ordemTesteId: opAgrupadaAtiva.value!.ordemTesteId,
-          setorId: item.setorId,
+      if (emLote) {
+        const resBatch = await api.post('/inspecoes/batch', {
+          ordemTesteId: opAtiva.value.ordemTesteId,
+          setorIds: opAtiva.value.etapas.map((e) => e.setorId),
           tipoInspecao: 'SAIDA_SETOR',
-          tipoLote: opAgrupadaAtiva.value!.tipoLote || 'LOTE_PRINCIPAL',
+          tipoLote: opAtiva.value.tipoLote || 'LOTE_PRINCIPAL',
           resultado: resultadoEnum,
           observacoes: observacaoDivergencia.value.trim() || undefined,
-          pecaId: item.pecaId || undefined
+          codigoCrachao: inspetora?.codigoCredencial || undefined,
+          inspetorId: inspetora?.id || undefined,
+        })
+        inspecaoId = resBatch?.data?.inspecoes?.[0]?.id
+      } else {
+        const etapa = etapaSelecionada.value
+        const payloadInspecao: any = {
+          ordemTesteId: opAtiva.value.ordemTesteId,
+          setorId: etapa.setorId,
+          tipoInspecao: 'SAIDA_SETOR',
+          tipoLote: opAtiva.value.tipoLote || 'LOTE_PRINCIPAL',
+          resultado: resultadoEnum,
+          observacoes: observacaoDivergencia.value.trim() || undefined,
+          pecaId: etapa.pecaId || undefined,
+          codigoCrachao: inspetora?.codigoCredencial || undefined,
+          inspetorId: inspetora?.id || undefined,
         }
 
         if (resultadoDecisao.value === 'REPROVADO') {
-          payloadInspecao.setorDestinoId = setorOrigemFalhaId.value
+          payloadInspecao.setorDestinoId = etapa.setorId
           payloadInspecao.descricaoDefeito = observacaoDivergencia.value.trim()
         }
 
-        return api.post('/inspecoes', payloadInspecao)
-      })
+        const res = await api.post('/inspecoes', payloadInspecao)
+        inspecaoId = res?.data?.inspecao?.id || res?.data?.id
+      }
 
-      const resArray = await Promise.all(promisesInspecao)
-
-      // A inspeção já está gravada. Retry de fotos não deve recriá-la.
-      const primeiraInspecaoId = resArray[0]?.data?.inspecao?.id || resArray[0]?.data?.id
       if (fotosEvidencias.value.length > 0) {
         fotosPendentes.value = fotosEvidencias.value
         fotosEvidencias.value = []
-        inspecaoFotosPendentesId.value = primeiraInspecaoId || ''
-        if (primeiraInspecaoId) await reenviarFotosPendentes()
+        inspecaoFotosPendentesId.value = inspecaoId || ''
+        if (inspecaoId) await reenviarFotosPendentes()
       }
 
       const acaoTexto = resultadoDecisao.value === 'APROVADO'
         ? 'Aprovada'
-        : (resultadoDecisao.value === 'APROVADO_COM_CONCESSAO' ? 'Aprovada com Concessão' : 'Reprovada (Retrabalho)')
+        : (resultadoDecisao.value === 'APROVADO_COM_CONCESSAO' ? 'Aprovada com Concessão' : 'Reprovada')
 
       triggerToast(
-        `Inspeção (${acaoTexto}) concluída para ${itemsParaInspecionar.length} etapa(s) da OP ${opAgrupadaAtiva.value.codigoBarras} em 1 pancada só!`,
+        emLote
+          ? `${opAtiva.value.etapas.length} etapas da ${codigoOpAtual} (${acaoTexto}) salvas!`
+          : `Etapa ${etapaSelecionada.value.setorNome} (${acaoTexto}) salva!`,
         fotosPendentes.value.length ? 'info' : 'success'
       )
-      if (fotosPendentes.value.length) {
-        triggerToast('Inspeção registrada, mas há fotos não enviadas. Use Reenviar fotos antes de sair.', 'error')
-      } else {
+      if (!fotosPendentes.value.length) {
         tocarSomSucesso()
       }
 
-      await carregarDadosIniciais()
-      resetarOrdemAtiva()
+      await carregarPendentes()
+
+      // Fluxo contínuo: se a OP ainda tiver etapas pendentes, avança automaticamente para a próxima
+      const opAtualizada = opsNaFila.value.find((op) => op.chave === chaveOpAtual)
+      if (opAtualizada && opAtualizada.etapas.length > 0) {
+        selecionarOp(opAtualizada)
+      } else {
+        resetarOrdemAtiva()
+      }
     } catch (err: any) {
-      console.error('[InspecaoQualidadeView] Erro ao submeter inspeções em lote:', err?.response?.data || err)
+      devError('[InspecaoQualidadeView] Erro ao submeter inspeção:', err?.response?.data || err)
       const errorData = err?.response?.data
-      const descError = errorData?.error || errorData?.message || 'Falha ao registrar avaliação de qualidade em lote.'
+      const descError = errorData?.error || errorData?.message || 'Falha ao registrar avaliação de qualidade.'
       triggerToast(`Falha operacional: ${descError}`, 'error')
     } finally {
       loadingSubmissao.value = false
@@ -492,11 +570,41 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     }
   }
 
+  let wsRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  let unsubscribeSocket: (() => void) | null = null
+
+  function schedulePendentesRefresh() {
+    if (wsRefreshTimer) return
+    wsRefreshTimer = setTimeout(() => {
+      wsRefreshTimer = null
+      void carregarPendentes()
+    }, 400)
+  }
+
   onMounted(() => {
     carregarDadosIniciais()
+    unsubscribeSocket = subscribeSocketEvents(
+      [
+        'rastreamento:atualizado',
+        'peca:avanco',
+        'transferencia:realizada',
+        'transferencia:reaberta',
+        'ordem:status',
+        'ordem:atualizada',
+        'dashboard:update',
+      ],
+      schedulePendentesRefresh,
+    )
   })
 
   onUnmounted(() => {
+    if (pendentesAbortController) pendentesAbortController.abort()
+    if (wsRefreshTimer) {
+      clearTimeout(wsRefreshTimer)
+      wsRefreshTimer = null
+    }
+    unsubscribeSocket?.()
+    unsubscribeSocket = null
     limparFotosEvidencias()
     for (const foto of fotosPendentes.value) URL.revokeObjectURL(foto.previewUrl)
     if (toastTimer) clearTimeout(toastTimer)
@@ -504,15 +612,19 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
 
   return {
     codigoLeitura,
-    lotesDisponiveis,
     lotesPendentesInspecao,
-    opAgrupadaAtiva,
+    opAtiva,
+    etapaSelecionadaId,
+    etapaSelecionada,
+    aplicarEmTodasEtapas,
     setoresList,
+    setorFiltroId,
+    setorUsuarioNome,
+    podeFiltrarPorSetor,
     loadingLotes,
     loadingSetores,
     loadingSubmissao,
     resultadoDecisao,
-    setorOrigemFalhaId,
     observacaoDivergencia,
     fotosEvidencias,
     fotosPendentes,
@@ -530,14 +642,17 @@ export function useInspecaoQualidade(options: UseInspecaoQualidadeOptions = {}) 
     isReprovado,
     podeEditarInspecao,
     podeSubmeter,
-    opsPendentesAgrupadas,
+    opsNaFila,
     modalQuiosqueSubtitulo,
     triggerToast,
     forcarFocoInput,
     iniciarCamera,
     pararCamera,
     carregarDadosIniciais,
-    selecionarOpAgrupada,
+    carregarPendentes,
+    atualizarFiltroSetor,
+    selecionarOp,
+    selecionarEtapa,
     buscarEAtivarLote,
     resetarOrdemAtiva,
     resetarFormularioDecisao,

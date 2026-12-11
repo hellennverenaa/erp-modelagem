@@ -18,7 +18,7 @@ customLogger.error = (msg, options) => {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const backendTarget = env.GATEWAY_URL || 'http://localhost:2399'
+  const backendTarget = env.VITE_GATEWAY_URL || env.GATEWAY_URL || 'http://127.0.0.1:2399'
 
   return {
     customLogger,
@@ -36,6 +36,7 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: backendTarget,
           changeOrigin: true,
+          secure: false,
           ws: true,
           configure: (proxy) => {
             proxy.on('error', (_err, _req, res) => {
@@ -51,6 +52,7 @@ export default defineConfig(({ mode }) => {
           target: backendTarget,
           rewrite: (path) => `/api/erp-modelagem${path}`,
           changeOrigin: true,
+          secure: false,
         },
       },
     },

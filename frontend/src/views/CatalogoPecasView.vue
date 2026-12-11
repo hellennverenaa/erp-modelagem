@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { devError } from '../utils/devLog'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import {
   Plus,
   RefreshCw,
@@ -11,9 +12,12 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Pencil,
+  Archive,
 } from '@lucide/vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
+import { useConfirmModal } from '../composables/useConfirmModal'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
 
@@ -38,9 +42,12 @@ const pecas = ref<CatalogoPeca[]>([])
 const loading = ref(true)
 const loadingSave = ref(false)
 const showModal = ref(false)
+const editingPeca = ref<CatalogoPeca | null>(null)
 const searchQuery = ref('')
 const toasts = ref<Toast[]>([])
 let toastCounter = 0
+
+const { confirm } = useConfirmModal()
 
 // ─── Paginação, Busca e Virtualização ───────────────────────────
 const currentPage = ref(1)
@@ -137,7 +144,7 @@ async function fetchPecas() {
     if (err?.name === 'CanceledError' || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
       return
     }
-    console.error('[CatalogoPecasView] Erro ao carregar peças:', err)
+    devError('[CatalogoPecasView] Erro ao carregar peças:', err)
     addToast('error', 'Erro ao carregar catálogo de peças.')
   } finally {
     if (searchAbortController === controller) {
@@ -177,17 +184,36 @@ function onPageSizeChange(e: Event) {
 
 const podeEditarCatalogo = computed(() => authStore.hasPermission('EDITAR_TELA_CATALOGO_PECAS'))
 
+const isEditing = computed(() => editingPeca.value !== null)
+const canModify = computed(() => podeEditarCatalogo.value)
+
 function openModal() {
+  editingPeca.value = null
   form.value = { numero: '', nome: '', codigoOriginal: '', descricao: '' }
   formErrors.value = {}
   showModal.value = true
 }
 
+function openEditModal(peca: CatalogoPeca) {
+  editingPeca.value = peca
+  form.value = {
+    numero: peca.numero || '',
+    nome: peca.nome || '',
+    codigoOriginal: peca.codigoOriginal || '',
+    descricao: peca.descricao || '',
+  }
+  formErrors.value = {}
+  showModal.value = true
+}
+
 function closeModal() {
+  if (loadingSave.value) return
   showModal.value = false
+  editingPeca.value = null
 }
 
 async function handleSavePeca() {
+  if (loadingSave.value || !canModify.value) return
   formErrors.value = {}
 
   if (!form.value.numero.trim()) {
@@ -201,24 +227,82 @@ async function handleSavePeca() {
 
   loadingSave.value = true
   try {
-    await api.post('/catalogo-pecas', {
+    const payload = {
       numero: form.value.numero.trim(),
       nome: form.value.nome.trim().toUpperCase(),
       codigoOriginal: form.value.codigoOriginal.trim() || null,
-      descricao: form.value.descricao.trim() || null
-    })
+      descricao: form.value.descricao.trim() || null,
+    }
 
-    addToast('success', 'Peça cadastrada com sucesso no catálogo.')
-    closeModal()
+    if (editingPeca.value) {
+      await api.put(`/catalogo-pecas/${editingPeca.value.id}`, payload)
+      addToast('success', 'Peça atualizada com sucesso no catálogo.')
+    } else {
+      await api.post('/catalogo-pecas', payload)
+      addToast('success', 'Peça cadastrada com sucesso no catálogo.')
+    }
+
+    showModal.value = false
+    editingPeca.value = null
     await fetchPecas()
   } catch (err: any) {
-    console.error('[CatalogoPecasView] Erro ao salvar peça:', err)
-    const msg = err.response?.data?.error || 'Erro ao cadastrar peça.'
+    devError('[CatalogoPecasView] Erro ao salvar peça:', err)
+    const code = err?.response?.data?.code
+    const msg = err?.response?.data?.error || 'Erro ao salvar peça.'
+    if (code === 'PECA_CATALOGO_DUPLICATE_NUMERO') {
+      formErrors.value.numero = msg
+    } else {
+      addToast('error', msg)
+    }
+  } finally {
+    loadingSave.value = false
+  }
+}
+
+async function handleInativarPeca() {
+  const target = editingPeca.value
+  if (!target || loadingSave.value || !canModify.value) return
+
+  const confirmed = await confirm({
+    title: 'Inativar peça do catálogo',
+    message: `Deseja inativar a peça "${target.numero} - ${target.nome}"? Ela deixará de aparecer nas buscas para novos modelos.`,
+    confirmLabel: 'Inativar',
+    cancelLabel: 'Cancelar',
+  })
+  if (!confirmed) return
+
+  loadingSave.value = true
+  try {
+    await api.delete(`/catalogo-pecas/${target.id}`)
+    addToast('success', `Peça "${target.numero} - ${target.nome}" inativada com sucesso.`)
+    showModal.value = false
+    editingPeca.value = null
+    await fetchPecas()
+  } catch (err: any) {
+    devError('[CatalogoPecasView] Erro ao inativar peça:', err)
+    const msg = err?.response?.data?.error || 'Erro ao inativar peça.'
     addToast('error', msg)
   } finally {
     loadingSave.value = false
   }
 }
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && showModal.value && !loadingSave.value) {
+    event.preventDefault()
+    closeModal()
+  }
+}
+
+watch(
+  showModal,
+  (isOpen) => {
+    if (typeof window === 'undefined') return
+    if (isOpen) window.addEventListener('keydown', onKeydown)
+    else window.removeEventListener('keydown', onKeydown)
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
   fetchPecas()
@@ -226,6 +310,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   searchAbortController?.abort()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onKeydown)
+  }
 })
 </script>
 
@@ -315,15 +402,26 @@ onUnmounted(() => {
               <th scope="col">Nome da Peça Técnica</th>
               <th scope="col">Código Original / Referência</th>
               <th scope="col">Descrição / Observações</th>
+              <th scope="col" class="w-10"></th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="topSpacerHeight > 0" class="virtual-spacer" aria-hidden="true">
-              <td colspan="4" :style="{ height: `${topSpacerHeight}px`, padding: 0, border: 0 }"></td>
+              <td colspan="5" :style="{ height: `${topSpacerHeight}px`, padding: 0, border: 0 }"></td>
             </tr>
-            <tr v-for="peca in visiblePecas" :key="peca.id" class="cat-row">
+            <tr
+              v-for="peca in visiblePecas"
+              :key="peca.id"
+              class="cat-row cat-row--clickable cursor-pointer hover:bg-slate-50 transition-colors"
+              tabindex="0"
+              role="button"
+              :aria-label="`Gerenciar peça ${peca.numero} - ${peca.nome}`"
+              @click="openEditModal(peca)"
+              @keydown.enter.prevent="openEditModal(peca)"
+              @keydown.space.prevent="openEditModal(peca)"
+            >
               <td style="text-align: center;">
-                <span class="badge-number">{{ peca.numero }}</span>
+                <span class="peca-numero font-medium text-slate-700 tabular-nums">{{ peca.numero }}</span>
               </td>
               <td>
                 <strong class="peca-nome">{{ peca.nome }}</strong>
@@ -334,9 +432,12 @@ onUnmounted(() => {
               <td class="desc-cell">
                 {{ peca.descricao || '—' }}
               </td>
+              <td class="text-right">
+                <ChevronRight :size="16" class="row-chevron" aria-hidden="true" />
+              </td>
             </tr>
             <tr v-if="bottomSpacerHeight > 0" class="virtual-spacer" aria-hidden="true">
-              <td colspan="4" :style="{ height: `${bottomSpacerHeight}px`, padding: 0, border: 0 }"></td>
+              <td colspan="5" :style="{ height: `${bottomSpacerHeight}px`, padding: 0, border: 0 }"></td>
             </tr>
           </tbody>
         </table>
@@ -384,7 +485,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Modal Nova Peça -->
+    <!-- Modal Criar / Gerenciar Peça -->
     <Teleport to="body">
       <Transition name="modal">
         <div
@@ -399,13 +500,22 @@ onUnmounted(() => {
             <div class="modal-header">
               <div class="modal-header-left">
                 <div class="modal-icon-wrap" aria-hidden="true">
-                  <Plus :size="18" />
+                  <Pencil v-if="isEditing" :size="16" />
+                  <Plus v-else :size="18" />
                 </div>
-                <h2 id="modal-title-pecas" class="modal-title">Nova Peça no Catálogo</h2>
+                <div>
+                  <h2 id="modal-title-pecas" class="modal-title">
+                    {{ isEditing ? 'Gerenciar Peça Técnica' : 'Nova Peça no Catálogo' }}
+                  </h2>
+                  <p v-if="isEditing && editingPeca" class="modal-subtitle">
+                    Código {{ editingPeca.numero }} · {{ editingPeca.nome }}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 class="modal-close"
+                :disabled="loadingSave"
                 @click="closeModal"
                 aria-label="Fechar modal"
               >
@@ -413,94 +523,116 @@ onUnmounted(() => {
               </button>
             </div>
 
-            <div class="modal-body">
-              <!-- Número -->
-              <div class="form-field">
-                <label for="txt-numero" class="form-label">
-                  Número Identificador <span class="required-star">*</span>
-                </label>
-                <input
-                  id="txt-numero"
-                  v-model="form.numero"
-                  type="text"
-                  class="form-input"
-                  :class="{ 'form-input--error': formErrors.numero }"
-                  placeholder="Ex: 026, 620"
-                />
-                <span v-if="formErrors.numero" class="form-error" role="alert">
-                  <AlertCircle :size="12" aria-hidden="true" />
-                  {{ formErrors.numero }}
-                </span>
+            <form @submit.prevent="handleSavePeca">
+              <div class="modal-body">
+                <!-- Número -->
+                <div class="form-field">
+                  <label for="txt-numero" class="form-label">
+                    Número Identificador <span class="required-star">*</span>
+                  </label>
+                  <input
+                    id="txt-numero"
+                    v-model="form.numero"
+                    type="text"
+                    class="form-input"
+                    :class="{ 'form-input--error': formErrors.numero }"
+                    placeholder="Ex: 026, 620"
+                    :disabled="loadingSave || !canModify"
+                  />
+                  <span v-if="formErrors.numero" class="form-error" role="alert">
+                    <AlertCircle :size="12" aria-hidden="true" />
+                    {{ formErrors.numero }}
+                  </span>
+                </div>
+
+                <!-- Nome -->
+                <div class="form-field">
+                  <label for="txt-nome" class="form-label">
+                    Nome da Peça Técnica <span class="required-star">*</span>
+                  </label>
+                  <input
+                    id="txt-nome"
+                    v-model="form.nome"
+                    type="text"
+                    class="form-input"
+                    :class="{ 'form-input--error': formErrors.nome }"
+                    placeholder="Ex: GÁSPEA, BIQUEIRA, VISTA"
+                    :disabled="loadingSave || !canModify"
+                  />
+                  <span v-if="formErrors.nome" class="form-error" role="alert">
+                    <AlertCircle :size="12" aria-hidden="true" />
+                    {{ formErrors.nome }}
+                  </span>
+                </div>
+
+                <!-- Código Original -->
+                <div class="form-field">
+                  <label for="txt-codigo" class="form-label">
+                    Código Original / Referência <span class="optional-tag">opcional</span>
+                  </label>
+                  <input
+                    id="txt-codigo"
+                    v-model="form.codigoOriginal"
+                    type="text"
+                    class="form-input"
+                    placeholder="Ex: 026_GAS-1"
+                    :disabled="loadingSave || !canModify"
+                  />
+                </div>
+
+                <!-- Descrição -->
+                <div class="form-field">
+                  <label for="txt-desc" class="form-label">
+                    Descrição / Notas <span class="optional-tag">opcional</span>
+                  </label>
+                  <textarea
+                    id="txt-desc"
+                    v-model="form.descricao"
+                    class="form-textarea"
+                    placeholder="Observações técnicas sobre o corte ou material desta peça..."
+                    rows="3"
+                    :disabled="loadingSave || !canModify"
+                  ></textarea>
+                </div>
               </div>
 
-              <!-- Nome -->
-              <div class="form-field">
-                <label for="txt-nome" class="form-label">
-                  Nome da Peça Técnica <span class="required-star">*</span>
-                </label>
-                <input
-                  id="txt-nome"
-                  v-model="form.nome"
-                  type="text"
-                  class="form-input"
-                  :class="{ 'form-input--error': formErrors.nome }"
-                  placeholder="Ex: GÁSPEA, BIQUEIRA, VISTA"
-                />
-                <span v-if="formErrors.nome" class="form-error" role="alert">
-                  <AlertCircle :size="12" aria-hidden="true" />
-                  {{ formErrors.nome }}
-                </span>
+              <div class="modal-footer modal-footer--split">
+                <button
+                  v-if="isEditing && canModify"
+                  type="button"
+                  class="btn-danger-outline"
+                  :disabled="loadingSave"
+                  @click="handleInativarPeca"
+                >
+                  <Archive :size="14" aria-hidden="true" />
+                  <span>Inativar Peça</span>
+                </button>
+                <div class="modal-footer-right">
+                  <button
+                    type="button"
+                    class="btn-outline"
+                    @click="closeModal"
+                    :disabled="loadingSave"
+                  >
+                    {{ canModify ? 'Cancelar' : 'Fechar' }}
+                  </button>
+                  <button
+                    v-if="canModify"
+                    type="submit"
+                    class="btn-primary"
+                    :disabled="loadingSave"
+                  >
+                    <Loader2 v-if="loadingSave" :size="15" class="spin-anim" aria-hidden="true" />
+                    <Plus v-else-if="!isEditing" :size="15" aria-hidden="true" />
+                    <span>
+                      {{ loadingSave
+                        ? (isEditing ? 'Salvando...' : 'Cadastrando...')
+                        : (isEditing ? 'Salvar Alterações' : 'Cadastrar Peça') }}
+                    </span>
+                  </button>
+                </div>
               </div>
-
-              <!-- Código Original -->
-              <div class="form-field">
-                <label for="txt-codigo" class="form-label">
-                  Código Original / Referência <span class="optional-tag">opcional</span>
-                </label>
-                <input
-                  id="txt-codigo"
-                  v-model="form.codigoOriginal"
-                  type="text"
-                  class="form-input"
-                  placeholder="Ex: 026_GAS-1"
-                />
-              </div>
-
-              <!-- Descrição -->
-              <div class="form-field">
-                <label for="txt-desc" class="form-label">
-                  Descrição / Notas <span class="optional-tag">opcional</span>
-                </label>
-                <textarea
-                  id="txt-desc"
-                  v-model="form.descricao"
-                  class="form-textarea"
-                  placeholder="Observações técnicas sobre o corte ou material desta peça..."
-                  rows="3"
-                ></textarea>
-              </div>
-            </div>
-
-            <div class="modal-footer">
-              <button
-                type="button"
-                class="btn-outline"
-                @click="closeModal"
-                :disabled="loadingSave"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                class="btn-primary"
-                @click="handleSavePeca"
-                :disabled="loadingSave"
-              >
-                <Loader2 v-if="loadingSave" :size="15" class="spin-anim" aria-hidden="true" />
-                <Plus v-else :size="15" aria-hidden="true" />
-                <span>{{ loadingSave ? 'Cadastrando...' : 'Cadastrar Peça' }}</span>
-              </button>
-            </div>
+            </form>
           </div>
         </div>
       </Transition>
@@ -512,9 +644,8 @@ onUnmounted(() => {
 .cat-root {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  max-width: 80rem;
-  margin: 0 auto;
+  gap: 1rem;
+  width: 100%;
 }
 
 .cat-header {
@@ -531,7 +662,7 @@ onUnmounted(() => {
 .page-icon-wrap {
   width: 2.5rem;
   height: 2.5rem;
-  background: #0f172a;
+  background: #1d4ed8;
   color: #ffffff;
   border-radius: 0.5rem;
   display: flex;
@@ -582,8 +713,8 @@ onUnmounted(() => {
   outline: none;
 }
 .search-input:focus {
-  border-color: #0f172a;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.1);
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.18);
 }
 .btn-clear-search {
   position: absolute;
@@ -649,15 +780,34 @@ onUnmounted(() => {
 .cat-row:hover {
   background: #f8fafc;
 }
-.badge-number {
+.cat-row--clickable {
+  cursor: pointer;
+}
+.cat-row--clickable:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+.cat-row--clickable:hover .row-chevron {
+  color: #2563eb;
+  transform: translateX(2px);
+}
+.w-10 {
+  width: 2.5rem;
+}
+.text-right {
+  text-align: right;
+}
+.row-chevron {
+  color: #94a3b8;
+  transition: color 0.15s, transform 0.15s;
   display: inline-block;
-  padding: 0.25rem 0.625rem;
-  background: #0f172a;
-  color: #ffffff;
-  font-weight: 800;
-  font-family: monospace;
-  border-radius: 0.25rem;
-  font-size: 0.75rem;
+  vertical-align: middle;
+}
+.peca-numero {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
 }
 .peca-nome {
   font-weight: 700;
@@ -791,18 +941,24 @@ onUnmounted(() => {
 .modal-icon-wrap {
   width: 2rem;
   height: 2rem;
-  background: #0f172a;
+  background: #2563eb;
   color: #ffffff;
   border-radius: 0.375rem;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 .modal-title {
   font-size: 1rem;
-  font-weight: 800;
+  font-weight: 700;
   color: #0f172a;
   margin: 0;
+}
+.modal-subtitle {
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
+  color: #64748b;
 }
 .modal-close {
   border: none;
@@ -846,15 +1002,20 @@ onUnmounted(() => {
   outline: none;
 }
 .form-input:focus, .form-textarea:focus {
-  border-color: #0f172a;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.1);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+.form-input:disabled, .form-textarea:disabled {
+  background: #f8fafc;
+  color: #64748b;
+  cursor: not-allowed;
 }
 .form-input--error {
-  border-color: #000000;
+  border-color: #dc2626;
 }
 .form-error {
   font-size: 0.75rem;
-  color: #000000;
+  color: #dc2626;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -868,23 +1029,57 @@ onUnmounted(() => {
   justify-content: flex-end;
   gap: 0.5rem;
 }
+.modal-footer--split {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.modal-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+.btn-danger-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #b91c1c;
+  background: #ffffff;
+  border: 1px solid #fecaca;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.btn-danger-outline:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+.btn-danger-outline:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 
 /* Buttons */
 .btn-primary {
-  background: #0f172a;
+  background: #2563eb;
   color: #ffffff;
   border: none;
   padding: 0.5rem 1rem;
   font-size: 0.8125rem;
   font-weight: 700;
-  border-radius: 0.375rem;
+  border-radius: 0.5rem;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  transition: background 0.15s;
 }
 .btn-primary:hover {
-  background: #1e293b;
+  background: #1d4ed8;
 }
 .btn-ghost, .btn-outline {
   background: #ffffff;

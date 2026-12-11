@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import { AppDataSource } from '../../config/database';
 import { Usuario } from '../../entities/Usuario';
+import { TicketSetor } from '../../entities/TicketSetor';
+import { OrdemTeste } from '../../entities/OrdemTeste';
 import { DeclaracaoTransferencia } from '../../entities/EventoTransferencia';
 import { TipoLote } from '../../entities/Rastreamento';
 import { RastreamentosController } from '../rastreamentos.controller';
@@ -52,13 +54,29 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.clearAllMocks();
     controller = new RastreamentosController();
     mockUsuarioRepo = {
-      findOne: vi.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
+      findOne: vi.fn().mockResolvedValue({
+        id: '11111111-1111-4111-8111-111111111111',
+        ativo: true,
+        plantaId: 'planta-1',
+      }),
     };
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === Usuario) return mockUsuarioRepo;
       throw new Error(`Repositório não mockado: ${entity?.name}`);
     });
-    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb({}));
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) =>
+      cb({
+        getRepository: (entity: any) => {
+          if (entity === TicketSetor) {
+            return { findOne: vi.fn().mockResolvedValue({ id: 'tkt-1', ordemTeste: { plantaId: 'planta-1' } }) };
+          }
+          if (entity === OrdemTeste) {
+            return { findOne: vi.fn().mockResolvedValue({ id: 'ord-1', plantaId: 'planta-1' }) };
+          }
+          return {};
+        },
+      }),
+    );
   });
 
   it('registrarTransferencia rejeita 400 sem codigoCrachao', async () => {
@@ -100,7 +118,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
   it('registrarTransferencia retorna 404 quando codigoCrachao não está cadastrado', async () => {
     mockUsuarioRepo.findOne.mockResolvedValueOnce(null);
     const req = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       body: {
         codigoTicket: 'TCK-1',
         declaracao: DeclaracaoTransferencia.FINAL,
@@ -113,7 +131,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
 
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'CRACHA_NAO_ENCONTRADO' }));
-    expect(AppDataSource.transaction).not.toHaveBeenCalled();
+    expect(transferenciaFluxoService.processarTransferencia).not.toHaveBeenCalled();
   });
 
   it('registrarTransferencia executa transação e emite WebSocket pós-commit', async () => {
@@ -128,7 +146,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.mocked(transferenciaFluxoService.processarTransferencia).mockResolvedValueOnce(resultadoMock as any);
 
     const req = {
-      user: { userId: 'usr-sessao' },
+      user: { userId: 'usr-sessao', plantaId: 'planta-1' },
       body: {
         codigoTicket: 'TCK-1',
         declaracao: DeclaracaoTransferencia.PARCIAL,
@@ -165,7 +183,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
       new FechamentoEncadeadoBloqueadoError('setor-a', 'Corte', 'Montagem'),
     );
     const reqBloqueado = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       body: { codigoTicket: 'TCK-ULTIMO', codigoCrachao: 'CRACHA-01' },
     } as unknown as Request;
     const resBloqueado = criarResponseMock();
@@ -194,7 +212,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.mocked(transferenciaFluxoService.concluirUltimoSetor).mockResolvedValueOnce(resultadoMock as any);
 
     const req = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       body: {
         codigoTicket: 'TCK-ULTIMO',
         codigoCrachao: 'CRACHA-01',
@@ -236,7 +254,7 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     vi.mocked(transferenciaFluxoService.reabrirSetorEncerrado).mockResolvedValueOnce(resultadoReabertura as any);
 
     const reqOk = {
-      user: { userId: 'usr-1' },
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
       ip: '127.0.0.1',
       body: {
         ordemTesteId: '22222222-2222-4222-8222-222222222222',
@@ -254,10 +272,86 @@ describe('RastreamentosController - Fluxo Parcial, Crachá Obrigatório e Pós-C
     expect(webSocketService.emit).toHaveBeenCalledWith('transferencia:reaberta', expect.objectContaining({
       ordemTesteId: resultadoReabertura.ordemTesteId,
       setorId: resultadoReabertura.setorId,
-    }));
+    }), undefined);
     expect(webSocketService.emit).toHaveBeenCalledWith('rastreamento:atualizado', {
       action: 'reabertura',
       data: resultadoReabertura.rastreamento,
+    }, undefined);
+  });
+
+  it('rejeita 403 quando codigoCrachao pertence a operador de outra planta', async () => {
+    mockUsuarioRepo.findOne.mockResolvedValueOnce({
+      id: 'op-outra-planta',
+      ativo: true,
+      plantaId: 'planta-2',
     });
+
+    const req = {
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
+      body: {
+        codigoTicket: 'TCK-1',
+        declaracao: DeclaracaoTransferencia.FINAL,
+        codigoCrachao: 'CRACHA-OUTRA-PLANTA',
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.registrarTransferencia(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'FORBIDDEN_PLANT_SCOPE' }));
+    expect(transferenciaFluxoService.processarTransferencia).not.toHaveBeenCalled();
+  });
+
+  it('rejeita 404 quando codigoCrachao pertence a operador inativo (ativo: false)', async () => {
+    mockUsuarioRepo.findOne.mockResolvedValueOnce(null);
+
+    const req = {
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
+      body: {
+        codigoTicket: 'TCK-1',
+        declaracao: DeclaracaoTransferencia.FINAL,
+        codigoCrachao: 'CRACHA-INATIVO',
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    await controller.registrarTransferencia(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'CRACHA_NAO_ENCONTRADO' }));
+    expect(mockUsuarioRepo.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.arrayContaining([
+          expect.objectContaining({ ativo: true }),
+        ]),
+      }),
+    );
+  });
+
+  it('biparEntrada ignora campo status arbitrário enviado no body', async () => {
+    const req = {
+      user: { userId: 'usr-1', plantaId: 'planta-1' },
+      body: {
+        ordemTesteId: '22222222-2222-4222-8222-222222222222',
+        setorId: '33333333-3333-4333-8333-333333333333',
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        status: 'EM_RETRABALHO',
+      },
+    } as unknown as Request;
+    const res = criarResponseMock();
+
+    const { rastreamentoOperacaoService } = await import('../../services/rastreamento-operacao.service');
+    const spyEntrada = vi
+      .spyOn(rastreamentoOperacaoService, 'executarBipagemEntrada')
+      .mockResolvedValueOnce({ salvoPopulado: { id: 'rast-1' } as any, statusHttp: 201 });
+    vi.spyOn(rastreamentoOperacaoService, 'resolveLocalOperadorId').mockResolvedValueOnce('usr-1');
+
+    await controller.biparEntrada(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(spyEntrada).toHaveBeenCalledWith(
+      expect.not.objectContaining({ status: 'EM_RETRABALHO' }),
+    );
   });
 });

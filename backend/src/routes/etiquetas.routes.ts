@@ -10,7 +10,7 @@ import {
   obterStatusJobEtiqueta,
   downloadJobEtiqueta,
 } from '../controllers/etiqueta.controller';
-import { exigirAlgumaPermissao, verificarPermissaoSetor } from '../middlewares/rbac.middleware';
+import { exigirAlgumaPermissao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
 import {
   etiquetaAsyncQuerySchema,
@@ -62,7 +62,6 @@ router.post(
     'EDITAR_TELA_BIPAGEM',
   ]),
   validateRequest({ body: imprimirEtiquetasBodySchema }),
-  verificarPermissaoSetor('BIPAR_ENTRADA'),
   imprimirEtiquetas,
 );
 

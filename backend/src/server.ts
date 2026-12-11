@@ -2,7 +2,8 @@ import 'reflect-metadata';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import { uploadDir } from './config/uploads';
+import { verificaToken } from './middlewares/auth.middleware';
+import { serveAuthenticatedUpload } from './middlewares/uploads.middleware';
 import { createServer } from 'http';
 import { AppDataSource } from './config/database';
 import { corsOptions } from './config/cors';
@@ -26,13 +27,14 @@ import { PartitionMaintenanceService } from './services/partition-maintenance.se
 //   2. Helmet (headers de segurança)
 //   3. CORS (whitelist de origens)
 //   4. Rate Limiters (Global, Auth, Heavy)
-//   5. Body Parser (JSON com limite de 10MB)
+//   5. Body Parser (JSON com limite de 2MB)
 //   6. Swagger UI (documentação pública)
 //   7. Rotas públicas (health, auth)
 //   8. JWT + Rotas protegidas
 //   9. Error Handler (sanitização centralizada)
 
 const app = express();
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
 const port = process.env.ERP_PORT || 3001;
 
 // ═══ CAMADA 0: OBSERVABILIDADE E CORRELATION ID ═══
@@ -45,23 +47,24 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors(corsOptions));
 
 // ═══ CAMADA 3: RATE LIMITING ═══
-// Global: 200 req / 15 min para /api/*
-app.use('/api/', globalLimiter);
+// Global: cobre também os caminhos sem prefixo encaminhados pelo gateway.
+app.use(globalLimiter);
 // Auth: 5 tentativas / 15 min para login (brute-force protection)
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/auth/login', authLimiter);
 app.use('/auth/register', authLimiter);
 // Heavy: 10 operações / 1 hora para relatórios e dossiês
-app.use('/api/relatorios/', heavyLimiter);
-app.use('/api/dossies/', heavyLimiter);
+app.use(['/api/relatorios', '/api/dossies', '/relatorios', '/dossies'], heavyLimiter);
 
 // ═══ CAMADA 4: BODY PARSER ═══
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ═══ CAMADA 5: DOCUMENTAÇÃO SWAGGER (pública — sem JWT) ═══
-swaggerSetup(app);
+if (process.env.NODE_ENV !== 'production' || process.env.SWAGGER_ENABLED === 'true') {
+  swaggerSetup(app);
+}
 
 // ═══ CAMADA 6: ROTAS PÚBLICAS (sem JWT) ═══
 // Health Check
@@ -86,13 +89,7 @@ app.get('/health', async (_req, res) => {
 });
 
 // ═══ CAMADA 7: ROTAS PROTEGIDAS (JWT obrigatório) ═══
-// Serve arquivos de upload (fotos de ocorrências) com headers explícitos de CORS e CORP
-// Necessário para evitar bloqueio OpaqueResponseBlocking do Helmet no Vite dev server (porta 5173)
-app.use('/uploads', (_req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  next();
-}, express.static(uploadDir));
+app.use(['/uploads', '/api/uploads'], verificaToken, serveAuthenticatedUpload);
 
 app.use('/api', apiRoutes);
 // O gateway remove /api/erp-modelagem antes de encaminhar ao ERP.
@@ -124,7 +121,9 @@ async function startServer(): Promise<void> {
     webSocketService.init(httpServer);
     httpServer.listen(Number(port), '0.0.0.0', () => {
       logger.info(`🚀 Servidor ERP rodando com sucesso na porta ${port}`);
-      logger.info(`📖 Documentação Swagger disponível em: http://localhost:${port}/api-docs`);
+      if (process.env.NODE_ENV !== 'production' || process.env.SWAGGER_ENABLED === 'true') {
+        logger.info(`📖 Documentação Swagger disponível em: http://localhost:${port}/api-docs`);
+      }
       logger.info('🔒 Helmet, CORS, Rate Limiting e Correlation ID ativos');
     });
 

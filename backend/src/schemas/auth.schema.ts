@@ -11,6 +11,14 @@ export const loginBodySchema = z
       .string({ message: 'Usuário e senha são obrigatórios.' })
       .min(1, 'Usuário e senha são obrigatórios.')
       .max(255, 'Senha excede o limite de caracteres.'),
+    unidade: z
+      .string()
+      .trim()
+      .min(1, 'Unidade inválida.')
+      .max(20, 'Unidade deve ter no máximo 20 caracteres.')
+      .regex(/^[A-Za-z0-9_-]+$/, 'Código de unidade inválido.')
+      .transform((val) => val.toUpperCase())
+      .optional(),
   })
   .strict();
 

@@ -1,5 +1,45 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    skipPlantaContext?: boolean
+  }
+}
+
+export const PLANTA_STORAGE_KEY = 'erp_planta_id'
+
+export function getSelectedPlantaId(): string | null {
+  try {
+    return localStorage.getItem(PLANTA_STORAGE_KEY)?.trim() || null
+  } catch {
+    return null
+  }
+}
+
+function getStoredUserPlantaId(): string | null {
+  try {
+    const raw = localStorage.getItem('erp_user')
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return typeof parsed?.plantaId === 'string' && parsed.plantaId.trim() ? parsed.plantaId.trim() : null
+  } catch {
+    return null
+  }
+}
+
+export function setSelectedPlantaId(plantaId: string | null): void {
+  try {
+    const normalized = plantaId?.trim() || ''
+    if (normalized) {
+      localStorage.setItem(PLANTA_STORAGE_KEY, normalized)
+    } else {
+      localStorage.removeItem(PLANTA_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 // O gateway publica o ERP sob este prefixo e remove-o antes do encaminhamento.
 const apiBaseUrl = import.meta.env.VITE_API_URL || '/api/erp-modelagem'
 
@@ -94,6 +134,7 @@ export function clearStoredAuth(): void {
   localStorage.removeItem('token')
   localStorage.removeItem('jwt_token')
   localStorage.removeItem('erp_user')
+  localStorage.removeItem(PLANTA_STORAGE_KEY)
   window.dispatchEvent(new Event('erp:auth-session-ended'))
 }
 
@@ -135,6 +176,19 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  if (!config.skipPlantaContext) {
+    const plantaId = getSelectedPlantaId() || getStoredUserPlantaId()
+    if (plantaId) {
+      config.headers['x-planta-id'] = plantaId
+    }
+  }
+  if (config.data instanceof FormData) {
+    if (typeof config.headers?.delete === 'function') {
+      config.headers.delete('Content-Type')
+    } else if (config.headers) {
+      delete (config.headers as Record<string, unknown>)['Content-Type']
+    }
+  }
   return config
 })
 
@@ -158,6 +212,11 @@ api.interceptors.response.use(
           }
           return Promise.reject(refreshError)
         }
+      }
+
+      if (err.response?.status === 403 && err.response?.data?.code === 'PLANTA_INATIVA_OU_INEXISTENTE') {
+        setSelectedPlantaId(null)
+        window.dispatchEvent(new Event('erp:planta-context-invalid'))
       }
 
       if (isExpiredToken || isAuthSessionRejected(err)) expireAuthSession()

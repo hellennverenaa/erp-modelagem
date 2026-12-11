@@ -6,6 +6,7 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Modelo } from './Modelo';
 import { Setor } from './Setor';
@@ -17,6 +18,7 @@ export enum TipoExecucao {
 }
 
 @Entity({ name: 'rota_modelo' })
+@Index('idx_rota_modelo_planta_modelo_versao', ['plantaId', 'modeloId', 'versao'])
 export class RotaModelo {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -47,7 +49,7 @@ export class RotaModelo {
   @Column({ type: 'int' })
   ordem: number;
 
-  @Column({ name: 'sla_alvo_min', type: 'int', default: 120 })
+  @Column({ name: 'sla_alvo_min', type: 'int', default: 1440 })
   slaAlvoMin: number;
 
   @Column({ type: 'int', default: 1 })

@@ -1,15 +1,19 @@
 import { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger';
-import { perfilPossuiPermissao } from '../services/rbac.service';
+import {
+  PlantaScopeError,
+  resolvePlantaScope,
+} from '../middlewares/planta-scope';
 import {
   buscarMovimentacoes,
   buscarOpcoesHistorico,
-  buscarPlantaHistorico,
   buscarSetorHistorico,
   CategoriaHistorico,
   EscopoHistorico,
+  exportarMovimentacoesCsv,
   FiltrosHistorico,
+  ModuloHistorico,
 } from '../services/historico.service';
 import {
   FiltrosMovimentacoesHistoricoQuery,
@@ -29,27 +33,9 @@ class HistoricoRequestError extends Error {
 }
 
 export class HistoricoController {
-  private async resolverEscopo(req: Request, plantaIdSolicitada?: string): Promise<EscopoHistorico> {
-    if (!req.user) {
-      throw new HistoricoRequestError(401, 'AUTH_UNAUTHENTICATED', 'Usuário não autenticado.');
-    }
-
-    const acessoTodasPlantas = await perfilPossuiPermissao(req.user.perfilId, 'ACESSAR_TODAS_PLANTAS');
-    if (acessoTodasPlantas) {
-      if (plantaIdSolicitada && !await buscarPlantaHistorico(plantaIdSolicitada)) {
-        throw new HistoricoRequestError(400, 'PLANTA_INVALIDA', 'A planta informada não foi encontrada.');
-      }
-      return { acessoTodasPlantas: true, plantaId: plantaIdSolicitada ?? null };
-    }
-
-    if (!req.user.plantaId) {
-      throw new HistoricoRequestError(403, 'PLANTA_NAO_CONFIGURADA', 'O usuário não possui uma planta associada.');
-    }
-    if (plantaIdSolicitada && plantaIdSolicitada !== req.user.plantaId) {
-      throw new HistoricoRequestError(403, 'PLANTA_FORA_DO_ESCOPO', 'O usuário não tem acesso à planta informada.');
-    }
-
-    return { acessoTodasPlantas: false, plantaId: req.user.plantaId };
+  private async resolverEscopo(req: Request, _plantaIdSolicitada?: string): Promise<EscopoHistorico> {
+    const plantaId = resolvePlantaScope(req);
+    return { acessoTodasPlantas: false, plantaId };
   }
 
   private responderErro(error: unknown, res: Response, contexto: string): Response {
@@ -63,7 +49,7 @@ export class HistoricoController {
         })),
       });
     }
-    if (error instanceof HistoricoRequestError) {
+    if (error instanceof HistoricoRequestError || error instanceof PlantaScopeError) {
       return res.status(error.statusCode).json({ error: error.message, code: error.code });
     }
     logger.error({ err: error, contexto }, `[HistoricoController] ${contexto}:`);
@@ -92,7 +78,8 @@ export class HistoricoController {
         filtrosMovimentacoesHistoricoQuerySchema.parse(req.query ?? {});
       const filtros: FiltrosHistorico = {
         ...query,
-        categoria: query.categoria as CategoriaHistorico | undefined,
+        categoria: query.categoria as CategoriaHistorico | ModuloHistorico | undefined,
+        modulo: query.modulo as ModuloHistorico | undefined,
       };
       const escopo = await this.resolverEscopo(req, filtros.plantaId);
 
@@ -102,13 +89,44 @@ export class HistoricoController {
           return res.status(400).json({ error: 'O setor informado não foi encontrado.', code: 'SETOR_INVALIDO' });
         }
         if (escopo.plantaId && setor.plantaId !== escopo.plantaId) {
-          return res.status(403).json({ error: 'O setor informado está fora do escopo autorizado.', code: 'SETOR_FORA_DO_ESCOPO' });
+          throw new PlantaScopeError('O setor informado está fora do escopo autorizado.');
         }
       }
 
       return res.json(await buscarMovimentacoes(escopo, filtros));
     } catch (error) {
       return this.responderErro(error, res, 'Erro ao buscar movimentações');
+    }
+  };
+
+  public exportarMovimentacoes = async (req: Request, res: Response): Promise<Response> => {
+    try {
+      const query =
+        (res.locals?.validated?.query as FiltrosMovimentacoesHistoricoQuery | undefined) ??
+        filtrosMovimentacoesHistoricoQuerySchema.parse(req.query ?? {});
+      const filtros: FiltrosHistorico = {
+        ...query,
+        categoria: query.categoria as CategoriaHistorico | ModuloHistorico | undefined,
+        modulo: query.modulo as ModuloHistorico | undefined,
+      };
+      const escopo = await this.resolverEscopo(req, filtros.plantaId);
+
+      if (filtros.setorId) {
+        const setor = await buscarSetorHistorico(filtros.setorId);
+        if (!setor) {
+          return res.status(400).json({ error: 'O setor informado não foi encontrado.', code: 'SETOR_INVALIDO' });
+        }
+        if (escopo.plantaId && setor.plantaId !== escopo.plantaId) {
+          throw new PlantaScopeError('O setor informado está fora do escopo autorizado.');
+        }
+      }
+
+      const csv = await exportarMovimentacoesCsv(escopo, filtros);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="historico-movimentacoes.csv"');
+      return res.status(200).send(`\uFEFF${csv}`);
+    } catch (error) {
+      return this.responderErro(error, res, 'Erro ao exportar movimentações');
     }
   };
 }

@@ -100,4 +100,44 @@ describe('CacheService - Cache-Aside e Invalidação Resiliente', () => {
     await cacheService.del('modelo:123');
     expect(mockRedisClient.del).toHaveBeenCalledWith('erp:modelo:123');
   });
+
+  it('delByPattern aguarda todos os pipeline.exec() e o evento end antes de resolver', async () => {
+    const handlers: Record<string, (...args: any[]) => void> = {};
+    const streamMock = {
+      on: vi.fn((event: string, cb: (...args: any[]) => void) => {
+        handlers[event] = cb;
+        return streamMock;
+      }),
+    };
+    mockRedisClient.scanStream.mockReturnValue(streamMock);
+
+    let pipelineFinished = false;
+    const pipelineMock = {
+      del: vi.fn(),
+      exec: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              pipelineFinished = true;
+              resolve();
+            }, 20);
+          }),
+      ),
+    };
+    mockRedisClient.pipeline.mockReturnValue(pipelineMock);
+
+    let resolved = false;
+    const promise = cacheService.delByPattern('rota:*:planta-1').then(() => {
+      resolved = true;
+    });
+
+    handlers.data(['erp:rota:m1:planta-1']);
+    handlers.end();
+
+    expect(resolved).toBe(false);
+    await promise;
+    expect(pipelineFinished).toBe(true);
+    expect(resolved).toBe(true);
+    expect(pipelineMock.del).toHaveBeenCalledWith('erp:rota:m1:planta-1');
+  });
 });

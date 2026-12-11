@@ -12,13 +12,18 @@ import {
   Timer
 } from '@lucide/vue'
 import type {
+  DashboardDetailModalPayload,
+  FpyInspecaoDetalhe,
   FpySetor,
   GargaloItem,
   KpiAData,
   KpiCData,
   KpiDData,
   LeadTimeItem,
-  RetrabalhoSetor
+  LeadTimeLoteDetalhe,
+  RetrabalhoCasoDetalhe,
+  RetrabalhoSetor,
+  WipOrdemItem
 } from '../types/dashboardGerencial'
 
 const props = defineProps<{
@@ -37,6 +42,7 @@ const FPY_META_PERCENTUAL = 95
 
 const emit = defineEmits<{
   (event: 'abrir-galeria', fotos: string[]): void
+  (event: 'abrir-detalhe', payload: DashboardDetailModalPayload): void
 }>()
 
 function toSafeNumber(value: unknown, fallback = 0): number {
@@ -79,35 +85,97 @@ const safeGrafico = computed<LeadTimeItem[]>(() => {
   return rawList
     .filter((item): item is LeadTimeItem => Boolean(item && typeof item === 'object'))
     .map(item => ({
+      ordemId: item?.ordemId ?? null,
       codigoBarras: String(item?.codigoBarras ?? ''),
       tipoLote: String(item?.tipoLote ?? ''),
       leadTimeHoras: toSafeNonNegative(item?.leadTimeHoras),
       modelo: String(item?.modelo ?? ''),
       marca: String(item?.marca ?? ''),
+      marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
+      dataInicio: String(item?.dataInicio ?? ''),
+      status: item?.status ? String(item.status) : undefined,
+      etapaAtual: item?.etapaAtual ? String(item.etapaAtual) : undefined
+    }))
+})
+
+const safeOrdensAtivas = computed<WipOrdemItem[]>(() => {
+  const rawList = Array.isArray(props.kpiA?.ordensAtivas) ? props.kpiA.ordensAtivas : []
+  return rawList
+    .filter((item): item is WipOrdemItem => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      ordemId: String(item?.ordemId ?? `wip-${idx}`),
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
+      tipoLote: String(item?.tipoLote ?? 'LOTE_PRINCIPAL'),
+      setorAtual: String(item?.setorAtual ?? 'Aguardando entrada'),
+      status: String(item?.status ?? 'EM_ANDAMENTO'),
       dataInicio: String(item?.dataInicio ?? '')
     }))
 })
+
+function sanitizeLotesDetalhe(rawList: unknown): LeadTimeLoteDetalhe[] {
+  if (!Array.isArray(rawList)) return []
+  return rawList
+    .filter((item): item is LeadTimeLoteDetalhe => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      ordemId: String(item?.ordemId ?? `lote-${idx}`),
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      marcaCorHex: typeof item?.marcaCorHex === 'string' ? item.marcaCorHex : null,
+      leadTimeHoras: toSafeNonNegative(item?.leadTimeHoras),
+      dataInicio: String(item?.dataInicio ?? ''),
+      dataFim: item?.dataFim ? String(item.dataFim) : null
+    }))
+}
+
+const safeLotesCaixaTeste = computed<LeadTimeLoteDetalhe[]>(() => sanitizeLotesDetalhe(props.kpiA?.lotesCaixaTeste))
+const safeLotesLotePrincipal = computed<LeadTimeLoteDetalhe[]>(() => sanitizeLotesDetalhe(props.kpiA?.lotesLotePrincipal))
 
 const safeKpiB = computed<GargaloItem[]>(() => {
   const rawList = Array.isArray(props.kpiB) ? props.kpiB : []
   return rawList
     .filter((item): item is GargaloItem => Boolean(item && typeof item === 'object'))
-    .map((item, idx) => ({
-      id: String(item?.id ?? `oc-${idx}`),
-      titulo: String(item?.titulo ?? 'Ocorrência sem título'),
-      descricao: String(item?.descricao ?? ''),
-      tipoOcorrencia: String(item?.tipoOcorrencia ?? ''),
-      gravidade: String(item?.gravidade ?? 'BAIXA'),
-      status: String(item?.status ?? ''),
-      dataOcorrencia: String(item?.dataOcorrencia ?? ''),
-      setorId: String(item?.setorId ?? ''),
-      setor: String(item?.setor ?? 'N/A'),
-      plantaId: item?.plantaId ?? null,
-      planta: String(item?.planta ?? 'N/A'),
-      reportadoPor: String(item?.reportadoPor ?? 'N/A'),
-      totalFotos: toSafeNonNegative(item?.totalFotos),
-      fotos: Array.isArray(item?.fotos) ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0) : []
-    }))
+    .map((item, idx) => {
+      const fotos = Array.isArray(item?.fotos)
+        ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0)
+        : []
+      const anexos = Array.isArray(item?.anexos)
+        ? item.anexos.filter((f): f is string => typeof f === 'string' && f.length > 0)
+        : fotos
+      const setorNome = String(item?.setorNome ?? item?.setor ?? 'N/A')
+      const responsavelNome = String(item?.responsavelNome ?? item?.reportadoPor ?? 'N/A')
+      return {
+        id: String(item?.id ?? `oc-${idx}`),
+        ordemId: item?.ordemId ?? null,
+        ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+        modeloNome: String(item?.modeloNome ?? 'N/A'),
+        marcaNome: String(item?.marcaNome ?? 'N/A'),
+        titulo: String(item?.titulo ?? 'Ocorrência sem título'),
+        descricao: String(item?.descricao ?? ''),
+        tipoOcorrencia: String(item?.tipoOcorrencia ?? ''),
+        gravidade: String(item?.gravidade ?? 'BAIXA'),
+        status: String(item?.status ?? ''),
+        dataOcorrencia: String(item?.dataOcorrencia ?? ''),
+        criadoEm: String(item?.criadoEm ?? item?.dataOcorrencia ?? ''),
+        setorId: String(item?.setorId ?? ''),
+        setor: setorNome,
+        setorNome,
+        plantaId: item?.plantaId ?? null,
+        planta: String(item?.planta ?? 'N/A'),
+        reportadoPor: responsavelNome,
+        responsavelNome,
+        interrompeSla: Boolean(item?.interrompeSla),
+        pecasAfetadas: Array.isArray(item?.pecasAfetadas)
+          ? item.pecasAfetadas.filter((p): p is NonNullable<GargaloItem['pecasAfetadas']>[number] => Boolean(p && typeof p === 'object'))
+          : [],
+        totalFotos: toSafeNonNegative(item?.totalFotos),
+        fotos,
+        anexos
+      }
+    })
 })
 
 const safeKpiC = computed<KpiCData>(() => {
@@ -127,7 +195,23 @@ const safeKpiC = computed<KpiCData>(() => {
       fpyPercentual: Math.min(100, toSafeNonNegative(s?.fpyPercentual))
     }))
 
-  return { fpyGlobal, totalInspecoes, setores }
+  const rawInspecoes = Array.isArray(props.kpiC?.inspecoes) ? props.kpiC.inspecoes : []
+  const inspecoes: FpyInspecaoDetalhe[] = rawInspecoes
+    .filter((item): item is FpyInspecaoDetalhe => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item?.id ?? `insp-${idx}`),
+      ordemId: item?.ordemId ?? null,
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      setorId: String(item?.setorId ?? ''),
+      setorNome: String(item?.setorNome ?? 'N/A'),
+      resultado: String(item?.resultado ?? ''),
+      inspetoraNome: String(item?.inspetoraNome ?? 'N/A'),
+      dataInspecao: String(item?.dataInspecao ?? '')
+    }))
+
+  return { fpyGlobal, totalInspecoes, setores, inspecoes }
 })
 
 const safeKpiD = computed<KpiDData>(() => {
@@ -146,7 +230,25 @@ const safeKpiD = computed<KpiDData>(() => {
       percentualDoTotal: Math.min(100, toSafeNonNegative(d?.percentualDoTotal))
     }))
 
-  return { totalRetrabalhos, setores }
+  const rawCasos = Array.isArray(props.kpiD?.casos) ? props.kpiD.casos : []
+  const casos: RetrabalhoCasoDetalhe[] = rawCasos
+    .filter((item): item is RetrabalhoCasoDetalhe => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: String(item?.id ?? `rt-${idx}`),
+      ordemId: item?.ordemId ?? null,
+      ordemCodigo: String(item?.ordemCodigo ?? 'N/A'),
+      modeloNome: String(item?.modeloNome ?? 'N/A'),
+      marcaNome: String(item?.marcaNome ?? 'N/A'),
+      setorOrigemId: String(item?.setorOrigemId ?? ''),
+      setorOrigemNome: String(item?.setorOrigemNome ?? 'N/A'),
+      motivo: String(item?.motivo ?? 'Não especificado'),
+      pecaNome: String(item?.pecaNome ?? 'Lote geral'),
+      dataHora: String(item?.dataHora ?? ''),
+      tempoMin: item?.tempoMin === null || item?.tempoMin === undefined ? null : toSafeNonNegative(item.tempoMin),
+      status: String(item?.status ?? 'PENDENTE')
+    }))
+
+  return { totalRetrabalhos, setores, casos }
 })
 
 const leadTimeMaxValue = computed(() => {
@@ -166,8 +268,8 @@ const leadTimeChartItems = computed(() => {
       item,
       index,
       altura,
-      cor: corMarca(item.marca),
-      gradiente: gradienteMarca(item.marca)
+      cor: resolverCorMarca(item.marcaCorHex),
+      gradiente: gradienteMarcaCor(item.marcaCorHex)
     }
   })
 })
@@ -223,17 +325,105 @@ function togglePinPoint(index: number) {
   pinnedPointIndex.value = pinnedPointIndex.value === index ? null : index
 }
 
+function abrirDetalheWip() {
+  emit('abrir-detalhe', {
+    tipo: 'wip',
+    totalOrdensAtivas: safeTotalOrdensAtivas.value,
+    ordens: safeOrdensAtivas.value
+  })
+}
+
+function abrirDetalheCaixaTeste() {
+  emit('abrir-detalhe', {
+    tipo: 'lead_time_caixa_teste',
+    mediaHoras: safeMediaCaixaTeste.value,
+    lotes: safeLotesCaixaTeste.value
+  })
+}
+
+function abrirDetalheLotePrincipal() {
+  emit('abrir-detalhe', {
+    tipo: 'lead_time_lote_principal',
+    mediaHoras: safeMediaLotePrincipal.value,
+    lotes: safeLotesLotePrincipal.value
+  })
+}
+
+function abrirDetalheVariacao(index: number) {
+  togglePinPoint(index)
+  const item = safeGrafico.value[index]
+  if (!item) return
+  emit('abrir-detalhe', {
+    tipo: 'variacao_lead_time',
+    item
+  })
+}
+
+function abrirDetalheOcorrencia(oc: GargaloItem) {
+  emit('abrir-detalhe', {
+    tipo: 'ocorrencia',
+    ocorrencia: oc
+  })
+}
+
+function abrirDetalheFpy(setorFiltro: FpySetor | null = null) {
+  emit('abrir-detalhe', {
+    tipo: 'fpy',
+    fpyGlobal: safeKpiC.value.fpyGlobal,
+    totalInspecoes: safeKpiC.value.totalInspecoes,
+    setorFiltro,
+    inspecoes: safeKpiC.value.inspecoes ?? []
+  })
+}
+
+function abrirDetalheRetrabalho(setorFiltro: RetrabalhoSetor | null = null) {
+  emit('abrir-detalhe', {
+    tipo: 'retrabalho',
+    totalRetrabalhos: safeKpiD.value.totalRetrabalhos,
+    setorFiltro,
+    casos: safeKpiD.value.casos ?? []
+  })
+}
+
 function clearHoveredPoint(index: number) {
   if (hoveredPointIndex.value === index) {
     hoveredPointIndex.value = null
   }
 }
 
-const legendasMarcas = [
-  { label: 'Nike', cor: '#DC2626' },
-  { label: 'Fila', cor: '#2563EB' },
-  { label: 'Outras marcas', cor: '#64748B' }
-] as const
+const FALLBACK_MARCA_COR = '#64748b'
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/
+
+function resolverCorMarca(corHex: string | null | undefined): string {
+  const normalized = (corHex ?? '').trim()
+  return HEX_COLOR_REGEX.test(normalized) ? normalized.toLowerCase() : FALLBACK_MARCA_COR
+}
+
+function escurecerHex(hex: string, fator = 0.22): string {
+  const clean = hex.replace('#', '')
+  const r = Math.max(0, Math.round(Number.parseInt(clean.slice(0, 2), 16) * (1 - fator)))
+  const g = Math.max(0, Math.round(Number.parseInt(clean.slice(2, 4), 16) * (1 - fator)))
+  const b = Math.max(0, Math.round(Number.parseInt(clean.slice(4, 6), 16) * (1 - fator)))
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`
+}
+
+function gradienteMarcaCor(corHex: string | null | undefined): string {
+  const base = resolverCorMarca(corHex)
+  const escura = escurecerHex(base)
+  return `linear-gradient(180deg, ${base} 0%, ${escura} 100%)`
+}
+
+const legendasMarcas = computed(() => {
+  const seen = new Map<string, { label: string; cor: string }>()
+  for (const item of safeGrafico.value) {
+    const label = item.marca?.trim() || 'Sem marca'
+    const key = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
+    if (!seen.has(key)) {
+      seen.set(key, { label, cor: resolverCorMarca(item.marcaCorHex) })
+    }
+  }
+  return Array.from(seen.values())
+})
 
 const fpySemDados = computed(() => safeKpiC.value.fpyGlobal === null && safeKpiC.value.totalInspecoes === 0)
 
@@ -246,20 +436,6 @@ function larguraLeadTime(value: number | null | undefined) {
 
 function rotuloLeadTime(value: number | null | undefined) {
   return leadTimeNumberFormatter.format(toSafeNonNegative(value)) + 'h'
-}
-
-function corMarca(marca: string | null | undefined) {
-  const nome = (marca ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
-  if (nome.includes('NIKE')) return '#DC2626'
-  if (nome.includes('FILA')) return '#2563EB'
-  return '#64748B'
-}
-
-function gradienteMarca(marca: string | null | undefined) {
-  const nome = (marca ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleUpperCase('pt-BR')
-  if (nome.includes('NIKE')) return 'linear-gradient(180deg, #EF4444 0%, #B91C1C 100%)'
-  if (nome.includes('FILA')) return 'linear-gradient(180deg, #3B82F6 0%, #1D4ED8 100%)'
-  return 'linear-gradient(180deg, #64748B 0%, #475569 100%)'
 }
 
 function rotuloTipoLote(tipoLote: string | null | undefined) {
@@ -366,17 +542,22 @@ function classeGravidade(gravidade: string | null | undefined) {
     <div class="grid grid-cols-1 gap-3.5 md:col-span-2 md:grid-cols-3 lg:col-span-12">
       <!-- KPI 1: WIP Total -->
       <section
-        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        class="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
         aria-label="WIP Total"
+        role="button"
+        tabindex="0"
+        @click="abrirDetalheWip"
+        @keydown.enter.prevent="abrirDetalheWip"
+        @keydown.space.prevent="abrirDetalheWip"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-600/15">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <Layers :size="14" aria-hidden="true" />
             </span>
             <span class="text-xs font-medium text-slate-600">WIP Total</span>
           </div>
-          <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             Em acompanhamento
           </span>
         </div>
@@ -407,17 +588,22 @@ function classeGravidade(gravidade: string | null | undefined) {
 
       <!-- KPI 2: Lead Time Caixa Teste -->
       <section
-        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        class="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
         aria-label="Lead Time Caixa Teste"
+        role="button"
+        tabindex="0"
+        @click="abrirDetalheCaixaTeste"
+        @keydown.enter.prevent="abrirDetalheCaixaTeste"
+        @keydown.space.prevent="abrirDetalheCaixaTeste"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-600 ring-1 ring-sky-600/15">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <Timer :size="14" aria-hidden="true" />
             </span>
             <span class="text-xs font-medium text-slate-600">Lead Time · Caixa Teste</span>
           </div>
-          <span class="rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 ring-1 ring-sky-600/15">
+          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             Lote Piloto
           </span>
         </div>
@@ -444,17 +630,22 @@ function classeGravidade(gravidade: string | null | undefined) {
 
       <!-- KPI 3: Lead Time Lote Principal -->
       <section
-        class="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25"
+        class="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
         aria-label="Lead Time Lote Principal"
+        role="button"
+        tabindex="0"
+        @click="abrirDetalheLotePrincipal"
+        @keydown.enter.prevent="abrirDetalheLotePrincipal"
+        @keydown.space.prevent="abrirDetalheLotePrincipal"
       >
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 ring-1 ring-slate-900/10">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <Gauge :size="14" aria-hidden="true" />
             </span>
             <span class="text-xs font-medium text-slate-600">Lead Time · Lote Principal</span>
           </div>
-          <span class="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-600/15">
+          <span class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
             Produção em Escala
           </span>
         </div>
@@ -465,10 +656,7 @@ function classeGravidade(gravidade: string | null | undefined) {
           </div>
           <span
             v-if="safeMediaLotePrincipal > 0"
-            class="rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1"
-            :class="temOutlierLeadTime
-              ? 'bg-amber-50 text-amber-700 ring-amber-600/20'
-              : 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'"
+            class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600"
           >
             {{ temOutlierLeadTime ? 'Outlier ativo' : 'Dentro da faixa' }}
           </span>
@@ -494,7 +682,7 @@ function classeGravidade(gravidade: string | null | undefined) {
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
         <div>
           <div class="flex items-center gap-2">
-            <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50 text-blue-600 ring-1 ring-blue-600/15">
+            <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
               <BarChart3 :size="16" aria-hidden="true" />
             </span>
             <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Variação do Lead Time</h2>
@@ -505,7 +693,11 @@ function classeGravidade(gravidade: string | null | undefined) {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <div class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3 py-1.5" aria-label="Legenda por marca">
+          <div
+            v-if="legendasMarcas.length > 0"
+            class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3 py-1.5"
+            aria-label="Legenda por marca"
+          >
             <span
               v-for="legenda in legendasMarcas"
               :key="legenda.label"
@@ -560,7 +752,7 @@ function classeGravidade(gravidade: string | null | undefined) {
                   @mouseleave="clearHoveredPoint(point.index)"
                   @focus="hoveredPointIndex = point.index"
                   @blur="clearHoveredPoint(point.index)"
-                  @click="togglePinPoint(point.index)"
+                  @click="abrirDetalheVariacao(point.index)"
                 >
                   <!-- Bar plot area (212px total: 60px top room + 152px plot height) -->
                   <div class="relative h-[212px] w-full shrink-0" aria-hidden="true">
@@ -614,36 +806,41 @@ function classeGravidade(gravidade: string | null | undefined) {
         {{ pinnedLeadTime ? `Modelo fixado: ${pinnedLeadTime.modelo || 'não informado'}, Lead Time ${rotuloLeadTime(pinnedLeadTime.leadTimeHoras)}` : '' }}
       </p>
 
-      <!-- Rodapé compacto escuro de detalhes -->
+      <!-- Rodapé claro e limpo de detalhes -->
       <footer
         v-if="activeLeadTime"
-        class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-[#0f172a] px-4 py-2.5 text-xs text-slate-200 shadow-sm"
+        class="mt-3 flex cursor-pointer flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/40"
         aria-label="Detalhes do modelo selecionado"
+        role="button"
+        tabindex="0"
+        @click="emit('abrir-detalhe', { tipo: 'variacao_lead_time', item: activeLeadTime })"
+        @keydown.enter.prevent="emit('abrir-detalhe', { tipo: 'variacao_lead_time', item: activeLeadTime })"
+        @keydown.space.prevent="emit('abrir-detalhe', { tipo: 'variacao_lead_time', item: activeLeadTime })"
       >
         <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <span class="rounded-md bg-blue-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">Selecionado</span>
-          <span class="font-semibold text-white">{{ activeLeadTime.modelo || 'Modelo não informado' }}</span>
+          <span class="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-700">Selecionado</span>
+          <span class="font-semibold text-slate-900">{{ activeLeadTime.modelo || 'Modelo não informado' }}</span>
           <span
             v-if="activeLeadTime.marca"
-            class="inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 ring-1 ring-slate-700"
+            class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600"
           >
-            <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: corMarca(activeLeadTime.marca) }" aria-hidden="true"></span>
+            <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: resolverCorMarca(activeLeadTime.marcaCorHex) }" aria-hidden="true"></span>
             {{ activeLeadTime.marca }}
           </span>
-          <span class="rounded-full bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-slate-700">
+          <span class="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">
             {{ rotuloTipoLote(activeLeadTime.tipoLote) }}
           </span>
           <span
             v-if="activeLeadTime.leadTimeHoras >= 1000"
-            class="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-400/30"
+            class="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"
           >
             Outlier · Escala √
           </span>
         </div>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
-          <span>OP: <strong class="font-mono font-semibold text-slate-100">{{ activeLeadTime.codigoBarras || 'Não informado' }}</strong></span>
-          <span>Ciclo: <strong class="num-exec font-semibold text-white">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</strong></span>
-          <span>Início: <strong class="font-mono font-medium text-slate-200">{{ safeFormatDate(activeLeadTime.dataInicio) }}</strong></span>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+          <span>OP: <strong class="font-mono font-semibold text-slate-900">{{ activeLeadTime.codigoBarras || 'Não informado' }}</strong></span>
+          <span>Ciclo: <strong class="num-exec font-semibold text-slate-900">{{ rotuloLeadTime(activeLeadTime.leadTimeHoras) }}</strong></span>
+          <span>Início: <strong class="font-mono font-medium text-slate-900">{{ safeFormatDate(activeLeadTime.dataInicio) }}</strong></span>
         </div>
       </footer>
     </section>
@@ -655,12 +852,12 @@ function classeGravidade(gravidade: string | null | undefined) {
     >
       <header class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
         <div class="flex items-center gap-2">
-          <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 ring-1 ring-amber-600/20">
+          <span class="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
             <AlertTriangle :size="16" aria-hidden="true" />
           </span>
           <h2 class="text-base font-bold tracking-[-0.015em] text-slate-950">Saúde Operacional</h2>
         </div>
-        <span class="num-exec rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-600/20">
+        <span class="num-exec rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
           {{ safeKpiB.length }} {{ safeKpiB.length === 1 ? 'ativa' : 'ativas' }}
         </span>
       </header>
@@ -703,12 +900,24 @@ function classeGravidade(gravidade: string | null | undefined) {
             <article
               v-for="oc in safeKpiB"
               :key="oc.id"
-              class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] p-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+              class="cursor-pointer rounded-xl border border-slate-200/80 bg-[#f6f8fc] p-2.5 transition-all hover:border-blue-300 hover:bg-white hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+              role="button"
+              tabindex="0"
+              @click="abrirDetalheOcorrencia(oc)"
+              @keydown.enter.prevent="abrirDetalheOcorrencia(oc)"
+              @keydown.space.prevent="abrirDetalheOcorrencia(oc)"
             >
               <div class="flex items-center justify-between gap-2">
                 <div class="flex min-w-0 items-center gap-1.5">
                   <span class="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none" :class="classeGravidade(oc?.gravidade)">
                     {{ oc?.gravidade || 'BAIXA' }}
+                  </span>
+                  <span
+                    v-if="oc?.interrompeSla"
+                    class="inline-flex shrink-0 items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none text-amber-700"
+                  >
+                    <Timer :size="10" aria-hidden="true" />
+                    SLA Pausado
                   </span>
                   <span class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                     {{ oc?.setor || 'N/A' }} · {{ oc?.planta || 'N/A' }}
@@ -722,13 +931,22 @@ function classeGravidade(gravidade: string | null | undefined) {
               <p v-if="oc?.descricao" class="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500" :title="oc.descricao">
                 {{ oc.descricao }}
               </p>
+              <div v-if="(oc?.pecasAfetadas?.length ?? 0) > 0" class="mt-1.5 flex flex-wrap gap-1">
+                <span
+                  v-for="peca in oc.pecasAfetadas"
+                  :key="peca.id || peca.nome"
+                  class="inline-flex items-center rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                >
+                  {{ peca.numero ? `${peca.numero} - ${peca.nome}` : peca.nome }}
+                </span>
+              </div>
               <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
                 <span>Reportado por <strong class="font-semibold text-slate-700">{{ oc?.reportadoPor || 'N/A' }}</strong></span>
                 <button
                   v-if="(oc?.fotos?.length ?? 0) > 0"
                   type="button"
                   class="num-exec inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                  @click="emit('abrir-galeria', oc.fotos)"
+                  @click.stop="emit('abrir-galeria', oc.fotos)"
                   :aria-label="'Abrir ' + (oc.totalFotos || oc.fotos.length) + ' fotos da ocorrência'"
                   :title="'Abrir galeria · ' + (oc.totalFotos || oc.fotos.length) + ' fotos'"
                 >
@@ -744,12 +962,17 @@ function classeGravidade(gravidade: string | null | undefined) {
 
     <!-- ROW 3 LEFT (5 cols): First Pass Yield (FPY) -->
     <section
-      class="flex min-h-[315px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-1 lg:col-span-5"
+      class="flex min-h-[315px] cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:p-5 md:col-span-1 lg:col-span-5"
       aria-label="First Pass Yield"
+      role="button"
+      tabindex="0"
+      @click="abrirDetalheFpy()"
+      @keydown.enter.prevent="abrirDetalheFpy()"
+      @keydown.space.prevent="abrirDetalheFpy()"
     >
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-600/15">
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
             <ShieldCheck :size="16" aria-hidden="true" />
           </div>
           <div>
@@ -758,14 +981,7 @@ function classeGravidade(gravidade: string | null | undefined) {
           </div>
         </div>
         <span
-          class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1"
-          :class="fpySemDados
-            ? 'bg-slate-50 text-slate-600 ring-slate-200'
-            : safeKpiC.fpyGlobal === 0 && safeKpiC.totalInspecoes > 0
-              ? 'bg-rose-50 text-rose-700 ring-rose-600/20'
-              : safeKpiC.fpyGlobal !== null && safeKpiC.fpyGlobal < FPY_META_PERCENTUAL
-                ? 'bg-amber-50 text-amber-800 ring-amber-600/20'
-                : 'bg-emerald-50 text-emerald-800 ring-emerald-600/20'"
+          class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600"
         >
           {{ fpySemDados
             ? 'Sem dados'
@@ -861,7 +1077,16 @@ function classeGravidade(gravidade: string | null | undefined) {
 
       <div class="border-t border-slate-100 pt-3">
         <div v-if="safeKpiC.setores.length > 0" class="max-h-28 space-y-2 overflow-y-auto pr-1">
-          <div v-for="item in safeKpiC.setores" :key="item.setorId || item.setor">
+          <div
+            v-for="item in safeKpiC.setores"
+            :key="item.setorId || item.setor"
+            class="cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-slate-50"
+            role="button"
+            tabindex="0"
+            @click.stop="abrirDetalheFpy(item)"
+            @keydown.enter.stop.prevent="abrirDetalheFpy(item)"
+            @keydown.space.stop.prevent="abrirDetalheFpy(item)"
+          >
             <div class="flex items-center justify-between gap-2 text-[11px]">
               <span class="truncate font-medium text-slate-700">{{ item.setor }} · {{ item.planta }}</span>
               <span class="num-exec shrink-0 font-semibold text-slate-900">
@@ -890,12 +1115,17 @@ function classeGravidade(gravidade: string | null | undefined) {
 
     <!-- ROW 3 RIGHT (7 cols): Distribuição dos retrabalhos por setor de origem -->
     <section
-      class="flex min-h-[315px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:border-blue-600/25 sm:p-5 md:col-span-1 lg:col-span-7"
+      class="flex min-h-[315px] cursor-pointer flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] sm:p-5 md:col-span-1 lg:col-span-7"
       aria-label="Distribuição dos retrabalhos por setor de origem"
+      role="button"
+      tabindex="0"
+      @click="abrirDetalheRetrabalho()"
+      @keydown.enter.prevent="abrirDetalheRetrabalho()"
+      @keydown.space.prevent="abrirDetalheRetrabalho()"
     >
       <header class="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
         <div class="flex items-center gap-2.5">
-          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-600 ring-1 ring-orange-600/15">
+          <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
             <RotateCcw :size="16" aria-hidden="true" />
           </div>
           <div>
@@ -903,7 +1133,7 @@ function classeGravidade(gravidade: string | null | undefined) {
             <p class="text-[11px] text-slate-500">Setores que originaram defeitos ou necessidade de refazer a peça</p>
           </div>
         </div>
-        <span class="num-exec shrink-0 rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800 ring-1 ring-orange-600/20">
+        <span class="num-exec shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
           {{ safeKpiD.totalRetrabalhos }} {{ safeKpiD.totalRetrabalhos === 1 ? 'caso' : 'casos' }}
         </span>
       </header>
@@ -939,7 +1169,12 @@ function classeGravidade(gravidade: string | null | undefined) {
         <div
           v-for="item in safeKpiD.setores"
           :key="item.setorId || item.setorOrigem"
-          class="rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3.5 py-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+          class="cursor-pointer rounded-xl border border-slate-200/80 bg-[#f6f8fc] px-3.5 py-2.5 transition-all hover:border-blue-300 hover:bg-white hover:shadow-sm"
+          role="button"
+          tabindex="0"
+          @click.stop="abrirDetalheRetrabalho(item)"
+          @keydown.enter.stop.prevent="abrirDetalheRetrabalho(item)"
+          @keydown.space.stop.prevent="abrirDetalheRetrabalho(item)"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold text-slate-900">

@@ -1,9 +1,14 @@
 import { Router } from 'express';
 import { LotesController } from '../controllers/lotes.controller';
 import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
-import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
+import {
+  exigirAlgumaPermissao,
+  exigirPermissao,
+  exigirPermissaoVereditoFinal,
+} from '../middlewares/rbac.middleware';
 import { verificaToken } from '../middlewares/auth.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware';
 import {
   codigoBarrasTicketParamSchema,
   createLoteBodySchema,
@@ -16,6 +21,7 @@ import {
   transicionarOrdemBodySchema,
   updateLoteBodySchema,
   updateManutencaoBodySchema,
+  vereditoFinalBodySchema,
 } from '../schemas/lotes.schema';
 import { finalizarNovoTesteSchema } from '../schemas/novo-teste.schema';
 
@@ -44,6 +50,7 @@ const lotesController = new LotesController();
 router.post(
   '/wizard/ordem',
   exigirPermissao('EDITAR_TELA_NOVA_ORDEM_TESTE'),
+  idempotencyMiddleware(),
   validateRequest({ body: criarOrdemPcpBodySchema }),
   lotesController.criarOrdemPcp,
 );
@@ -234,7 +241,7 @@ router.get(
  */
 router.get(
   '/tickets-setor/codigo/:codigoBarras',
-  exigirPermissao('EDITAR_TELA_BIPAGEM'),
+  exigirAlgumaPermissao(['TELA_BIPAGEM', 'EDITAR_TELA_BIPAGEM']),
   validateRequest({ params: codigoBarrasTicketParamSchema }),
   lotesController.getTicketSetorPorCodigo,
 );
@@ -261,8 +268,10 @@ router.get(
 router.get(
   '/:id/tickets-setor',
   exigirAlgumaPermissao([
+    'TELA_GESTAO_ORDENS',
     'EDITAR_TELA_GESTAO_ORDENS',
     'EDITAR_TELA_NOVA_ORDEM_TESTE',
+    'TELA_BIPAGEM',
     'EDITAR_TELA_BIPAGEM',
   ]),
   validateRequest({ params: loteIdParamSchema }),
@@ -500,6 +509,21 @@ router.post(
   exigirPermissao('EDITAR_TELA_GESTAO_ORDENS'),
   validateRequest({ params: loteIdParamSchema, body: transicionarOrdemBodySchema }),
   transicoesFluxoController.transicionarOrdem,
+);
+
+router.get(
+  '/:id/aprovacoes-finais',
+  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']),
+  validateRequest({ params: loteIdParamSchema }),
+  lotesController.getAprovacoesFinais,
+);
+
+router.post(
+  '/:id/veredito-final',
+  exigirPermissaoVereditoFinal,
+  validateRequest({ params: loteIdParamSchema, body: vereditoFinalBodySchema }),
+  idempotencyMiddleware(),
+  lotesController.registrarVereditoFinal,
 );
 
 export default router;

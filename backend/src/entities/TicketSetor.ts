@@ -9,9 +9,10 @@ import {
   Unique,
   UpdateDateColumn,
 } from 'typeorm';
+import { randomBytes } from 'crypto';
 import { uuidv7 } from 'uuidv7';
 import { OrdemTeste } from './OrdemTeste';
-import { TipoLote } from './TipoLote';
+import { TipoLote } from './enums/tipo-lote.enum';
 import { Setor } from './Setor';
 
 @Entity({ name: 'tickets_setor' })
@@ -58,8 +59,32 @@ export class TicketSetor {
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
 
-  static criarCodigoBarras(id = uuidv7(), tipoLote: TipoLote = TipoLote.LOTE_PRINCIPAL): { id: string; codigoBarras: string } {
+  static criarCodigoBarras(
+    id = uuidv7(),
+    tipoLote: TipoLote = TipoLote.LOTE_PRINCIPAL,
+    contexto?: { ordemCodigoBarras?: string | null; ordemEtapa?: number | null },
+  ): { id: string; codigoBarras: string } {
     const fluxo = tipoLote === TipoLote.CAIXA_TESTE ? 'CX' : 'LP';
-    return { id, codigoBarras: `TKT-${fluxo}-${id.toUpperCase()}` };
+    const idLimpo = id.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const ordemLimpa = String(contexto?.ordemCodigoBarras || '')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toUpperCase();
+    const ordemCurta = (ordemLimpa.slice(-6) || idLimpo.slice(0, 6)).padStart(6, '0').slice(-6);
+    const etapa =
+      typeof contexto?.ordemEtapa === 'number' &&
+      Number.isFinite(contexto.ordemEtapa) &&
+      contexto.ordemEtapa >= 0
+        ? String(Math.trunc(contexto.ordemEtapa))
+        : '0';
+    const sufixo = randomBytes(4).readUInt32BE(0).toString(36).toUpperCase().padStart(3, '0').slice(-3);
+    return { id, codigoBarras: `${fluxo}-${ordemCurta}-E${etapa}-${sufixo}` };
+  }
+
+  static isCodigoLegadoOuLongo(codigoBarras?: string | null): boolean {
+    const normalizado = String(codigoBarras || '').trim().toUpperCase();
+    if (!normalizado || normalizado.startsWith('TKT-') || normalizado.length > 24) {
+      return true;
+    }
+    return !/^(LP|CX)-[A-Z0-9]{1,8}-E?\d{1,3}-[A-Z0-9]{3,4}$/.test(normalizado);
   }
 }

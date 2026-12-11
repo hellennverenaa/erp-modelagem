@@ -33,6 +33,36 @@ export interface Modelo {
   slasPorSetor?: Record<string, number> | null
 }
 
+export interface DossieResumo {
+  id: string
+  status: string
+  geradoEm?: string | null
+  tamanhoBytes?: number | null
+}
+
+export interface AprovacaoFinalResumo {
+  id: string
+  resultado: 'APROVADO' | 'APROVADO_CONCESSAO' | 'REPROVADO'
+  justificativa: string
+  dataAprovacao: string
+  aprovador?: {
+    id: string
+    nomeCompleto?: string
+    usuario?: string
+  } | null
+}
+
+export interface RotaSnapshotOrdem {
+  versao: number
+  plantaId: string
+  etapas: Array<{
+    setorId: string
+    nome: string
+    ordem: number
+    obrigatorio: boolean
+  }>
+}
+
 export interface OrdemTeste {
   id: string
   codigoBarras: string
@@ -44,8 +74,12 @@ export interface OrdemTeste {
   possuiCaixaTeste: boolean | null
   permitirAvancoParcial?: boolean
   observacoes: string | null
+  dataFimReal?: string | null
   slasPorSetor?: Record<string, number> | null
   pecasRemanejadas?: Record<string, string> | null
+  rotaSnapshot?: RotaSnapshotOrdem | null
+  dossie?: DossieResumo | null
+  aprovacaoFinal?: AprovacaoFinalResumo | null
   createdAt: string
   updatedAt: string
   modelo?: Modelo

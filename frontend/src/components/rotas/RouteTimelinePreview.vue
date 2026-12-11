@@ -17,8 +17,7 @@ import RouteStepSlaControl from './RouteStepSlaControl.vue'
 import {
   fixedEnd,
   fixedStart,
-  getBlockBg,
-  getBlockBorder,
+  type MaquinaCorteAtivaItem,
   type RouteBlock,
   type RouteZoneId,
   type SlaConfig,
@@ -30,6 +29,8 @@ defineProps<{
   fullTimeline: TimelineBlock[]
   plantaSelecionadaNome: string
   fixedStartDescription: string
+  toggleCorteDublagem: boolean
+  toggleApoio: boolean
   toggleSerigrafia: boolean
   toggleVulcanizado: boolean
   isDragging: boolean
@@ -37,10 +38,12 @@ defineProps<{
     ponte: boolean
     lectra: boolean
     atom: boolean
+    balancim?: boolean
     cn: boolean
     couro: boolean
     laser: boolean
   }
+  maquinasAtivasLista: MaquinaCorteAtivaItem[]
   zoneAntesApoio: RouteBlock[]
   zoneJuntoApoio: RouteBlock[]
   zoneEntreApoioCostura: RouteBlock[]
@@ -76,9 +79,9 @@ const emit = defineEmits<{
     <div class="timeline-track">
       <!-- 1. Conferência Inicial -->
       <div class="tl-item">
-        <div class="tl-block tl-block--fixo" aria-label="Etapa fixa: Conferência Inicial">
+        <div class="tl-block tl-block--fixo w-full min-w-0" aria-label="Etapa fixa: Conferência Inicial">
           <div class="tl-block-left">
-            <div class="tl-block-icon" style="background: #eff6ff; color: #1e40af">
+            <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
               <component :is="fixedStart.icon" :size="18" aria-hidden="true" />
             </div>
             <div class="tl-block-text">
@@ -101,94 +104,80 @@ const emit = defineEmits<{
         <div class="tl-connector"></div>
       </div>
 
+      <!-- Corte Dublagem (Condicional) -->
+      <Transition name="block-pop">
+        <div v-if="toggleCorteDublagem" class="tl-item">
+          <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Corte Dublagem – setor condicional">
+            <div class="tl-block-left">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
+                <Layers :size="18" aria-hidden="true" />
+              </div>
+              <div class="tl-block-text">
+                <span class="tl-block-name">Corte Dublagem</span>
+                <span class="tl-block-sub">Preparação de materiais dublados</span>
+              </div>
+            </div>
+            <div class="tl-block-right flex-row-layout">
+              <RouteStepSlaControl
+                :sla-config="getSlaConfigForBlock('Corte Dublagem')"
+                @update-valor="emit('update-sla-valor', 'Corte Dublagem', $event)"
+                @update-unidade="emit('update-sla-unidade', 'Corte Dublagem', $event)"
+              />
+              <span class="badge badge--condicional">Condicional</span>
+            </div>
+          </div>
+          <div class="tl-connector"></div>
+        </div>
+      </Transition>
+
       <!-- 2. Corte Automático -->
       <div class="tl-item">
-        <div class="tl-block tl-block--fixo">
+        <div class="tl-block tl-block--fixo w-full min-w-0">
           <div class="tl-block-left">
-            <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
+            <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
               <Scissors :size="18" aria-hidden="true" />
             </div>
             <div class="tl-block-text">
               <span class="tl-block-name">Corte Automático</span>
-              <span class="tl-block-sub">Máquinas de corte</span>
+              <span class="tl-block-sub">Sub-setores vinculados às peças do modelo</span>
               <div
                 class="tl-corte-submachines"
                 style="margin-top: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.375rem"
               >
                 <span
+                  v-for="maquina in maquinasAtivasLista"
+                  :key="maquina.tipoValor"
                   class="badge badge--fixo"
                   style="
                     font-size: 0.6875rem;
                     background: #f1f5f9;
                     border-color: #cbd5e1;
-                    color: #475569;
+                    color: #334155;
                   "
                 >
-                  Ponte
+                  {{ maquina.label }}
+                  <span
+                    v-if="maquina.pecasCount > 0"
+                    style="color: #64748b; font-weight: 500; margin-left: 0.15rem"
+                  >
+                    ({{ maquina.pecasCount }})
+                  </span>
                 </span>
                 <span
-                  class="badge badge--fixo"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #f1f5f9;
-                    border-color: #cbd5e1;
-                    color: #475569;
-                  "
+                  v-if="maquinasAtivasLista.length === 0"
+                  style="font-size: 0.75rem; color: #94a3b8"
                 >
-                  Lectra
-                </span>
-                <span
-                  v-if="maquinasAtivas.atom"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
-                  "
-                >
-                  Atom
-                </span>
-                <span
-                  v-if="maquinasAtivas.cn"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
-                  "
-                >
-                  CN
-                </span>
-                <span
-                  v-if="maquinasAtivas.couro"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
-                  "
-                >
-                  Couro
-                </span>
-                <span
-                  v-if="maquinasAtivas.laser"
-                  class="badge badge--flutuante"
-                  style="
-                    font-size: 0.6875rem;
-                    background: #faf5ff;
-                    border-color: #ddd6fe;
-                    color: #7c3aed;
-                  "
-                >
-                  Laser
+                  Nenhum sub-setor de corte vinculado às peças
                 </span>
               </div>
             </div>
           </div>
           <div class="tl-block-right flex-row-layout">
+            <RouteStepSlaControl
+              :sla-config="getSlaConfigForBlock('corte-automatico')"
+              @update-valor="emit('update-sla-valor', 'corte-automatico', $event)"
+              @update-unidade="emit('update-sla-unidade', 'corte-automatico', $event)"
+            />
             <span class="badge badge--fixo">
               <Lock :size="10" aria-hidden="true" />
               Fixo
@@ -201,9 +190,9 @@ const emit = defineEmits<{
       <!-- Serigrafia (Conditional) -->
       <Transition name="block-pop">
         <div v-if="toggleSerigrafia" class="tl-item">
-          <div class="tl-block tl-block--condicional" aria-label="Serigrafia – setor condicional">
+          <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Serigrafia – setor condicional">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #fff7ed; color: #dc2626">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Flame :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -245,16 +234,14 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
-                :style="{ borderColor: getBlockBorder(element) }"
+                class="tl-block tl-block--flutuante w-full min-w-0"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -294,93 +281,90 @@ const emit = defineEmits<{
         </draggable>
       </div>
 
-      <!-- 3. Apoio & DROPZONE 2: Junto ao Apoio (Paralelo) -->
-      <div class="tl-item">
-        <div
-          class="tl-parallel-wrapper"
-          :class="{ 'tl-parallel-wrapper--active': zoneJuntoApoio.length > 0 }"
-        >
-          <div class="tl-block tl-block--fixo" style="flex: 1">
-            <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
-                <Wrench :size="18" aria-hidden="true" />
-              </div>
-              <div class="tl-block-text">
-                <span class="tl-block-name">Apoio</span>
-                <span class="tl-block-sub">Etapas de suporte ao corte</span>
-              </div>
-            </div>
-            <div class="tl-block-right flex-row-layout">
-              <RouteStepSlaControl
-                :sla-config="getSlaConfigForBlock('Apoio')"
-                @update-valor="emit('update-sla-valor', 'Apoio', $event)"
-                @update-unidade="emit('update-sla-unidade', 'Apoio', $event)"
-              />
-              <span class="badge badge--fixo">
-                <Lock :size="10" aria-hidden="true" />
-                Fixo
-              </span>
-            </div>
-          </div>
-
-          <draggable
-            :list="zoneJuntoApoio"
-            group="sectors"
-            item-key="id"
-            handle=".drag-handle"
-            ghost-class="drag-ghost"
-            drag-class="drag-active"
-            class="parallel-drop-area"
-            :class="{
-              'parallel-drop-area--active': zoneJuntoApoio.length > 0,
-              'parallel-drop-area--visible': isDragging && zoneJuntoApoio.length === 0,
-            }"
-            @start="emit('drag-start')"
-            @end="emit('drag-end')"
-            @add="emit('add-item', $event, 'zoneJuntoApoio')"
+      <!-- 3. Apoio (Condicional) & DROPZONE 2: Junto ao Apoio (Paralelo) -->
+      <Transition name="block-pop">
+        <div v-if="toggleApoio" class="tl-item">
+          <div
+            class="tl-parallel-wrapper"
+            :class="{ 'tl-parallel-wrapper--active': zoneJuntoApoio.length > 0 || isDragging }"
           >
-            <template #item="{ element }">
-              <div
-                class="tl-block tl-block--flutuante tl-block--parallel"
-                :style="{ borderColor: getBlockBorder(element) }"
-              >
-                <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
-                  <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
-                </span>
-                <div class="tl-block-left">
-                  <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
-                  >
-                    <component :is="element.icon" :size="18" aria-hidden="true" />
-                  </div>
-                  <div class="tl-block-text">
-                    <span class="tl-block-name">{{ element.label }}</span>
-                    <span class="tl-block-sub">{{ element.description }}</span>
-                  </div>
+            <div class="tl-block tl-block--condicional w-full min-w-0" aria-label="Apoio – setor condicional">
+              <div class="tl-block-left">
+                <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
+                  <Wrench :size="18" aria-hidden="true" />
                 </div>
-                <div class="tl-block-right flex-row-layout">
-                  <RouteStepSlaControl
-                    :sla-config="getSlaConfigForBlock(element)"
-                    @update-valor="emit('update-sla-valor', element, $event)"
-                    @update-unidade="emit('update-sla-unidade', element, $event)"
-                  />
-                  <span class="badge badge--parallel">Paralelo</span>
-                  <button
-                    class="btn-remove-sector"
-                    type="button"
-                    title="Remover"
-                    @click="emit('remove-sector', element)"
-                  >
-                    <Trash2 :size="14" aria-hidden="true" />
-                  </button>
+                <div class="tl-block-text">
+                  <span class="tl-block-name">Apoio</span>
+                  <span class="tl-block-sub">Etapas de suporte ao corte</span>
                 </div>
               </div>
-            </template>
-          </draggable>
+              <div class="tl-block-right flex-row-layout">
+                <RouteStepSlaControl
+                  :sla-config="getSlaConfigForBlock('Apoio')"
+                  @update-valor="emit('update-sla-valor', 'Apoio', $event)"
+                  @update-unidade="emit('update-sla-unidade', 'Apoio', $event)"
+                />
+                <span class="badge badge--condicional">Condicional</span>
+              </div>
+            </div>
+
+            <draggable
+              :list="zoneJuntoApoio"
+              group="sectors"
+              item-key="id"
+              handle=".drag-handle"
+              ghost-class="drag-ghost"
+              drag-class="drag-active"
+              class="parallel-drop-area"
+              :class="{
+                'parallel-drop-area--active': zoneJuntoApoio.length > 0,
+                'parallel-drop-area--visible': isDragging && zoneJuntoApoio.length === 0,
+              }"
+              @start="emit('drag-start')"
+              @end="emit('drag-end')"
+              @add="emit('add-item', $event, 'zoneJuntoApoio')"
+            >
+              <template #item="{ element }">
+                <div
+                  class="tl-block tl-block--flutuante tl-block--parallel w-full min-w-0"
+                >
+                  <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
+                    <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
+                  </span>
+                  <div class="tl-block-left">
+                    <div
+                      class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
+                    >
+                      <component :is="element.icon" :size="18" aria-hidden="true" />
+                    </div>
+                    <div class="tl-block-text">
+                      <span class="tl-block-name">{{ element.label }}</span>
+                      <span class="tl-block-sub">{{ element.description }}</span>
+                    </div>
+                  </div>
+                  <div class="tl-block-right flex-row-layout">
+                    <RouteStepSlaControl
+                      :sla-config="getSlaConfigForBlock(element)"
+                      @update-valor="emit('update-sla-valor', element, $event)"
+                      @update-unidade="emit('update-sla-unidade', element, $event)"
+                    />
+                    <span class="badge badge--parallel">Paralelo</span>
+                    <button
+                      class="btn-remove-sector"
+                      type="button"
+                      title="Remover"
+                      @click="emit('remove-sector', element)"
+                    >
+                      <Trash2 :size="14" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </template>
+            </draggable>
+          </div>
+          <div class="tl-connector"></div>
         </div>
-        <div class="tl-connector"></div>
-      </div>
+      </Transition>
 
       <!-- DROPZONE 3: Entre Apoio e Costura -->
       <div class="tl-dropzone-container">
@@ -403,16 +387,14 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
-                :style="{ borderColor: getBlockBorder(element) }"
+                class="tl-block tl-block--flutuante w-full min-w-0"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -446,7 +428,7 @@ const emit = defineEmits<{
               v-if="zoneEntreApoioCostura.length === 0 && isDragging"
               class="intercalated-placeholder"
             >
-              <span>Solte entre Apoio e Costura</span>
+              <span>{{ toggleApoio ? 'Solte entre Apoio e Costura' : 'Solte entre Corte e Costura' }}</span>
             </div>
           </template>
         </draggable>
@@ -456,11 +438,11 @@ const emit = defineEmits<{
       <div class="tl-item">
         <div
           class="tl-parallel-wrapper"
-          :class="{ 'tl-parallel-wrapper--active': zoneJuntoCostura.length > 0 }"
+          :class="{ 'tl-parallel-wrapper--active': zoneJuntoCostura.length > 0 || isDragging }"
         >
-          <div class="tl-block tl-block--fixo" style="flex: 1">
+          <div class="tl-block tl-block--fixo w-full min-w-0">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Shirt :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -498,20 +480,18 @@ const emit = defineEmits<{
             @add="emit('add-item', $event, 'zoneJuntoCostura')"
           >
             <template #item="{ element }">
-              <div
-                class="tl-block tl-block--flutuante tl-block--parallel"
-                :style="{ borderColor: getBlockBorder(element) }"
-              >
-                <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
-                  <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
-                </span>
-                <div class="tl-block-left">
-                  <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
-                  >
-                    <component :is="element.icon" :size="18" aria-hidden="true" />
-                  </div>
+            <div
+              class="tl-block tl-block--flutuante tl-block--parallel"
+            >
+              <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
+                <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
+              </span>
+              <div class="tl-block-left">
+                <div
+                  class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
+                >
+                  <component :is="element.icon" :size="18" aria-hidden="true" />
+                </div>
                   <div class="tl-block-text">
                     <span class="tl-block-name">{{ element.label }}</span>
                     <span class="tl-block-sub">{{ element.description }}</span>
@@ -562,16 +542,14 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
-                :style="{ borderColor: getBlockBorder(element) }"
+                class="tl-block tl-block--flutuante w-full min-w-0"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -616,12 +594,13 @@ const emit = defineEmits<{
         <div
           class="tl-parallel-wrapper"
           :class="{
-            'tl-parallel-wrapper--active': zoneJuntoMontagem.length > 0 || toggleVulcanizado,
+            'tl-parallel-wrapper--active':
+              zoneJuntoMontagem.length > 0 || toggleVulcanizado || isDragging,
           }"
         >
-          <div class="tl-block tl-block--fixo" style="flex: 1">
+          <div class="tl-block tl-block--fixo w-full min-w-0">
             <div class="tl-block-left">
-              <div class="tl-block-icon" style="background: #f8fafc; color: #0f172a">
+              <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                 <Layers :size="18" aria-hidden="true" />
               </div>
               <div class="tl-block-text">
@@ -659,20 +638,18 @@ const emit = defineEmits<{
             @add="emit('add-item', $event, 'zoneJuntoMontagem')"
           >
             <template #item="{ element }">
-              <div
-                class="tl-block tl-block--flutuante tl-block--parallel"
-                :style="{ borderColor: getBlockBorder(element) }"
-              >
-                <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
-                  <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
-                </span>
-                <div class="tl-block-left">
-                  <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
-                  >
-                    <component :is="element.icon" :size="18" aria-hidden="true" />
-                  </div>
+            <div
+              class="tl-block tl-block--flutuante tl-block--parallel"
+            >
+              <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
+                <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
+              </span>
+              <div class="tl-block-left">
+                <div
+                  class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
+                >
+                  <component :is="element.icon" :size="18" aria-hidden="true" />
+                </div>
                   <div class="tl-block-text">
                     <span class="tl-block-name">{{ element.label }}</span>
                     <span class="tl-block-sub">{{ element.description }}</span>
@@ -702,11 +679,11 @@ const emit = defineEmits<{
           <Transition name="block-pop">
             <div
               v-if="toggleVulcanizado"
-              class="tl-block tl-block--condicional tl-block--parallel"
+              class="tl-block tl-block--condicional tl-block--parallel w-full min-w-0"
               aria-label="Vulcanizado – paralelo com Montagem"
             >
               <div class="tl-block-left">
-                <div class="tl-block-icon" style="background: #fff7ed; color: #ea580c">
+                <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
                   <Flame :size="18" aria-hidden="true" />
                 </div>
                 <div class="tl-block-text">
@@ -749,16 +726,14 @@ const emit = defineEmits<{
           <template #item="{ element }">
             <div class="tl-intercalated-item">
               <div
-                class="tl-block tl-block--flutuante"
-                :style="{ borderColor: getBlockBorder(element) }"
+                class="tl-block tl-block--flutuante w-full min-w-0"
               >
                 <span class="drag-handle tl-drag-handle" title="Arraste para reordenar ou remover">
                   <GripVertical :size="16" class="drag-handle-icon" aria-hidden="true" />
                 </span>
                 <div class="tl-block-left">
                   <div
-                    class="tl-block-icon"
-                    :style="{ background: getBlockBg(element), color: element.color }"
+                    class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600"
                   >
                     <component :is="element.icon" :size="18" aria-hidden="true" />
                   </div>
@@ -801,11 +776,11 @@ const emit = defineEmits<{
       <!-- 6. Laboratório -->
       <div class="tl-item">
         <div
-          class="tl-block tl-block--fixo tl-block--end"
+          class="tl-block tl-block--fixo tl-block--end w-full min-w-0"
           aria-label="Etapa fixa final: Laboratório"
         >
           <div class="tl-block-left">
-            <div class="tl-block-icon" style="background: #f0fdf4; color: #166534">
+            <div class="tl-block-icon bg-slate-50 border border-slate-200 text-slate-600">
               <FlaskConical :size="18" aria-hidden="true" />
             </div>
             <div class="tl-block-text">

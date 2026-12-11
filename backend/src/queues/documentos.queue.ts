@@ -15,6 +15,7 @@ export interface DossieJobData {
   tipo: DocumentoJobType.GERAR_DOSSIE;
   dossieId: string;
   ordemTesteId?: string;
+  plantaId?: string;
   userId?: string;
   requestId?: string;
 }
@@ -23,6 +24,7 @@ export interface EtiquetasJobData {
   tipo: DocumentoJobType.GERAR_ETIQUETAS;
   etiquetas: EtiquetaDTO[];
   nomeArquivo?: string;
+  plantaId?: string;
   userId?: string;
   requestId?: string;
 }
@@ -33,6 +35,7 @@ export interface JobStatusResponse {
   jobId: string;
   tipo: DocumentoJobType;
   status: 'PENDENTE' | 'PROCESSANDO' | 'CONCLUIDO' | 'ERRO';
+  plantaId?: string;
   progresso?: number;
   downloadUrl?: string;
   tamanhoBytes?: number;
@@ -104,12 +107,13 @@ export class DocumentosQueueService {
    */
   public async adicionarJobDossie(
     dossieId: string,
-    options?: { ordemTesteId?: string; userId?: string; requestId?: string }
+    options?: { ordemTesteId?: string; plantaId?: string; userId?: string; requestId?: string }
   ): Promise<string> {
     const data: DossieJobData = {
       tipo: DocumentoJobType.GERAR_DOSSIE,
       dossieId,
       ordemTesteId: options?.ordemTesteId,
+      plantaId: options?.plantaId,
       userId: options?.userId,
       requestId: options?.requestId,
     };
@@ -135,12 +139,13 @@ export class DocumentosQueueService {
    */
   public async adicionarJobEtiquetas(
     etiquetas: EtiquetaDTO[],
-    options?: { nomeArquivo?: string; userId?: string; requestId?: string }
+    options?: { nomeArquivo?: string; plantaId?: string; userId?: string; requestId?: string }
   ): Promise<string> {
     const data: EtiquetasJobData = {
       tipo: DocumentoJobType.GERAR_ETIQUETAS,
       etiquetas,
       nomeArquivo: options?.nomeArquivo,
+      plantaId: options?.plantaId,
       userId: options?.userId,
       requestId: options?.requestId,
     };
@@ -192,6 +197,7 @@ export class DocumentosQueueService {
         jobId: job.id || jobId,
         tipo: jobData.tipo,
         status,
+        plantaId: jobData.plantaId,
         progresso: typeof job.progress === 'number' ? job.progress : undefined,
         downloadUrl: result?.downloadUrl,
         tamanhoBytes: result?.tamanhoBytes,
@@ -215,6 +221,7 @@ export class DocumentosQueueService {
       jobId: fallbackId,
       tipo: data.tipo,
       status: 'PROCESSANDO',
+      plantaId: data.plantaId,
       criadoEm: Date.now(),
     };
     this.fallbackJobs.set(fallbackId, statusInicial);
@@ -233,6 +240,7 @@ export class DocumentosQueueService {
           jobId: fallbackId,
           tipo: data.tipo,
           status: 'CONCLUIDO',
+          plantaId: data.plantaId,
           downloadUrl: resultado?.downloadUrl,
           tamanhoBytes: resultado?.tamanhoBytes,
           totalEtiquetas: resultado?.totalEtiquetas,
@@ -244,6 +252,7 @@ export class DocumentosQueueService {
           jobId: fallbackId,
           tipo: data.tipo,
           status: 'ERRO',
+          plantaId: data.plantaId,
           erro: err.message || String(err),
           concluidoEm: Date.now(),
         });

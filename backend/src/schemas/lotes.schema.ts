@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { OrdemTesteStatus } from '../entities/OrdemTeste';
+import { TipoExecucao } from '../entities/RotaModelo';
+import { ResultadoAprovacao } from '../entities/AprovacaoFinal';
 
 export function emptyStringToUndefined(val: unknown): unknown {
   return typeof val === 'string' && val.trim() === '' ? undefined : val;
@@ -36,7 +38,9 @@ export const listarLotesQuerySchema = z
     limit: z.preprocess(emptyStringToUndefined, z.coerce.number().int().min(1).max(100).optional()),
     status: z.preprocess(emptyStringToUndefined, z.nativeEnum(OrdemTesteStatus).optional()),
     ativosOnly: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
+    compact: z.preprocess(parseOptionalBooleanQuery, z.boolean().optional()),
     q: z.preprocess(emptyStringToUndefined, z.string().trim().max(120).optional()),
+    plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
   })
   .strict();
 
@@ -48,6 +52,7 @@ export const listarLotesRastreamentoTvQuerySchema = z
       emptyStringToUndefined,
       z.string().uuid({ message: 'ordemTesteId deve ser um UUID válido.' }).optional(),
     ),
+    plantaId: z.preprocess(emptyStringToUndefined, z.string().uuid().optional()),
   })
   .strict();
 
@@ -55,19 +60,25 @@ export const createLoteBodySchema = z
   .object({
     modeloId: z.string().uuid({ message: 'modeloId deve ser um UUID válido.' }),
     plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
-    prioridadePcp: z.string().trim().min(1, { message: 'prioridadePcp é obrigatória.' }),
+    prioridadePcp: z.preprocess(
+      (val) => (val === null || (typeof val === 'string' && val.trim() === '') ? undefined : val),
+      z.string().trim().min(1).optional().default('NORMAL'),
+    ),
     possuiCaixaTeste: z.boolean().optional().default(false),
     permitirAvancoParcial: z.boolean().optional().default(false),
     observacoes: z.string().optional().nullable(),
-    slasPorSetor: z.record(z.string(), z.number()).optional().nullable(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
   })
   .strict();
 
 export const criarOrdemPcpBodySchema = z
   .object({
     modeloId: z.string().uuid({ message: 'modeloId deve ser um UUID válido.' }),
-    plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }),
-    prioridadePcp: z.enum(['BAIXA', 'MEDIA', 'ALTA', 'URGENTE']),
+    plantaId: z.string().uuid({ message: 'plantaId deve ser um UUID válido.' }).optional(),
+    prioridadePcp: z.preprocess(
+      (val) => (val === null || (typeof val === 'string' && val.trim() === '') ? undefined : val),
+      z.enum(['BAIXA', 'NORMAL', 'MEDIA', 'ALTA', 'URGENTE']).optional().default('NORMAL'),
+    ),
     permitirAvancoParcial: z.boolean().optional().default(false),
     dataCorte: z
       .string()
@@ -94,13 +105,38 @@ export const salvarConfiguracaoPecasBodySchema = z
           })
           .strict(),
       )
-      .min(2),
+      .min(1),
+  })
+  .strict();
+
+const etapaRotaModelagemSchema = z
+  .object({
+    setorId: z.string().uuid(),
+    ordem: z.number().int().min(1),
+    slaAlvoMin: z.number().int().min(1).max(10080).optional(),
+    obrigatorio: z.boolean().optional(),
+    tipoExecucao: z.nativeEnum(TipoExecucao).optional(),
+    bipagemApenasSaida: z.boolean().optional(),
   })
   .strict();
 
 export const finalizarModelagemBodySchema = z
   .object({
-    slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
+    possuiCaixaTeste: z.boolean().optional(),
+    pecas: z
+      .array(
+        z
+          .object({
+            id: z.string().uuid(),
+            setorCorteOpcaoId: z.string().uuid(),
+            catalogoPecaId: z.string().uuid().optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
+    rota: z.array(etapaRotaModelagemSchema).min(1).optional(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
   })
   .strict();
 
@@ -115,8 +151,8 @@ export const updateLoteBodySchema = z
 
 export const updateManutencaoBodySchema = z
   .object({
-    slasPorSetor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
-    slas_por_setor: z.record(z.string(), z.number().nonnegative()).optional().nullable(),
+    slasPorSetor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
+    slas_por_setor: z.record(z.string(), z.number().int().min(1).max(10080)).optional().nullable(),
     permitirAvancoParcial: z.boolean().optional(),
     pecas: z
       .array(
@@ -138,6 +174,35 @@ export const transicionarOrdemBodySchema = z
     justificativa: z.string().trim().optional(),
   })
   .strict();
+
+export const vereditoFinalBodySchema = z
+  .object({
+    resultado: z.nativeEnum(ResultadoAprovacao),
+    justificativa: z.string().trim().max(2000).optional().nullable(),
+    setorDestinoId: z.string().uuid('Setor de origem da falha inválido.').optional().nullable(),
+    pecaId: z.string().uuid('Peça inválida.').optional().nullable(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.resultado === ResultadoAprovacao.REPROVADO) {
+      if (!data.justificativa || data.justificativa.trim().length < 5) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['justificativa'],
+          message: 'A justificativa com pelo menos 5 caracteres é obrigatória para reprovação.',
+        });
+      }
+      if (!data.setorDestinoId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['setorDestinoId'],
+          message: 'Selecione o setor de origem da falha para o retrabalho cirúrgico.',
+        });
+      }
+    }
+  });
+
+export type VereditoFinalBody = z.infer<typeof vereditoFinalBodySchema>;
 
 export type LoteIdParam = z.infer<typeof loteIdParamSchema>;
 export type CodigoBarrasTicketParam = z.infer<typeof codigoBarrasTicketParamSchema>;

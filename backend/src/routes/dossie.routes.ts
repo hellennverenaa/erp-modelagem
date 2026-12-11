@@ -2,7 +2,11 @@ import { Router } from 'express';
 import { DossieController } from '../controllers/dossie.controller';
 import { exigirAlgumaPermissao, exigirPermissao } from '../middlewares/rbac.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
-import { dossieIdParamSchema, gerarDossieBodySchema } from '../schemas/dossie.schema';
+import {
+  dossieIdParamSchema,
+  gerarDossieBodySchema,
+  ordemTesteIdParamSchema,
+} from '../schemas/dossie.schema';
 
 const router = Router();
 const dossieController = new DossieController();
@@ -11,7 +15,7 @@ const dossieController = new DossieController();
  * @swagger
  * /api/dossies/gerar:
  *   post:
- *     summary: Inicia a geração automatizada do dossiê final em PDF (Genkit)
+ *     summary: Inicia a geração automatizada do dossiê final em PDF
  *     description: Consolida todos os dados do lote de testes de produção em um relatório executivo formatado em PDF.
  *     tags:
  *       - dossie
@@ -77,6 +81,13 @@ router.post(
  *       500:
  *         description: Erro interno do servidor
  */
+router.get(
+  '/ordem/:ordemTesteId/pdf',
+  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']),
+  validateRequest({ params: ordemTesteIdParamSchema }),
+  dossieController.downloadDossiePorOrdem,
+);
+
 router.get(
   '/download/:id',
   exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_RASTREAMENTO']),

@@ -252,7 +252,7 @@ const emit = defineEmits<{
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: background 0.15s;
 }
 .btn-primary:hover:not(:disabled) {
   background: #1d4ed8;

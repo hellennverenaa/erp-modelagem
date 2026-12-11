@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   ConfiguracoesService,
+  ConfigOpcaoError,
   ConfiguracaoNaoEncontradaError,
   ConfiguracaoNaoEditavelError,
   ValorConfiguracaoInvalidoError,
@@ -10,6 +11,13 @@ import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
 import { ConfiguracaoHistorico } from '../../entities/ConfiguracaoHistorico';
 import { ConfigCategoria } from '../../entities/ConfigCategoria';
 import { ConfigOpcao } from '../../entities/ConfigOpcao';
+import { Setor } from '../../entities/Setor';
+import { Peca } from '../../entities/Peca';
+import { ChecklistTemplate } from '../../entities/ChecklistTemplate';
+import { CatalogoItemChecklist } from '../../entities/CatalogoItemChecklist';
+import { OrdemTeste } from '../../entities/OrdemTeste';
+import { Checklist } from '../../entities/Checklist';
+import { AuditLog } from '../../entities/AuditLog';
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -107,7 +115,7 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       expect(res).toEqual(mockSetor);
       expect(mockConfigRepo.findOne).toHaveBeenCalledWith({
-        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'setor', escopoId: 'setor-corte-id', ativo: true },
+        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'setor', escopoId: 'setor-corte-id', plantaId: 'planta-1', ativo: true },
       });
     });
 
@@ -134,7 +142,7 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       expect(res).toEqual(mockGlobal);
       expect(mockConfigRepo.findOne).toHaveBeenCalledWith({
-        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'global', ativo: true },
+        where: { chave: 'SLA_CORTE_MINUTOS', escopo: 'global', plantaId: 'p1', ativo: true },
       });
     });
 
@@ -177,6 +185,11 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
 
       mockConfigRepo.findOne.mockResolvedValue(configExistente);
 
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+
       (AppDataSource.transaction as any).mockImplementation(async (callback: any) => {
         const txConfigRepo = {
           save: vi.fn((data: any) => Promise.resolve(data)),
@@ -189,17 +202,30 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
           getRepository: (entity: any) => {
             if (entity === ConfiguracaoSistema) return txConfigRepo;
             if (entity === ConfiguracaoHistorico) return txHistoricoRepo;
+            if (entity === AuditLog) return txAuditRepo;
             return null;
           },
         });
       });
 
       const usuario = { id: 'usr-1', nome: 'Operador Teste' };
-      const atualizado = await service.atualizar('SLA_PADRAO', { valor: 35, justificativa: 'Ajuste de capacidade' }, usuario);
+      const atualizado = await service.atualizar('SLA_PADRAO', { valor: 35, justificativa: 'Ajuste de capacidade' }, usuario, {
+        usuarioId: 'usr-1',
+        plantaId: 'planta-1',
+      });
 
       expect(atualizado.valorJson).toBe(35);
       expect(atualizado.versao).toBe(2);
       expect(atualizado.atualizadoPorId).toBe('usr-1');
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIGURACAO_SISTEMA_ATUALIZADA',
+          entidadeTipo: 'configuracoes_sistema',
+          entidadeId: 'cfg-uuid-1',
+          usuarioId: 'usr-1',
+          plantaId: 'planta-1',
+        }),
+      );
     });
 
     it('deve retornar sem disparar transação se o valor for idêntico ao atual', async () => {
@@ -250,6 +276,11 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   describe('obterHistorico', () => {
     it('deve retornar histórico diretamente quando passado UUID', async () => {
       const mockHistorico = [{ id: 'h1', valorAnterior: 10, valorNovo: 20 }];
+      mockConfigRepo.findOne.mockResolvedValue({
+        id: '11111111-2222-3333-4444-555555555555',
+        escopo: 'global',
+        escopoId: null,
+      });
       mockHistoricoRepo.find.mockResolvedValue(mockHistorico);
 
       const res = await service.obterHistorico('11111111-2222-3333-4444-555555555555');
@@ -262,14 +293,14 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
     });
 
     it('deve resolver chave para UUID antes de buscar histórico quando informada chave textual', async () => {
-      mockConfigRepo.findOne.mockResolvedValue({ id: 'uuid-resolvido' });
+      mockConfigRepo.findOne.mockResolvedValue({ id: 'uuid-resolvido', escopo: 'global', escopoId: null });
       mockHistoricoRepo.find.mockResolvedValue([{ id: 'h2' }]);
 
       const res = await service.obterHistorico('SLA_CORTE_MINUTOS');
 
       expect(mockConfigRepo.findOne).toHaveBeenCalledWith({
         where: { chave: 'SLA_CORTE_MINUTOS' },
-        select: { id: true },
+        select: { id: true, escopo: true, escopoId: true },
       });
       expect(mockHistoricoRepo.find).toHaveBeenCalledWith({
         where: { configuracaoId: 'uuid-resolvido' },
@@ -282,16 +313,21 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   describe('listarHistoricoRecente', () => {
     it('deve listar registros recentes com limite respeitado', async () => {
       const mockHistoricos = [{ id: 'h-1' }, { id: 'h-2' }];
-      mockHistoricoRepo.find.mockResolvedValue(mockHistoricos);
+      const qbMock = {
+        leftJoinAndSelect: vi.fn().mockReturnThis(),
+        orderBy: vi.fn().mockReturnThis(),
+        take: vi.fn().mockReturnThis(),
+        andWhere: vi.fn().mockReturnThis(),
+        getMany: vi.fn().mockResolvedValue(mockHistoricos),
+      };
+      mockHistoricoRepo.createQueryBuilder = vi.fn().mockReturnValue(qbMock);
 
       const res = await service.listarHistoricoRecente(25);
 
       expect(res).toEqual(mockHistoricos);
-      expect(mockHistoricoRepo.find).toHaveBeenCalledWith({
-        relations: { configuracao: true },
-        order: { createdAt: 'DESC' },
-        take: 25,
-      });
+      expect(qbMock.leftJoinAndSelect).toHaveBeenCalledWith('h.configuracao', 'c');
+      expect(qbMock.orderBy).toHaveBeenCalledWith('h.createdAt', 'DESC');
+      expect(qbMock.take).toHaveBeenCalledWith(25);
     });
   });
 
@@ -311,23 +347,49 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   });
 
   describe('criarOpcao', () => {
-    it('deve criar e persistir opcao vinculada a categoria pelo slug', async () => {
+    it('deve criar e persistir opcao vinculada a categoria pelo slug com AuditLog', async () => {
       mockCategoriaRepo.findOne.mockResolvedValue({ id: 'cat-uuid-1', slug: 'subsetor_corte' });
       mockOpcaoRepo.count.mockResolvedValue(2);
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
 
-      const res = await service.criarOpcao('subsetor_corte', {
-        valor: 'NOVA_MAQUINA',
-        label: 'Nova Máquina',
-      });
+      const res = await service.criarOpcao(
+        'subsetor_corte',
+        {
+          valor: 'NOVA_MAQUINA',
+          label: 'Nova Máquina',
+        },
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
+      );
 
       expect(mockOpcaoRepo.create).toHaveBeenCalledWith({
         categoriaId: 'cat-uuid-1',
+        plantaId: 'planta-1',
         valor: 'NOVA_MAQUINA',
         label: 'Nova Máquina',
         ordem: 3,
         ativo: true,
       });
       expect(res).toBeDefined();
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_CRIADA',
+          entidadeTipo: 'config_opcoes',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
     });
 
     it('deve lançar erro se a categoria não for encontrada', async () => {
@@ -340,16 +402,42 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
   });
 
   describe('atualizarOpcao', () => {
-    it('deve atualizar label e status ativo de uma opcao existente', async () => {
-      const mockOpcao = { id: 'op-1', label: 'Antigo', ativo: true, ordem: 1 };
+    it('deve atualizar label e status ativo de uma opcao existente com AuditLog', async () => {
+      const mockOpcao = { id: 'op-1', valor: 'ANTIGO', label: 'Antigo', ativo: true, ordem: 1 };
       mockOpcaoRepo.findOne.mockResolvedValue(mockOpcao);
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
 
-      const res = await service.atualizarOpcao('op-1', { label: 'Novo', ativo: false });
+      const res = await service.atualizarOpcao(
+        'op-1',
+        { label: 'Novo', ativo: false },
+        { usuarioId: 'usr-admin', plantaId: 'planta-1' },
+      );
 
       expect(mockOpcao.label).toBe('Novo');
       expect(mockOpcao.ativo).toBe(false);
       expect(mockOpcaoRepo.save).toHaveBeenCalledWith(mockOpcao);
       expect(res).toEqual(mockOpcao);
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_INATIVADA',
+          entidadeTipo: 'config_opcoes',
+          entidadeId: 'op-1',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
     });
 
     it('deve lançar erro se opcao nao for localizada', async () => {
@@ -358,6 +446,184 @@ describe('ConfiguracoesService - Governança e Resolução Dinâmica de Configur
       await expect(
         service.atualizarOpcao('op-inexistente', { ativo: true })
       ).rejects.toThrow("Opção com ID 'op-inexistente' não encontrada.");
+    });
+  });
+
+  describe('excluirOpcao', () => {
+    it('deve lançar 404 (CONFIG_OPCAO_NOT_FOUND) se a opção não existir', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue(null);
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            return null;
+          },
+        }),
+      );
+
+      await expect(service.excluirOpcao('op-inexistente'))
+        .rejects
+        .toThrow(new ConfigOpcaoError("Opção com ID 'op-inexistente' não encontrada.", 404, 'CONFIG_OPCAO_NOT_FOUND'));
+    });
+
+    it('deve bloquear exclusão (409 CONFIG_OPCAO_IN_USE) quando houver setores ativos vinculados', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue({
+        id: 'op-1',
+        valor: 'LECTRA',
+        label: 'Corte Lectra',
+        categoriaId: 'cat-1',
+        categoria: { slug: 'subsetor_corte' },
+      });
+      const mockSetorRepo = { count: vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(0) };
+      const mockPecaRepo = { find: vi.fn().mockResolvedValue([]) };
+      const mockTemplateRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockCatalogoRepo = { count: vi.fn().mockResolvedValue(0) };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === Setor) return mockSetorRepo;
+            if (entity === Peca) return mockPecaRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === CatalogoItemChecklist) return mockCatalogoRepo;
+            return null;
+          },
+        }),
+      );
+
+      await expect(service.excluirOpcao('op-1'))
+        .rejects
+        .toThrow(new ConfigOpcaoError(
+          'Existem 2 setores ativos usando esta opção. Inative-a ou altere os setores antes de excluir.',
+          409,
+          'CONFIG_OPCAO_IN_USE',
+        ));
+    });
+
+    it('deve desvincular peças de modelos inativos sem ordens ativas e limpar templates/itens inativos antes de excluir', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue({
+        id: 'op-2',
+        valor: 'TESTE_TMP',
+        label: 'Opção Temporária',
+        ordem: 9,
+        ativo: true,
+        categoriaId: 'cat-1',
+        categoria: { slug: 'subsetor_corte' },
+      });
+      mockOpcaoRepo.delete = vi.fn().mockResolvedValue({ affected: 1 });
+      const mockSetorRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockPecaRepo = {
+        find: vi.fn().mockResolvedValue([
+          { id: 'peca-inativa-1', modeloId: 'mod-inativo-1', modelo: { id: 'mod-inativo-1', ativo: false } },
+        ]),
+        update: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const mockOrdemRepo = { find: vi.fn().mockResolvedValue([]) };
+      const mockTemplateRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([{ id: 'tpl-inativo-1' }]),
+        delete: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const mockChecklistRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockCatalogoRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([{ id: 'cat-item-inativo-1' }]),
+        delete: vi.fn().mockResolvedValue({ affected: 1 }),
+      };
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === Setor) return mockSetorRepo;
+            if (entity === Peca) return mockPecaRepo;
+            if (entity === OrdemTeste) return mockOrdemRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === Checklist) return mockChecklistRepo;
+            if (entity === CatalogoItemChecklist) return mockCatalogoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
+
+      const res = await service.excluirOpcao('op-2', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
+
+      expect(res).toEqual({ id: 'op-2', valor: 'TESTE_TMP', label: 'Opção Temporária' });
+      expect(mockPecaRepo.update).toHaveBeenCalled();
+      expect(mockTemplateRepo.delete).toHaveBeenCalled();
+      expect(mockCatalogoRepo.delete).toHaveBeenCalled();
+      expect(mockOpcaoRepo.delete).toHaveBeenCalledWith({ id: 'op-2' });
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_EXCLUIDA',
+          dadosNovos: expect.objectContaining({
+            pecasDesvinculadas: 1,
+            templatesInativosRemovidos: 1,
+            itensCatalogoInativosRemovidos: 1,
+          }),
+        }),
+      );
+    });
+
+    it('deve excluir opção sem vínculos e gravar AuditLog CONFIG_OPCAO_EXCLUIDA', async () => {
+      mockOpcaoRepo.findOne.mockResolvedValue({
+        id: 'op-2',
+        valor: 'TESTE_TMP',
+        label: 'Opção Temporária',
+        ordem: 9,
+        ativo: true,
+        categoriaId: 'cat-1',
+        categoria: { slug: 'subsetor_corte' },
+      });
+      mockOpcaoRepo.delete = vi.fn().mockResolvedValue({ affected: 1 });
+      const mockSetorRepo = { count: vi.fn().mockResolvedValue(0) };
+      const mockPecaRepo = { find: vi.fn().mockResolvedValue([]) };
+      const mockTemplateRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([]),
+      };
+      const mockCatalogoRepo = {
+        count: vi.fn().mockResolvedValue(0),
+        find: vi.fn().mockResolvedValue([]),
+      };
+      const txAuditRepo = {
+        create: vi.fn((data: any) => data),
+        save: vi.fn((data: any) => Promise.resolve(data)),
+      };
+
+      (AppDataSource.transaction as any).mockImplementation(async (callback: any) =>
+        callback({
+          getRepository: (entity: any) => {
+            if (entity === ConfigOpcao) return mockOpcaoRepo;
+            if (entity === Setor) return mockSetorRepo;
+            if (entity === Peca) return mockPecaRepo;
+            if (entity === ChecklistTemplate) return mockTemplateRepo;
+            if (entity === CatalogoItemChecklist) return mockCatalogoRepo;
+            if (entity === AuditLog) return txAuditRepo;
+            return null;
+          },
+        }),
+      );
+
+      const res = await service.excluirOpcao('op-2', { usuarioId: 'usr-admin', plantaId: 'planta-1' });
+
+      expect(res).toEqual({ id: 'op-2', valor: 'TESTE_TMP', label: 'Opção Temporária' });
+      expect(mockOpcaoRepo.delete).toHaveBeenCalledWith({ id: 'op-2' });
+      expect(txAuditRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'CONFIG_OPCAO_EXCLUIDA',
+          entidadeTipo: 'config_opcoes',
+          entidadeId: 'op-2',
+          usuarioId: 'usr-admin',
+          plantaId: 'planta-1',
+        }),
+      );
     });
   });
 });

@@ -48,6 +48,7 @@ const defaultUser = { userId: 'operator', perfilId: 'profile', plantaId: 'plant'
 let permissions: string[] = [];
 let saved: any[] = [];
 let exists = true;
+let resourcePlantaId = 'plant';
 let failSave = false;
 let lastLookup: any = null;
 
@@ -126,6 +127,7 @@ describe('Inspeções - Contrato de Anexos, Autorização, Multipart e Limpeza',
     permissions = ['EDITAR_TELA_INSPECAO_QUALIDADE'];
     saved = [];
     exists = true;
+    resourcePlantaId = 'plant';
     failSave = false;
     lastLookup = null;
 
@@ -141,7 +143,7 @@ describe('Inspeções - Contrato de Anexos, Autorização, Multipart e Limpeza',
         return {
           findOne: async (options: any) => {
             lastLookup = options;
-            return exists ? { id: inspectionId } : null;
+            return exists ? { id: inspectionId, ordemTeste: { plantaId: resourcePlantaId } } : null;
           },
         } as any;
       }
@@ -192,14 +194,12 @@ describe('Inspeções - Contrato de Anexos, Autorização, Multipart e Limpeza',
     expect(res.status).toBe(403);
   });
 
-  it('retorna 404 para inspeção fora do escopo da planta sem gravar arquivo em disco', async () => {
-    exists = false;
+  it('retorna 403 FORBIDDEN_PLANT_SCOPE para inspeção fora do escopo da planta sem gravar arquivo em disco', async () => {
+    resourcePlantaId = 'other-plant';
     const res = await dispatchRouteRequest('POST');
-    expect(res.status).toBe(404);
-    expect(lastLookup.where).toEqual({
-      id: inspectionId,
-      ordemTeste: { plantaId: 'plant' },
-    });
+    expect(res.status).toBe(403);
+    expect(res.value.code).toBe('FORBIDDEN_PLANT_SCOPE');
+    expect(lastLookup.where).toEqual({ id: inspectionId });
     expect(await fs.readdir(tempUploadDir)).toEqual([]);
   });
 
@@ -243,12 +243,17 @@ describe('Inspeções - Contrato de Anexos, Autorização, Multipart e Limpeza',
     expect(listOther.value).toHaveLength(0);
   });
 
-  it('permite listagem sem planta quando possui ACESSAR_TODAS_PLANTAS', async () => {
-    permissions.push('ACESSAR_TODAS_PLANTAS');
-    const res = await dispatchRouteRequest('GET', {
-      currentUser: { ...defaultUser, plantaId: undefined },
+  it('bloqueia listagem sem planta mesmo para ADMIN_AUTOMACAO (403 FORBIDDEN_PLANT_SCOPE) e permite com plantaId da unidade', async () => {
+    const resSemPlanta = await dispatchRouteRequest('GET', {
+      currentUser: { ...defaultUser, perfilNome: 'ADMIN_AUTOMACAO', plantaId: undefined },
     });
-    expect(res.status).toBe(200);
+    expect(resSemPlanta.status).toBe(403);
+    expect(resSemPlanta.value.code).toBe('FORBIDDEN_PLANT_SCOPE');
+
+    const resComPlanta = await dispatchRouteRequest('GET', {
+      currentUser: { ...defaultUser, perfilNome: 'ADMIN_AUTOMACAO', plantaId: 'plant' },
+    });
+    expect(resComPlanta.status).toBe(200);
     expect(lastLookup.where).toEqual({ id: inspectionId });
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { validarPosicionamento } from '../useRouteBuilder'
-import { isContaAdminAutomacao, isPerfilSistema } from '../useAdminRbac'
+import { isPerfilSistema, isUsuarioAdminAutomacao } from '../useAdminRbac'
 
 describe('useRouteBuilder - validarPosicionamento', () => {
   it('bloqueia qualquer setor flutuante antes do Apoio', () => {
@@ -31,9 +31,9 @@ describe('useRouteBuilder - validarPosicionamento', () => {
 })
 
 describe('useAdminRbac - helpers de domínio', () => {
-  it('identifica contas ADMIN_AUTOMACAO e perfis protegidos do sistema', () => {
-    expect(isContaAdminAutomacao('hellen.magalhaes')).toBe(true)
-    expect(isContaAdminAutomacao('usuario.comum')).toBe(false)
+  it('identifica usuários ADMIN_AUTOMACAO pelo perfil do banco e perfis protegidos do sistema', () => {
+    expect(isUsuarioAdminAutomacao({ perfil: { id: 'p-1', nome: 'ADMIN_AUTOMACAO', descricao: null } })).toBe(true)
+    expect(isUsuarioAdminAutomacao({ perfil: { id: 'p-2', nome: 'OPERADOR', descricao: null } })).toBe(false)
     expect(isPerfilSistema('ADMIN_AUTOMACAO')).toBe(true)
     expect(isPerfilSistema('ADMIN')).toBe(true)
     expect(isPerfilSistema('OPERADOR')).toBe(false)

@@ -35,6 +35,22 @@ const authController = new AuthController();
  *       500:
  *         description: Erro interno do servidor
  */
+/**
+ * @swagger
+ * /api/auth/unidades:
+ *   get:
+ *     summary: Lista as unidades disponíveis para autenticação
+ *     description: Retorna as plantas ativas do ERP interseccionadas com o catálogo do DASS Identidades (mantendo SEST disponível via Portal Unix).
+ *     tags:
+ *       - auth
+ *     responses:
+ *       200:
+ *         description: Lista de unidades disponíveis para login
+ *       503:
+ *         description: Banco de dados indisponível
+ */
+router.get('/unidades', authController.unidades);
+
 router.post('/login', validateRequest({ body: loginBodySchema }), authController.login);
 
 router.get('/me', verificaToken, authController.me);
@@ -115,6 +131,7 @@ router.post('/logout', authController.logout);
  */
 router.post(
   '/validar-cracha',
+  verificaToken,
   validateRequest({ body: validarCrachaBodySchema }),
   authController.validarCracha,
 );

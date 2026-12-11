@@ -1,13 +1,17 @@
+import { invalidarCacheUsuarioAutenticacao } from '../middlewares/auth.middleware';
 import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { Setor } from '../entities/Setor';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { Planta } from '../entities/Planta';
-import { Usuario } from '../entities/Usuario';
 import { Perfil } from '../entities/Perfil';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { AuditLog } from '../entities/AuditLog';
-import { ehUsuarioAdminAutomacao, PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { PERFIL_ADMIN_AUTOMACAO } from '../config/rbac.constants';
+import { assertPlantaScopeMatch } from '../middlewares/planta-scope';
+import { AdminRbacService, type ListarUsuariosOptions } from './admin-rbac.service';
+import { ContextoAuditoria, registrarAuditoria } from './auditoria.service';
+import { cacheService } from './cache.service';
 
 export class AdminEstruturaError extends Error {
   constructor(
@@ -21,9 +25,13 @@ export class AdminEstruturaError extends Error {
 }
 
 export class AdminEstruturaService {
-  public async listarSetores(incluirInativos: boolean) {
+  public async listarSetores(incluirInativos: boolean, plantaId?: string | null) {
+    const where: Record<string, unknown> = {};
+    if (!incluirInativos) where.ativo = true;
+    if (plantaId) where.plantaId = plantaId;
+
     const setores = await AppDataSource.getRepository(Setor).find({
-      where: incluirInativos ? {} : { ativo: true },
+      where,
       order: { ordemFluxo: 'ASC' },
     });
 
@@ -37,6 +45,7 @@ export class AdminEstruturaService {
       const opcao = opcaoPorId.get(s.tipoOpcaoId);
       return {
         ...s,
+        slaPadraoMin: s.slaPadraoMin,
         tipoOpcaoValor: opcao?.valor ?? null,
         tipoOpcaoLabel: opcao?.label ?? null,
       };
@@ -45,39 +54,98 @@ export class AdminEstruturaService {
 
   public async atualizarSetor(
     id: string,
-    payload: { ativo?: boolean; nome?: string; ordemFluxo?: number; isCondicional?: boolean },
+    payload: {
+      ativo?: boolean;
+      nome?: string;
+      ordemFluxo?: number;
+      isCondicional?: boolean;
+      slaPadraoMin?: number;
+    },
+    scope?: { plantaId?: string | null; isAdminAutomacao?: boolean },
+    auditoria?: ContextoAuditoria,
   ) {
     const setorRepo = AppDataSource.getRepository(Setor);
     const setor = await setorRepo.findOne({ where: { id } });
     if (!setor) {
       throw new AdminEstruturaError(404, 'SETOR_NOT_FOUND', 'Setor não encontrado');
     }
+    if (scope) {
+      assertPlantaScopeMatch(scope.plantaId, setor.plantaId, Boolean(scope.isAdminAutomacao));
+    }
+
+    const dadosAnteriores = {
+      nome: setor.nome,
+      ativo: setor.ativo,
+      ordemFluxo: setor.ordemFluxo,
+      isCondicional: setor.isCondicional,
+      slaPadraoMin: setor.slaPadraoMin,
+    };
 
     if (payload.ativo !== undefined) setor.ativo = Boolean(payload.ativo);
     if (payload.nome !== undefined) setor.nome = String(payload.nome).trim();
     if (payload.ordemFluxo !== undefined) setor.ordemFluxo = Number(payload.ordemFluxo);
     if (payload.isCondicional !== undefined) setor.isCondicional = Boolean(payload.isCondicional);
+    if (payload.slaPadraoMin !== undefined) setor.slaPadraoMin = Number(payload.slaPadraoMin);
 
-    return setorRepo.save(setor);
+    const dadosNovos = {
+      nome: setor.nome,
+      ativo: setor.ativo,
+      ordemFluxo: setor.ordemFluxo,
+      isCondicional: setor.isCondicional,
+      slaPadraoMin: setor.slaPadraoMin,
+    };
+
+    const atualizado = await AppDataSource.transaction(async (manager) => {
+      const salvo = await manager.getRepository(Setor).save(setor);
+      if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria?.usuarioId ?? null,
+          plantaId: salvo.plantaId,
+          ipAddress: auditoria?.ipAddress ?? null,
+          acao: 'SETOR_ATUALIZADO',
+          entidadeTipo: 'setores',
+          entidadeId: salvo.id,
+          dadosAnteriores,
+          dadosNovos: {
+            ...dadosNovos,
+            descricao: `Setor "${salvo.nome}" atualizado (SLA padrão: ${salvo.slaPadraoMin} min, ativo: ${salvo.ativo ? 'sim' : 'não'}).`,
+          },
+        });
+      }
+      return salvo;
+    });
+
+    await cacheService.delByPattern(`rota:*:${atualizado.plantaId}*`);
+    return atualizado;
   }
 
-  public async listarConfigOpcoes(categoria?: string): Promise<ConfigOpcao[]> {
+  public async listarConfigOpcoes(categoria?: string, plantaId?: string | null): Promise<ConfigOpcao[]> {
     const configOpcaoRepo = AppDataSource.getRepository(ConfigOpcao);
     if (categoria) {
-      return configOpcaoRepo
+      const qb = configOpcaoRepo
         .createQueryBuilder('co')
-        .leftJoin('co.categoria', 'cat')
-        .where('cat.valor = :categoria', { categoria })
-        .andWhere('co.ativo = true')
-        .orderBy('co.ordem', 'ASC')
-        .getMany();
+        .innerJoin('co.categoria', 'cat')
+        .where('cat.slug = :categoria', { categoria })
+        .andWhere('cat.ativo = true')
+        .andWhere('co.ativo = true');
+      if (plantaId) {
+        qb.andWhere('co.plantaId = :plantaId', { plantaId });
+      }
+      return qb.orderBy('co.ordem', 'ASC').getMany();
     }
-    return configOpcaoRepo.find({ where: { ativo: true }, order: { ordem: 'ASC' } });
+    return configOpcaoRepo.find({
+      where: plantaId ? { ativo: true, plantaId } : { ativo: true },
+      order: { ordem: 'ASC' },
+    });
   }
 
-  public async listarPlantas(incluirInativas: boolean): Promise<Planta[]> {
+  public async listarPlantas(incluirInativas: boolean, plantaId?: string | null): Promise<Planta[]> {
+    const where: Record<string, unknown> = {};
+    if (!incluirInativas) where.ativo = true;
+    if (plantaId) where.id = plantaId;
+
     return AppDataSource.getRepository(Planta).find({
-      where: incluirInativas ? {} : { ativo: true },
+      where,
       order: { nome: 'ASC' },
     });
   }
@@ -85,12 +153,25 @@ export class AdminEstruturaService {
   public async atualizarPlanta(
     id: string,
     payload: { ativo?: boolean; nome?: string; endereco?: string; cidade?: string; estado?: string },
+    scope?: { plantaId?: string | null; isAdminAutomacao?: boolean },
+    auditoria?: ContextoAuditoria,
   ) {
     const plantaRepo = AppDataSource.getRepository(Planta);
     const planta = await plantaRepo.findOne({ where: { id } });
     if (!planta) {
       throw new AdminEstruturaError(404, 'PLANTA_NOT_FOUND', 'Planta não encontrada');
     }
+    if (scope && !scope.isAdminAutomacao) {
+      assertPlantaScopeMatch(scope.plantaId, planta.id);
+    }
+
+    const dadosAnteriores = {
+      nome: planta.nome,
+      ativo: planta.ativo,
+      endereco: planta.endereco,
+      cidade: planta.cidade,
+      estado: planta.estado,
+    };
 
     if (payload.ativo !== undefined) planta.ativo = Boolean(payload.ativo);
     if (payload.nome !== undefined) planta.nome = String(payload.nome).trim();
@@ -98,43 +179,42 @@ export class AdminEstruturaService {
     if (payload.cidade !== undefined) planta.cidade = String(payload.cidade).trim();
     if (payload.estado !== undefined) planta.estado = String(payload.estado).trim();
 
-    return plantaRepo.save(planta);
+    const dadosNovos = {
+      nome: planta.nome,
+      ativo: planta.ativo,
+      endereco: planta.endereco,
+      cidade: planta.cidade,
+      estado: planta.estado,
+    };
+
+    return AppDataSource.transaction(async (manager) => {
+      const salva = await manager.getRepository(Planta).save(planta);
+      if (JSON.stringify(dadosAnteriores) !== JSON.stringify(dadosNovos)) {
+        await registrarAuditoria(manager, {
+          usuarioId: auditoria?.usuarioId ?? null,
+          plantaId: salva.id,
+          ipAddress: auditoria?.ipAddress ?? null,
+          acao: 'PLANTA_ATUALIZADA',
+          entidadeTipo: 'plantas',
+          entidadeId: salva.id,
+          dadosAnteriores,
+          dadosNovos: {
+            ...dadosNovos,
+            descricao: `Planta "${salva.nome}" atualizada (ativa: ${salva.ativo ? 'sim' : 'não'}).`,
+          },
+        });
+      }
+      await invalidarCacheUsuarioAutenticacao();
+      return salva;
+    });
   }
 
-  public async listarUsuarios(automationActor: boolean) {
-    const users = await AppDataSource.getRepository(Usuario).find({
-      relations: { perfil: true, setor: true, planta: true },
-      order: { nomeCompleto: 'ASC' },
-    });
-
-    const visibleUsers = automationActor
-      ? users
-      : users.filter((user) => user.perfil?.nome !== PERFIL_ADMIN_AUTOMACAO && !ehUsuarioAdminAutomacao(user.usuario));
-
-    return visibleUsers.map((user) => ({
-      id: user.id,
-      nomeCompleto: user.nomeCompleto,
-      usuario: user.usuario,
-      cargo: user.cargo,
-      email: user.email,
-      ativo: user.ativo,
-      ultimoAcesso: user.ultimoAcesso,
-      perfilId: user.perfilId,
-      perfil: user.perfil
-        ? {
-            id: user.perfil.id,
-            nome: user.perfil.nome,
-            descricao: user.perfil.descricao,
-          }
-        : null,
-      setorId: user.setorId,
-      setor: user.setor ? { id: user.setor.id, nome: user.setor.nome } : null,
-      plantaId: user.plantaId,
-      planta: user.planta ? { id: user.planta.id, nome: user.planta.nome } : null,
-      podeInterromperSla:
-        user.podeInterromperSla ||
-        (user.perfil?.nome === PERFIL_ADMIN_AUTOMACAO && ehUsuarioAdminAutomacao(user.usuario)),
-    }));
+  public async listarUsuarios(
+    automationActor: boolean,
+    plantaId?: string | null,
+    options?: ListarUsuariosOptions,
+  ) {
+    return AdminRbacService.listarUsuarios(automationActor, plantaId, options);
   }
 
   public async listarPermissoesDoPerfil(perfilId: string, automationActor: boolean) {
@@ -155,11 +235,20 @@ export class AdminEstruturaService {
     });
   }
 
-  public async listarAuditoriaRbac(offset: number, limit: number) {
-    const [rows, total] = await AppDataSource.getRepository(AuditLog)
+  public async listarAuditoriaRbac(offset: number, limit: number, plantaId?: string | null) {
+    const qb = AppDataSource.getRepository(AuditLog)
       .createQueryBuilder('audit')
       .leftJoinAndSelect('audit.usuario', 'usuario')
-      .where('left(audit.acao, 5) = :prefix', { prefix: 'RBAC_' })
+      .where('left(audit.acao, 5) = :prefix', { prefix: 'RBAC_' });
+
+    if (plantaId) {
+      qb.andWhere(
+        "(audit.plantaId = :plantaId OR (audit.plantaId IS NULL AND audit.entidadeTipo IN ('perfis', 'perfil_permissoes')))",
+        { plantaId },
+      );
+    }
+
+    const [rows, total] = await qb
       .orderBy('audit.createdAt', 'DESC')
       .addOrderBy('audit.id', 'DESC')
       .skip(offset)

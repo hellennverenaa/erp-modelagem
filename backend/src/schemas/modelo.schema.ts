@@ -1,11 +1,16 @@
 import { z } from 'zod';
 
+export const CODIGO_PRODUTO_REGEX = /^[A-Za-z0-9._/-]+$/;
+
 export const codigoProdutoSchema = z
   .string()
   .trim()
   .min(1, 'Código do produto é obrigatório.')
   .max(50, 'Código do produto deve ter no máximo 50 caracteres.')
-  .regex(/^[0-9]+$/, 'Código do produto deve conter somente números.');
+  .regex(
+    CODIGO_PRODUTO_REGEX,
+    'Código do produto deve conter apenas caracteres alfanuméricos (e . _ / -).',
+  );
 
 export const modeloIdentificacaoSchema = z
   .object({

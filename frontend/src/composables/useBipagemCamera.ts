@@ -1,5 +1,5 @@
+import { devWarn } from '../utils/devLog'
 import { nextTick, onUnmounted, ref } from 'vue'
-import { Html5Qrcode } from 'html5-qrcode'
 
 export function useBipagemCamera(params: {
   readerElementId?: string
@@ -9,7 +9,7 @@ export function useBipagemCamera(params: {
   const showCameraModal = ref(false)
   const cameraError = ref('')
   const isCameraActive = ref(false)
-  let html5QrcodeScanner: Html5Qrcode | null = null
+  let html5QrcodeScanner: import('html5-qrcode').Html5Qrcode | null = null
 
   async function fecharCameraModal() {
     if (html5QrcodeScanner && isCameraActive.value) {
@@ -17,7 +17,7 @@ export function useBipagemCamera(params: {
         await html5QrcodeScanner.stop()
         html5QrcodeScanner.clear()
       } catch (err) {
-        console.warn('Erro ao encerrar câmera:', err)
+        devWarn('Erro ao encerrar câmera:', err)
       }
     }
     html5QrcodeScanner = null
@@ -34,6 +34,7 @@ export function useBipagemCamera(params: {
     await nextTick()
 
     try {
+      const { Html5Qrcode } = await import('html5-qrcode')
       html5QrcodeScanner = new Html5Qrcode(readerId)
       isCameraActive.value = true
 

@@ -1,8 +1,10 @@
-import { Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
 import { transicoesFluxoController } from '../controllers/transicoes-fluxo.controller';
 import { exigirAlgumaPermissao, exigirAlgumaPermissaoOuAdminAutomacao, exigirAdminAutomacao, exigirPermissao } from '../middlewares/rbac.middleware';
+import { uploadCsv } from '../middlewares/upload.middleware';
 import { validateRequest } from '../middlewares/validateRequest';
+import { idempotencyMiddleware } from '../middlewares/idempotency.middleware';
 import {
   adminIdParamSchema,
   adminPerfilIdParamSchema,
@@ -14,11 +16,14 @@ import {
   createModeloBodySchema,
   createModeloRascunhoBodySchema,
   createPerfilBodySchema,
+  createUsuarioBodySchema,
+  criarTransicaoBodySchema,
   listarPlantasQuerySchema,
   listarSetoresQuerySchema,
   patchPlantaBodySchema,
   patchSetorBodySchema,
   updateMarcaBodySchema,
+  updateModeloBodySchema,
   updatePerfilBodySchema,
   updatePermissoesBodySchema,
   updatePrevisaoCorteBodySchema,
@@ -28,6 +33,24 @@ import {
 
 const router = Router();
 const adminController = new AdminController();
+
+function handleCsvUpload(optionalMultipart: boolean) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (optionalMultipart && !req.is('multipart/form-data')) {
+      next();
+      return;
+    }
+
+    uploadCsv.single('arquivo')(req, res, (err: unknown) => {
+      if (err) {
+        const message = err instanceof Error ? err.message : 'Falha ao processar upload do arquivo CSV.';
+        res.status(400).json({ error: message, code: 'CSV_UPLOAD_ERROR' });
+        return;
+      }
+      next();
+    });
+  };
+}
 
 /**
  * @swagger
@@ -56,6 +79,29 @@ const adminController = new AdminController();
  *         description: Erro interno do servidor
  */
 router.get('/usuarios', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']), adminController.getUsuarios);
+
+/**
+ * @swagger
+ * /api/admin/usuarios:
+ *   post:
+ *     summary: Pré-cadastra um colaborador no sistema antes do primeiro login (Admin)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       201: { description: Colaborador pré-cadastrado com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403: { description: Acesso negado }
+ *       409: { description: Login corporativo já cadastrado }
+ */
+router.post(
+  '/usuarios',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  idempotencyMiddleware(),
+  validateRequest({ body: createUsuarioBodySchema }),
+  adminController.createUsuario,
+);
 
 /**
  * @swagger
@@ -138,6 +184,34 @@ router.patch(
 
 /**
  * @swagger
+ * /api/admin/perfis/{id}:
+ *   delete:
+ *     summary: Exclui um perfil customizado sem colaboradores vinculados
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Perfil excluído }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403: { description: Acesso restrito a administradores }
+ *       404: { description: Perfil não encontrado }
+ *       409: { description: Perfil protegido ou possui usuários vinculados }
+ */
+router.delete(
+  '/perfis/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_RBAC']),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.deletePerfil,
+);
+
+/**
+ * @swagger
  * /api/admin/setores:
  *   get:
  *     summary: Lista todos os setores do sistema
@@ -161,7 +235,7 @@ router.patch(
 router.get(
   '/setores',
   exigirAlgumaPermissaoOuAdminAutomacao([
-    'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+    'TELA_BIPAGEM', 'TELA_INSPECAO_QUALIDADE', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES', 'TELA_CONFIGURACOES',
   ]),
   validateRequest({ query: listarSetoresQuerySchema }),
   adminController.getSetores,
@@ -225,7 +299,7 @@ router.patch(
 router.get(
   '/config-opcoes',
   exigirAlgumaPermissao([
-    'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM',
+    'TELA_GESTAO_ORDENS', 'TELA_CONSTRUTOR_ROTA', 'TELA_NOVA_ORDEM_TESTE', 'TELA_BIPAGEM', 'TELA_CATALOGO_MODELOS',
   ]),
   validateRequest({ query: configOpcoesQuerySchema }),
   adminController.getConfigOpcoes,
@@ -274,7 +348,7 @@ router.get('/modelos', exigirAlgumaPermissao([
  */
 router.get(
   '/plantas',
-  exigirAlgumaPermissao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']),
+  exigirAlgumaPermissaoOuAdminAutomacao(['TELA_GESTAO_ORDENS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONSTRUTOR_ROTA', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC', 'TELA_CONFIGURACOES']),
   validateRequest({ query: listarPlantasQuerySchema }),
   adminController.getPlantas,
 );
@@ -306,9 +380,7 @@ router.get(
  */
 router.patch(
   '/plantas/:id',
-  exigirAlgumaPermissaoOuAdminAutomacao([
-    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
-  ]),
+  exigirAdminAutomacao,
   validateRequest({ params: adminIdParamSchema, body: patchPlantaBodySchema }),
   adminController.patchPlanta,
 );
@@ -323,6 +395,63 @@ router.patch(
 router.get('/transicoes-fluxo', exigirAlgumaPermissaoOuAdminAutomacao([
   'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES', 'TELA_TORRE_CONTROLE',
 ]), transicoesFluxoController.listarTodasTransicoes);
+
+/**
+ * @swagger
+ * /api/admin/transicoes-fluxo:
+ *   post:
+ *     summary: Cria uma nova regra de transição de fluxo da esteira
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/AdminCriarTransicaoInput'
+ *     responses:
+ *       201: { description: Regra da esteira criada com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       409: { description: Regra duplicada }
+ */
+router.post(
+  '/transicoes-fluxo',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ body: criarTransicaoBodySchema }),
+  transicoesFluxoController.criarTransicao,
+);
+
+/**
+ * @swagger
+ * /api/admin/transicoes-fluxo/{id}:
+ *   delete:
+ *     summary: Exclui uma regra de transição de fluxo da esteira
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Regra da esteira excluída com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Transição de fluxo não encontrada }
+ */
+router.delete(
+  '/transicoes-fluxo/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'TELA_GESTAO_RBAC', 'ADMINISTRAR_CONFIGURACOES',
+  ]),
+  validateRequest({ params: adminIdParamSchema }),
+  transicoesFluxoController.excluirTransicao,
+);
 
 /**
  * @swagger
@@ -372,14 +501,14 @@ router.patch(
  *       401:
  *         description: Não autorizado
  */
-router.get('/marcas', exigirAlgumaPermissao(['TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE']), adminController.getMarcas);
+router.get('/marcas', exigirAlgumaPermissaoOuAdminAutomacao(['TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC']), adminController.getMarcas);
 
 /**
  * Operações administrativas do catálogo de marcas. Escritas exigem permissão
  * de edição do catálogo ou do fluxo de nova ordem; referências históricas ficam preservadas.
  */
-router.get('/marcas/gerenciamento', exigirAlgumaPermissao([
-  'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE',
+router.get('/marcas/gerenciamento', exigirAlgumaPermissaoOuAdminAutomacao([
+  'TELA_CATALOGO_MODELOS', 'TELA_NOVA_ORDEM_TESTE', 'TELA_CONFIGURACOES', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
 ]), adminController.getTodasMarcas);
 
 /**
@@ -404,8 +533,8 @@ router.get('/marcas/gerenciamento', exigirAlgumaPermissao([
  */
 router.post(
   '/marcas',
-  exigirAlgumaPermissao([
-    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
   ]),
   validateRequest({ body: createMarcaBodySchema }),
   adminController.createMarca,
@@ -439,11 +568,40 @@ router.post(
  */
 router.patch(
   '/marcas/:id',
-  exigirAlgumaPermissao([
-    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
   ]),
   validateRequest({ params: adminIdParamSchema, body: updateMarcaBodySchema }),
   adminController.updateMarca,
+);
+
+/**
+ * @swagger
+ * /api/admin/marcas/{id}:
+ *   delete:
+ *     summary: Exclui uma marca não vinculada a modelos ou templates
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: Marca excluída com sucesso }
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       404: { description: Marca não encontrada }
+ *       409: { description: Marca em uso por modelos ou templates }
+ */
+router.delete(
+  '/marcas/:id',
+  exigirAlgumaPermissaoOuAdminAutomacao([
+    'EDITAR_TELA_CATALOGO_MODELOS', 'EDITAR_TELA_NOVA_ORDEM_TESTE', 'ADMINISTRAR_CONFIGURACOES', 'TELA_GESTAO_RBAC',
+  ]),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.deleteMarca,
 );
 
 /**
@@ -525,6 +683,118 @@ router.patch(
 
 /**
  * @swagger
+ * /api/admin/modelos/importar-ficha-tecnica/preview:
+ *   post:
+ *     summary: Gera prévia estruturada da Ficha Técnica bruta (CTORE002 CSV) sem gravar
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [arquivo]
+ *             properties:
+ *               arquivo:
+ *                 type: string
+ *                 format: binary
+ *               plantaId:
+ *                 type: string
+ *                 format: uuid
+ *               marcaId:
+ *                 type: string
+ *                 format: uuid
+ *               incluirPreFabricado:
+ *                 type: boolean
+ *               incluirVulcanizado:
+ *                 type: boolean
+ *               pecasOverrides:
+ *                 type: string
+ *                 description: JSON mapa { catalogoPecaId|numero -> setorCorteOpcaoId }
+ *               slasPorSetor:
+ *                 type: string
+ *                 description: JSON mapa { setorId -> slaAlvoMin }
+ *     responses:
+ *       200:
+ *         description: Prévia gerada com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/FichaTecnicaPreviewResponse'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403:
+ *         description: Acesso negado (permissão ADMINISTRAR_MODELOS necessária)
+ */
+router.post(
+  '/modelos/importar-ficha-tecnica/preview',
+  exigirAlgumaPermissaoOuAdminAutomacao(['ADMINISTRAR_MODELOS']),
+  handleCsvUpload(false),
+  (req, res) => adminController.previewImportarFichaTecnica(req, res),
+);
+
+/**
+ * @swagger
+ * /api/admin/modelos/importar-ficha-tecnica:
+ *   post:
+ *     summary: Importa Ficha Técnica do ERP (CSV bruto CTORE002 ou JSON confirmado da prévia)
+ *     tags: [Admin]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [arquivo]
+ *             properties:
+ *               arquivo:
+ *                 type: string
+ *                 format: binary
+ *               plantaId:
+ *                 type: string
+ *                 format: uuid
+ *               marcaId:
+ *                 type: string
+ *                 format: uuid
+ *               incluirPreFabricado:
+ *                 type: boolean
+ *               incluirVulcanizado:
+ *                 type: boolean
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/FichaTecnicaImportJsonInput'
+ *     responses:
+ *       201:
+ *         description: Modelo importado/criado com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/FichaTecnicaImportResponse'
+ *       200:
+ *         description: Modelo atualizado com sucesso
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/FichaTecnicaImportResponse'
+ *       400:
+ *         $ref: '#/components/responses/ValidationError'
+ *       403:
+ *         description: Acesso negado (permissão ADMINISTRAR_MODELOS ou escopo de planta inválido)
+ */
+router.post(
+  '/modelos/importar-ficha-tecnica',
+  exigirAlgumaPermissaoOuAdminAutomacao(['ADMINISTRAR_MODELOS']),
+  idempotencyMiddleware(),
+  handleCsvUpload(true),
+  (req, res) => adminController.importarFichaTecnica(req, res),
+);
+
+/**
+ * @swagger
  * /api/admin/modelos/{id}:
  *   get:
  *     summary: Obtém detalhes de um modelo pelo identificador
@@ -549,6 +819,20 @@ router.get(
   ]),
   validateRequest({ params: adminIdParamSchema }),
   adminController.getModeloPorId,
+);
+
+router.put(
+  '/modelos/:id',
+  exigirAlgumaPermissao(['EDITAR_TELA_CATALOGO_MODELOS']),
+  validateRequest({ params: adminIdParamSchema, body: updateModeloBodySchema }),
+  adminController.updateModelo,
+);
+
+router.delete(
+  '/modelos/:id',
+  exigirAlgumaPermissao(['EDITAR_TELA_CATALOGO_MODELOS']),
+  validateRequest({ params: adminIdParamSchema }),
+  adminController.inativarModelo,
 );
 
 /**

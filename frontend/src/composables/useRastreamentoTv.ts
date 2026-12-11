@@ -1,11 +1,12 @@
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { devError, devWarn } from '../utils/devLog'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { io, Socket } from 'socket.io-client'
-import { gsap } from 'gsap'
 import api, {
   expireAuthSession,
   getApiOrigin,
   getApiSocketPath,
+  getSelectedPlantaId,
   isAuthSessionRejected,
   refreshAccessToken,
 } from '../api/axios'
@@ -78,8 +79,38 @@ export interface OrdemOP {
   historico: RastreamentoItem[]
   nodesCx: NodeTrackItem[]
   nodesLp: NodeTrackItem[]
-  svgPathCx: string
-  svgPathLp: string
+}
+
+export const MAX_VISIBLE_TRACK_STEPS = 4
+export const TV_ROTATION_INTERVAL_MS = 15000
+
+export function isNodeCompleted(node: NodeTrackItem): boolean {
+  return node.status === 'CONCLUIDO' || Boolean(node.dataSaida)
+}
+
+export function partitionTrackNodes(
+  nodes: NodeTrackItem[],
+  maxVisible = MAX_VISIBLE_TRACK_STEPS
+): { hiddenCompletedNodes: NodeTrackItem[]; visibleNodes: NodeTrackItem[] } {
+  if (nodes.length <= maxVisible) {
+    return { hiddenCompletedNodes: [], visibleNodes: nodes }
+  }
+
+  const excess = nodes.length - maxVisible
+  const hiddenCompletedNodes: NodeTrackItem[] = []
+
+  for (let i = 0; i < excess; i++) {
+    const node = nodes[i]
+    if (!isNodeCompleted(node)) {
+      break
+    }
+    hiddenCompletedNodes.push(node)
+  }
+
+  return {
+    hiddenCompletedNodes,
+    visibleNodes: nodes.slice(hiddenCompletedNodes.length),
+  }
 }
 
 export interface AuditNodeSelection {
@@ -154,6 +185,69 @@ export function formatEstacao(nome: string | null | undefined): string {
   return nome
 }
 
+export interface IndustrialOrdemStatusMeta {
+  label: string
+  plateClass: string
+  indicatorClass: string
+}
+
+const INDUSTRIAL_STATUS_LABELS: Record<string, { label: string; tone: 'warning' | 'active' | 'success' | 'danger' }> = {
+  AGUARDANDO_MODELAGEM: { label: 'Aguardando Modelagem', tone: 'warning' },
+  AGUARDANDO_MATERIAL: { label: 'Aguardando Material', tone: 'warning' },
+  AGUARDANDO_VALIDACAO: { label: 'Aguardando Validação', tone: 'warning' },
+  AGUARDANDO_RESULTADO_FINAL: { label: 'Aguardando Avaliação', tone: 'active' },
+  EM_RETRABALHO: { label: 'Em Retrabalho', tone: 'warning' },
+  CONFERENCIA_INICIAL: { label: 'Conferência Inicial', tone: 'active' },
+  EM_ANDAMENTO: { label: 'Em Andamento', tone: 'active' },
+  EM_CORTE: { label: 'Em Corte', tone: 'active' },
+  INSPECAO_QUALIDADE: { label: 'Inspeção Qualidade', tone: 'active' },
+  SERIGRAFIA: { label: 'Serigrafia', tone: 'active' },
+  APOIO: { label: 'Apoio', tone: 'active' },
+  BORDADO: { label: 'Bordado', tone: 'active' },
+  COSTURA_PROGRAMADA: { label: 'Costura Programada', tone: 'active' },
+  COSTURA: { label: 'Costura', tone: 'active' },
+  PRE_FABRICADO: { label: 'Pré-fabricado', tone: 'active' },
+  MONTAGEM: { label: 'Montagem', tone: 'active' },
+  VULCANIZADO: { label: 'Vulcanizado', tone: 'active' },
+  LABORATORIO: { label: 'Laboratório', tone: 'active' },
+  APROVADO: { label: 'Aprovado', tone: 'success' },
+  LIBERADO_PRODUCAO: { label: 'Liberado Produção', tone: 'success' },
+  CONCLUIDO: { label: 'Concluído', tone: 'success' },
+  REPROVADO: { label: 'Reprovado', tone: 'danger' },
+  CANCELADO: { label: 'Cancelado', tone: 'danger' },
+  BLOQUEADO: { label: 'Bloqueado', tone: 'danger' },
+}
+
+const INDUSTRIAL_TONE_STYLES: Record<
+  'warning' | 'active' | 'success' | 'danger' | 'neutral',
+  { plateClass: string; indicatorClass: string }
+> = {
+  warning: { plateClass: 'border-slate-300 bg-slate-50 text-slate-800', indicatorClass: 'bg-amber-600' },
+  active: { plateClass: 'border-slate-300 bg-slate-50 text-slate-800', indicatorClass: 'bg-brand-primary' },
+  success: { plateClass: 'border-slate-300 bg-slate-50 text-slate-800', indicatorClass: 'bg-emerald-600' },
+  danger: { plateClass: 'border-red-300 bg-red-50/50 text-red-900', indicatorClass: 'bg-red-600' },
+  neutral: { plateClass: 'border-slate-300 bg-slate-50 text-slate-700', indicatorClass: 'bg-slate-400' },
+}
+
+export function getIndustrialOrdemStatusMeta(status: string): IndustrialOrdemStatusMeta {
+  const key = (status || '').trim().toUpperCase()
+  const mapped = INDUSTRIAL_STATUS_LABELS[key]
+  const tone = mapped?.tone ?? 'neutral'
+  return {
+    label: mapped?.label ?? (status || '—'),
+    ...INDUSTRIAL_TONE_STYLES[tone],
+  }
+}
+
+function normalizeFilterText(value: string | null | undefined): string {
+  if (!value) return ''
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
 export function useRastreamentoTv() {
   const route = useRoute()
   const router = useRouter()
@@ -166,27 +260,26 @@ export function useRastreamentoTv() {
   const now = ref(new Date())
 
   const selectedAuditNode = ref<AuditNodeSelection | null>(null)
+  const expandedTracks = ref<Record<string, boolean>>({})
+  const tvCurrentIndex = ref(0)
+  const tvAutoRotatePaused = ref(false)
+  const searchQuery = ref('')
+  const selectedFilterOrdemId = ref('')
 
   let socket: Socket | null = null
   let timerInterval: ReturnType<typeof setInterval> | null = null
+  let tvRotationInterval: ReturnType<typeof setInterval> | null = null
   let socketRefreshTimer: ReturnType<typeof setTimeout> | null = null
   let wsDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let fetchAbortController: AbortController | null = null
   let socketRefreshInProgress = false
 
-  const nodeRefs = ref<Record<string, HTMLElement>>({})
-  const svgLineRefs = ref<Record<string, SVGPathElement>>({})
-
-  function setNodeRef(el: any, key: string) {
-    if (el) {
-      nodeRefs.value[key] = el as HTMLElement
-    }
+  function isTrackExpanded(trackKey: string): boolean {
+    return Boolean(expandedTracks.value[trackKey])
   }
 
-  function setSvgLineRef(el: any, key: string) {
-    if (el) {
-      svgLineRefs.value[key] = el as SVGPathElement
-    }
+  function toggleTrackExpanded(trackKey: string): void {
+    expandedTracks.value[trackKey] = !expandedTracks.value[trackKey]
   }
 
   function openAuditDrawer(node: NodeTrackItem, opCodigo: string, modeloNome: string) {
@@ -207,6 +300,59 @@ export function useRastreamentoTv() {
       }
     })
   })
+
+  const hasActiveFilter = computed(() =>
+    Boolean(searchQuery.value.trim() || selectedFilterOrdemId.value)
+  )
+
+  const filteredOrdens = computed(() => {
+    let list = sortedOrdens.value
+
+    if (selectedFilterOrdemId.value) {
+      list = list.filter((o) => o.id === selectedFilterOrdemId.value)
+    }
+
+    const query = normalizeFilterText(searchQuery.value)
+    if (query) {
+      list = list.filter((o) => {
+        const campos = [
+          o.modelo?.nome,
+          o.codigoBarras,
+          o.modelo?.referencia,
+          o.modelo?.codigoProduto,
+        ]
+        return campos.some((campo) => normalizeFilterText(campo).includes(query))
+      })
+    }
+
+    return list
+  })
+
+  const activeTvOrdem = computed(
+    () => filteredOrdens.value[tvCurrentIndex.value] ?? filteredOrdens.value[0] ?? null
+  )
+
+  function nextTvOrdem() {
+    const total = filteredOrdens.value.length
+    if (total <= 1) return
+    tvCurrentIndex.value = (tvCurrentIndex.value + 1) % total
+  }
+
+  function prevTvOrdem() {
+    const total = filteredOrdens.value.length
+    if (total <= 1) return
+    tvCurrentIndex.value = (tvCurrentIndex.value - 1 + total) % total
+  }
+
+  function toggleTvAutoRotate() {
+    tvAutoRotatePaused.value = !tvAutoRotatePaused.value
+  }
+
+  function clearFilters() {
+    searchQuery.value = ''
+    selectedFilterOrdemId.value = ''
+    tvCurrentIndex.value = 0
+  }
 
   function getElapsedTimeInfo(node: NodeTrackItem) {
     if (!node.dataEntrada) return { text: 'Aguardando entrada', isOverdue: false, totalMins: 0 }
@@ -235,91 +381,6 @@ export function useRastreamentoTv() {
       wsDebounceTimer = null
       void fetchOrdensEPosicoes()
     }, 350)
-  }
-
-  function calculateTrackPath(nodes: NodeTrackItem[]): string {
-    if (nodes.length < 2) return ''
-    const segments: Array<{ x1: number; y1: number; x2: number; y2: number }> = []
-
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const nodeA = nodes[i]
-      const nodeB = nodes[i + 1]
-      const elA = nodeRefs.value[nodeA.key]
-      const elB = nodeRefs.value[nodeB.key]
-
-      if (elA && elB && elA.offsetParent) {
-        const containerRect = (elA.offsetParent as HTMLElement).getBoundingClientRect()
-        const rectA = elA.getBoundingClientRect()
-        const rectB = elB.getBoundingClientRect()
-
-        const x1 = rectA.right - containerRect.left
-        const y1 = rectA.top - containerRect.top + rectA.height / 2
-        const x2 = rectB.left - containerRect.left
-        const y2 = rectB.top - containerRect.top + rectB.height / 2
-
-        segments.push({ x1, y1, x2, y2 })
-      }
-    }
-
-    if (segments.length === 0) return ''
-
-    let path = `M ${segments[0].x1} ${segments[0].y1}`
-    for (const seg of segments) {
-      const dx = Math.abs(seg.x2 - seg.x1)
-      const cx1 = seg.x1 + Math.max(dx * 0.4, 20)
-      const cy1 = seg.y1
-      const cx2 = seg.x2 - Math.max(dx * 0.4, 20)
-      const cy2 = seg.y2
-
-      path += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${seg.x2} ${seg.y2}`
-    }
-    return path
-  }
-
-  function animateSvgPathsAndCards() {
-    Object.values(svgLineRefs.value).forEach((lineEl) => {
-      if (!lineEl) return
-      try {
-        const length = lineEl.getTotalLength()
-        if (length <= 0) return
-        gsap.killTweensOf(lineEl)
-        gsap.set(lineEl, { strokeDasharray: length, strokeDashoffset: length })
-        gsap.to(lineEl, {
-          strokeDashoffset: 0,
-          duration: 1.4,
-          ease: 'cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-        })
-      } catch {
-        // Fallback silencioso
-      }
-    })
-
-    gsap.fromTo(
-      '.dynamic-node-card',
-      { scale: 0.85, opacity: 0 },
-      {
-        scale: 1,
-        opacity: 1,
-        duration: 0.6,
-        stagger: 0.06,
-        ease: 'cubic-bezier(0.175, 0.885, 0.32, 1.275)',
-      }
-    )
-  }
-
-  const updateConnectorLines = () => {
-    nextTick(() => {
-      requestAnimationFrame(() => {
-        for (const o of ordens.value) {
-          o.svgPathCx = calculateTrackPath(o.nodesCx)
-          o.svgPathLp = calculateTrackPath(o.nodesLp)
-        }
-
-        nextTick(() => {
-          animateSvgPathsAndCards()
-        })
-      })
-    })
   }
 
   async function fetchOrdensEPosicoes() {
@@ -375,8 +436,6 @@ export function useRastreamentoTv() {
             historico: hist,
             nodesCx: [],
             nodesLp: [],
-            svgPathCx: '',
-            svgPathLp: '',
           }
         }
 
@@ -450,8 +509,6 @@ export function useRastreamentoTv() {
           historico: hist,
           nodesCx,
           nodesLp,
-          svgPathCx: '',
-          svgPathLp: '',
         }
       })
 
@@ -462,10 +519,9 @@ export function useRastreamentoTv() {
       }
     } catch (err: any) {
       if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return
-      console.error('[RastreamentoOrdemView] Erro ao carregar ordens:', err)
+      devError('[RastreamentoOrdemView] Erro ao carregar ordens:', err)
     } finally {
       loading.value = false
-      updateConnectorLines()
     }
   }
 
@@ -487,7 +543,8 @@ export function useRastreamentoTv() {
     try {
       const token = await refreshAccessToken()
       if (!socket) return
-      socket.auth = { token }
+      const plantaId = getSelectedPlantaId()
+      socket.auth = plantaId ? { token, plantaId } : { token }
       socket.connect()
     } catch (error: any) {
       if (isAuthSessionRejected(error)) {
@@ -503,6 +560,7 @@ export function useRastreamentoTv() {
   function initWebSocket() {
     const socketUrl = getApiOrigin()
     const token = localStorage.getItem('erp_token') || localStorage.getItem('token') || ''
+    const plantaId = getSelectedPlantaId()
 
     socket = io(socketUrl, {
       path: getApiSocketPath(),
@@ -511,7 +569,7 @@ export function useRastreamentoTv() {
       reconnectionDelay: 1000,
       reconnectionAttempts: 5,
       withCredentials: true,
-      auth: { token },
+      auth: plantaId ? { token, plantaId } : { token },
     })
 
     socket.on('connect', () => {
@@ -526,7 +584,7 @@ export function useRastreamentoTv() {
       }
 
       if (err?.message?.includes('Authentication error') || err?.message?.includes('token')) {
-        console.warn('[WebSocket] Conexão rejeitada por autenticação. Interrompendo reconexões automáticas.')
+        devWarn('[WebSocket] Conexão rejeitada por autenticação. Interrompendo reconexões automáticas.')
         liveStatus.value = 'DISCONNECTED'
         socket?.disconnect()
       }
@@ -548,11 +606,31 @@ export function useRastreamentoTv() {
     socket.on('transferencia:reaberta', () => {
       scheduleOrdensRefresh()
     })
+    socket.on('ordem:status', () => {
+      scheduleOrdensRefresh()
+    })
+    socket.on('ordem:atualizada', () => {
+      scheduleOrdensRefresh()
+    })
   }
 
-  function handleResize() {
-    updateConnectorLines()
-  }
+  watch(
+    sortedOrdens,
+    (list) => {
+      if (selectedFilterOrdemId.value && !list.some((o) => o.id === selectedFilterOrdemId.value)) {
+        selectedFilterOrdemId.value = ''
+      }
+    }
+  )
+
+  watch(
+    () => filteredOrdens.value.length,
+    (len) => {
+      if (len === 0 || tvCurrentIndex.value >= len) {
+        tvCurrentIndex.value = 0
+      }
+    }
+  )
 
   watch(selectedOrdemId, (newId) => {
     if (newId && newId !== route.params.ordemTesteId) {
@@ -566,7 +644,16 @@ export function useRastreamentoTv() {
     timerInterval = setInterval(() => {
       now.value = new Date()
     }, 1000)
-    window.addEventListener('resize', handleResize)
+    tvRotationInterval = setInterval(() => {
+      if (
+        isTvMode.value &&
+        !tvAutoRotatePaused.value &&
+        !selectedAuditNode.value &&
+        filteredOrdens.value.length > 1
+      ) {
+        nextTvOrdem()
+      }
+    }, TV_ROTATION_INTERVAL_MS)
   })
 
   onUnmounted(() => {
@@ -587,8 +674,10 @@ export function useRastreamentoTv() {
     if (timerInterval) {
       clearInterval(timerInterval)
     }
-    window.removeEventListener('resize', handleResize)
-    gsap.killTweensOf('*')
+    if (tvRotationInterval) {
+      clearInterval(tvRotationInterval)
+      tvRotationInterval = null
+    }
   })
 
   return {
@@ -600,8 +689,19 @@ export function useRastreamentoTv() {
     now,
     selectedAuditNode,
     sortedOrdens,
-    setNodeRef,
-    setSvgLineRef,
+    searchQuery,
+    selectedFilterOrdemId,
+    hasActiveFilter,
+    filteredOrdens,
+    tvCurrentIndex,
+    tvAutoRotatePaused,
+    activeTvOrdem,
+    nextTvOrdem,
+    prevTvOrdem,
+    toggleTvAutoRotate,
+    clearFilters,
+    isTrackExpanded,
+    toggleTrackExpanded,
     openAuditDrawer,
     closeAuditDrawer,
     fetchOrdensEPosicoes,
@@ -610,6 +710,5 @@ export function useRastreamentoTv() {
     formatPrazoSetor,
     formatEstacao,
     getElapsedTimeInfo,
-    updateConnectorLines,
   }
 }
