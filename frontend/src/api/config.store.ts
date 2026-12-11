@@ -80,15 +80,19 @@ const DEFAULT_TTL_MS = 5 * 60 * 1000 // 5 minutos de cache em memória
 
 interface CacheItem<T> {
   data: Ref<T[]>
+  loaded: boolean
   lastFetched: number
   inFlight: Promise<T[]> | null
+  generation: number
 }
 
 function createCacheSlot<T>(): CacheItem<T> {
   return {
     data: ref([]) as Ref<T[]>,
+    loaded: false,
     lastFetched: 0,
     inFlight: null,
+    generation: 0,
   }
 }
 
@@ -109,7 +113,7 @@ async function executeWithCache<T>(
   ttlMs = DEFAULT_TTL_MS
 ): Promise<T[]> {
   const currentData = slot.data.value || []
-  const isFresh = currentData.length > 0 && Date.now() - slot.lastFetched < ttlMs
+  const isFresh = slot.loaded && Date.now() - slot.lastFetched < ttlMs
   if (!forceRefresh && isFresh) {
     return currentData
   }
@@ -119,18 +123,26 @@ async function executeWithCache<T>(
     return slot.inFlight
   }
 
-  slot.inFlight = (async () => {
+  const generation = slot.generation
+  const request = (async () => {
     try {
       const result = await fetchFn()
-      slot.data.value = Array.isArray(result) ? result : []
-      slot.lastFetched = Date.now()
-      return slot.data.value
+      const normalizedResult = Array.isArray(result) ? result : []
+      if (slot.generation === generation) {
+        slot.data.value = normalizedResult
+        slot.lastFetched = Date.now()
+        slot.loaded = true
+      }
+      return normalizedResult
     } finally {
-      slot.inFlight = null
+      if (slot.generation === generation) {
+        slot.inFlight = null
+      }
     }
   })()
+  slot.inFlight = request
 
-  return slot.inFlight
+  return request
 }
 
 // ─── Getters Reativos com Cache ─────────────────────────────────────────
@@ -143,7 +155,9 @@ async function getPlantas(force = false): Promise<Planta[]> {
 }
 
 function setPlantasCache(plantas: Planta[]) {
+  cache.plantas.generation += 1
   cache.plantas.data.value = Array.isArray(plantas) ? [...plantas] : []
+  cache.plantas.loaded = true
   cache.plantas.lastFetched = Date.now()
   cache.plantas.inFlight = null
 }
@@ -203,6 +217,8 @@ async function getMaquinasCorte(force = false): Promise<ConfigOpcao[]> {
 // ─── Invalidações Atômicas e de Sessão ───────────────────────────────────
 
 function invalidateSlot<T>(slot: CacheItem<T>, clearData = false) {
+  slot.generation += 1
+  slot.loaded = false
   slot.lastFetched = 0
   slot.inFlight = null
   if (clearData) {

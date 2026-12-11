@@ -3,15 +3,22 @@ import { createApp, nextTick } from 'vue'
 import BipagemView from '../BipagemView.vue'
 import api from '../../api/axios'
 
-const { mockApiGet, mockApiPost } = vi.hoisted(() => ({
+const { mockApiGet, mockApiPost, mockGetSetores } = vi.hoisted(() => ({
   mockApiGet: vi.fn(),
   mockApiPost: vi.fn(),
+  mockGetSetores: vi.fn(),
 }))
 
 vi.mock('../../api/axios', () => ({
   default: {
     get: mockApiGet,
     post: mockApiPost,
+  },
+}))
+
+vi.mock('../../api/config.store', () => ({
+  configStore: {
+    getSetores: mockGetSetores,
   },
 }))
 
@@ -51,6 +58,7 @@ describe('BipagemView - Fluxo completo de Registro de Ocorrência', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGetSetores.mockResolvedValue([{ id: 'set-1', nome: 'Corte Balancim' }])
     vi.stubGlobal('URL', {
       createObjectURL: vi.fn(() => 'blob:mock-preview'),
       revokeObjectURL: vi.fn(),
@@ -68,11 +76,6 @@ describe('BipagemView - Fluxo completo de Registro de Ocorrência', () => {
               permitirAvancoParcial: false,
             },
           ],
-        })
-      }
-      if (url === '/admin/setores') {
-        return Promise.resolve({
-          data: [{ id: 'set-1', nome: 'Corte Balancim' }],
         })
       }
       if (url === '/lotes/ord-1/tickets-setor') {
@@ -126,6 +129,8 @@ describe('BipagemView - Fluxo completo de Registro de Ocorrência', () => {
 
     await flushPromises()
     await nextTick()
+
+    expect(mockGetSetores).toHaveBeenCalledTimes(1)
 
     const barcodeInput = container.querySelector('#input-barcode') as HTMLInputElement
     barcodeInput.value = 'OP-2026-001'

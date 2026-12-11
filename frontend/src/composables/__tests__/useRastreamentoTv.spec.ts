@@ -59,6 +59,8 @@ import {
   type NodeTrackItem,
 } from '../useRastreamentoTv'
 
+let documentHiddenDescriptor: PropertyDescriptor | undefined
+
 function mountRastreamentoTv() {
   let exposed!: ReturnType<typeof useRastreamentoTv>
   const container = document.createElement('div')
@@ -101,7 +103,45 @@ describe('useRastreamentoTv', () => {
   })
 
   afterEach(() => {
+    if (documentHiddenDescriptor) {
+      Object.defineProperty(document, 'hidden', documentHiddenDescriptor)
+    } else {
+      delete (document as any).hidden
+    }
+    documentHiddenDescriptor = undefined
     vi.useRealTimers()
+  })
+
+  it('pausa o relógio em abas ocultas e o retoma ao voltar para a aba', async () => {
+    documentHiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden')
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    vi.setSystemTime(new Date('2026-12-11T12:00:00.000Z'))
+
+    const { tv, unmount } = mountRastreamentoTv()
+    const valorInicial = tv.now.value.getTime()
+
+    vi.advanceTimersByTime(3000)
+    expect(tv.now.value.getTime()).toBe(valorInicial)
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+    const valorAoRetomar = Date.now()
+    expect(tv.now.value.getTime()).toBe(valorAoRetomar)
+
+    vi.advanceTimersByTime(1000)
+    expect(tv.now.value.getTime()).toBe(valorAoRetomar + 1000)
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    const valorAoPausar = tv.now.value.getTime()
+    vi.advanceTimersByTime(2000)
+    expect(tv.now.value.getTime()).toBe(valorAoPausar)
+
+    unmount()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(1000)
+    expect(tv.now.value.getTime()).toBe(valorAoPausar)
   })
 
   it('aplica debounce de 350ms em eventos WebSocket para evitar rajadas de requisições', async () => {

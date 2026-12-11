@@ -274,6 +274,26 @@ export function useRastreamentoTv() {
   let fetchAbortController: AbortController | null = null
   let socketRefreshInProgress = false
 
+  function pauseClockTimer() {
+    if (!timerInterval) return
+    clearInterval(timerInterval)
+    timerInterval = null
+  }
+
+  function syncClockTimerWithVisibility() {
+    if (document.hidden) {
+      pauseClockTimer()
+      return
+    }
+
+    now.value = new Date()
+    if (!timerInterval) {
+      timerInterval = setInterval(() => {
+        now.value = new Date()
+      }, 1000)
+    }
+  }
+
   function isTrackExpanded(trackKey: string): boolean {
     return Boolean(expandedTracks.value[trackKey])
   }
@@ -641,9 +661,8 @@ export function useRastreamentoTv() {
   onMounted(() => {
     void fetchOrdensEPosicoes()
     initWebSocket()
-    timerInterval = setInterval(() => {
-      now.value = new Date()
-    }, 1000)
+    document.addEventListener('visibilitychange', syncClockTimerWithVisibility)
+    syncClockTimerWithVisibility()
     tvRotationInterval = setInterval(() => {
       if (
         isTvMode.value &&
@@ -671,9 +690,8 @@ export function useRastreamentoTv() {
       socket.disconnect()
       socket = null
     }
-    if (timerInterval) {
-      clearInterval(timerInterval)
-    }
+    document.removeEventListener('visibilitychange', syncClockTimerWithVisibility)
+    pauseClockTimer()
     if (tvRotationInterval) {
       clearInterval(tvRotationInterval)
       tvRotationInterval = null

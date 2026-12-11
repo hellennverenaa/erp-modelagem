@@ -94,6 +94,8 @@ const opcoes = ref<OpcoesFiltro>({
   categorias: [],
   modulos: [],
 })
+const opcoesPorPlanta = new Map<string, OpcoesFiltro>()
+const carregamentosOpcoesPorPlanta = new Map<string, Promise<OpcoesFiltro>>()
 const plantaAtivaId = computed(() => authStore.plantaAtivaId.value || '')
 const filtros = ref({
   setorId: '',
@@ -122,25 +124,49 @@ const setoresVisiveis = computed(() => opcoes.value.setores.filter(
 const paginaExibida = computed(() => Math.max(totalPaginas.value, 1))
 const resumo = computed(() => `${total.value.toLocaleString('pt-BR')} registro${total.value === 1 ? '' : 's'}`)
 
-async function carregarOpcoes() {
+async function carregarOpcoes(force = false) {
+  const plantaId = plantaAtivaId.value
+  const opcoesCacheadas = opcoesPorPlanta.get(plantaId)
+  if (!force && opcoesCacheadas) {
+    opcoes.value = opcoesCacheadas
+    carregandoFiltros.value = false
+    erroFiltros.value = false
+    return
+  }
+
   carregandoFiltros.value = true
   erroFiltros.value = false
   try {
-    const { data } = await api.get('/historico/filtros', {
-      params: plantaAtivaId.value ? { plantaId: plantaAtivaId.value } : undefined,
-    })
-    opcoes.value = {
-      acessoTodasPlantas: data.acessoTodasPlantas === true,
-      plantaId: data.plantaId ?? null,
-      plantas: Array.isArray(data.plantas) ? data.plantas : [],
-      setores: Array.isArray(data.setores) ? data.setores : [],
-      categorias: Array.isArray(data.categorias) ? data.categorias : [],
-      modulos: Array.isArray(data.modulos) ? data.modulos : [],
+    let carregamento = carregamentosOpcoesPorPlanta.get(plantaId)
+    if (!carregamento) {
+      carregamento = api.get('/historico/filtros', {
+        params: plantaId ? { plantaId } : undefined,
+      }).then(({ data }) => {
+        const novasOpcoes: OpcoesFiltro = {
+          acessoTodasPlantas: data.acessoTodasPlantas === true,
+          plantaId: data.plantaId ?? null,
+          plantas: Array.isArray(data.plantas) ? data.plantas : [],
+          setores: Array.isArray(data.setores) ? data.setores : [],
+          categorias: Array.isArray(data.categorias) ? data.categorias : [],
+          modulos: Array.isArray(data.modulos) ? data.modulos : [],
+        }
+        opcoesPorPlanta.set(plantaId, novasOpcoes)
+        return novasOpcoes
+      }).finally(() => {
+        carregamentosOpcoesPorPlanta.delete(plantaId)
+      })
+      carregamentosOpcoesPorPlanta.set(plantaId, carregamento)
+    }
+
+    const novasOpcoes = await carregamento
+    if (plantaId === plantaAtivaId.value) {
+      opcoes.value = novasOpcoes
+      erroFiltros.value = false
     }
   } catch {
-    erroFiltros.value = true
+    if (plantaId === plantaAtivaId.value) erroFiltros.value = true
   } finally {
-    carregandoFiltros.value = false
+    if (plantaId === plantaAtivaId.value) carregandoFiltros.value = false
   }
 }
 
@@ -211,8 +237,7 @@ async function limparFiltros() {
     busca: '',
   }
   pagina.value = 1
-  await carregarOpcoes()
-  await carregarEventos()
+  await Promise.all([carregarOpcoes(), carregarEventos()])
 }
 
 async function irParaPagina(novaPagina: number) {
@@ -253,6 +278,11 @@ watch(
   },
 )
 
+watch(plantaAtivaId, () => {
+  pagina.value = 1
+  void Promise.all([carregarOpcoes(), carregarEventos()])
+})
+
 let wsRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let unsubscribeSocket: (() => void) | null = null
 
@@ -265,8 +295,7 @@ function scheduleHistoricoRefresh() {
 }
 
 onMounted(async () => {
-  await carregarOpcoes()
-  await carregarEventos()
+  await Promise.all([carregarOpcoes(), carregarEventos()])
   unsubscribeSocket = subscribeSocketEvents(
     [
       'peca:avanco',
@@ -368,7 +397,7 @@ onUnmounted(() => {
         <template v-if="erroFiltros || periodoInvalido" #footer>
           <p v-if="erroFiltros" class="inline-error" role="alert">
             Não foi possível carregar as opções de filtro.
-            <button type="button" class="retry-link" @click="carregarOpcoes">Tentar novamente</button>
+            <button type="button" class="retry-link" @click="carregarOpcoes(true)">Tentar novamente</button>
           </p>
           <p v-if="periodoInvalido" class="validation-error" role="alert">A data inicial precisa ser anterior ou igual à data final.</p>
         </template>

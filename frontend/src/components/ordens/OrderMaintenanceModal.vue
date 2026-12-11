@@ -101,19 +101,32 @@ async function inicializarModal(ordem: OrdemTeste) {
   const ordemSlaMap: Record<string, number> = ordem.slasPorSetor || {}
   const modeloSlaMap: Record<string, number> = (ordem.modelo as any)?.slasPorSetor || {}
 
+  const temRotaDaPlanta = Array.isArray(ordem.modelo?.rotas) &&
+    ordem.modelo.rotas.some((r: any) => (r.plantaId || r.planta?.id) === ordem.plantaId)
+  const rotaPromise = !temRotaDaPlanta && ordem.modeloId
+    ? api.get(`/rotas/${ordem.modeloId}`, { params: { plantaId: ordem.plantaId } }).catch((err) => {
+        devWarn('[OrderMaintenanceModal] Erro ao buscar rota do modelo:', err)
+        return null
+      })
+    : Promise.resolve(null)
+  const pecasModeloPromise = (ordem.modelo?.pecas || []).length === 0 && ordem.modeloId
+    ? api.get(`/admin/modelos/${ordem.modeloId}`).catch((err) => {
+        devWarn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
+        return null
+      })
+    : Promise.resolve(null)
+  const maquinasCortePromise = carregarMaquinasCorte()
+
   let rotaSetores: Array<{ id: string; nome: string; ordem: number; slaAlvoMin?: number | null }> = []
 
-  if (
-    Array.isArray(ordem.modelo?.rotas) &&
-    ordem.modelo!.rotas!.some((r: any) => (r.plantaId || r.planta?.id) === ordem.plantaId)
-  ) {
+  if (temRotaDaPlanta) {
     rotaSetores = ordem.modelo!.rotas!
       .filter((r: any) => (r.plantaId || r.planta?.id) === ordem.plantaId)
       .sort((a, b) => a.ordem - b.ordem)
       .map((r) => ({ id: r.setor.id, nome: r.setor.nome, ordem: r.ordem, slaAlvoMin: r.slaAlvoMin }))
   } else if (ordem.modeloId) {
-    try {
-      const resRota = await api.get(`/rotas/${ordem.modeloId}`, { params: { plantaId: ordem.plantaId } })
+    const resRota = await rotaPromise
+    if (resRota) {
       const rotaData = resRota.data.rota || resRota.data.rotas || resRota.data.modelo?.rotas || resRota.data
       if (Array.isArray(rotaData) && rotaData.length > 0) {
         rotaSetores = (rotaData as any[])
@@ -132,8 +145,6 @@ async function inicializarModal(ordem: OrdemTeste) {
       if (modeloData?.slasPorSetor && typeof modeloData.slasPorSetor === 'object') {
         Object.assign(modeloSlaMap, modeloData.slasPorSetor)
       }
-    } catch (err) {
-      devWarn('[OrderMaintenanceModal] Erro ao buscar rota do modelo:', err)
     }
   }
 
@@ -160,14 +171,12 @@ async function inicializarModal(ordem: OrdemTeste) {
 
   let pecasList = ordem.modelo?.pecas || []
   if (pecasList.length === 0 && ordem.modeloId) {
-    try {
-      const resMod = await api.get(`/admin/modelos/${ordem.modeloId}`)
+    const resMod = await pecasModeloPromise
+    if (resMod) {
       const m = resMod.data.modelo || resMod.data
       if (m && Array.isArray(m.pecas)) {
         pecasList = m.pecas
       }
-    } catch (err) {
-      devWarn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
     }
   }
 
@@ -185,12 +194,14 @@ async function inicializarModal(ordem: OrdemTeste) {
     })),
   }
 
+  await maquinasCortePromise
+}
+
+async function carregarMaquinasCorte() {
   try {
     const res = await api
       .get<any[]>('/config/opcoes/subsetor_corte')
-      .catch(() =>
-        api.get<any[]>('/admin/config-opcoes', { params: { categoria: 'subsetor_corte' } })
-      )
+      .catch(() => api.get<any[]>('/admin/config-opcoes', { params: { categoria: 'subsetor_corte' } }))
     maquinasCorteManutencao.value = (res.data || []).map((m: any) => ({
       id: m.id,
       label: m.label || m.valor,

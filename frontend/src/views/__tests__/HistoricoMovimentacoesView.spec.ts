@@ -366,4 +366,50 @@ describe('HistoricoMovimentacoesView', () => {
       limite: 25,
     })
   })
+
+  it('carrega filtros e movimentações em paralelo e reutiliza opções ao limpar filtros', async () => {
+    let resolverFiltros!: (value: any) => void
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/historico/filtros') {
+        return new Promise((resolve) => {
+          resolverFiltros = resolve
+        })
+      }
+      if (url === '/historico/movimentacoes') {
+        return Promise.resolve({ data: { itens: [], total: 0, totalPaginas: 0 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    app = createApp(HistoricoMovimentacoesView)
+    app.mount(container)
+
+    expect(apiGetMock.mock.calls.map(([url]) => url)).toEqual([
+      '/historico/filtros',
+      '/historico/movimentacoes',
+    ])
+
+    resolverFiltros({
+      data: {
+        acessoTodasPlantas: false,
+        plantaId: 'p1',
+        plantas: [{ id: 'p1', nome: 'Santo Estêvão', ativo: true }],
+        setores: [{ id: 's1', nome: 'Costura', plantaId: 'p1' }],
+        categorias: [],
+        modulos: [],
+      },
+    })
+    await flushPromises()
+
+    const limparBtn = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Limpar filtros',
+    ) as HTMLButtonElement
+    limparBtn.click()
+    await flushPromises()
+
+    expect(apiGetMock.mock.calls.filter(([url]) => url === '/historico/filtros')).toHaveLength(1)
+    expect(apiGetMock.mock.calls.filter(([url]) => url === '/historico/movimentacoes')).toHaveLength(2)
+  })
 })

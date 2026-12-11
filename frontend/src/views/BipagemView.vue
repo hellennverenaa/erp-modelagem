@@ -2,6 +2,7 @@
 import { devError, devWarn } from '../utils/devLog'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch, reactive } from 'vue'
 import api from '../api/axios'
+import { configStore } from '../api/config.store'
 import { authStore } from '../api/auth.store'
 import { useKioskQueue } from '../composables/useKioskQueue'
 import { useBipagemCamera } from '../composables/useBipagemCamera'
@@ -882,13 +883,14 @@ async function recarregarLotesAtivos() {
 onMounted(async () => {
   loadingSetores.value = true
   try {
-    await recarregarLotesAtivos()
+    const carregamentoSetores = isAdmin.value
+      ? configStore.getSetores().then((setoresCarregados) => {
+          setoresAdmin.value = setoresCarregados
+          setores.value = setoresAdmin.value
+        })
+      : Promise.resolve()
 
-    if (isAdmin.value) {
-      const resSetores = await api.get('/admin/setores')
-      setoresAdmin.value = resSetores.data
-      setores.value = setoresAdmin.value
-    }
+    await Promise.all([recarregarLotesAtivos(), carregamentoSetores])
   } catch (err: any) {
     devError('[BipagemView] Erro ao carregar dados iniciais:', err)
     triggerToast('Nao foi possivel carregar os dados iniciais.', 'error')
