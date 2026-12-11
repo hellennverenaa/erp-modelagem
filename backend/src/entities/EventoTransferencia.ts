@@ -13,7 +13,7 @@ import { OrdemTeste } from './OrdemTeste';
 import { Planta } from './Planta';
 import { Setor } from './Setor';
 import { Usuario } from './Usuario';
-import { TipoLote } from './TipoLote';
+import { TipoLote } from './enums/tipo-lote.enum';
 
 export enum DeclaracaoTransferencia {
   PARCIAL = 'PARCIAL',

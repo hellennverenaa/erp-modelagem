@@ -10,6 +10,9 @@ import { registrarAuditoria, ContextoAuditoria } from './auditoria.service';
 import { cacheService } from './cache.service';
 import { runWithPostCommit } from '../utils/post-commit';
 
+/** Prefixo de cache do catálogo global (sem planta). */
+export const CATALOGO_CACHE_PREFIX = 'catalogo_pecas:lista:global:';
+
 export class PecasServiceError extends Error {
   constructor(
     public readonly statusCode: number,
@@ -101,8 +104,8 @@ export class PecasService {
     });
   }
 
+  /** Catálogo de peças é GLOBAL (sem planta_id): leitura compartilhada entre todas as unidades. */
   public async listarCatalogoPecas(filtros: {
-    plantaId: string;
     q?: string;
     page?: number;
     limit?: number;
@@ -110,15 +113,13 @@ export class PecasService {
     const q = filtros.q?.trim();
     const page = filtros.page;
     const limit = filtros.limit;
-    const plantaId = filtros.plantaId;
-    const cacheKey = `catalogo_pecas:lista:${plantaId}:${q ? encodeURIComponent(q.toLowerCase()) : 'all'}:${page || 1}:${limit || 50}`;
+    const cacheKey = `${CATALOGO_CACHE_PREFIX}${q ? encodeURIComponent(q.toLowerCase()) : 'all'}:${page || 1}:${limit || 50}`;
 
     return cacheService.remember(cacheKey, 3600, async () => {
       const repo = AppDataSource.getRepository(CatalogoPeca);
       let query = repo
         .createQueryBuilder('p')
-        .where('p.ativo = true')
-        .andWhere('p.plantaId = :plantaId', { plantaId });
+        .where('p.ativo = true');
 
       if (q) {
         query = query.andWhere(
@@ -141,16 +142,27 @@ export class PecasService {
     });
   }
 
+  /**
+   * Cria peça no catálogo global. A autorização de escrita é feita por RBAC na rota;
+   * `auditoria.plantaId` registra apenas a unidade do ator no audit_log.
+   */
   public async criarPecaCatalogo(
     input: CriarCatalogoPecaInput,
-    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<CatalogoPeca> {
     return runWithPostCommit(async (manager, onCommit) => {
       const repo = manager.getRepository(CatalogoPeca);
+      const numero = input.numero.trim();
+      const duplicado = await repo.findOne({ where: { numero }, select: { id: true } });
+      if (duplicado) {
+        throw new PecasServiceError(
+          409,
+          'PECA_CATALOGO_DUPLICATE_NUMERO',
+          'Já existe uma peça cadastrada com este número.',
+        );
+      }
       const novaPeca = repo.create({
-        plantaId,
-        numero: input.numero.trim(),
+        numero,
         nome: input.nome.trim().toUpperCase(),
         codigoOriginal: input.codigoOriginal ? input.codigoOriginal.trim() : null,
         descricao: input.descricao ? input.descricao.trim() : null,
@@ -160,7 +172,7 @@ export class PecasService {
       const pecaSalva = await repo.save(novaPeca);
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId,
+        plantaId: auditoria.plantaId ?? null,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'PECA_CATALOGO_CRIADA',
         entidadeTipo: 'catalogo_pecas',
@@ -176,7 +188,7 @@ export class PecasService {
       });
 
       onCommit(async () => {
-        await cacheService.delByPattern(`catalogo_pecas:lista:${plantaId}:*`);
+        await cacheService.delByPattern(`${CATALOGO_CACHE_PREFIX}*`);
       });
 
       return pecaSalva;
@@ -186,12 +198,11 @@ export class PecasService {
   public async atualizarPecaCatalogo(
     id: string,
     input: AtualizarCatalogoPecaInput,
-    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<CatalogoPeca> {
     return runWithPostCommit(async (manager, onCommit) => {
       const repo = manager.getRepository(CatalogoPeca);
-      const atual = await repo.findOne({ where: { id, plantaId, ativo: true } });
+      const atual = await repo.findOne({ where: { id, ativo: true } });
       if (!atual) {
         throw new PecasServiceError(404, 'PECA_CATALOGO_NOT_FOUND', 'Peça não encontrada no catálogo.');
       }
@@ -199,7 +210,7 @@ export class PecasService {
       const numeroNovo = input.numero !== undefined ? input.numero.trim() : atual.numero;
       if (numeroNovo !== atual.numero) {
         const duplicado = await repo.findOne({
-          where: { numero: numeroNovo, plantaId },
+          where: { numero: numeroNovo },
           select: { id: true },
         });
         if (duplicado && duplicado.id !== id) {
@@ -232,6 +243,8 @@ export class PecasService {
       const pecaAtualizada = await repo.save(atual);
 
       if (pecaAtualizada.nome !== dadosAnteriores.nome || pecaAtualizada.descricao !== dadosAnteriores.descricao) {
+        // Catálogo global: propaga o snapshot para as peças de todas as plantas,
+        // preservando modelos com ordem em andamento na própria planta da peça.
         await manager
           .getRepository(Peca)
           .createQueryBuilder()
@@ -241,22 +254,21 @@ export class PecasService {
             descricao: pecaAtualizada.descricao ?? null,
           })
           .where('catalogo_peca_id = :catalogoPecaId', { catalogoPecaId: pecaAtualizada.id })
-          .andWhere('planta_id = :plantaId', { plantaId })
           .andWhere(
             `NOT EXISTS (
               SELECT 1 FROM erp_modelagem.ordens_teste ot
               WHERE ot.modelo_id = pecas.modelo_id
-                AND ot.planta_id = :plantaId
+                AND ot.planta_id = pecas.planta_id
                 AND ot.status NOT IN (:...statusFinais)
             )`,
-            { plantaId, statusFinais: STATUS_FINAIS_ORDEM },
+            { statusFinais: STATUS_FINAIS_ORDEM },
           )
           .execute();
       }
 
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId,
+        plantaId: auditoria.plantaId ?? null,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'PECA_CATALOGO_ATUALIZADA',
         entidadeTipo: 'catalogo_pecas',
@@ -271,9 +283,9 @@ export class PecasService {
       });
 
       onCommit(async () => {
-        await cacheService.delByPattern(`catalogo_pecas:lista:${plantaId}:*`);
-        await cacheService.delByPattern(`pecas:modelo:${plantaId}:*`);
-        await cacheService.delByPattern(`rota:*:${plantaId}`);
+        await cacheService.delByPattern(`${CATALOGO_CACHE_PREFIX}*`);
+        await cacheService.delByPattern('pecas:modelo:*');
+        await cacheService.delByPattern('rota:*');
       });
 
       return pecaAtualizada;
@@ -282,12 +294,11 @@ export class PecasService {
 
   public async inativarPecaCatalogo(
     id: string,
-    plantaId: string,
     auditoria: ContextoAuditoria,
   ): Promise<CatalogoPeca> {
     return runWithPostCommit(async (manager, onCommit) => {
       const repo = manager.getRepository(CatalogoPeca);
-      const atual = await repo.findOne({ where: { id, plantaId } });
+      const atual = await repo.findOne({ where: { id } });
       if (!atual) {
         throw new PecasServiceError(404, 'PECA_CATALOGO_NOT_FOUND', 'Peça não encontrada no catálogo.');
       }
@@ -300,8 +311,8 @@ export class PecasService {
         .getRepository(Peca)
         .createQueryBuilder('peca')
         .innerJoin('peca.modelo', 'modelo')
+        // Catálogo global: bloqueia se qualquer planta possuir modelo ativo vinculado.
         .where('peca.catalogoPecaId = :catalogoPecaId', { catalogoPecaId: atual.id })
-        .andWhere('peca.plantaId = :plantaId', { plantaId })
         .andWhere('modelo.ativo = true')
         .getCount();
 
@@ -324,7 +335,7 @@ export class PecasService {
 
       await registrarAuditoria(manager, {
         usuarioId: auditoria.usuarioId ?? null,
-        plantaId,
+        plantaId: auditoria.plantaId ?? null,
         ipAddress: auditoria.ipAddress ?? null,
         acao: 'PECA_CATALOGO_INATIVADA',
         entidadeTipo: 'catalogo_pecas',
@@ -336,7 +347,7 @@ export class PecasService {
       });
 
       onCommit(async () => {
-        await cacheService.delByPattern(`catalogo_pecas:lista:${plantaId}:*`);
+        await cacheService.delByPattern(`${CATALOGO_CACHE_PREFIX}*`);
       });
 
       return inativada;

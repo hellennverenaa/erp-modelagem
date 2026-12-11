@@ -59,7 +59,7 @@ export async function finalizarNovoTeste(input: FinalizarNovoTesteInput, usuario
 
     const catalogoIds = input.pecas.map((peca) => peca.catalogoPecaId);
     const catalogoPecas = await manager.getRepository(CatalogoPeca).find({
-      where: { id: In(catalogoIds), plantaId: input.ordem.plantaId, ativo: true },
+      where: { id: In(catalogoIds), ativo: true },
     });
     if (catalogoPecas.length !== catalogoIds.length) {
       throw new NovoTesteServiceError(

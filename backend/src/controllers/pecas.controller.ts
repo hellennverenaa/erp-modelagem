@@ -62,14 +62,14 @@ export class PecasController {
     }
   };
 
+  /** Catálogo global: leitura compartilhada entre plantas (acesso controlado por RBAC na rota). */
   public getCatalogoPecas = async (req: Request, res: Response): Promise<Response> => {
     try {
-      const plantaId = resolvePlantaScope(req);
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
       const page = req.query.page ? Math.max(1, Number(req.query.page) || 1) : undefined;
       const limit = req.query.limit ? Math.max(1, Math.min(200, Number(req.query.limit) || 50)) : undefined;
 
-      const { pecas, total } = await pecasService.listarCatalogoPecas({ plantaId, q, page, limit });
+      const { pecas, total } = await pecasService.listarCatalogoPecas({ q, page, limit });
 
       res.setHeader('X-Total-Count', total);
 
@@ -109,7 +109,6 @@ export class PecasController {
           codigoOriginal: codigoOriginal ? String(codigoOriginal) : null,
           descricao: descricao ? String(descricao) : null,
         },
-        plantaId,
         {
           usuarioId: req.user?.userId ?? null,
           plantaId,
@@ -150,7 +149,6 @@ export class PecasController {
           ...(codigoOriginal !== undefined ? { codigoOriginal: codigoOriginal ? String(codigoOriginal) : null } : {}),
           ...(descricao !== undefined ? { descricao: descricao ? String(descricao) : null } : {}),
         },
-        plantaId,
         {
           usuarioId: req.user?.userId ?? null,
           plantaId,
@@ -181,7 +179,7 @@ export class PecasController {
     try {
       const plantaId = resolvePlantaScope(req);
       const id = String(req.params.id);
-      const inativada = await pecasService.inativarPecaCatalogo(id, plantaId, {
+      const inativada = await pecasService.inativarPecaCatalogo(id, {
         usuarioId: req.user?.userId ?? null,
         plantaId,
         ipAddress: req.ip || req.socket.remoteAddress || null,

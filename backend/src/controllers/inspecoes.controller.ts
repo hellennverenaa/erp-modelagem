@@ -209,7 +209,9 @@ export class InspecoesController {
         res.status(404).json({ error: 'Inspeção não encontrada neste escopo.', code: 'INSPECAO_NOT_FOUND' });
         return;
       }
-      assertPlantaAccess(req, inspecao.ordemTeste?.plantaId ?? inspecao.setor?.plantaId);
+      const plantaIdAnexo = inspecao.ordemTeste?.plantaId ?? inspecao.setor?.plantaId ?? null;
+      assertPlantaAccess(req, plantaIdAnexo ?? undefined);
+      res.locals.anexoPlantaId = plantaIdAnexo;
       next();
     } catch (error) {
       if (error instanceof PlantaScopeError) {
@@ -243,6 +245,7 @@ export class InspecoesController {
       const anexo = repo.create({
         entidadeTipo: 'inspecoes',
         entidadeId: id,
+        plantaId: (res.locals?.anexoPlantaId as string | null | undefined) ?? null,
         nomeArquivo: req.file.originalname,
         caminhoArquivo: `uploads/${req.file.filename}`,
         tipoMime: req.file.mimetype,

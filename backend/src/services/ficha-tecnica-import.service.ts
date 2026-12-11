@@ -808,7 +808,7 @@ export class FichaTecnicaImportService {
     const catalogoPecas =
       numericVariants.length > 0
         ? await manager.getRepository(CatalogoPeca).find({
-            where: { ativo: true, plantaId: options.plantaId, numero: In(numericVariants) },
+            where: { ativo: true, numero: In(numericVariants) },
           })
         : [];
 
@@ -1504,7 +1504,7 @@ export class FichaTecnicaImportService {
     const setorIds = [...new Set(etapasReais.map((r) => r.setorId))];
 
     const [catalogoPecas, opcoesCorte, setores] = await Promise.all([
-      manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), plantaId: input.plantaId, ativo: true } }),
+      manager.getRepository(CatalogoPeca).find({ where: { id: In(catalogoIds), ativo: true } }),
       opcoesCorteIds.length > 0
         ? manager
             .getRepository(ConfigOpcao)

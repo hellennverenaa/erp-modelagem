@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { generateDossieHtml } from '../dossie.service';
 import { DeclaracaoTransferencia, EventoTransferencia } from '../../entities/EventoTransferencia';
 import { GravidadeOcorrencia, OcorrenciaProducao, StatusOcorrencia, TipoOcorrencia } from '../../entities/OcorrenciaProducao';
-import { TipoLote } from '../../entities/TipoLote';
+import { TipoLote } from '../../entities/Rastreamento';
 import { OrdemTeste } from '../../entities/OrdemTeste';
 import { ResultadoAprovacao } from '../../entities/AprovacaoFinal';
 import { Rastreamento, RastreamentoStatus } from '../../entities/Rastreamento';

@@ -12,7 +12,7 @@ import {
 import { randomBytes } from 'crypto';
 import { uuidv7 } from 'uuidv7';
 import { OrdemTeste } from './OrdemTeste';
-import { TipoLote } from './TipoLote';
+import { TipoLote } from './enums/tipo-lote.enum';
 import { Setor } from './Setor';
 
 @Entity({ name: 'tickets_setor' })

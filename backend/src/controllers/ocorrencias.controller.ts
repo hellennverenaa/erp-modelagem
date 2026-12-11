@@ -377,6 +377,7 @@ export class OcorrenciasController {
           const anexo = new Anexo();
           anexo.entidadeTipo = 'ocorrencias_producao';
           anexo.entidadeId = salva.id;
+          anexo.plantaId = ot.plantaId ?? null;
           anexo.nomeArquivo = req.file.originalname;
           anexo.caminhoArquivo = `uploads/${req.file.filename}`;
           anexo.tipoMime = req.file.mimetype;
@@ -606,11 +607,13 @@ export class OcorrenciasController {
       if (!ocorrencia) {
         return res.status(404).json({ error: 'Ocorrencia nao localizada para vincular anexo.', code: 'OCORRENCIA_NOT_FOUND' });
       }
-      assertPlantaAccess(req, ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId);
+      const plantaIdAnexo = ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId ?? undefined;
+      assertPlantaAccess(req, plantaIdAnexo);
 
       const anexo = new Anexo();
       anexo.entidadeTipo = 'ocorrencias_producao';
       anexo.entidadeId = id;
+      anexo.plantaId = plantaIdAnexo ?? null;
       anexo.nomeArquivo = req.file.originalname;
       anexo.caminhoArquivo = `uploads/${req.file.filename}`;
       anexo.tipoMime = req.file.mimetype;
@@ -621,7 +624,6 @@ export class OcorrenciasController {
       const anexoSalvo = await anexoRepo.save(anexo);
 
       // Emitir eventos via WebSocket isolados por planta
-      const plantaIdAnexo = ocorrencia.ordemTeste?.plantaId ?? ocorrencia.setor?.plantaId ?? undefined;
       webSocketService.emit('gargalo:update', { action: 'upload', data: anexoSalvo }, plantaIdAnexo);
       if (plantaIdAnexo) {
         webSocketService.emit(

@@ -28,11 +28,11 @@ export async function validateModelPieces(
   }
   const opcoesIds = [...new Set(pecas.map((peca) => peca.setorCorteOpcaoId))];
   const [catalogo, opcoes] = await Promise.all([
+    // catalogo_pecas é global: apenas as opções de corte são isoladas por planta.
     manager.getRepository(CatalogoPeca).find({
       where: {
         id: In(catalogoIds),
         ativo: true,
-        ...(plantaId ? { plantaId } : {}),
       },
     }),
     manager.getRepository(ConfigOpcao).find({

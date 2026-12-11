@@ -5,26 +5,19 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
-  ManyToOne,
-  JoinColumn,
   Index,
 } from 'typeorm';
 import { uuidv7 } from 'uuidv7';
-import { Planta } from './Planta';
 
+/**
+ * Catálogo mestre GLOBAL de peças (sem planta_id), compartilhado por todas as unidades.
+ * Fonte canônica: src/database/seeds/fixtures/Dados.csv. Leitura global; escrita protegida por RBAC.
+ */
 @Entity({ name: 'catalogo_pecas', schema: 'erp_modelagem' })
-@Index('uq_catalogo_pecas_planta_numero', ['plantaId', 'numero'], { unique: true })
-@Index('idx_catalogo_pecas_planta_ativo', ['plantaId', 'ativo'])
+@Index('uq_catalogo_pecas_numero', ['numero'], { unique: true })
 export class CatalogoPeca {
   @PrimaryColumn('uuid')
   id: string;
-
-  @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'planta_id' })
-  planta: Planta;
-
-  @Column({ name: 'planta_id', type: 'uuid' })
-  plantaId: string;
 
   @BeforeInsert()
   generateId() {

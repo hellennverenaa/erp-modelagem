@@ -75,6 +75,7 @@ describe('PecasService', () => {
       getRepository: vi.fn((entity: any) => {
         if (entity === CatalogoPeca) {
           return {
+            findOne: vi.fn().mockResolvedValue(null),
             create: vi.fn((d: any) => d),
             save: vi.fn().mockRejectedValue(new Error('Constraint error')),
           };
@@ -87,7 +88,7 @@ describe('PecasService', () => {
     vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
 
     await expect(
-      service.criarPecaCatalogo({ numero: '10', nome: 'Cabedal' }, 'planta-1', { usuarioId: 'usr-1', plantaId: 'planta-1' }),
+      service.criarPecaCatalogo({ numero: '10', nome: 'Cabedal' }, { usuarioId: 'usr-1', plantaId: 'planta-1' }),
     ).rejects.toThrow('Constraint error');
 
     expect(cacheService.delByPattern).not.toHaveBeenCalled();
@@ -121,7 +122,7 @@ describe('PecasService', () => {
     const managerMock: any = {
       getRepository: vi.fn((entity: any) => {
         if (entity === CatalogoPeca) {
-          return { findOne: vi.fn().mockResolvedValue({ id: 'cat-1', plantaId: 'planta-1', numero: '10', nome: 'CABEDAL', ativo: true }) };
+          return { findOne: vi.fn().mockResolvedValue({ id: 'cat-1', numero: '10', nome: 'CABEDAL', ativo: true }) };
         }
         if (entity === Peca) return { createQueryBuilder: vi.fn().mockReturnValue(pecaQb) };
         throw new Error(`Repositório não mockado: ${entity?.name}`);
@@ -130,7 +131,7 @@ describe('PecasService', () => {
     vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
 
     await expect(
-      service.inativarPecaCatalogo('cat-1', 'planta-1', { usuarioId: 'usr-1', plantaId: 'planta-1' }),
+      service.inativarPecaCatalogo('cat-1', { usuarioId: 'usr-1', plantaId: 'planta-1' }),
     ).rejects.toMatchObject({ statusCode: 409, code: 'PECA_CATALOGO_IN_USE' });
   });
 
@@ -148,7 +149,6 @@ describe('PecasService', () => {
           return {
             findOne: vi.fn().mockResolvedValue({
               id: 'cat-1',
-              plantaId: 'planta-1',
               numero: '10',
               nome: 'CABEDAL ANTIGO',
               codigoOriginal: null,
@@ -168,14 +168,54 @@ describe('PecasService', () => {
     await service.atualizarPecaCatalogo(
       'cat-1',
       { nome: 'Cabedal Novo', descricao: 'Desc nova' },
-      'planta-1',
       { usuarioId: 'usr-1', plantaId: 'planta-1' },
     );
 
     expect(updateQb.set).toHaveBeenCalledWith({ nome: 'CABEDAL NOVO', descricao: 'Desc nova' });
     expect(updateQb.execute).toHaveBeenCalled();
-    expect(cacheService.delByPattern).toHaveBeenCalledWith('catalogo_pecas:lista:planta-1:*');
-    expect(cacheService.delByPattern).toHaveBeenCalledWith('pecas:modelo:planta-1:*');
-    expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:*:planta-1');
+    // Catálogo global: propagação sem filtro de planta e invalidação de todas as plantas.
+    expect(updateQb.andWhere).toHaveBeenCalledWith(
+      expect.stringContaining('ot.planta_id = pecas.planta_id'),
+      expect.any(Object),
+    );
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('catalogo_pecas:lista:global:*');
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('pecas:modelo:*');
+    expect(cacheService.delByPattern).toHaveBeenCalledWith('rota:*');
+  });
+
+  it('lista o catálogo global sem filtro de planta', async () => {
+    const qb: any = {
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      addOrderBy: vi.fn().mockReturnThis(),
+      getMany: vi.fn().mockResolvedValue([{ id: 'cat-1', numero: '10', nome: 'CABEDAL' }]),
+    };
+    vi.mocked(AppDataSource.getRepository).mockReturnValue({ createQueryBuilder: vi.fn().mockReturnValue(qb) } as any);
+
+    const result = await service.listarCatalogoPecas({});
+
+    expect(result.total).toBe(1);
+    expect(qb.where).toHaveBeenCalledWith('p.ativo = true');
+    expect(qb.andWhere).not.toHaveBeenCalled();
+    expect(cacheService.remember).toHaveBeenCalledWith('catalogo_pecas:lista:global:all:1:50', 3600, expect.any(Function));
+  });
+
+  it('rejeita criarPecaCatalogo com 409 quando o número já existe no catálogo global', async () => {
+    const save = vi.fn();
+    const managerMock: any = {
+      getRepository: vi.fn((entity: any) => {
+        if (entity === CatalogoPeca) {
+          return { findOne: vi.fn().mockResolvedValue({ id: 'cat-existente' }), create: vi.fn(), save };
+        }
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      }),
+    };
+    vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(managerMock));
+
+    await expect(
+      service.criarPecaCatalogo({ numero: '10', nome: 'Cabedal' }, { usuarioId: 'usr-1', plantaId: 'planta-2' }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'PECA_CATALOGO_DUPLICATE_NUMERO' });
+    expect(save).not.toHaveBeenCalled();
   });
 });
