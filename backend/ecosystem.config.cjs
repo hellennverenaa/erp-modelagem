@@ -3,6 +3,7 @@ module.exports = {
     {
       name: 'erp-modelagem-api',
       script: './dist/server.js',
+      interpreter: process.execPath,
       cwd: __dirname,
       exec_mode: 'fork',
       instances: 1,

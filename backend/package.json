@@ -6,6 +6,9 @@
   "directories": {
     "doc": "docs"
   },
+  "engines": {
+    "node": ">=24.24.0 <25"
+  },
   "scripts": {
     "dev": "npm run migration:run && ts-node src/server.ts",
     "build": "tsc && mkdir -p dist/database/seeds/fixtures && cp src/database/seeds/fixtures/Dados.csv dist/database/seeds/fixtures/Dados.csv",
