@@ -6,6 +6,10 @@ source: community
 date_added: "2026-02-27"
 ---
 
+# Contexto local do ERP
+
+Este material contém exemplos genéricos. Neste repositório, o login corporativo DASS é obrigatório; exemplos de login próprio, emissão de JWT ou OAuth não autorizam substituir ou alterar esse fluxo. Aplique as recomendações somente às demais superfícies e preserve o escopo por planta e o RBAC existentes.
+
 # API Security Best Practices
 
 ## Overview

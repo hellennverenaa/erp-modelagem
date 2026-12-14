@@ -8,6 +8,10 @@ date_added: "2026-02-27"
 
 # Architecture Decision Framework
 
+## Contexto deste repositório
+
+Este framework é uma referência geral de decisão. O ERP atual já é um monólito em camadas com backend Express/TypeScript/TypeORM/PostgreSQL e frontend Vue 3/TypeScript; não trate os exemplos abaixo como recomendação de framework ou arquitetura para este projeto. `planta_id` é o escopo operacional e `catalogo_pecas` é global. O login corporativo DASS permanece inalterado. Não introduza módulos isolados, Outbox, CQRS ou microserviços sem problema comprovado e autorização.
+
 > "Requirements drive architecture. Trade-offs inform decisions. ADRs capture rationale."
 
 ## 🎯 Selective Reading Rule

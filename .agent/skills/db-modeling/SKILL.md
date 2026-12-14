@@ -1,46 +1,26 @@
 ---
 name: db-modeling
-description: Padrão de modelagem de banco de dados relacional para ERP multi-tenant. Define tipos numéricos exatos, colunas de auditoria, bloqueio otimista, imutabilidade contábil e migrations seguras. Use obrigatoriamente ao criar ou modificar schemas, entidades e migrations.
+description: Orientações de persistência para o ERP de modelagem e produção com PostgreSQL e TypeORM. Consulte ao planejar mudanças de schema ou migrations.
 ---
 
-# Padrão Corporativo de Modelagem de Banco de Dados (ERP)
+# Persistência do ERP Modelagem
 
-Toda estrutura relacional deste projeto deve garantir integridade referencial estrita, rastreabilidade auditável e alta performance sob concorrência.
+O estado real do banco é definido pelo conjunto de migrations em `backend/src/migrations` e pelas entities registradas em `backend/src/config/database.ts`. PostgreSQL usa o schema `erp_modelagem`; `synchronize` permanece desativado.
 
----
+## Escopo por planta
 
-## 1. Colunas Obrigatórias e Multi-Tenancy
+- O contexto operacional é `planta_id`/`plantaId`, não `tenant_id` nem `company_id`.
+- Cada estrutura deve seguir o modelo existente: algumas linhas têm planta direta; outras herdam o escopo por ordem, setor ou entidade pai. Não adicione `planta_id` a todos os filhos por regra genérica.
+- Valide que relações entre ordem, modelo, peça, setor e configuração não cruzem plantas, usando a garantia já existente no banco e na aplicação.
+- `catalogo_pecas` é intencionalmente global e não pode receber `planta_id` nem unicidade por planta.
 
-1. **Particionamento Lógico (`tenant_id`):**
-   - Toda tabela de negócio deve possuir `tenant_id` (`UUID` ou `BIGINT` `NOT NULL`) com chave estrangeira para a tabela de organizações/empresas.
-2. **Rastreabilidade Temporal:**
-   - Toda tabela deve conter `created_at` (`TIMESTAMPTZ NOT NULL DEFAULT NOW()`) e `updated_at` (`TIMESTAMPTZ NOT NULL DEFAULT NOW()`).
-3. **Estratégia de Exclusão (Soft-Delete vs. Imutabilidade):**
-   - **Cadastros Mestres** (clientes, produtos, fornecedores, planos de contas): utilizam `deleted_at` (`TIMESTAMPTZ NULL`) e flag `is_active` (`BOOLEAN NOT NULL DEFAULT TRUE`). Nunca execute `DELETE` físico em registros que já possuem histórico transacional.
-   - **Tabelas Transacionais / Razão** (movimentações de estoque, lançamentos financeiros, eventos fiscais): são **estritamente imutáveis (append-only)**. Não possuem `deleted_at` para exclusão; qualquer correção exige um novo registro de estorno referenciando `reversed_entry_id`.
-4. **Controle de Concorrência Otimista:**
-   - Entidades sujeitas a edição simultânea (pedidos, saldos de estoque, títulos financeiros) devem incluir a coluna `version` (`INTEGER NOT NULL DEFAULT 1`), incrementada a cada atualização para detectar conflitos de escrita.
+## Regras para mudanças
 
----
+1. Verifique migrations posteriores, entities, SQL explícito, constraints e consumidores antes de alterar um objeto.
+2. Preserve tipos, nulabilidade, defaults e políticas de exclusão já contratados. Nomeie novas tabelas/colunas em `snake_case`; não renomeie objetos existentes por estética isolada.
+3. Mantenha PKs, FKs, índices parciais/funcionais, partições, funções e triggers necessários. Planeje backfill e reversão conforme os dados afetados.
+4. Use precisão decimal exata somente para valores que realmente representem quantidade ou valor fracionário; não acrescente campos financeiros que não pertencem ao domínio.
+5. Defina constraints com evidência da regra de negócio. Não imponha soft-delete, append-only ou uma política universal de índices a estruturas sem essa necessidade.
+6. Preserve `emails`, `insights_qualidade`, checklists, histórico e demais dados funcionais. `catalogo_pecas` permanece global.
 
-## 2. Tipos de Dados e Nomenclatura
-
-1. **Nomenclatura Padrão:**
-   - Tabelas e colunas sempre em `snake_case` (tabelas no plural, colunas no singular).
-   - Chaves estrangeiras nomeadas explicitamente: `fk_<tabela_origem>_<tabela_destino>` (ex: `fk_sales_orders_customers`).
-   - Constraints únicas nomeadas: `uq_<tabela>_<colunas>` (ex: `uq_products_tenant_sku`).
-2. **Precisão Numérica Estrita:**
-   - Valores unitários, quantidades de estoque e alíquotas fiscais: `DECIMAL(15, 4) NOT NULL DEFAULT 0`.
-   - Valores totais monetários e saldos financeiros: `DECIMAL(15, 2) NOT NULL DEFAULT 0`.
-   - **Proibido:** Uso de `FLOAT`, `REAL` ou `DOUBLE PRECISION` em qualquer coluna de negócio.
-
----
-
-## 3. Índices e Migrations Seguras
-
-1. **Regra do Prefixo `tenant_id` em Índices:**
-   - Todo índice composto deve iniciar com `tenant_id` (ex: `CREATE INDEX idx_invoices_tenant_issue_date ON invoices (tenant_id, issue_date DESC)`).
-   - Toda coluna de chave estrangeira (`*_id`) deve possuir um índice correspondente para evitar *table locks* em exclusões/atualizações na tabela pai.
-2. **Migrations Zero-Downtime:**
-   - Nunca adicione uma coluna `NOT NULL` sem valor `DEFAULT` em uma tabela já populada.
-   - Nunca renomeie ou remova colunas em uso diretamente em uma única migration; utilize o ciclo seguro: adicionar nova coluna -> migrar dados -> atualizar código -> remover coluna antiga.
+Não introduza Outbox, CQRS, outro ORM ou convenções de `tenant_id`. Nenhuma migration deve ser executada sem autorização explícita.

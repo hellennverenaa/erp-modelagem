@@ -39,17 +39,3 @@ export const RBAC_SECTOR_ACTIONS: Array<{ acao: string; label: string }> = [
   { acao: 'BIPAR_SAIDA', label: 'Bipar saída' },
   { acao: 'INSPECIONAR_SETOR', label: 'Inspecionar setor' },
 ];
-
-export const RBAC_PERMISSION_KEYS = new Set([
-  ...RBAC_SCREENS.flatMap((screen) => [screen.viewPermission, screen.editPermission].filter(Boolean) as string[]),
-  ...RBAC_GLOBAL_ACTIONS.map((action) => action.acao),
-  ...RBAC_SECTOR_ACTIONS.map((action) => action.acao),
-]);
-
-export function getRbacCatalog() {
-  return {
-    screens: RBAC_SCREENS,
-    globalActions: RBAC_GLOBAL_ACTIONS,
-    sectorActions: RBAC_SECTOR_ACTIONS,
-  };
-}
