@@ -18,6 +18,23 @@ import { EventoTransferencia, DeclaracaoTransferencia } from '../../entities/Eve
 import { TipoExecucao } from '../../entities/RotaModelo';
 import * as routeIntegrity from '../route-integrity.service';
 import { webSocketService } from '../websocket.service';
+import type { EntityManager } from 'typeorm';
+import type { RastreamentoPatch } from '../rastreamento.persistence';
+
+const atualizarRastreamentoMock = vi.hoisted(() =>
+  vi.fn(async (
+    _manager: EntityManager,
+    rastreamento: Rastreamento,
+    patch: RastreamentoPatch,
+  ) => {
+    Object.assign(rastreamento, patch);
+    return rastreamento;
+  }),
+);
+
+vi.mock('../rastreamento.persistence', () => ({
+  atualizarRastreamentoExistente: atualizarRastreamentoMock,
+}));
 
 vi.mock('../websocket.service', () => ({
   webSocketService: {

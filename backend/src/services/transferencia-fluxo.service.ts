@@ -22,6 +22,7 @@ import { registrarAuditoria } from './auditoria.service';
 import { webSocketService } from './websocket.service';
 import { sanitizeRastreamentoUsuarios } from '../utils/usuario-dto';
 import { uuidv7 } from 'uuidv7';
+import { atualizarRastreamentoExistente } from './rastreamento.persistence';
 
 export interface RegistrarTransferenciaDTO {
   codigoTicket: string;
@@ -323,14 +324,15 @@ export class TransferenciaFluxoService {
 
     const sla = trackingStateMachine.calcularSla(rastreamento.dataEntrada!, agora, ocorrenciasPausadoras);
 
-    rastreamento.dataSaida = agora;
-    rastreamento.operadorSaidaId = operadorId;
-    rastreamento.inspecaoSaidaId = inspecaoSaidaId;
-    rastreamento.tempoPermanenciaMin = sla.tempoPermanenciaMin;
-    rastreamento.tempoPausadoMin = sla.tempoPausadoMin;
-    rastreamento.status = RastreamentoStatus.CONCLUIDO;
-
-    return manager.getRepository(Rastreamento).save(rastreamento);
+    const patch = {
+      dataSaida: agora,
+      operadorSaidaId: operadorId,
+      inspecaoSaidaId,
+      tempoPermanenciaMin: sla.tempoPermanenciaMin,
+      tempoPausadoMin: sla.tempoPausadoMin,
+      status: RastreamentoStatus.CONCLUIDO,
+    };
+    return atualizarRastreamentoExistente(manager, rastreamento, patch);
   }
 
   /**
@@ -564,10 +566,12 @@ export class TransferenciaFluxoService {
       rastreamentoDestino = await rastreamentoRepo.save(rastreamentoDestino);
       setorDestinoAberto = true;
     } else if (rastreamentoDestino.dataEntrada === null) {
-      rastreamentoDestino.dataEntrada = new Date();
-      rastreamentoDestino.operadorEntradaId = dto.operadorId;
-      rastreamentoDestino.status = RastreamentoStatus.EM_PROCESSO;
-      rastreamentoDestino = await rastreamentoRepo.save(rastreamentoDestino);
+      const patch = {
+        dataEntrada: new Date(),
+        operadorEntradaId: dto.operadorId,
+        status: RastreamentoStatus.EM_PROCESSO,
+      };
+      rastreamentoDestino = await atualizarRastreamentoExistente(manager, rastreamentoDestino, patch);
       setorDestinoAberto = true;
     }
 
@@ -984,14 +988,15 @@ export class TransferenciaFluxoService {
       inspecaoSaidaId: rastreamento.inspecaoSaidaId,
     };
 
-    rastreamento.status = RastreamentoStatus.EM_PROCESSO;
-    rastreamento.dataSaida = null;
-    rastreamento.operadorSaidaId = null;
-    rastreamento.tempoPermanenciaMin = null;
-    rastreamento.tempoPausadoMin = null;
-    rastreamento.inspecaoSaidaId = null;
-
-    const rastreamentoReaberto = await rastreamentoRepo.save(rastreamento);
+    const patch = {
+      status: RastreamentoStatus.EM_PROCESSO,
+      dataSaida: null,
+      operadorSaidaId: null,
+      tempoPermanenciaMin: null,
+      tempoPausadoMin: null,
+      inspecaoSaidaId: null,
+    };
+    const rastreamentoReaberto = await atualizarRastreamentoExistente(manager, rastreamento, patch);
 
     await registrarAuditoria(manager, {
       usuarioId: dto.operadorId,

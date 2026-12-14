@@ -21,6 +21,7 @@ import { runWithPostCommit } from '../utils/post-commit';
 import { assertPlantaAccess, PlantaScopeError, PlantaScopeUser } from '../middlewares/planta-scope';
 import { registrarAuditoria } from './auditoria.service';
 import { sanitizeRastreamentoUsuarios } from '../utils/usuario-dto';
+import { atualizarRastreamentoExistente } from './rastreamento.persistence';
 
 const isUuidString = (val: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -174,14 +175,15 @@ export class RastreamentoOperacaoService {
       if (validacao.registroPendente) {
         const registroExistente = validacao.registroPendente;
         const ehRetrabalho = registroExistente.status === RastreamentoStatus.EM_RETRABALHO;
-        registroExistente.dataEntrada = new Date();
-        registroExistente.operadorEntradaId = operadorIdEfetivo;
-        if (input.estacaoId) registroExistente.estacaoId = input.estacaoId;
-        registroExistente.status = ehRetrabalho
-          ? RastreamentoStatus.EM_RETRABALHO
-          : RastreamentoStatus.EM_PROCESSO;
-
-        const salvo = await rastreamentoRepo.save(registroExistente);
+        const patch = {
+          dataEntrada: new Date(),
+          operadorEntradaId: operadorIdEfetivo,
+          ...(input.estacaoId ? { estacaoId: input.estacaoId } : {}),
+          status: ehRetrabalho
+            ? RastreamentoStatus.EM_RETRABALHO
+            : RastreamentoStatus.EM_PROCESSO,
+        };
+        const salvo = await atualizarRastreamentoExistente(manager, registroExistente, patch);
 
         if (ehRetrabalho) {
           const retrabalhoRepo = manager.getRepository(Retrabalho);
@@ -314,16 +316,16 @@ export class RastreamentoOperacaoService {
 
       const sla = trackingStateMachine.calcularSla(rastreamento.dataEntrada!, agora, ocorrencias);
 
-      const rastreamentoRepo = manager.getRepository(Rastreamento);
       const eraRetrabalho = rastreamento.status === RastreamentoStatus.EM_RETRABALHO;
-      rastreamento.dataSaida = agora;
-      rastreamento.operadorSaidaId = operadorIdEfetivo;
-      rastreamento.inspecaoSaidaId = validacao.inspecaoSaidaId;
-      rastreamento.tempoPermanenciaMin = sla.tempoPermanenciaMin;
-      rastreamento.tempoPausadoMin = sla.tempoPausadoMin;
-      rastreamento.status = RastreamentoStatus.CONCLUIDO;
-
-      const atualizado = await rastreamentoRepo.save(rastreamento);
+      const patch = {
+        dataSaida: agora,
+        operadorSaidaId: operadorIdEfetivo,
+        inspecaoSaidaId: validacao.inspecaoSaidaId,
+        tempoPermanenciaMin: sla.tempoPermanenciaMin,
+        tempoPausadoMin: sla.tempoPausadoMin,
+        status: RastreamentoStatus.CONCLUIDO,
+      };
+      const atualizado = await atualizarRastreamentoExistente(manager, rastreamento, patch);
 
       if (eraRetrabalho) {
         const retrabalhoRepo = manager.getRepository(Retrabalho);

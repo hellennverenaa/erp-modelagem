@@ -80,7 +80,6 @@ export class ApoioController {
       const repo = AppDataSource.getRepository(EtapaApoio);
       const etapa = repo.create({
         rastreamentoId: rastreamento.id,
-        rastreamentoCreatedAt: rastreamento.createdAt,
         etapa: etapaEnum,
         operadorId: req.user?.userId ?? null,
         status: statusEnum,
@@ -139,7 +138,6 @@ export class ApoioController {
       const repo = AppDataSource.getRepository(EtapaApoio);
       const etapa = repo.create({
         rastreamentoId: rastreamento.id,
-        rastreamentoCreatedAt: rastreamento.createdAt,
         etapa: EtapaApoioTipo.TESTE_LABORATORIO_APOIO,
         operadorId: req.user?.userId ?? null,
         status: EtapaApoioStatus.EM_PROCESSO,

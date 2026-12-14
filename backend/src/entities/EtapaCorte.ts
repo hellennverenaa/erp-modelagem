@@ -39,14 +39,17 @@ export class EtapaCorte {
 
   // Rastreamento correspondente ao subsetor do corte
   @ManyToOne(() => Rastreamento, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'rastreamento_id' })
+  @JoinColumn([
+    { name: 'rastreamento_id', referencedColumnName: 'id' },
+    { name: 'rastreamento_created_at', referencedColumnName: 'createdAt' },
+  ])
   rastreamento: Rastreamento;
 
   @Column({ name: 'rastreamento_id', type: 'uuid' })
   rastreamentoId: string;
 
-  @Column({ name: 'rastreamento_created_at', type: 'timestamp', nullable: true })
-  rastreamentoCreatedAt?: Date | null;
+  @Column({ name: 'rastreamento_created_at', type: 'timestamp', nullable: false })
+  rastreamentoCreatedAt: Date;
 
   // Estação de trabalho/máquina de corte física utilizada
   @ManyToOne(() => EstacaoTrabalho, { nullable: false, onDelete: 'RESTRICT' })

@@ -15,6 +15,25 @@ import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { AuditLog } from '../../entities/AuditLog';
 import * as rbacService from '../../services/rbac.service';
 import * as routeIntegrity from '../../services/route-integrity.service';
+import type { EntityManager } from 'typeorm';
+import type { RastreamentoPatch, RastreamentoUpdate } from '../../services/rastreamento.persistence';
+
+const atualizarRastreamentoMock = vi.hoisted(() =>
+  vi.fn(async (
+    _manager: EntityManager,
+    rastreamento: Rastreamento,
+    patch: RastreamentoPatch,
+  ) => {
+    Object.assign(rastreamento, patch);
+    return rastreamento;
+  }),
+);
+const atualizarRastreamentosMock = vi.hoisted(() =>
+  vi.fn(async (
+    _manager: EntityManager,
+    atualizacoes: RastreamentoUpdate[],
+  ) => atualizacoes.map(({ rastreamento, patch }) => Object.assign(rastreamento, patch))),
+);
 
 vi.mock('../../config/database', () => ({
   AppDataSource: {
@@ -30,6 +49,11 @@ vi.mock('../../services/rbac.service', () => ({
   perfilPossuiAlgumaPermissao: vi.fn(),
   perfilPossuiPermissao: vi.fn(),
   usuarioPodeInterromperSla: vi.fn(),
+}));
+
+vi.mock('../../services/rastreamento.persistence', () => ({
+  atualizarRastreamentoExistente: atualizarRastreamentoMock,
+  atualizarRastreamentosExistentes: atualizarRastreamentosMock,
 }));
 
 vi.mock('../../services/websocket.service', () => ({

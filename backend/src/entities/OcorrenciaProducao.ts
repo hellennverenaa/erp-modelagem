@@ -68,14 +68,17 @@ export class OcorrenciaProducao {
 
   // Rastreamento correspondente (opcional, nulo se apontado a nível geral do setor)
   @ManyToOne(() => Rastreamento, { nullable: true, onDelete: 'SET NULL' })
-  @JoinColumn({ name: 'rastreamento_id' })
+  @JoinColumn([
+    { name: 'rastreamento_id', referencedColumnName: 'id' },
+    { name: 'rastreamento_created_at', referencedColumnName: 'createdAt' },
+  ])
   rastreamento: Rastreamento | null;
 
   @Column({ name: 'rastreamento_id', type: 'uuid', nullable: true })
   rastreamentoId: string | null;
 
   @Column({ name: 'rastreamento_created_at', type: 'timestamp', nullable: true })
-  rastreamentoCreatedAt?: Date | null;
+  rastreamentoCreatedAt: Date | null;
 
   // Setor produtivo onde ocorreu o gargalo
   @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })

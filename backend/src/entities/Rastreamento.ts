@@ -120,7 +120,7 @@ export class Rastreamento {
   @Column({ type: 'enum', enum: RastreamentoStatus, default: RastreamentoStatus.EM_PROCESSO })
   status: RastreamentoStatus;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ name: 'created_at', primary: true })
   createdAt: Date;
 
   @UpdateDateColumn({ name: 'updated_at' })

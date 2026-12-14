@@ -44,6 +44,7 @@ import { TicketSetor } from '../../entities/TicketSetor';
 import { EventoTransferencia, DeclaracaoTransferencia } from '../../entities/EventoTransferencia';
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { EstacaoTrabalho } from '../../entities/EstacaoTrabalho';
+import { AuditLog } from '../../entities/AuditLog';
 import { EtapaCorte, EtapaCorteTipo } from '../../entities/EtapaCorte';
 import { EtapaApoio, EtapaApoioStatus, EtapaApoioTipo } from '../../entities/EtapaApoio';
 import { AdicionaPermissaoReabrirSetorFluxo1792605900000 } from '../../migrations/1792605900000-AdicionaPermissaoReabrirSetorFluxo';
@@ -56,6 +57,7 @@ import {
 } from '../../entities/OcorrenciaProducao';
 import { PartitionMaintenanceService } from '../partition-maintenance.service';
 import { DashboardKpiService } from '../dashboard-kpi.service';
+import { atualizarRastreamentosExistentes } from '../rastreamento.persistence';
 import type { TransferenciaFluxoService } from '../transferencia-fluxo.service';
 
 const SCHEMA = 'erp_modelagem';
@@ -717,6 +719,210 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     expect(Array.isArray(kpis.kpiB)).toBe(true);
     expect(kpis.kpiC).toBeDefined();
     expect(kpis.kpiD).toBeDefined();
+  });
+
+  it('mapeia e persiste identidade temporal e relações compostas pelo TypeORM', async () => {
+    const metadataRastreamento = AppDataSource.getMetadata(Rastreamento);
+    const metadataAuditLog = AppDataSource.getMetadata(AuditLog);
+    expect(metadataRastreamento.primaryColumns.map((column) => column.propertyName).sort()).toEqual([
+      'createdAt',
+      'id',
+    ]);
+    expect(metadataAuditLog.primaryColumns.map((column) => column.propertyName).sort()).toEqual([
+      'createdAt',
+      'id',
+    ]);
+    expect(metadataRastreamento.columns.filter((column) => column.databaseName === 'created_at')).toHaveLength(1);
+    expect(metadataAuditLog.columns.filter((column) => column.databaseName === 'created_at')).toHaveLength(1);
+
+    const expectedJoinColumns = ['rastreamento_id:id', 'rastreamento_created_at:createdAt'];
+    const metadataEtapaCorte = AppDataSource.getMetadata(EtapaCorte);
+    const metadataEtapaApoio = AppDataSource.getMetadata(EtapaApoio);
+    const metadataOcorrencia = AppDataSource.getMetadata(OcorrenciaProducao);
+    for (const metadata of [metadataEtapaCorte, metadataEtapaApoio, metadataOcorrencia]) {
+      const relation = metadata.relations.find((item) => item.propertyName === 'rastreamento');
+      expect(relation?.joinColumns.map(
+        (column) => `${column.databaseName}:${column.referencedColumn?.propertyName}`,
+      )).toEqual(expectedJoinColumns);
+      expect(metadata.columns.filter((column) => column.databaseName === 'rastreamento_created_at')).toHaveLength(1);
+    }
+    expect(metadataEtapaCorte.columns.find((column) => column.databaseName === 'rastreamento_created_at')?.isNullable).toBe(false);
+    expect(metadataEtapaApoio.columns.find((column) => column.databaseName === 'rastreamento_created_at')?.isNullable).toBe(false);
+    expect(metadataOcorrencia.columns.find((column) => column.databaseName === 'rastreamento_created_at')?.isNullable).toBe(true);
+    expect(metadataEtapaCorte.relations.find((item) => item.propertyName === 'rastreamento')?.onDelete).toBe('RESTRICT');
+    expect(metadataEtapaApoio.relations.find((item) => item.propertyName === 'rastreamento')?.onDelete).toBe('RESTRICT');
+    expect(metadataOcorrencia.relations.find((item) => item.propertyName === 'rastreamento')?.onDelete).toBe('SET NULL');
+
+    const cenario = await seedCenarioTransferencia('ORM_COMPOSITE');
+    const estacao = await AppDataSource.getRepository(EstacaoTrabalho).save(
+      AppDataSource.getRepository(EstacaoTrabalho).create({
+        plantaId: cenario.planta.id,
+        setorId: cenario.setor1.id,
+        codigo: `EST-ORM-${uuidv7().slice(0, 8)}`,
+        descricao: 'Estação teste de relação composta TypeORM',
+        ativo: true,
+      }),
+    );
+    const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
+    const rastreamentoSalvo = await rastreamentoRepo.save(
+      rastreamentoRepo.create({
+        ordemTesteId: cenario.ordem.id,
+        plantaId: cenario.planta.id,
+        setorId: cenario.setor1.id,
+        operadorEntradaId: cenario.usuario.id,
+        operadorSaidaId: cenario.usuario.id,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        dataEntrada: new Date(),
+        status: RastreamentoStatus.EM_PROCESSO,
+      }),
+    );
+    const rastreamentoSegundoSalvo = await rastreamentoRepo.save(
+      rastreamentoRepo.create({
+        ordemTesteId: cenario.ordem.id,
+        plantaId: cenario.planta.id,
+        setorId: cenario.setor2.id,
+        operadorEntradaId: cenario.usuario.id,
+        operadorSaidaId: cenario.usuario.id,
+        tipoLote: TipoLote.LOTE_PRINCIPAL,
+        dataEntrada: new Date(),
+        dataSaida: new Date(),
+        status: RastreamentoStatus.CONCLUIDO,
+      }),
+    );
+    const idsParaAtualizar = [rastreamentoSalvo.id, rastreamentoSegundoSalvo.id];
+
+    // Simula a precisão de microssegundos existente em registros produzidos pelo PostgreSQL.
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."rastreamentos"
+       SET "created_at" = date_trunc('milliseconds', "created_at") + interval '456 microseconds'
+       WHERE "id" = ANY($1::uuid[])`,
+      [idsParaAtualizar],
+    );
+    const rastreamentoLido = await rastreamentoRepo.findOneByOrFail({ id: rastreamentoSalvo.id });
+    const rastreamentoSegundoLido = await rastreamentoRepo.findOneByOrFail({ id: rastreamentoSegundoSalvo.id });
+    const identidadesAntes = await AppDataSource.query<Array<{ id: string; created_at: string }>>(
+      `SELECT "id"::text AS id, "created_at"::text AS created_at
+       FROM "${SCHEMA}"."rastreamentos" WHERE "id" = ANY($1::uuid[])`,
+      [idsParaAtualizar],
+    );
+    expect(identidadesAntes).toHaveLength(2);
+    expect(identidadesAntes.every((row) => /\.\d{6}$/.test(row.created_at))).toBe(true);
+
+    await atualizarRastreamentosExistentes(AppDataSource.manager, [
+      {
+        rastreamento: rastreamentoLido,
+        patch: {
+          status: RastreamentoStatus.CONCLUIDO,
+          dataSaida: new Date(),
+          operadorSaidaId: null,
+        },
+      },
+      {
+        rastreamento: rastreamentoSegundoLido,
+        patch: {
+          status: RastreamentoStatus.EM_PROCESSO,
+          dataSaida: null,
+        },
+      },
+    ]);
+    const rastreamentosPersistidos = await AppDataSource.query<Array<{
+      id: string;
+      created_at: string;
+      status: RastreamentoStatus;
+      data_saida: Date | null;
+      operador_saida_id: string | null;
+      updated_at: Date;
+    }>>(
+      `SELECT "id"::text AS id, "created_at"::text AS created_at, "status", "data_saida",
+              "operador_saida_id"::text AS operador_saida_id, "updated_at"
+       FROM "${SCHEMA}"."rastreamentos" WHERE "id" = ANY($1::uuid[])`,
+      [idsParaAtualizar],
+    );
+    const persistidoPorId = new Map(rastreamentosPersistidos.map((row) => [row.id, row]));
+    const primeiroAntes = identidadesAntes.find((row) => row.id === rastreamentoSalvo.id);
+    const segundoAntes = identidadesAntes.find((row) => row.id === rastreamentoSegundoSalvo.id);
+    const primeiroPersistido = persistidoPorId.get(rastreamentoSalvo.id);
+    const segundoPersistido = persistidoPorId.get(rastreamentoSegundoSalvo.id);
+    expect(primeiroPersistido?.created_at).toBe(primeiroAntes?.created_at);
+    expect(primeiroPersistido?.status).toBe(RastreamentoStatus.CONCLUIDO);
+    expect(primeiroPersistido?.data_saida).toBeInstanceOf(Date);
+    expect(primeiroPersistido?.operador_saida_id).toBeNull();
+    expect(primeiroPersistido?.updated_at).toBeInstanceOf(Date);
+    expect(segundoPersistido?.created_at).toBe(segundoAntes?.created_at);
+    expect(segundoPersistido?.status).toBe(RastreamentoStatus.EM_PROCESSO);
+    expect(segundoPersistido?.data_saida).toBeNull();
+    expect(segundoPersistido?.operador_saida_id).toBe(cenario.usuario.id);
+
+    const etapaCorteRepo = AppDataSource.getRepository(EtapaCorte);
+    const etapaCorte = await etapaCorteRepo.save(
+      etapaCorteRepo.create({
+        rastreamentoId: rastreamentoSalvo.id,
+        estacaoId: estacao.id,
+        etapa: EtapaCorteTipo.REVISAO_MAQUINA,
+        operadorId: cenario.usuario.id,
+        dataBip: new Date(),
+      }),
+    );
+    const etapaApoioRepo = AppDataSource.getRepository(EtapaApoio);
+    const etapaApoio = await etapaApoioRepo.save(
+      etapaApoioRepo.create({
+        rastreamentoId: rastreamentoSalvo.id,
+        etapa: EtapaApoioTipo.CORTE_APOIO,
+        operadorId: cenario.usuario.id,
+        status: EtapaApoioStatus.PENDENTE,
+      }),
+    );
+    const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
+    const ocorrencia = await ocorrenciaRepo.save(
+      ocorrenciaRepo.create({
+        ordemTesteId: cenario.ordem.id,
+        rastreamentoId: rastreamentoSalvo.id,
+        rastreamentoCreatedAt: null,
+        setorId: cenario.setor1.id,
+        reportadoPorId: cenario.usuario.id,
+        titulo: 'Relação composta TypeORM',
+        descricao: 'Validação da FK composta e do trigger de sincronização.',
+        tipoOcorrencia: TipoOcorrencia.OUTRO,
+        gravidade: GravidadeOcorrencia.BAIXA,
+        status: StatusOcorrencia.ABERTA,
+        interrompeSla: false,
+        dataOcorrencia: new Date(),
+      }),
+    );
+
+    const etapaCorteComRastreamento = await etapaCorteRepo
+      .createQueryBuilder('etapa')
+      .innerJoinAndSelect('etapa.rastreamento', 'rastreamento')
+      .where('etapa.id = :id', { id: etapaCorte.id })
+      .getOne();
+    const etapaApoioComRastreamento = await etapaApoioRepo
+      .createQueryBuilder('etapa')
+      .innerJoinAndSelect('etapa.rastreamento', 'rastreamento')
+      .where('etapa.id = :id', { id: etapaApoio.id })
+      .getOne();
+    const ocorrenciaComRastreamento = await ocorrenciaRepo
+      .createQueryBuilder('ocorrencia')
+      .innerJoinAndSelect('ocorrencia.rastreamento', 'rastreamento')
+      .where('ocorrencia.id = :id', { id: ocorrencia.id })
+      .getOne();
+    expect(etapaCorteComRastreamento?.rastreamento.id).toBe(rastreamentoSalvo.id);
+    expect(etapaApoioComRastreamento?.rastreamento.id).toBe(rastreamentoSalvo.id);
+    expect(ocorrenciaComRastreamento?.rastreamento?.id).toBe(rastreamentoSalvo.id);
+
+    const auditLog = await AppDataSource.getRepository(AuditLog).save(
+      AppDataSource.getRepository(AuditLog).create({
+        usuarioId: cenario.usuario.id,
+        plantaId: cenario.planta.id,
+        acao: 'QC03_TYPEORM_COMPOSITE_KEY',
+        entidadeTipo: 'rastreamentos',
+        entidadeId: rastreamentoSalvo.id,
+        dadosAnteriores: null,
+        dadosNovos: { status: RastreamentoStatus.CONCLUIDO },
+        ipAddress: null,
+      }),
+    );
+    const auditLogPersistido = await AppDataSource.getRepository(AuditLog).findOneBy({ id: auditLog.id });
+    expect(auditLogPersistido?.createdAt).toBeInstanceOf(Date);
   });
 
   it('valida reloptions de armazenamento em catalogo_pecas e idx_catalogo_pecas_trgm_busca', async () => {

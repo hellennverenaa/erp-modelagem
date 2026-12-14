@@ -210,7 +210,6 @@ export class CorteController {
       const etapaRepo = AppDataSource.getRepository(EtapaCorte);
       const etapa = etapaRepo.create({
         rastreamentoId: rastreamento.id,
-        rastreamentoCreatedAt: rastreamento.createdAt,
         estacaoId: estacao.id,
         etapa: EtapaCorteTipo.REVISAO_MAQUINA,
         operadorId: req.user.userId,

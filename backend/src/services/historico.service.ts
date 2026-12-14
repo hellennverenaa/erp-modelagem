@@ -664,7 +664,9 @@ WITH eventos AS (
     )),
     NULL::text
   FROM etapas_corte etapa
-  JOIN rastreamentos rastreamento ON rastreamento.id = etapa.rastreamento_id
+  JOIN rastreamentos rastreamento
+    ON rastreamento.id = etapa.rastreamento_id
+   AND rastreamento.created_at = etapa.rastreamento_created_at
   JOIN ordens_teste ordem ON ordem.id = rastreamento.ordem_teste_id
   JOIN plantas planta ON planta.id = ordem.planta_id
   JOIN setores setor ON setor.id = rastreamento.setor_id
@@ -697,7 +699,9 @@ WITH eventos AS (
     )),
     NULL::text
   FROM etapas_apoio etapa
-  JOIN rastreamentos rastreamento ON rastreamento.id = etapa.rastreamento_id
+  JOIN rastreamentos rastreamento
+    ON rastreamento.id = etapa.rastreamento_id
+   AND rastreamento.created_at = etapa.rastreamento_created_at
   JOIN ordens_teste ordem ON ordem.id = rastreamento.ordem_teste_id
   JOIN plantas planta ON planta.id = ordem.planta_id
   JOIN setores setor ON setor.id = rastreamento.setor_id
@@ -730,7 +734,9 @@ WITH eventos AS (
     )),
     NULL::text
   FROM etapas_apoio etapa
-  JOIN rastreamentos rastreamento ON rastreamento.id = etapa.rastreamento_id
+  JOIN rastreamentos rastreamento
+    ON rastreamento.id = etapa.rastreamento_id
+   AND rastreamento.created_at = etapa.rastreamento_created_at
   JOIN ordens_teste ordem ON ordem.id = rastreamento.ordem_teste_id
   JOIN plantas planta ON planta.id = ordem.planta_id
   JOIN setores setor ON setor.id = rastreamento.setor_id

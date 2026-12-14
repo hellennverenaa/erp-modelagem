@@ -33,6 +33,10 @@ import { webSocketService } from '../services/websocket.service';
 import { logger } from '../config/logger';
 import { registrarAuditoria } from '../services/auditoria.service';
 import { STATUS_FINAIS_ORDEM } from '../services/lote-query.service';
+import {
+  atualizarRastreamentoExistente,
+  atualizarRastreamentosExistentes,
+} from '../services/rastreamento.persistence';
 import { toUsuarioResumoDTO } from '../utils/usuario-dto';
 import {
   CreateInspecaoBody,
@@ -619,8 +623,9 @@ export class InspecoesController {
             order: { dataSaida: 'DESC', id: 'DESC' },
           });
           if (rastreamentoConcluido && !rastreamentoConcluido.inspecaoSaidaId) {
-            rastreamentoConcluido.inspecaoSaidaId = savedInspecao.id;
-            await transactionalEntityManager.save(Rastreamento, rastreamentoConcluido);
+            await atualizarRastreamentoExistente(transactionalEntityManager, rastreamentoConcluido, {
+              inspecaoSaidaId: savedInspecao.id,
+            });
           }
 
           if (rastreamentoConcluido && tipoLote === TipoLote.LOTE_PRINCIPAL) {
@@ -759,8 +764,9 @@ export class InspecoesController {
           });
 
           if (activeRast) {
-            activeRast.status = RastreamentoStatus.EM_RETRABALHO;
-            await transactionalEntityManager.save(Rastreamento, activeRast);
+            await atualizarRastreamentoExistente(transactionalEntityManager, activeRast, {
+              status: RastreamentoStatus.EM_RETRABALHO,
+            });
           }
 
           // 5. Cria o novo Rastreamento no setorDestino com status = EM_RETRABALHO (aguardando entrada física do operador)
@@ -1024,16 +1030,21 @@ export class InspecoesController {
           }
         }
 
-        const rastsParaAtualizar: Rastreamento[] = [];
+        const rastsParaAtualizar: Array<{
+          rastreamento: Rastreamento;
+          patch: { inspecaoSaidaId: string };
+        }> = [];
         for (const [sId, rastConcluido] of ultimoRastPorSetor.entries()) {
           const inspSalva = inspecaoPorSetor.get(sId);
           if (inspSalva && !rastConcluido.inspecaoSaidaId) {
-            rastConcluido.inspecaoSaidaId = inspSalva.id;
-            rastsParaAtualizar.push(rastConcluido);
+            rastsParaAtualizar.push({
+              rastreamento: rastConcluido,
+              patch: { inspecaoSaidaId: inspSalva.id },
+            });
           }
         }
         if (rastsParaAtualizar.length > 0) {
-          await transactionalEntityManager.save(Rastreamento, rastsParaAtualizar);
+          await atualizarRastreamentosExistentes(transactionalEntityManager, rastsParaAtualizar);
         }
 
         if (ultimoRastPorSetor.size > 0 && tipoLote === TipoLote.LOTE_PRINCIPAL) {
@@ -1358,8 +1369,9 @@ export class InspecoesController {
         const savedRetrabalho = await transactionalEntityManager.save(Retrabalho, retrabalho);
 
         if (activeRast && activeRast.status === RastreamentoStatus.EM_PROCESSO && activeRast.dataSaida === null) {
-          activeRast.status = RastreamentoStatus.EM_RETRABALHO;
-          await transactionalEntityManager.save(Rastreamento, activeRast);
+          await atualizarRastreamentoExistente(transactionalEntityManager, activeRast, {
+            status: RastreamentoStatus.EM_RETRABALHO,
+          });
         }
 
         const rastreamentoRepo = transactionalEntityManager.getRepository(Rastreamento);

@@ -256,7 +256,7 @@ export class OcorrenciasController {
       }
 
       let rastreamentoIdEfetivo: string | null = data.rastreamentoId || null;
-      let rastreamentoCreatedAt: Date | null = null;
+      let rastreamentoCreatedAtResposta: Date | null = null;
       if (data.rastreamentoId) {
         const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
         const rastreamentoVinculado = await rastreamentoRepo.findOne({
@@ -274,7 +274,7 @@ export class OcorrenciasController {
             code: 'RASTREAMENTO_CONTEXTO_INVALIDO',
           });
         }
-        rastreamentoCreatedAt = rastreamentoVinculado.createdAt;
+        rastreamentoCreatedAtResposta = rastreamentoVinculado.createdAt;
       } else if (data.interrompeSla) {
         const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
         const rastreamentoAtivo = await rastreamentoRepo.findOne({
@@ -290,7 +290,7 @@ export class OcorrenciasController {
         });
         if (rastreamentoAtivo) {
           rastreamentoIdEfetivo = rastreamentoAtivo.id;
-          rastreamentoCreatedAt = rastreamentoAtivo.createdAt;
+          rastreamentoCreatedAtResposta = rastreamentoAtivo.createdAt;
         }
       }
 
@@ -358,7 +358,8 @@ export class OcorrenciasController {
       const ocorrencia = new OcorrenciaProducao();
       ocorrencia.ordemTesteId = data.ordemTesteId;
       ocorrencia.rastreamentoId = rastreamentoIdEfetivo;
-      ocorrencia.rastreamentoCreatedAt = rastreamentoCreatedAt;
+      // O trigger preenche o timestamp exato do PostgreSQL para compor a FK.
+      ocorrencia.rastreamentoCreatedAt = null;
       ocorrencia.setorId = data.setorId;
       ocorrencia.reportadoPorId = operadorId;
       ocorrencia.titulo = data.titulo;
@@ -410,6 +411,9 @@ export class OcorrenciasController {
         });
         return { ocorrenciaSalva: salva, anexoSalvo: anexoCriado };
       });
+
+      // Mantém o valor no payload HTTP; no INSERT o trigger escreve a precisão exata no banco.
+      ocorrenciaSalva.rastreamentoCreatedAt = rastreamentoCreatedAtResposta;
 
       // Emitir eventos via WebSocket isolados por planta
       webSocketService.emit('gargalo:update', { action: 'create', data: ocorrenciaSalva }, ot.plantaId);
