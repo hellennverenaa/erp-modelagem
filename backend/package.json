@@ -23,7 +23,7 @@
     "migration:revert": "typeorm-ts-node-commonjs migration:revert -d src/config/database.ts",
     "db:bootstrap": "ts-node src/database/bootstrap.ts",
     "import:catalogo-pecas": "ts-node src/database/importCatalogoPecas.ts",
-    "seed": "ts-node src/database/seed.ts",
+    "seed:demo": "ts-node src/database/seed.ts",
     "migration:run:prod": "node dist/database/prepare.js && node node_modules/typeorm/cli.js migration:run -d dist/config/database.js",
     "db:bootstrap:prod": "node dist/database/bootstrap.js",
     "import:catalogo-pecas:prod": "node dist/database/importCatalogoPecas.js",

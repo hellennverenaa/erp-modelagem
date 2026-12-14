@@ -107,6 +107,86 @@ describe('SetorService - garantirSetoresOperacionaisPlantas', () => {
     expect(atualizados[0].ativo).toBe(true);
   });
 
+  it('preserva configurações de setores existentes e cria apenas os ausentes quando solicitado', async () => {
+    const mockPlanta = { id: 'planta-1', nome: 'Santo Estêvão', ativo: true };
+    mockPlantaRepo.find.mockResolvedValueOnce([mockPlanta]);
+    mockCatRepo.findOne.mockResolvedValueOnce({ id: 'cat-setor-tipo', slug: 'setor_tipo' });
+    mockOpcaoRepo.find.mockResolvedValueOnce(
+      SETORES_OPERACIONAIS_PADRAO.map((s) => ({
+        id: `opcao-${s.tipo}`,
+        categoriaId: 'cat-setor-tipo',
+        valor: s.tipo,
+        label: s.nome,
+      })),
+    );
+
+    const setorExistente = {
+      id: 'setor-configurado',
+      plantaId: 'planta-1',
+      nome: SETORES_OPERACIONAIS_PADRAO[0].nome,
+      tipoOpcaoId: 'opcao-ALMOXARIFADO_MODELAGEM',
+      ordemFluxo: 77,
+      isCondicional: true,
+      slaPadraoMin: 95,
+      ativo: false,
+    };
+    mockSetorRepo.find.mockResolvedValueOnce([setorExistente]);
+
+    await garantirSetoresOperacionaisPlantas(mockManager, 'planta-1', {
+      preservarConfiguracoesExistentes: true,
+    });
+
+    expect(setorExistente).toMatchObject({
+      ordemFluxo: 77,
+      isCondicional: true,
+      slaPadraoMin: 95,
+      ativo: false,
+    });
+    expect(mockSetorRepo.create).toHaveBeenCalledTimes(SETORES_OPERACIONAIS_PADRAO.length - 1);
+    expect(mockSetorRepo.save).toHaveBeenCalledTimes(1);
+    expect(mockSetorRepo.save.mock.calls[0][0]).not.toContain(setorExistente);
+  });
+
+  it('preenche apenas o SLA ausente sem alterar o restante da configuração existente', async () => {
+    const mockPlanta = { id: 'planta-1', nome: 'Santo Estêvão', ativo: true };
+    mockPlantaRepo.find.mockResolvedValueOnce([mockPlanta]);
+    mockCatRepo.findOne.mockResolvedValueOnce({ id: 'cat-setor-tipo', slug: 'setor_tipo' });
+    mockOpcaoRepo.find.mockResolvedValueOnce(
+      SETORES_OPERACIONAIS_PADRAO.map((s) => ({
+        id: `opcao-${s.tipo}`,
+        categoriaId: 'cat-setor-tipo',
+        valor: s.tipo,
+        label: s.nome,
+      })),
+    );
+
+    const setoresExistentes = SETORES_OPERACIONAIS_PADRAO.map((s) => ({
+      id: `id-${s.tipo}`,
+      plantaId: 'planta-1',
+      nome: s.nome,
+      tipoOpcaoId: `opcao-${s.tipo}`,
+      ordemFluxo: s.ordem + 50,
+      isCondicional: !s.condicional,
+      slaPadraoMin: s.tipo === 'ALMOXARIFADO_MODELAGEM' ? null : s.slaPadraoMin,
+      ativo: false,
+    }));
+    mockSetorRepo.find.mockResolvedValueOnce(setoresExistentes);
+
+    await garantirSetoresOperacionaisPlantas(mockManager, 'planta-1', {
+      preservarConfiguracoesExistentes: true,
+    });
+
+    expect(setoresExistentes[0]).toMatchObject({
+      ordemFluxo: SETORES_OPERACIONAIS_PADRAO[0].ordem + 50,
+      isCondicional: true,
+      slaPadraoMin: SETORES_OPERACIONAIS_PADRAO[0].slaPadraoMin,
+      ativo: false,
+    });
+    expect(mockSetorRepo.create).not.toHaveBeenCalled();
+    expect(mockSetorRepo.save).toHaveBeenCalledTimes(1);
+    expect(mockSetorRepo.save.mock.calls[0][0]).toEqual([setoresExistentes[0]]);
+  });
+
   it('não deve salvar nada se todos os setores já existirem e estiverem perfeitamente atualizados', async () => {
     const mockPlanta = { id: 'planta-1', nome: 'Planta Padrão', ativo: true };
     mockPlantaRepo.find.mockResolvedValueOnce([mockPlanta]);

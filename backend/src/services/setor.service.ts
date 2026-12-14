@@ -51,7 +51,7 @@ export const SETORES_OPERACIONAIS_PADRAO: readonly SetorConfigPadrao[] = [
 export async function garantirSetoresOperacionaisPlantas(
   manager: EntityManager,
   plantaId?: string,
-  options?: { incluirInativas?: boolean },
+  options?: { incluirInativas?: boolean; preservarConfiguracoesExistentes?: boolean },
 ): Promise<void> {
   const plantaRepo = manager.getRepository(Planta);
   const setorRepo = manager.getRepository(Setor);
@@ -120,6 +120,17 @@ export async function garantirSetoresOperacionaisPlantas(
           }),
         );
       } else {
+        if (options?.preservarConfiguracoesExistentes) {
+          if (
+            existente.slaPadraoMin === null ||
+            (typeof existente.slaPadraoMin === 'number' && existente.slaPadraoMin <= 0)
+          ) {
+            existente.slaPadraoMin = cfg.slaPadraoMin;
+            setoresParaAtualizar.push(existente);
+          }
+          continue;
+        }
+
         let mudou = false;
         if (!existente.ativo) {
           existente.ativo = true;

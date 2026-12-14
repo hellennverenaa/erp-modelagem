@@ -1,4 +1,4 @@
-import { DataSource, EntityManager } from 'typeorm';
+import { EntityManager } from 'typeorm';
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { logger } from '../../config/logger';
 import * as fs from 'fs';
@@ -102,21 +102,4 @@ export async function syncCatalogoPecas(
 
   logger.info({ csvPath, ...result }, '[CatalogoPecas] Sincronização concluída.');
   return result;
-}
-
-export async function seedCatalogoPecas(dataSource: DataSource): Promise<number> {
-  logger.debug('Iniciando Seeder do Catálogo de Peças...');
-  const repo = dataSource.getRepository(CatalogoPeca);
-
-  const countExistente = await repo.count();
-  if (countExistente >= 500) {
-    logger.info(
-      { countExistente },
-      `[OK] Catálogo de peças já populado no banco (${countExistente} registros). Pulando importação redundante.`,
-    );
-    return countExistente;
-  }
-
-  const result = await syncCatalogoPecas(dataSource.manager);
-  return result.total;
 }

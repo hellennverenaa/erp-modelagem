@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import { AppDataSource } from '../config/database';
 import { logger } from '../config/logger';
 import { Planta } from '../entities/Planta';
@@ -7,8 +8,6 @@ import { ConfigCategoria } from '../entities/ConfigCategoria';
 import { ConfigOpcao } from '../entities/ConfigOpcao';
 import { EstacaoTrabalho } from '../entities/EstacaoTrabalho';
 import { Perfil } from '../entities/Perfil';
-import { PerfilPermissao } from '../entities/PerfilPermissao';
-import { RbacCatalogItem } from '../entities/RbacCatalogItem';
 import { Usuario } from '../entities/Usuario';
 import { Modelo, ModeloStatus } from '../entities/Modelo';
 import { Peca } from '../entities/Peca';
@@ -23,209 +22,126 @@ import { Retrabalho } from '../entities/Retrabalho';
 import { CatalogoItemChecklist } from '../entities/CatalogoItemChecklist';
 import { ChecklistTemplate } from '../entities/ChecklistTemplate';
 import { ChecklistTemplateItem } from '../entities/ChecklistTemplateItem';
-import { seedCatalogoPecas } from './seeds/seedCatalogoPecas';
+import { DEFAULT_SLA_PADRAO_MIN } from '../services/setor.service';
 import { garantirTicketsSetorDaOrdem } from '../services/ticket-setor.service';
 
-const SETORES_CONFIG = [
-  { nome: 'Almoxarifado da Modelagem', tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, condicional: false, slaPadrao: 60 },
-  { nome: 'Navalha', tipo: 'NAVALHA', ordem: 1, condicional: false, slaPadrao: 60 },
-  { nome: 'Telas', tipo: 'TELAS', ordem: 1, condicional: true, slaPadrao: 60 },
-  { nome: 'Corte Dublagem', tipo: 'CORTE_DUBLAGEM', ordem: 4, condicional: true, slaPadrao: 60 },
-  { nome: 'Corte Ponte', tipo: 'CORTE_PONTE', ordem: 5, condicional: false, slaPadrao: 90 },
-  { nome: 'Corte Lectra', tipo: 'CORTE_LECTRA', ordem: 5, condicional: false, slaPadrao: 90 },
-  { nome: 'Corte Atom', tipo: 'CORTE_ATOM', ordem: 5, condicional: true, slaPadrao: 60 },
-  { nome: 'Corte CN', tipo: 'CORTE_CN', ordem: 5, condicional: true, slaPadrao: 60 },
-  { nome: 'Corte Couro', tipo: 'CORTE_COURO', ordem: 5, condicional: true, slaPadrao: 60 },
-  { nome: 'Corte Laser', tipo: 'CORTE_LASER', ordem: 5, condicional: true, slaPadrao: 60 },
-  { nome: 'Serigrafia', tipo: 'SERIGRAFIA', ordem: 6, condicional: true, slaPadrao: 90 },
-  { nome: 'Apoio', tipo: 'APOIO', ordem: 7, condicional: true, slaPadrao: 120 },
-  { nome: 'Bordado', tipo: 'BORDADO', ordem: 8, condicional: true, slaPadrao: 90 },
-  { nome: 'Costura Programada', tipo: 'COSTURA_PROGRAMADA', ordem: 8, condicional: true, slaPadrao: 90 },
-  { nome: 'Costura', tipo: 'COSTURA', ordem: 9, condicional: false, slaPadrao: 180 },
-  { nome: 'Pré-Fabricado', tipo: 'PRE_FABRICADO', ordem: 10, condicional: true, slaPadrao: 120 },
-  { nome: 'Montagem', tipo: 'MONTAGEM', ordem: 11, condicional: false, slaPadrao: 180 },
-  { nome: 'Vulcanizado', tipo: 'VULCANIZADO', ordem: 11, condicional: true, slaPadrao: 120 },
-  { nome: 'Laboratório', tipo: 'LABORATORIO', ordem: 12, condicional: false, slaPadrao: 120 },
+const PLANTA_DEMO_CODIGO = 'SEST';
+const DURACAO_RASTREAMENTO_DEMO_MIN = 60;
+const CODIGOS_ORDENS_DEMO = {
+  airMax: 'OT-20261001-001',
+  pegasus: 'OT-20261002-002',
+  disruptor: 'OT-20261003-003',
+  riva: 'OT-20261004-004',
+  soho: 'OT-20261005-005',
+  kr6: 'OT-20261006-006',
+};
+const ETAPAS_ROTA_DEMO = [
+  { tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, apenasSaida: false },
+  { tipo: 'NAVALHA', ordem: 2, apenasSaida: false },
+  { tipo: 'CORTE_DUBLAGEM', ordem: 3, apenasSaida: false },
+  { tipo: 'CORTE_PONTE', ordem: 4, apenasSaida: false },
+  { tipo: 'CORTE_LECTRA', ordem: 5, apenasSaida: false },
+  { tipo: 'CORTE_ATOM', ordem: 6, apenasSaida: false },
+  { tipo: 'CORTE_LASER', ordem: 7, apenasSaida: false },
+  { tipo: 'TELAS', ordem: 8, apenasSaida: false },
+  { tipo: 'SERIGRAFIA', ordem: 9, apenasSaida: false },
+  { tipo: 'APOIO', ordem: 10, apenasSaida: false },
+  { tipo: 'COSTURA', ordem: 11, apenasSaida: false },
+  { tipo: 'MONTAGEM', ordem: 12, apenasSaida: false },
+  { tipo: 'LABORATORIO', ordem: 13, apenasSaida: false },
 ];
 
+export function assertDemoSeedAllowed(
+  env: Partial<Pick<NodeJS.ProcessEnv, 'NODE_ENV' | 'ERP_ALLOW_DEMO_SEED'>> = process.env,
+): void {
+  if (env.NODE_ENV?.trim().toLowerCase() !== 'development') {
+    throw new Error('O seed demonstrativo só pode ser executado com NODE_ENV=development.');
+  }
+  if (env.ERP_ALLOW_DEMO_SEED !== 'true') {
+    throw new Error('Defina ERP_ALLOW_DEMO_SEED=true para executar o seed demonstrativo.');
+  }
+}
+
+export function assertNoExistingDemoOrders(existingCodes: readonly string[]): void {
+  if (existingCodes.length > 0) {
+    throw new Error(
+      `Seed demonstrativo cancelado: já existem ordens com códigos reservados (${existingCodes.join(', ')}); a origem demo não pode ser comprovada.`,
+    );
+  }
+}
+
 async function runSeed() {
-  logger.info('Iniciando database seeding completo');
+  logger.info('Iniciando seed demonstrativo.');
 
   await AppDataSource.initialize();
-  logger.info('Conexão com o banco de dados estabelecida');
 
   try {
-    // ------------------------------------------------------------------
-    // PASSO 1: Configuração de Categorias e Opções
-    // ------------------------------------------------------------------
-    logger.info('[PASSO 1/11] Configurações de Categorias e Opções');
+    const plantaRepo = AppDataSource.getRepository(Planta);
+    const plantaDemo = await plantaRepo.findOne({ where: { codigo: PLANTA_DEMO_CODIGO } });
+    if (!plantaDemo) {
+      throw new Error(
+        `Planta oficial ${PLANTA_DEMO_CODIGO} não encontrada. Execute as migrations e db:bootstrap antes do seed demonstrativo.`,
+      );
+    }
+
+    const ordemRepo = AppDataSource.getRepository(OrdemTeste);
+    const ordensExistentes = await ordemRepo.find({
+      where: { codigoBarras: In(Object.values(CODIGOS_ORDENS_DEMO)) },
+      select: { codigoBarras: true },
+    });
+    assertNoExistingDemoOrders(ordensExistentes.map((ordem) => ordem.codigoBarras));
+
     const categoriaRepo = AppDataSource.getRepository(ConfigCategoria);
     const opcaoRepo = AppDataSource.getRepository(ConfigOpcao);
-
-    let catSetorTipo = await categoriaRepo.findOne({ where: { slug: 'setor_tipo' } });
-    if (!catSetorTipo) {
-      catSetorTipo = await categoriaRepo.save(
-        categoriaRepo.create({
-          slug: 'setor_tipo',
-          nomeExibicao: 'Tipo de Setor',
-          descricao: 'Categorização principal dos setores na fábrica',
-          ativo: true,
-        }),
-      );
+    const catSetorTipo = await categoriaRepo.findOne({ where: { slug: 'setor_tipo' } });
+    const catSubsetorCorte = await categoriaRepo.findOne({ where: { slug: 'subsetor_corte' } });
+    if (!catSetorTipo || !catSubsetorCorte) {
+      throw new Error('Categorias oficiais de setores não encontradas após o bootstrap.');
     }
 
-    let catSubsetorCorte = await categoriaRepo.findOne({ where: { slug: 'subsetor_corte' } });
-    if (!catSubsetorCorte) {
-      catSubsetorCorte = await categoriaRepo.save(
-        categoriaRepo.create({
-          slug: 'subsetor_corte',
-          nomeExibicao: 'Subtipo de Corte',
-          descricao: 'Máquinas e tipos específicos de corte',
-          ativo: true,
-        }),
-      );
-    }
+    const [opcoesSetorTipo, opcoesSubsetorCorte] = await Promise.all([
+      opcaoRepo.find({ where: { plantaId: plantaDemo.id, categoriaId: catSetorTipo.id, ativo: true } }),
+      opcaoRepo.find({ where: { plantaId: plantaDemo.id, categoriaId: catSubsetorCorte.id, ativo: true } }),
+    ]);
+    const opcoesSetorTipoMap = new Map(opcoesSetorTipo.map((opcao) => [opcao.valor.toUpperCase(), opcao]));
+    const opcoesCorteMap = new Map(
+      opcoesSubsetorCorte.map((opcao) => [opcao.valor.trim().toLowerCase(), opcao]),
+    );
 
-    const opcoesSetorTipoMap = new Map<string, ConfigOpcao>();
-    for (let i = 0; i < SETORES_CONFIG.length; i++) {
-      const s = SETORES_CONFIG[i];
-      let opc = await opcaoRepo.findOne({
-        where: { categoriaId: catSetorTipo.id, valor: s.tipo },
-      });
-      if (!opc) {
-        opc = await opcaoRepo.save(
-          opcaoRepo.create({
-            categoria: catSetorTipo,
-            valor: s.tipo,
-            label: s.nome,
-            ordem: s.ordem,
-            ativo: true,
-          }),
-        );
-      }
-      opcoesSetorTipoMap.set(s.tipo, opc);
-    }
-
-    const subsetoresCorteData = ['Lectra', 'Atom', 'Ponte', 'CN', 'Couro', 'Laser', 'Balancim'];
-    const opcoesCorteMap = new Map<string, ConfigOpcao>();
-    for (let i = 0; i < subsetoresCorteData.length; i++) {
-      const valor = subsetoresCorteData[i];
-      let opc = await opcaoRepo.findOne({
-        where: { categoriaId: catSubsetorCorte.id, valor },
-      });
-      if (!opc) {
-        opc = await opcaoRepo.save(
-          opcaoRepo.create({
-            categoria: catSubsetorCorte,
-            valor,
-            label: valor,
-            ordem: i + 1,
-            ativo: true,
-          }),
-        );
-      }
-      opcoesCorteMap.set(valor.toLowerCase(), opc);
-    }
-    logger.info('[OK] Categorias e opções de configuração sincronizadas.');
-
-    // ------------------------------------------------------------------
-    // PASSO 2: Plantas e Setores
-    // ------------------------------------------------------------------
-    logger.info('[PASSO 2/11] Plantas e Setores Operacionais');
-    const plantaRepo = AppDataSource.getRepository(Planta);
     const setorRepo = AppDataSource.getRepository(Setor);
-
-    let plantaPadrao = await plantaRepo.findOne({ where: { nome: 'Planta Padrão' } });
-    if (!plantaPadrao) {
-      plantaPadrao = await plantaRepo.save(
-        plantaRepo.create({
-          nome: 'Planta Padrão',
-          endereco: 'Endereço Padrão',
-          cidade: 'Cidade Padrão',
-          estado: 'EX',
-          ativo: true,
-        }),
-      );
-    }
-
-    let plantaPrincipal = await plantaRepo.findOne({ where: { nome: 'Planta Principal' } });
-    if (!plantaPrincipal) {
-      plantaPrincipal = await plantaRepo.save(
-        plantaRepo.create({
-          nome: 'Planta Principal',
-          endereco: 'Av. Industrial, 1000',
-          cidade: 'Matriz',
-          estado: 'SP',
-          ativo: true,
-        }),
-      );
-    }
-
-    const plantas = [plantaPadrao, plantaPrincipal];
     const setoresPadraoMap = new Map<string, Setor>();
-
-    for (const planta of plantas) {
-      for (const s of SETORES_CONFIG) {
-        const opcaoTipo = opcoesSetorTipoMap.get(s.tipo);
-        if (!opcaoTipo) continue;
-
-        let setor = await setorRepo.findOne({
-          where: { plantaId: planta.id, nome: s.nome },
-        });
-
-        if (!setor) {
-          setor = await setorRepo.save(
-            setorRepo.create({
-              planta,
-              nome: s.nome,
-              tipoOpcaoId: opcaoTipo.id,
-              ordemFluxo: s.ordem,
-              isCondicional: s.condicional,
-              ativo: true,
-            }),
-          );
-        } else if (!setor.tipoOpcaoId || setor.ordemFluxo !== s.ordem) {
-          setor.tipoOpcaoId = opcaoTipo.id;
-          setor.ordemFluxo = s.ordem;
-          setor.isCondicional = s.condicional;
-          await setorRepo.save(setor);
-        }
-
-        if (planta.id === plantaPadrao.id) {
-          setoresPadraoMap.set(s.tipo, setor);
-        }
+    const tipoPorOpcaoId = new Map(opcoesSetorTipo.map((opcao) => [opcao.id, opcao.valor.toUpperCase()]));
+    for (const setor of await setorRepo.find({ where: { plantaId: plantaDemo.id, ativo: true } })) {
+      const tipo = tipoPorOpcaoId.get(setor.tipoOpcaoId);
+      if (tipo) {
+        setoresPadraoMap.set(tipo, setor);
       }
     }
-    logger.info({ plantas: plantas.length }, `[OK] 19 setores provisionados para cada planta (${plantas.length} plantas).`);
+    logger.info({ planta: plantaDemo.codigo }, '[Demo] Usando setores e opções oficiais da planta SEST.');
 
     // ------------------------------------------------------------------
-    // PASSO 3: Marcas
+    // PASSO 1/8: Marcas demonstrativas
     // ------------------------------------------------------------------
-    logger.info('[PASSO 3/11] Marcas');
+    logger.info('[DEMO 1/8] Marcas');
     const marcaRepo = AppDataSource.getRepository(Marca);
     const marcasNomes = ['Nike', 'Fila', 'Osklen', 'Olympikus', 'Mizuno', 'Adidas'];
     const marcasMap = new Map<string, Marca>();
 
     for (const nome of marcasNomes) {
-      let marca = await marcaRepo.findOne({ where: { nome } });
+      let marca = await marcaRepo.findOne({ where: { plantaId: plantaDemo.id, nome } });
       if (!marca) {
-        marca = await marcaRepo.save(marcaRepo.create({ nome, ativo: true }));
+        marca = await marcaRepo.save(
+          marcaRepo.create({ planta: plantaDemo, plantaId: plantaDemo.id, nome, ativo: true }),
+        );
         logger.info({ marca: nome }, `Marca '${nome}' criada`);
       }
       marcasMap.set(nome, marca);
     }
 
     // ------------------------------------------------------------------
-    // PASSO 4: Catálogo de Peças (Dados.csv)
+    // PASSO 2/8: Estações de Trabalho demonstrativas
     // ------------------------------------------------------------------
-    logger.info('[PASSO 4/11] Catálogo de Peças Técnicas (Dados.csv)');
-    const totalPecas = await seedCatalogoPecas(AppDataSource);
-    logger.info({ totalPecas }, `[OK] Catálogo de peças disponível (${totalPecas} peças).`);
-
-    // ------------------------------------------------------------------
-    // PASSO 5: Estações de Trabalho
-    // ------------------------------------------------------------------
-    logger.info('[PASSO 5/11] Estações de Trabalho e Máquinas');
+    logger.info('[DEMO 2/8] Estações de Trabalho');
     const estacaoRepo = AppDataSource.getRepository(EstacaoTrabalho);
     const estacoesData = [
       { codigo: 'LEC-01', tipo: 'CORTE_LECTRA', desc: 'Lectra Vector Fashion iX', equipamento: 'Mesa de Corte Automático' },
@@ -246,10 +162,14 @@ async function runSeed() {
       const setor = setoresPadraoMap.get(est.tipo);
       if (!setor) continue;
 
-      let estacao = await estacaoRepo.findOne({ where: { codigo: est.codigo } });
+      let estacao = await estacaoRepo.findOne({
+        where: { plantaId: plantaDemo.id, codigo: est.codigo },
+      });
       if (!estacao) {
         estacao = await estacaoRepo.save(
           estacaoRepo.create({
+            planta: plantaDemo,
+            plantaId: plantaDemo.id,
             setor,
             codigo: est.codigo,
             descricao: est.desc,
@@ -260,79 +180,21 @@ async function runSeed() {
       }
       estacoesMap.set(est.codigo, estacao);
     }
-    logger.info({ estacoes: estacoesMap.size }, `[OK] ${estacoesMap.size} estações de trabalho sincronizadas.`);
+    logger.info({ estacoes: estacoesMap.size }, `[Demo] ${estacoesMap.size} estações criadas ou reutilizadas.`);
 
     // ------------------------------------------------------------------
-    // PASSO 6: Perfis e Usuários / Crachás
+    // PASSO 3/8: Usuários demonstrativos e crachás
     // ------------------------------------------------------------------
-    logger.info('[PASSO 6/11] Perfis e Usuários para Bipagem');
+    logger.info('[DEMO 3/8] Usuários e crachás');
     const perfilRepo = AppDataSource.getRepository(Perfil);
     const usuarioRepo = AppDataSource.getRepository(Usuario);
-    const rbacCatalogoRepo = AppDataSource.getRepository(RbacCatalogItem);
-    const perfilPermissaoRepo = AppDataSource.getRepository(PerfilPermissao);
-
-    const schema = String(
-      (AppDataSource.options as { schema?: string }).schema || 'erp_modelagem',
-    ).replace(/"/g, '""');
-    const qualifiedTable = (tableName: string) => `"${schema}"."${tableName.replace(/"/g, '""')}"`;
-    const rbacCatalogoTable = qualifiedTable(rbacCatalogoRepo.metadata.tableName);
-    const perfilPermissaoTable = qualifiedTable(perfilPermissaoRepo.metadata.tableName);
-    const perfilTable = qualifiedTable(perfilRepo.metadata.tableName);
-
-    const definicaoReabrirSetor = {
-      acao: 'REABRIR_SETOR_FLUXO',
-      label: 'Reabrir setor encerrado no fluxo parcial',
-    };
-
-    await AppDataSource.query(
-      `INSERT INTO ${rbacCatalogoTable} (chave, tipo, definicao, ordem, ativo)
-       VALUES (
-         'REABRIR_SETOR_FLUXO',
-         'acao_global',
-         $1::jsonb,
-         COALESCE((SELECT MAX(ordem) + 1 FROM ${rbacCatalogoTable} WHERE tipo = 'acao_global'), 1),
-         TRUE
-       )
-       ON CONFLICT (chave) DO UPDATE
-       SET tipo = EXCLUDED.tipo,
-           definicao = EXCLUDED.definicao,
-           ativo = TRUE`,
-      [JSON.stringify(definicaoReabrirSetor)],
-    );
-
-    await AppDataSource.query(
-      `INSERT INTO ${perfilPermissaoTable} (perfil_id, setor_id, acao, permitido)
-       SELECT DISTINCT perfil_id, NULL::uuid, 'REABRIR_SETOR_FLUXO', TRUE
-       FROM (
-         SELECT id AS perfil_id
-         FROM ${perfilTable}
-         WHERE ativo = TRUE AND nome IN ('ADMIN', 'ADMIN_AUTOMACAO')
-         UNION
-         SELECT perfil_id
-         FROM ${perfilPermissaoTable}
-         WHERE acao = 'ADMINISTRAR_BIPAGEM'
-           AND setor_id IS NULL
-           AND permitido = TRUE
-       ) perfis_elegiveis
-       ON CONFLICT (perfil_id, acao) WHERE setor_id IS NULL
-       DO UPDATE SET permitido = TRUE, updated_at = now()`,
-    );
-    logger.info({ acao: 'REABRIR_SETOR_FLUXO' }, '[OK] Permissão REABRIR_SETOR_FLUXO garantida no catálogo RBAC e perfis.');
 
     const perfilAdmin = await perfilRepo.findOne({ where: { nome: 'ADMIN_AUTOMACAO' } });
-    let perfilVisualizador = await perfilRepo.findOne({ where: { nome: 'VISUALIZADOR' } });
-    if (!perfilVisualizador) {
-      perfilVisualizador = await perfilRepo.save(
-        perfilRepo.create({
-          nome: 'VISUALIZADOR',
-          descricao: 'Acesso de leitura às telas liberadas para o perfil.',
-          permissoes: {},
-          ativo: true,
-        }),
-      );
-    }
-
+    const perfilVisualizador = await perfilRepo.findOne({ where: { nome: 'VISUALIZADOR' } });
     const perfilEfetivo = perfilAdmin || perfilVisualizador;
+    if (!perfilEfetivo) {
+      throw new Error('Perfil demonstrativo não encontrado após migrations e bootstrap.');
+    }
 
     const usuariosData = [
       {
@@ -384,10 +246,15 @@ async function runSeed() {
 
     const usuariosMap = new Map<string, Usuario>();
     const adminUser = await usuarioRepo.findOne({ where: { usuario: 'jose.falcao' } });
-    if (adminUser) usuariosMap.set('jose.falcao', adminUser);
+    if (adminUser?.plantaId === plantaDemo.id) usuariosMap.set('jose.falcao', adminUser);
 
     for (const u of usuariosData) {
       let user = await usuarioRepo.findOne({ where: { usuario: u.usuario } });
+      if (user && user.plantaId !== plantaDemo.id) {
+        throw new Error(
+          `O usuário demonstrativo ${u.usuario} já pertence a outra planta; resolva o vínculo antes de executar o seed.`,
+        );
+      }
       const setor = setoresPadraoMap.get(u.tipoSetor);
       if (!user) {
         user = await usuarioRepo.save(
@@ -397,7 +264,8 @@ async function runSeed() {
             cargo: u.cargo,
             email: `${u.usuario}@calcadosdass.com.br`,
             setor: setor || undefined,
-            planta: plantaPadrao,
+            planta: plantaDemo,
+            plantaId: plantaDemo.id,
             perfil: perfilEfetivo,
             codigoCracha: u.cracha,
             codigoCrachao: u.cracha,
@@ -415,9 +283,9 @@ async function runSeed() {
     logger.info('[OK] Usuários operacionais e crachás cadastrados com sucesso.');
 
     // ------------------------------------------------------------------
-    // PASSO 7: Catálogo de Itens de Checklist e Templates de Inspeção
+    // PASSO 4/8: Itens de checklist demonstrativos e template de inspeção
     // ------------------------------------------------------------------
-    logger.info('[PASSO 7/11] Itens de Checklist de Qualidade');
+    logger.info('[DEMO 4/8] Checklists');
     const checklistCatRepo = AppDataSource.getRepository(CatalogoItemChecklist);
     const templateRepo = AppDataSource.getRepository(ChecklistTemplate);
     const templateItemRepo = AppDataSource.getRepository(ChecklistTemplateItem);
@@ -439,12 +307,13 @@ async function runSeed() {
       const opcao = opcoesSetorTipoMap.get(item.tipo);
       if (!opcao) continue;
 
-      let itemCat = await checklistCatRepo.findOne({
-        where: { setorTipoOpcaoId: opcao.id, descricao: item.desc },
+      const itemCat = await checklistCatRepo.findOne({
+        where: { plantaId: plantaDemo.id, setorTipoOpcaoId: opcao.id, descricao: item.desc },
       });
       if (!itemCat) {
         await checklistCatRepo.save(
           checklistCatRepo.create({
+            plantaId: plantaDemo.id,
             setorTipoOpcaoId: opcao.id,
             numeroItem: itemIndex++,
             descricao: item.desc,
@@ -462,11 +331,16 @@ async function runSeed() {
     const opcaoMontagem = opcoesSetorTipoMap.get('MONTAGEM');
     if (marcaNike && opcaoMontagem) {
       let templateNike = await templateRepo.findOne({
-        where: { marcaId: marcaNike.id, setorTipoOpcaoId: opcaoMontagem.id },
+        where: {
+          plantaId: plantaDemo.id,
+          marcaId: marcaNike.id,
+          setorTipoOpcaoId: opcaoMontagem.id,
+        },
       });
       if (!templateNike) {
         templateNike = await templateRepo.save(
           templateRepo.create({
+            plantaId: plantaDemo.id,
             marca: marcaNike,
             setorTipoOpcaoId: opcaoMontagem.id,
             nome: 'Checklist Padrão Montagem - Nike',
@@ -497,9 +371,9 @@ async function runSeed() {
     logger.info('[OK] Itens de checklist e templates de inspeção configurados.');
 
     // ------------------------------------------------------------------
-    // PASSO 8: Modelos (códigos 100% numéricos)
+    // PASSO 5/8: Modelos demonstrativos
     // ------------------------------------------------------------------
-    logger.info('[PASSO 8/11] Modelos de Calçados');
+    logger.info('[DEMO 5/8] Modelos');
     const modeloRepo = AppDataSource.getRepository(Modelo);
 
     const modelosData = [
@@ -566,10 +440,13 @@ async function runSeed() {
       const marca = marcasMap.get(m.marcaNome);
       if (!marca) continue;
 
-      let mod = await modeloRepo.findOne({ where: { codigoProduto: m.codigoProduto } });
+      let mod = await modeloRepo.findOne({
+        where: { plantaId: plantaDemo.id, codigoProduto: m.codigoProduto },
+      });
       if (!mod) {
         mod = await modeloRepo.save(
           modeloRepo.create({
+            plantaId: plantaDemo.id,
             nome: m.nome,
             codigoProduto: m.codigoProduto,
             marca,
@@ -581,18 +458,18 @@ async function runSeed() {
         );
         logger.info({ modelo: m.nome, codigoProduto: m.codigoProduto }, `Modelo '${m.nome}' (${m.codigoProduto}) inserido`);
       } else {
-        mod.nome = m.nome;
-        mod.status = m.status;
-        mod.marca = marca;
-        await modeloRepo.save(mod);
+        logger.info(
+          { modelo: m.nome, codigoProduto: m.codigoProduto },
+          `Modelo existente '${m.codigoProduto}' reutilizado sem alterar dados operacionais.`,
+        );
       }
       modelosMap.set(m.codigoProduto, mod);
     }
 
     // ------------------------------------------------------------------
-    // PASSO 9: Peças e Rotas dos Modelos
+    // PASSO 6/8: Peças e rotas demonstrativas
     // ------------------------------------------------------------------
-    logger.info('[PASSO 9/11] Peças Técnicas e Rotas dos Modelos');
+    logger.info('[DEMO 6/8] Peças e rotas');
     const pecaRepo = AppDataSource.getRepository(Peca);
     const rotaRepo = AppDataSource.getRepository(RotaModelo);
     const catalogoRepo = AppDataSource.getRepository(CatalogoPeca);
@@ -616,7 +493,9 @@ async function runSeed() {
     ];
 
     for (const [codigo, modelo] of modelosMap.entries()) {
-      const pecasExistentes = await pecaRepo.count({ where: { modeloId: modelo.id } });
+      const pecasExistentes = await pecaRepo.count({
+        where: { plantaId: plantaDemo.id, modeloId: modelo.id },
+      });
       if (pecasExistentes === 0) {
         const pecasNovas: Peca[] = [];
         for (let i = 0; i < pecasConfigPorModelo.length; i++) {
@@ -625,6 +504,7 @@ async function runSeed() {
 
           pecasNovas.push(
             pecaRepo.create({
+              plantaId: plantaDemo.id,
               modeloId: modelo.id,
               catalogoPecaId: itemCat ? itemCat.id : null,
               nome: `${cfg.nome} - ${modelo.nome}`,
@@ -637,39 +517,23 @@ async function runSeed() {
         await pecaRepo.save(pecasNovas);
       }
 
-      // Rota do modelo na Planta Padrão
-      const rotasExistentes = await rotaRepo.count({ where: { modeloId: modelo.id, plantaId: plantaPadrao.id } });
+      // Rota demonstrativa associada à unidade oficial SEST.
+      const rotasExistentes = await rotaRepo.count({
+        where: { modeloId: modelo.id, plantaId: plantaDemo.id },
+      });
       if (rotasExistentes === 0) {
-        // Inclui setores necessários e setores de corte usados pelas peças: Lectra, Ponte, Atom, Laser
-        // Telas e Serigrafia ativas em conjunto
-        const etapasRota = [
-          { tipo: 'ALMOXARIFADO_MODELAGEM', ordem: 1, sla: 60, apenasSaida: false },
-          { tipo: 'NAVALHA', ordem: 2, sla: 60, apenasSaida: false },
-          { tipo: 'CORTE_DUBLAGEM', ordem: 3, sla: 60, apenasSaida: false },
-          { tipo: 'CORTE_PONTE', ordem: 4, sla: 90, apenasSaida: false },
-          { tipo: 'CORTE_LECTRA', ordem: 5, sla: 90, apenasSaida: false },
-          { tipo: 'CORTE_ATOM', ordem: 6, sla: 60, apenasSaida: false },
-          { tipo: 'CORTE_LASER', ordem: 7, sla: 60, apenasSaida: false },
-          { tipo: 'TELAS', ordem: 8, sla: 60, apenasSaida: false },
-          { tipo: 'SERIGRAFIA', ordem: 9, sla: 90, apenasSaida: false },
-          { tipo: 'APOIO', ordem: 10, sla: 120, apenasSaida: false },
-          { tipo: 'COSTURA', ordem: 11, sla: 180, apenasSaida: false },
-          { tipo: 'MONTAGEM', ordem: 12, sla: 180, apenasSaida: false },
-          { tipo: 'LABORATORIO', ordem: 13, sla: 120, apenasSaida: false },
-        ];
-
         const rotasSalvas: RotaModelo[] = [];
-        for (const etapa of etapasRota) {
+        for (const etapa of ETAPAS_ROTA_DEMO) {
           const setor = setoresPadraoMap.get(etapa.tipo);
           if (!setor) continue;
 
           rotasSalvas.push(
             rotaRepo.create({
               modeloId: modelo.id,
-              plantaId: plantaPadrao.id,
+              plantaId: plantaDemo.id,
               setorId: setor.id,
               ordem: etapa.ordem,
-              slaAlvoMin: etapa.sla,
+              slaAlvoMin: setor.slaPadraoMin ?? DEFAULT_SLA_PADRAO_MIN,
               versao: 1,
               obrigatorio: true,
               tipoExecucao: TipoExecucao.SEQUENCIAL,
@@ -680,13 +544,12 @@ async function runSeed() {
         await rotaRepo.save(rotasSalvas);
       }
     }
-    logger.info('[OK] Peças e rotas vinculadas a todos os modelos com integridade de fluxo.');
+    logger.info('[Demo] Peças e rotas demonstrativas criadas.');
 
     // ------------------------------------------------------------------
-    // PASSO 10: Ordens de Teste, Tickets de Setor e Rastreamentos
+    // PASSO 7/8: Ordens de teste e rastreamentos demonstrativos
     // ------------------------------------------------------------------
-    logger.info('[PASSO 10/11] Ordens de Teste, Tickets e Rastreamento Operacional');
-    const ordemRepo = AppDataSource.getRepository(OrdemTeste);
+    logger.info('[DEMO 7/8] Ordens, tickets e rastreamentos');
     const rastreamentoRepo = AppDataSource.getRepository(Rastreamento);
 
     const operadorCorte = usuariosMap.get('carlos.corte') || adminUser!;
@@ -698,7 +561,7 @@ async function runSeed() {
     const ordensConfig = [
       {
         modeloCodigo: '3080910', // Air Max 90 Essential
-        codigoBarras: 'OT-20261001-001',
+        codigoBarras: CODIGOS_ORDENS_DEMO.airMax,
         prioridade: 'ALTA',
         status: OrdemTesteStatus.MONTAGEM,
         possuiCaixaTeste: true,
@@ -713,7 +576,7 @@ async function runSeed() {
       },
       {
         modeloCodigo: '3080920', // Pegasus 40 Road
-        codigoBarras: 'OT-20261002-002',
+        codigoBarras: CODIGOS_ORDENS_DEMO.pegasus,
         prioridade: 'MEDIA',
         status: OrdemTesteStatus.LIBERADO_PRODUCAO,
         possuiCaixaTeste: true,
@@ -729,7 +592,7 @@ async function runSeed() {
       },
       {
         modeloCodigo: '3060908', // Disruptor II Heritage
-        codigoBarras: 'OT-20261003-003',
+        codigoBarras: CODIGOS_ORDENS_DEMO.disruptor,
         prioridade: 'URGENTE',
         status: OrdemTesteStatus.EM_CORTE,
         possuiCaixaTeste: false,
@@ -742,7 +605,7 @@ async function runSeed() {
       },
       {
         modeloCodigo: '3060400', // Riva Couro Nobre
-        codigoBarras: 'OT-20261004-004',
+        codigoBarras: CODIGOS_ORDENS_DEMO.riva,
         prioridade: 'MEDIA',
         status: OrdemTesteStatus.EM_RETRABALHO,
         possuiCaixaTeste: true,
@@ -756,7 +619,7 @@ async function runSeed() {
       },
       {
         modeloCodigo: '3060410', // Soho Soft Leather
-        codigoBarras: 'OT-20261005-005',
+        codigoBarras: CODIGOS_ORDENS_DEMO.soho,
         prioridade: 'ALTA',
         status: OrdemTesteStatus.INSPECAO_QUALIDADE,
         possuiCaixaTeste: true,
@@ -770,7 +633,7 @@ async function runSeed() {
       },
       {
         modeloCodigo: '3060918', // KR6 Speed Pro
-        codigoBarras: 'OT-20261006-006',
+        codigoBarras: CODIGOS_ORDENS_DEMO.kr6,
         prioridade: 'BAIXA',
         status: OrdemTesteStatus.AGUARDANDO_MATERIAL,
         possuiCaixaTeste: false,
@@ -787,9 +650,8 @@ async function runSeed() {
       const modelo = modelosMap.get(cfg.modeloCodigo);
       if (!modelo) continue;
 
-      let ordem = await ordemRepo.findOne({ where: { modeloId: modelo.id } });
       const rotasModelo = await rotaRepo.find({
-        where: { modeloId: modelo.id, plantaId: plantaPadrao.id },
+        where: { modeloId: modelo.id, plantaId: plantaDemo.id },
         relations: { setor: true },
         order: { ordem: 'ASC' },
       });
@@ -809,7 +671,7 @@ async function runSeed() {
 
       const rotaSnapshot = {
         versao: 1,
-        plantaId: plantaPadrao.id,
+        plantaId: plantaDemo.id,
         etapas: etapasSnapshot,
         slasPorSetor,
       };
@@ -819,46 +681,33 @@ async function runSeed() {
         ? new Date(dataInicio.getTime() + 18 * 3600 * 1000)
         : null;
 
-      if (!ordem) {
-        ordem = await ordemRepo.save(
-          ordemRepo.create({
-            modeloId: modelo.id,
-            plantaId: plantaPadrao.id,
-            criadoPorId: criadorPcp.id,
-            codigoBarras: cfg.codigoBarras,
-            dataInicio,
-            dataFimReal,
-            prioridadePcp: cfg.prioridade,
-            status: cfg.status,
-            liberadoProducao: cfg.liberado,
-            possuiCaixaTeste: cfg.possuiCaixaTeste,
-            slasPorSetor,
-            rotaVersao: 1,
-            rotaSnapshot,
-            observacoes: `Lote piloto de testes para ${modelo.nome}`,
-          }),
-        );
-      } else {
-        ordem.status = cfg.status;
-        ordem.liberadoProducao = cfg.liberado;
-        ordem.possuiCaixaTeste = cfg.possuiCaixaTeste;
-        ordem.rotaSnapshot = rotaSnapshot;
-        ordem.slasPorSetor = slasPorSetor;
-        ordem.dataInicio = dataInicio;
-        ordem.dataFimReal = dataFimReal;
-        await ordemRepo.save(ordem);
-      }
+      const ordem = await ordemRepo.save(
+        ordemRepo.create({
+          modeloId: modelo.id,
+          plantaId: plantaDemo.id,
+          criadoPorId: criadorPcp.id,
+          codigoBarras: cfg.codigoBarras,
+          dataInicio,
+          dataFimReal,
+          prioridadePcp: cfg.prioridade,
+          status: cfg.status,
+          liberadoProducao: cfg.liberado,
+          possuiCaixaTeste: cfg.possuiCaixaTeste,
+          slasPorSetor,
+          rotaVersao: 1,
+          rotaSnapshot,
+          observacoes: `Lote piloto de testes para ${modelo.nome}`,
+        }),
+      );
 
       // Gera os Tickets por setor para Lote Principal e Caixa Teste
       await AppDataSource.transaction(async (manager) => {
-        await garantirTicketsSetorDaOrdem(manager, ordem!);
+        await garantirTicketsSetorDaOrdem(manager, ordem);
       });
 
       ordensSalvasMap.set(cfg.codigoBarras, ordem);
 
-      // Limpa e recria rastreamentos históricos realistas
-      await rastreamentoRepo.delete({ ordemTesteId: ordem.id });
-
+      // Cria o histórico demonstrativo da nova ordem.
       const tiposLote = cfg.possuiCaixaTeste ? [TipoLote.LOTE_PRINCIPAL, TipoLote.CAIXA_TESTE] : [TipoLote.LOTE_PRINCIPAL];
       let tempoAcumuladoMin = 0;
 
@@ -866,7 +715,8 @@ async function runSeed() {
         const setor = setoresPadraoMap.get(setorTipo);
         if (!setor) continue;
 
-        const duracaoMin = SETORES_CONFIG.find((sc) => sc.tipo === setorTipo)?.slaPadrao || 60;
+        // Duração sintética do histórico; o SLA da rota vem da configuração do setor.
+        const duracaoMin = DURACAO_RASTREAMENTO_DEMO_MIN;
 
         for (const tipoLote of tiposLote) {
           const entrada = new Date(dataInicio.getTime() + tempoAcumuladoMin * 60 * 1000);
@@ -888,6 +738,7 @@ async function runSeed() {
           await rastreamentoRepo.save(
             rastreamentoRepo.create({
               ordemTesteId: ordem.id,
+              plantaId: plantaDemo.id,
               setorId: setor.id,
               tipoLote,
               operadorEntradaId: opEntrada.id,
@@ -912,6 +763,7 @@ async function runSeed() {
             await rastreamentoRepo.save(
               rastreamentoRepo.create({
                 ordemTesteId: ordem.id,
+                plantaId: plantaDemo.id,
                 setorId: setorAtual.id,
                 tipoLote,
                 operadorEntradaId: operadorMontagem.id,
@@ -926,21 +778,20 @@ async function runSeed() {
         }
       }
     }
-    logger.info('[OK] Ordens de teste, tickets de lote e rastreamentos históricos gravados.');
+    logger.info('[Demo] Ordens, tickets e rastreamentos demonstrativos criados.');
 
     // ------------------------------------------------------------------
-    // PASSO 11: Ocorrências de Produção, Inspeções e Retrabalhos
+    // PASSO 8/8: Ocorrências, inspeções e retrabalhos demonstrativos
     // ------------------------------------------------------------------
-    logger.info('[PASSO 11/11] Ocorrências de Produção, Inspeções e Retrabalhos');
+    logger.info('[DEMO 8/8] Ocorrências, inspeções e retrabalhos');
     const ocorrenciaRepo = AppDataSource.getRepository(OcorrenciaProducao);
     const inspecaoRepo = AppDataSource.getRepository(Inspecao);
     const divergenciaRepo = AppDataSource.getRepository(Divergencia);
     const retrabalhoRepo = AppDataSource.getRepository(Retrabalho);
 
-    const ordemDisruptor = ordensSalvasMap.get('OT-20261003-003');
+    const ordemDisruptor = ordensSalvasMap.get(CODIGOS_ORDENS_DEMO.disruptor);
     const setorCorteLectra = setoresPadraoMap.get('CORTE_LECTRA')!;
     if (ordemDisruptor && setorCorteLectra) {
-      await ocorrenciaRepo.delete({ ordemTesteId: ordemDisruptor.id });
       await ocorrenciaRepo.save(
         ocorrenciaRepo.create({
           ordemTesteId: ordemDisruptor.id,
@@ -957,10 +808,9 @@ async function runSeed() {
       );
     }
 
-    const ordemAirMax = ordensSalvasMap.get('OT-20261001-001');
+    const ordemAirMax = ordensSalvasMap.get(CODIGOS_ORDENS_DEMO.airMax);
     const setorMontagem = setoresPadraoMap.get('MONTAGEM')!;
     if (ordemAirMax && setorMontagem) {
-      await ocorrenciaRepo.delete({ ordemTesteId: ordemAirMax.id });
       await ocorrenciaRepo.save(
         ocorrenciaRepo.create({
           ordemTesteId: ordemAirMax.id,
@@ -977,10 +827,9 @@ async function runSeed() {
       );
     }
 
-    const ordemPegasus = ordensSalvasMap.get('OT-20261002-002');
+    const ordemPegasus = ordensSalvasMap.get(CODIGOS_ORDENS_DEMO.pegasus);
     const setorLaboratorio = setoresPadraoMap.get('LABORATORIO')!;
     if (ordemPegasus && setorLaboratorio) {
-      await inspecaoRepo.delete({ ordemTesteId: ordemPegasus.id });
       await inspecaoRepo.save(
         inspecaoRepo.create({
           ordemTesteId: ordemPegasus.id,
@@ -995,13 +844,9 @@ async function runSeed() {
       );
     }
 
-    const ordemRiva = ordensSalvasMap.get('OT-20261004-004');
+    const ordemRiva = ordensSalvasMap.get(CODIGOS_ORDENS_DEMO.riva);
     const setorCostura = setoresPadraoMap.get('COSTURA')!;
     if (ordemRiva && setorCostura) {
-      await inspecaoRepo.delete({ ordemTesteId: ordemRiva.id });
-      await divergenciaRepo.delete({ ordemTesteId: ordemRiva.id });
-      await retrabalhoRepo.delete({ ordemTesteId: ordemRiva.id });
-
       const inspecaoFalha = await inspecaoRepo.save(
         inspecaoRepo.create({
           ordemTesteId: ordemRiva.id,
@@ -1015,7 +860,9 @@ async function runSeed() {
         }),
       );
 
-      const pecasRiva = await pecaRepo.find({ where: { modeloId: ordemRiva.modeloId } });
+      const pecasRiva = await pecaRepo.find({
+        where: { plantaId: plantaDemo.id, modeloId: ordemRiva.modeloId },
+      });
       const pecaAfetada = pecasRiva[0];
 
       const divergencia = await divergenciaRepo.save(
@@ -1049,7 +896,7 @@ async function runSeed() {
       }
     }
     logger.info('[OK] Ocorrências de chão de fábrica, inspeções e retrabalhos gravados.');
-    logger.info('Database seeding concluído com sucesso');
+    logger.info('Seed demonstrativo concluído com sucesso.');
   } catch (error) {
     logger.error({ err: error instanceof Error ? error.message : String(error) }, 'ERRO CRÍTICO DURANTE O SEEDING');
     process.exitCode = 1;
@@ -1059,4 +906,15 @@ async function runSeed() {
   }
 }
 
-runSeed();
+if (require.main === module) {
+  try {
+    assertDemoSeedAllowed();
+    runSeed().catch((error) => {
+      logger.error({ err: error instanceof Error ? error.message : String(error) }, 'Falha no seed demonstrativo.');
+      process.exitCode = 1;
+    });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, 'Seed demonstrativo bloqueado.');
+    process.exitCode = 1;
+  }
+}

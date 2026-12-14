@@ -230,22 +230,17 @@ async function upsertUnidadesOficiais(manager: EntityManager): Promise<{
       continue;
     }
 
-    const isLegacyMigration = !target.codigo;
     const changed =
       target.codigo !== unit.codigo ||
       target.nome !== unit.nome ||
       target.cidade !== unit.cidade ||
-      target.estado !== unit.estado ||
-      (isLegacyMigration && unit.codigo === 'SEST' && !target.ativo);
+      target.estado !== unit.estado;
 
     if (changed) {
       target.codigo = unit.codigo;
       target.nome = unit.nome;
       target.cidade = unit.cidade;
       target.estado = unit.estado;
-      if (isLegacyMigration && unit.codigo === 'SEST') {
-        target.ativo = true;
-      }
       toSave.push(target);
       atualizadas++;
     }
@@ -293,8 +288,7 @@ async function syncRbacCatalogo(manager: EntityManager): Promise<number> {
        ON CONFLICT ("chave") DO UPDATE
        SET "tipo" = EXCLUDED."tipo",
            "definicao" = EXCLUDED."definicao",
-           "ordem" = EXCLUDED."ordem",
-           "ativo" = TRUE`,
+           "ordem" = EXCLUDED."ordem"`,
       [item.chave, item.tipo, JSON.stringify(item.definicao), item.ordem],
     );
   }
@@ -372,21 +366,6 @@ export async function syncDefaultConfigs(manager: EntityManager): Promise<number
   return totalProcessado;
 }
 
-async function ensureConditionalSectors(manager: EntityManager): Promise<void> {
-  const schema = getSchemaName(manager);
-  await manager.query(
-    `UPDATE "${schema}"."setores" s
-     SET "is_condicional" = TRUE,
-         "updated_at" = NOW()
-     FROM "${schema}"."config_opcoes" co
-     INNER JOIN "${schema}"."config_categorias" cc ON cc."id" = co."categoria_id"
-     WHERE s."tipo_opcao_id" = co."id"
-       AND cc."slug" = 'setor_tipo'
-       AND UPPER(TRIM(co."valor")) IN ('CORTE_DUBLAGEM', 'APOIO')
-       AND s."is_condicional" = FALSE`,
-  );
-}
-
 /**
  * Executa o provisionamento idempotente e seguro para produção:
  * 1) Upsert das 6 unidades oficiais, categorias globais e opções por planta
@@ -407,8 +386,10 @@ export async function runBootstrap(dataSource: DataSource = AppDataSource): Prom
         [nome],
       );
     }
-    await garantirSetoresOperacionaisPlantas(manager, undefined, { incluirInativas: true });
-    await ensureConditionalSectors(manager);
+    await garantirSetoresOperacionaisPlantas(manager, undefined, {
+      incluirInativas: true,
+      preservarConfiguracoesExistentes: true,
+    });
     const pecas = await syncCatalogoPecas(manager);
     const rbacItens = await syncRbacCatalogo(manager);
     await syncRbacCompatPermissoes(manager);

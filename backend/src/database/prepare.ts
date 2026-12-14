@@ -33,6 +33,6 @@ async function prepareDatabase() {
 }
 
 prepareDatabase().catch((error) => {
-  logger.error({ err: error?.message || error }, 'Não foi possível preparar o banco local.');
+  logger.error({ err: error?.message || error }, 'Não foi possível preparar o banco.');
   process.exitCode = 1;
 });
