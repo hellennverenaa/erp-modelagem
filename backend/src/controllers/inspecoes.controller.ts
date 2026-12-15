@@ -13,8 +13,7 @@ import { Retrabalho } from '../entities/Retrabalho';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../entities/Rastreamento';
 import { OrdemTeste, OrdemTesteStatus } from '../entities/OrdemTeste';
 import { Peca } from '../entities/Peca';
-import { EntityManager, In, IsNull } from 'typeorm';
-import { Usuario } from '../entities/Usuario';
+import { In, IsNull } from 'typeorm';
 import {
   RouteIntegrityError,
   resolveEffectiveOrderRoute,
@@ -23,9 +22,11 @@ import {
 import { TrackingDomainError, trackingStateMachine } from '../services/tracking-state-machine.service';
 import { Setor } from '../entities/Setor';
 import {
-  getSetorCorteOpcaoIdsDaOrdem,
-  mapearSubsetoresParaTiposDeSetorEmLote,
-} from '../services/ordem-pecas.service';
+  carregarOrdemParaInspecao,
+  prepararInspecao,
+  validarRotaDaInspecaoIndividual,
+  validarRotaDasInspecoesEmLote,
+} from '../services/inspecoes.service';
 import { PerfilPermissao } from '../entities/PerfilPermissao';
 import { ehPerfilAdminAutomacao } from '../config/rbac.constants';
 import { perfilPossuiAlgumaPermissao } from '../services/rbac.service';
@@ -130,66 +131,6 @@ export async function resolverEscopoSetoresInspecao(
 }
 
 export class InspecoesController {
-  private resolverInspetorEfetivo = async (
-    manager: EntityManager,
-    params: {
-      reqUserId: string;
-      ordemPlantaId: string;
-      codigoCrachao?: string | null;
-      inspetorId?: string | null;
-    },
-  ): Promise<string> => {
-    const { reqUserId, ordemPlantaId, codigoCrachao, inspetorId } = params;
-
-    if (codigoCrachao && codigoCrachao.trim().length > 0) {
-      const usuarioRepo = manager.getRepository(Usuario);
-      const crachaoNormalizado = Usuario.normalizarCodigoCrachao(codigoCrachao);
-      const operador = await usuarioRepo.findOne({
-        where: [
-          { codigoCracha: crachaoNormalizado, ativo: true },
-          { rfid: crachaoNormalizado, ativo: true },
-          { codigoCrachao: crachaoNormalizado, ativo: true },
-          { codigoBarrasCracha: crachaoNormalizado, ativo: true },
-        ],
-        select: { id: true, plantaId: true, ativo: true },
-      });
-
-      if (!operador || operador.ativo === false) {
-        throw new TrackingDomainError(
-          'Crachá não cadastrado ou inspetor inativo no sistema.',
-          'CRACHA_NAO_ENCONTRADO',
-          404,
-        );
-      }
-      if (operador.plantaId && operador.plantaId !== ordemPlantaId) {
-        throw new PlantaScopeError('O crachá informado pertence a um operador de outra unidade.');
-      }
-      return operador.id;
-    }
-
-    if (inspetorId && inspetorId !== reqUserId) {
-      const usuarioRepo = manager.getRepository(Usuario);
-      const operador = await usuarioRepo.findOne({
-        where: { id: inspetorId, ativo: true },
-        select: { id: true, plantaId: true, ativo: true },
-      });
-
-      if (!operador || operador.ativo === false) {
-        throw new TrackingDomainError(
-          'Inspetor informado não encontrado ou inativo.',
-          'INSPETOR_NOT_FOUND',
-          404,
-        );
-      }
-      if (operador.plantaId && operador.plantaId !== ordemPlantaId) {
-        throw new PlantaScopeError('O inspetor informado pertence a outra unidade.');
-      }
-      return operador.id;
-    }
-
-    return reqUserId;
-  };
-
   /** Autoriza o vínculo antes de receber/gravar o multipart. */
   public validarAcessoAnexos = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     if (!req.user) {
@@ -519,13 +460,7 @@ export class InspecoesController {
       } | null = null;
 
       const inspecaoSalva = await AppDataSource.transaction(async (transactionalEntityManager) => {
-        const ordem = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
-          where: { id: ordemTesteId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!ordem) {
-          throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
-        }
+        const ordem = await carregarOrdemParaInspecao(transactionalEntityManager, ordemTesteId);
         assertPlantaAccess(req, ordem.plantaId);
         if (setoresAtivos.some((s) => s.plantaId !== undefined && s.plantaId !== ordem.plantaId)) {
           throw new PlantaScopeError('O setor informado pertence a outra unidade.');
@@ -533,50 +468,19 @@ export class InspecoesController {
         if (req.user?.setorId) {
           await resolverEscopoSetoresInspecao(req.user, setorId);
         }
-        const inspetorIdEfetivo = await this.resolverInspetorEfetivo(transactionalEntityManager, {
+        const { inspetorIdEfetivo, etapasRota } = await prepararInspecao(transactionalEntityManager, ordem, {
           reqUserId: req.user!.userId,
-          ordemPlantaId: ordem.plantaId,
           codigoCrachao,
           inspetorId: bodyInspetorId,
         });
-        if (ordem.status === 'AGUARDANDO_MODELAGEM') {
-          throw new TrackingDomainError(
-            'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
-            'MODELAGEM_REQUIRED',
-            409,
-          );
-        }
 
-        let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
-        try {
-          const rotaEfetiva = await resolveEffectiveOrderRoute(transactionalEntityManager, ordem);
-          etapasRota = rotaEfetiva.etapas;
-        } catch (error) {
-          if (error instanceof RouteIntegrityError) {
-            throw new TrackingDomainError(`A ordem não está liberada para inspeção: ${error.message}`, 'ROTA_INVALIDA', 409);
-          }
-          throw error;
-        }
-
-        if (!await setorPertenceARotaOuCorte(transactionalEntityManager, ordem, setorId, etapasRota)) {
-          throw new TrackingDomainError(
-            'O setor inspecionado não pertence à rota efetiva desta ordem.',
-            'ROTA_INVALIDA',
-            403,
-          );
-        }
-
-        if (
-          resultado === ResultadoInspecao.REPROVADO &&
-          setorDestinoId &&
-          !await setorPertenceARotaOuCorte(transactionalEntityManager, ordem, setorDestinoId, etapasRota)
-        ) {
-          throw new TrackingDomainError(
-            'O setor de destino do retrabalho não pertence à rota efetiva desta ordem.',
-            'ROTA_INVALIDA',
-            403,
-          );
-        }
+        await validarRotaDaInspecaoIndividual(
+          transactionalEntityManager,
+          ordem,
+          etapasRota,
+          setorId,
+          resultado === ResultadoInspecao.REPROVADO ? setorDestinoId : undefined,
+        );
 
         if (ordem.permitirAvancoParcial) {
           const rastreamentoSetor = await transactionalEntityManager.getRepository(Rastreamento)
@@ -900,80 +804,24 @@ export class InspecoesController {
       } | null = null;
 
       const inspecoesSalvas = await AppDataSource.transaction(async (transactionalEntityManager) => {
-        const ordem = await transactionalEntityManager.getRepository(OrdemTeste).findOne({
-          where: { id: ordemTesteId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!ordem) {
-          throw new TrackingDomainError('Ordem de teste não encontrada.', 'ORDEM_NOT_FOUND', 404);
-        }
+        const ordem = await carregarOrdemParaInspecao(transactionalEntityManager, ordemTesteId);
         assertPlantaAccess(req, ordem.plantaId);
         if (setoresAtivos.some((s) => s.plantaId !== undefined && s.plantaId !== ordem.plantaId)) {
           throw new PlantaScopeError('Um ou mais setores informados pertencem a outra unidade.');
         }
-        const inspetorIdEfetivo = await this.resolverInspetorEfetivo(transactionalEntityManager, {
+        const { inspetorIdEfetivo, etapasRota } = await prepararInspecao(transactionalEntityManager, ordem, {
           reqUserId: req.user!.userId,
-          ordemPlantaId: ordem.plantaId,
           codigoCrachao,
           inspetorId: bodyInspetorId,
         });
-        if (ordem.status === 'AGUARDANDO_MODELAGEM') {
-          throw new TrackingDomainError(
-            'A ordem aguarda a configuração da Modelagem e não está liberada para inspeção.',
-            'MODELAGEM_REQUIRED',
-            409,
-          );
-        }
 
-        let etapasRota: Awaited<ReturnType<typeof resolveEffectiveOrderRoute>>['etapas'];
-        try {
-          const rotaEfetiva = await resolveEffectiveOrderRoute(transactionalEntityManager, ordem);
-          etapasRota = rotaEfetiva.etapas;
-        } catch (error) {
-          if (error instanceof RouteIntegrityError) {
-            throw new TrackingDomainError(`A ordem não está liberada para inspeção: ${error.message}`, 'ROTA_INVALIDA', 409);
-          }
-          throw error;
-        }
-
-        const etapasRotaIds = new Set(etapasRota.map((etapa) => etapa.setorId));
-        const exigeValidacaoDeCorte = setorIdsUnicos.some((setorId) => !etapasRotaIds.has(setorId));
-        let pecasDaOrdem: Peca[] = [];
-        let tiposSetorCorteIds: string[] = [];
-
-        if (exigeValidacaoDeCorte) {
-          pecasDaOrdem = await transactionalEntityManager.getRepository(Peca).find({
-            where: { modeloId: ordem.modeloId, plantaId: ordem.plantaId },
-            select: { id: true, setorCorteOpcaoId: true },
-          });
-
-          const subsetorOpcaoIds = getSetorCorteOpcaoIdsDaOrdem(ordem, pecasDaOrdem);
-          if (subsetorOpcaoIds.length > 0) {
-            const tipoSetorPorSubsetor = await mapearSubsetoresParaTiposDeSetorEmLote(
-              transactionalEntityManager,
-              subsetorOpcaoIds,
-            );
-            tiposSetorCorteIds = [...new Set(tipoSetorPorSubsetor.values())];
-          }
-        }
-
-        for (const sId of setorIdsUnicos) {
-          if (!await setorPertenceARotaOuCorte(
-            transactionalEntityManager,
-            ordem,
-            sId,
-            etapasRota,
-            pecasDaOrdem,
-            setorPorId.get(sId) ?? null,
-            tiposSetorCorteIds,
-          )) {
-            throw new TrackingDomainError(
-              `O setor ${nomePorSetor.get(sId) || sId} não pertence à rota efetiva desta ordem.`,
-              'ROTA_INVALIDA',
-              403,
-            );
-          }
-        }
+        await validarRotaDasInspecoesEmLote(
+          transactionalEntityManager,
+          ordem,
+          etapasRota,
+          setorIdsUnicos,
+          setorPorId,
+        );
 
         if (ordem.permitirAvancoParcial) {
           const rastreamentosIniciados = await transactionalEntityManager.getRepository(Rastreamento)

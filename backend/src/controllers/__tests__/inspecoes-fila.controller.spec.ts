@@ -233,6 +233,85 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
     expect(res.json).toHaveBeenCalledWith([rastCorte]);
   });
 
+  describe.each(['individual', 'batch'] as const)('preparação da inspeção %s', (fluxo) => {
+    it.each([
+      { aguardando: true, cracha: null, code: 'MODELAGEM_REQUIRED', status: 409 },
+      { aguardando: false, cracha: null, code: 'ROTA_INVALIDA', status: 409 },
+      { aguardando: true, cracha: 'CRACHA-999', code: 'CRACHA_NAO_ENCONTRADO', status: 404 },
+    ])('preserva $code e interrompe o fluxo antes de gravar', async ({ aguardando, cracha, code, status }) => {
+      const { Usuario } = await import('../../entities/Usuario');
+      vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === Setor) {
+          return { find: vi.fn().mockResolvedValue([
+            { id: setorCorteId, nome: 'Corte', plantaId: 'planta-1' },
+          ]) } as any;
+        }
+        if (entity === PerfilPermissao) return { find: vi.fn().mockResolvedValue([]) } as any;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+
+      const ordem = {
+        id: ordemId,
+        plantaId: 'planta-1',
+        status: aguardando ? OrdemTesteStatus.AGUARDANDO_MODELAGEM : OrdemTesteStatus.EM_CORTE,
+      };
+      const buscarOrdem = vi.fn().mockResolvedValue(ordem);
+      const buscarInspetor = vi.fn().mockResolvedValue(null);
+      const manager = {
+        getRepository: vi.fn((entity: any) => {
+          if (entity === OrdemTeste) return { findOne: buscarOrdem };
+          if (entity === Usuario) return { findOne: buscarInspetor };
+          throw new Error(`Repositório transacional não mockado: ${entity?.name}`);
+        }),
+        save: vi.fn(),
+      };
+      vi.mocked(AppDataSource.transaction).mockImplementation(async (cb: any) => cb(manager));
+      const resolverRota = vi.spyOn(routeIntegrity, 'resolveEffectiveOrderRoute')
+        .mockRejectedValue(new routeIntegrity.RouteIntegrityError('Rota incompleta.'));
+
+      const req = {
+        user: { userId: 'insp-1', perfilId: 'perf-admin', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
+        body: {
+          ordemTesteId: ordemId,
+          ...(fluxo === 'individual' ? { setorId: setorCorteId } : { setorIds: [setorCorteId] }),
+          tipoInspecao: TipoInspecao.SAIDA_SETOR,
+          tipoLote: TipoLote.LOTE_PRINCIPAL,
+          resultado: ResultadoInspecao.APROVADO,
+          codigoCrachao: cracha,
+        },
+      } as unknown as Request;
+      const res = criarResponseMock();
+
+      try {
+        const registrar = fluxo === 'individual' ? controller.createInspecao : controller.createInspecoesBatch;
+        await registrar(req, res);
+
+        expect(buscarOrdem).toHaveBeenCalledTimes(1);
+        expect(buscarOrdem).toHaveBeenCalledWith({
+          where: { id: ordemId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        expect(res.status).toHaveBeenCalledWith(status);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code }));
+        expect(manager.save).not.toHaveBeenCalled();
+
+        if (cracha) expect(buscarInspetor).toHaveBeenCalledTimes(1);
+        if (aguardando) expect(resolverRota).not.toHaveBeenCalled();
+        else {
+          expect(resolverRota).toHaveBeenCalledTimes(1);
+          expect(resolverRota).toHaveBeenCalledWith(manager, ordem);
+          expect(res.json).toHaveBeenCalledWith({
+            error: 'A ordem não está liberada para inspeção: Rota incompleta.',
+            code,
+          });
+        }
+      } finally {
+        resolverRota.mockRestore();
+      }
+    });
+  });
+
   it('createInspecao aprovada vincula inspecaoSaidaId no rastreamento concluído e registra audit_logs', async () => {
     vi.mocked(rbacService.perfilPossuiAlgumaPermissao).mockResolvedValue(true);
 
@@ -351,6 +430,18 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       inspecaoSaidaId: null as string | null,
     };
 
+    const pecas = [{ id: 'peca-1', setorCorteOpcaoId: 'subsetor-ponte' }];
+    const buscarPecas = vi.fn().mockResolvedValue(pecas);
+    const buscarOpcoes = vi.fn().mockResolvedValue([
+      { id: 'subsetor-ponte', valor: 'PONTE', categoria: { slug: 'subsetor_corte' } },
+      { id: 'tipo-ponte', valor: 'CORTE_PONTE', categoria: { slug: 'setor_tipo' } },
+    ]);
+    const opcoesQuery = {
+      innerJoinAndSelect: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      getMany: buscarOpcoes,
+    };
     const auditLogSave = vi.fn(async (d: any) => d);
     let seq = 0;
     const managerMock: any = {
@@ -360,6 +451,7 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
             findOne: vi.fn().mockResolvedValue({
               id: ordemId,
               codigoBarras: 'OP-001',
+              modeloId: 'modelo-1',
               plantaId: 'planta-1',
               status: OrdemTesteStatus.EM_CORTE,
               permitirAvancoParcial: false,
@@ -367,6 +459,8 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
             save: vi.fn(async (obj: any) => obj),
           };
         }
+        if (entity === Peca) return { find: buscarPecas };
+        if (entity === ConfigOpcao) return { createQueryBuilder: () => opcoesQuery };
         if (entity === AuditLog) {
           return { create: vi.fn((d: any) => d), save: auditLogSave };
         }
@@ -401,14 +495,6 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       versao: 1,
       etapas: [
         {
-          setorId: setorCorteId,
-          nome: 'Corte Ponte',
-          ordem: 1,
-          obrigatorio: true,
-          tipoExecucao: 'SEQUENCIAL',
-          bipagemApenasSaida: false,
-        },
-        {
           setorId: setorCosturaId,
           nome: 'Costura',
           ordem: 2,
@@ -427,7 +513,7 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
       ],
       fromSnapshot: true,
     });
-    vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);
+    const validarSetor = vi.spyOn(routeIntegrity, 'setorPertenceARotaOuCorte').mockResolvedValue(true);
 
     const req = {
       user: { userId: 'insp-1', perfilId: 'perf-admin', perfilNome: 'QUALIDADE', plantaId: 'planta-1' },
@@ -448,6 +534,21 @@ describe('InspecoesController - Fila por Etapa/Setor e Filtro da Inspetora', () 
     expect(rastCorte.inspecaoSaidaId).toBe('insp-batch-1');
     expect(rastCostura.inspecaoSaidaId).toBe('insp-batch-2');
     expect(auditLogSave).toHaveBeenCalledTimes(2);
+    expect(buscarPecas).toHaveBeenCalledTimes(1);
+    expect(buscarPecas).toHaveBeenCalledWith({
+      where: { modeloId: 'modelo-1', plantaId: 'planta-1' },
+      select: { id: true, setorCorteOpcaoId: true },
+    });
+    expect(buscarOpcoes).toHaveBeenCalledTimes(1);
+    expect(validarSetor).toHaveBeenCalledTimes(2);
+    expect(validarSetor).toHaveBeenNthCalledWith(
+      1, managerMock, expect.objectContaining({ plantaId: 'planta-1' }), setorCorteId,
+      expect.any(Array), pecas, expect.objectContaining({ id: setorCorteId }), ['tipo-ponte'],
+    );
+    expect(validarSetor).toHaveBeenNthCalledWith(
+      2, managerMock, expect.objectContaining({ plantaId: 'planta-1' }), setorCosturaId,
+      expect.any(Array), pecas, expect.objectContaining({ id: setorCosturaId }), ['tipo-ponte'],
+    );
   });
 
   it('createInspecao REPROVADO reativa o setor destino criando Rastreamento EM_RETRABALHO com dataEntrada null e pecaId null', async () => {
