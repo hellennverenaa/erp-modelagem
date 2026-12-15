@@ -40,14 +40,6 @@ export class Rastreamento {
     }
   }
 
-  // Ordem de teste associada
-  @ManyToOne(() => OrdemTeste, (ordemTeste) => ordemTeste.rastreamentos, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'ordem_teste_id' })
-  ordemTeste: OrdemTeste;
-
-  @Column({ name: 'ordem_teste_id', type: 'uuid' })
-  ordemTesteId: string;
-
   // Planta associada (preenchida automaticamente no banco via trigger quando omitida)
   @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'planta_id' })
@@ -57,25 +49,42 @@ export class Rastreamento {
   @Column({ name: 'planta_id', type: 'uuid', nullable: false })
   plantaId: string;
 
+  // Ordem de teste associada
+  @ManyToOne(() => OrdemTeste, (ordemTeste) => ordemTeste.rastreamentos, { nullable: false, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'ordem_teste_id' })
+  ordemTeste: OrdemTeste;
+
+  @Column({ name: 'ordem_teste_id', type: 'uuid' })
+  ordemTesteId: string;
+
   // Peça específica (nula se for rastreamento/bipagem do lote completo pós-corte)
-  @ManyToOne(() => Peca, (peca) => peca.rastreamentos, { nullable: true, onDelete: 'SET NULL' })
-  @JoinColumn({ name: 'peca_id' })
+  @ManyToOne(() => Peca, (peca) => peca.rastreamentos, { nullable: true, onDelete: 'SET NULL', persistence: false })
+  @JoinColumn([
+    { name: 'planta_id', referencedColumnName: 'plantaId', foreignKeyConstraintName: 'fk_rastreamentos_planta_peca' },
+    { name: 'peca_id', referencedColumnName: 'id' },
+  ])
   peca: Peca | null;
 
   @Column({ name: 'peca_id', type: 'uuid', nullable: true })
   pecaId: string | null;
 
   // Setor onde ocorreu a bipagem
-  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'setor_id' })
+  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    { name: 'planta_id', referencedColumnName: 'plantaId', foreignKeyConstraintName: 'fk_rastreamentos_planta_setor' },
+    { name: 'setor_id', referencedColumnName: 'id' },
+  ])
   setor: Setor;
 
   @Column({ name: 'setor_id', type: 'uuid' })
   setorId: string;
 
   // Estação de trabalho/máquina física da bipagem
-  @ManyToOne(() => EstacaoTrabalho, { nullable: true, onDelete: 'SET NULL' })
-  @JoinColumn({ name: 'estacao_id' })
+  @ManyToOne(() => EstacaoTrabalho, { nullable: true, onDelete: 'SET NULL', persistence: false })
+  @JoinColumn([
+    { name: 'planta_id', referencedColumnName: 'plantaId', foreignKeyConstraintName: 'fk_rastreamentos_planta_estacao' },
+    { name: 'estacao_id', referencedColumnName: 'id' },
+  ])
   estacao: EstacaoTrabalho | null;
 
   @Column({ name: 'estacao_id', type: 'uuid', nullable: true })

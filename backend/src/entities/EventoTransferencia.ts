@@ -38,13 +38,6 @@ export class EventoTransferencia {
   @Column({ name: 'chave_idempotencia', type: 'varchar', length: 100, unique: true })
   chaveIdempotencia: string;
 
-  @ManyToOne(() => OrdemTeste, (ordem) => ordem.eventosTransferencia, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'ordem_teste_id' })
-  ordemTeste: OrdemTeste;
-
-  @Column({ name: 'ordem_teste_id', type: 'uuid' })
-  ordemTesteId: string;
-
   @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'planta_id' })
   planta: Planta;
@@ -52,18 +45,34 @@ export class EventoTransferencia {
   @Column({ name: 'planta_id', type: 'uuid' })
   plantaId: string;
 
+  @ManyToOne(() => OrdemTeste, (ordem) => ordem.eventosTransferencia, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    { name: 'planta_id', referencedColumnName: 'plantaId', foreignKeyConstraintName: 'fk_eventos_planta_ordem' },
+    { name: 'ordem_teste_id', referencedColumnName: 'id' },
+  ])
+  ordemTeste: OrdemTeste;
+
+  @Column({ name: 'ordem_teste_id', type: 'uuid' })
+  ordemTesteId: string;
+
   @Column({ name: 'tipo_lote', type: 'enum', enum: TipoLote, default: TipoLote.LOTE_PRINCIPAL })
   tipoLote: TipoLote;
 
-  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'setor_origem_id' })
+  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    { name: 'planta_id', referencedColumnName: 'plantaId', foreignKeyConstraintName: 'fk_eventos_planta_origem' },
+    { name: 'setor_origem_id', referencedColumnName: 'id' },
+  ])
   setorOrigem: Setor;
 
   @Column({ name: 'setor_origem_id', type: 'uuid' })
   setorOrigemId: string;
 
-  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'setor_destino_id' })
+  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    { name: 'planta_id', referencedColumnName: 'plantaId', foreignKeyConstraintName: 'fk_eventos_planta_destino' },
+    { name: 'setor_destino_id', referencedColumnName: 'id' },
+  ])
   setorDestino: Setor;
 
   @Column({ name: 'setor_destino_id', type: 'uuid' })

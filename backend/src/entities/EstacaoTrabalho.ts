@@ -11,6 +11,7 @@ import {
 import { Setor } from './Setor';
 import { Planta } from './Planta';
 
+@Index('uq_estacoes_trabalho_planta_id_id', ['plantaId', 'id'], { unique: true })
 @Entity({ name: 'estacoes_trabalho' })
 @Index('uq_estacoes_trabalho_planta_codigo', ['plantaId', 'codigo'], { unique: true })
 @Index('idx_estacoes_trabalho_planta_setor', ['plantaId', 'setorId'])

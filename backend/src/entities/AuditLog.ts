@@ -8,6 +8,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Usuario } from './Usuario';
+import { Planta } from './Planta';
 import { uuidv7 } from 'uuidv7';
 
 // Esta entidade é logicamente append-only. Não deve possuir lógica de update/delete no sistema.
@@ -32,6 +33,10 @@ export class AuditLog {
   usuarioId: string | null;
 
   // Planta afetada pelo evento; null representa alterações globais ou registros legados sem escopo conhecido.
+  @ManyToOne(() => Planta, { nullable: true, onDelete: 'RESTRICT', onUpdate: 'NO ACTION' })
+  @JoinColumn({ name: 'planta_id', foreignKeyConstraintName: 'fk_audit_log_planta' })
+  planta: Planta | null;
+
   @Column({ name: 'planta_id', type: 'uuid', nullable: true })
   plantaId: string | null;
 

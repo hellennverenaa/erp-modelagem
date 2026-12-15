@@ -55,6 +55,7 @@ import { AdicionaPermissaoReabrirSetorFluxo1792605900000 } from '../../migration
 import { ParticionamentoRastreamentosEStorageTuning1792605800000 } from '../../migrations/1792605800000-ParticionamentoRastreamentosEStorageTuning';
 import { FksCompostasConfigOpcaoPorPlanta1792607300000 } from '../../migrations/1792607300000-FksCompostasConfigOpcaoPorPlanta';
 import { FksCompostasRelacionamentosOperacionaisPorPlanta1792607400000 } from '../../migrations/1792607400000-FksCompostasRelacionamentosOperacionaisPorPlanta';
+import { IntegridadeEventosPorPlanta1792607500000 } from '../../migrations/1792607500000-IntegridadeEventosPorPlanta';
 import {
   GravidadeOcorrencia,
   OcorrenciaProducao,
@@ -1023,6 +1024,9 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     const migration590 = new AdicionaPermissaoReabrirSetorFluxo1792605900000();
     const migration580 = new ParticionamentoRastreamentosEStorageTuning1792605800000();
 
+    // H2.3 depende da tabela particionada que será recriada neste cenário.
+    const migrationH23 = new IntegridadeEventosPorPlanta1792607500000();
+    await migrationH23.down(reversibilityRunner);
     // Executa diretamente as duas migrations alvo sem alterar o histórico mais recente.
     await migration590.down(reversibilityRunner);
 
@@ -1057,6 +1061,9 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
 
     await migration580.up(reversibilityRunner);
     await migration590.up(reversibilityRunner);
+    await reversibilityRunner.startTransaction();
+    await migrationH23.up(reversibilityRunner);
+    await reversibilityRunner.commitTransaction();
     await reversibilityRunner.release();
 
     const [relkindPosRedo] = (await AppDataSource.query(`
@@ -2036,10 +2043,12 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
     expect(constraints.every((item) => item.convalidated)).toBe(true);
 
     const migration = new FksCompostasRelacionamentosOperacionaisPorPlanta1792607400000();
+    const migrationH23 = new IntegridadeEventosPorPlanta1792607500000();
     const queryRunner = AppDataSource.createQueryRunner();
     await queryRunner.connect();
     try {
       await queryRunner.startTransaction();
+      await migrationH23.down(queryRunner);
       await migration.down(queryRunner);
       await queryRunner.commitTransaction();
 
@@ -2129,6 +2138,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       );
       await queryRunner.startTransaction();
       await migration.up(queryRunner);
+      await migrationH23.up(queryRunner);
       await queryRunner.commitTransaction();
 
       await expectReferenceUnchanged('estacoes_trabalho', 'setor_id', estacao.id, cenarioA.setor1.id);
@@ -2144,4 +2154,201 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       await queryRunner.release();
     }
   });
+
+  it('garante vínculos por planta em eventos e rastreamentos particionados', async () => {
+    for (const [entity, relations] of [
+      [Rastreamento, ['peca', 'setor', 'estacao']],
+      [EventoTransferencia, ['ordemTeste', 'setorOrigem', 'setorDestino']],
+    ] as const) {
+      const metadata = AppDataSource.getMetadata(entity);
+      expect(metadata.columns.filter((column) => column.databaseName === 'planta_id')).toHaveLength(1);
+      for (const property of relations) {
+        const relation = metadata.relations.find((item) => item.propertyName === property);
+        expect(relation?.persistenceEnabled).toBe(false);
+        expect(relation?.joinColumns.map((column) => [column.databaseName, column.referencedColumn?.databaseName]))
+          .toEqual(expect.arrayContaining([['planta_id', 'planta_id']]));
+        expect(relation?.joinColumns).toHaveLength(2);
+      }
+    }
+    const a = await seedCenarioTransferencia('H23_A');
+    const b = await seedCenarioTransferencia('H23_B');
+    const rastRepo = AppDataSource.getRepository(Rastreamento);
+    const eventoRepo = AppDataSource.getRepository(EventoTransferencia);
+    const auditRepo = AppDataSource.getRepository(AuditLog);
+    const pecaRepo = AppDataSource.getRepository(Peca);
+    const estacaoRepo = AppDataSource.getRepository(EstacaoTrabalho);
+
+    const peca = await pecaRepo.save(pecaRepo.create({ plantaId: a.planta.id, modeloId: a.modelo.id, nome: 'Peça H23', catalogoPecaId: null, setorCorteOpcaoId: null }));
+    const estacao = await estacaoRepo.save(estacaoRepo.create({ plantaId: a.planta.id, setorId: a.setor1.id, codigo: 'H23-ESTACAO', ativo: true }));
+    const rast = await rastRepo.save(rastRepo.create({
+      plantaId: a.planta.id, ordemTesteId: a.ordem.id, setorId: a.setor1.id,
+      pecaId: peca.id, estacaoId: estacao.id, operadorEntradaId: b.usuario.id,
+      tipoLote: TipoLote.LOTE_PRINCIPAL, status: RastreamentoStatus.EM_PROCESSO, createdAt: new Date(),
+    }));
+    const evento = await eventoRepo.save(eventoRepo.create({
+      plantaId: a.planta.id, ordemTesteId: a.ordem.id, setorOrigemId: a.setor1.id,
+      setorDestinoId: a.setor2.id, operadorId: b.usuario.id,
+      chaveIdempotencia: `h23-${uuidv7()}`, tipoLote: TipoLote.LOTE_PRINCIPAL,
+      declaracao: DeclaracaoTransferencia.PARCIAL,
+    }));
+    const auditoria = await auditRepo.save(auditRepo.create({
+      plantaId: a.planta.id, usuarioId: b.usuario.id, acao: 'H23', entidadeTipo: 'teste', entidadeId: a.ordem.id,
+    }));
+    await auditRepo.save(auditRepo.create({ plantaId: null, usuarioId: null, acao: 'H23_GLOBAL', entidadeTipo: 'teste', entidadeId: a.ordem.id }));
+    expect((await rastRepo.findOneOrFail({ where: { id: rast.id, createdAt: rast.createdAt }, relations: { setor: true, peca: true, estacao: true } })).setor.id).toBe(a.setor1.id);
+    expect((await eventoRepo.findOneOrFail({ where: { id: evento.id }, relations: { ordemTeste: true, setorOrigem: true, setorDestino: true } })).ordemTeste.id).toBe(a.ordem.id);
+    expect(auditoria.plantaId).toBe(a.planta.id);
+
+    const invalidos = [
+      ['rastreamentos', 'setor_id', rast.id, b.setor1.id, 'fk_rastreamentos_planta_setor'],
+      ['rastreamentos', 'peca_id', rast.id, (await pecaRepo.save(pecaRepo.create({ plantaId: b.planta.id, modeloId: b.modelo.id, nome: 'Peça H23 B', catalogoPecaId: null, setorCorteOpcaoId: null }))).id, 'fk_rastreamentos_planta_peca'],
+      ['rastreamentos', 'estacao_id', rast.id, (await estacaoRepo.save(estacaoRepo.create({ plantaId: b.planta.id, setorId: b.setor1.id, codigo: 'H23-ESTACAO-B', ativo: true }))).id, 'fk_rastreamentos_planta_estacao'],
+      ['eventos_transferencia', 'ordem_teste_id', evento.id, b.ordem.id, 'fk_eventos_planta_ordem'],
+      ['eventos_transferencia', 'setor_origem_id', evento.id, b.setor1.id, 'fk_eventos_planta_origem'],
+      ['eventos_transferencia', 'setor_destino_id', evento.id, b.setor1.id, 'fk_eventos_planta_destino'],
+    ] as const;
+    for (const [tabela, coluna, id, referencia, constraint] of invalidos) {
+      await expect(AppDataSource.query(`UPDATE "${SCHEMA}"."${tabela}" SET "${coluna}" = $1 WHERE id = $2`, [referencia, id]))
+        .rejects.toMatchObject({ driverError: expect.objectContaining({ constraint }) });
+    }
+    const rastCruzado = await rastRepo.findOneByOrFail({ id: rast.id, createdAt: rast.createdAt });
+    rastCruzado.setorId = b.setor1.id;
+    rastCruzado.setor = b.setor1;
+    await expect(rastRepo.save(rastCruzado)).rejects.toMatchObject({ driverError: expect.objectContaining({ constraint: 'fk_rastreamentos_planta_setor' }) });
+    expect((await rastRepo.findOneByOrFail({ id: rast.id, createdAt: rast.createdAt })).plantaId).toBe(a.planta.id);
+    const eventoCruzado = await eventoRepo.findOneByOrFail({ id: evento.id });
+    eventoCruzado.setorOrigemId = b.setor1.id;
+    eventoCruzado.setorOrigem = b.setor1;
+    await expect(eventoRepo.save(eventoCruzado)).rejects.toMatchObject({ driverError: expect.objectContaining({ constraint: 'fk_eventos_planta_origem' }) });
+    expect((await eventoRepo.findOneByOrFail({ id: evento.id })).plantaId).toBe(a.planta.id);
+
+
+    await AppDataSource.query(`SELECT "${SCHEMA}".garantir_particao_audit_log(2040)`);
+    const [auditFutura] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}".audit_log (planta_id, usuario_id, acao, entidade_tipo, entidade_id, created_at)
+       VALUES ($1, $2, 'H23_FUTURO', 'teste', $3, TIMESTAMP '2040-09-10 12:00:00.123456')
+       RETURNING id::text AS id, tableoid::regclass::text AS particao, to_char(created_at, 'US') AS microssegundos`,
+      [a.planta.id, b.usuario.id, a.ordem.id],
+    )) as Array<{ id: string; particao: string; microssegundos: string }>;
+    expect(auditFutura.id).toMatch(UUIDV7_REGEX);
+    expect(auditFutura.particao).toContain('audit_log_y2040');
+    expect(auditFutura.microssegundos).toBe('123456');
+
+    await AppDataSource.query(`SELECT "${SCHEMA}".garantir_particao_rastreamentos_mes(DATE '2040-09-01')`);
+    const [futuro] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}".rastreamentos (planta_id, ordem_teste_id, setor_id, created_at)
+       VALUES ($1, $2, $3, TIMESTAMP '2040-09-10 12:00:00.123456') RETURNING tableoid::regclass::text AS particao`,
+      [a.planta.id, a.ordem.id, a.setor1.id],
+    )) as Array<{ particao: string }>;
+    expect(futuro.particao).toContain('rastreamentos_y2040m09');
+    await expect(AppDataSource.query(
+      `INSERT INTO "${SCHEMA}".rastreamentos (planta_id, ordem_teste_id, setor_id, created_at)
+       VALUES ($1, $2, $3, TIMESTAMP '2040-09-11')`, [a.planta.id, a.ordem.id, b.setor1.id],
+    )).rejects.toMatchObject({ driverError: expect.objectContaining({ constraint: 'fk_rastreamentos_planta_setor' }) });
+
+    await pecaRepo.delete(peca.id);
+    await estacaoRepo.delete(estacao.id);
+    const preservado = await rastRepo.findOneByOrFail({ id: rast.id, createdAt: rast.createdAt });
+    expect(preservado.plantaId).toBe(a.planta.id);
+    expect(preservado.pecaId).toBeNull();
+    expect(preservado.estacaoId).toBeNull();
+
+    const migration = new IntegridadeEventosPorPlanta1792607500000();
+    const runner = AppDataSource.createQueryRunner();
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      await migration.down(runner);
+      await runner.query(`UPDATE "${SCHEMA}".eventos_transferencia SET setor_origem_id = $1 WHERE id = $2`, [b.setor1.id, evento.id]);
+      await expect(migration.up(runner)).rejects.toThrow('[H2.3] Vínculos entre plantas');
+      await runner.rollbackTransaction();
+      expect((await eventoRepo.findOneByOrFail({ id: evento.id })).setorOrigemId).toBe(a.setor1.id);
+      const [fk] = (await AppDataSource.query(`SELECT count(*)::int AS total FROM pg_constraint WHERE conrelid = '${SCHEMA}.eventos_transferencia'::regclass AND conname = 'fk_eventos_planta_origem'`)) as Array<{ total: number }>;
+      expect(fk.total).toBe(1);
+    } finally {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
+
+  it('valida planta opcional da auditoria, partição futura e rollback sem reparação', async () => {
+    const plantaRepo = AppDataSource.getRepository(Planta);
+    const auditRepo = AppDataSource.getRepository(AuditLog);
+    const planta = await plantaRepo.save(plantaRepo.create({
+      codigo: `T${uuidv7().replace(/-/g, '').slice(0, 19)}`,
+      nome: 'Planta exclusiva auditoria H23',
+      ativo: true,
+    }));
+    const auditoria = await auditRepo.save(auditRepo.create({
+      plantaId: planta.id, usuarioId: null, acao: 'H23_PLANTA', entidadeTipo: 'teste', entidadeId: uuidv7(), createdAt: new Date(),
+    }));
+    const global = await auditRepo.save(auditRepo.create({
+      plantaId: null, usuarioId: null, acao: 'H23_SEM_PLANTA', entidadeTipo: 'teste', entidadeId: uuidv7(),
+    }));
+    const carregada = await auditRepo.findOneOrFail({
+      where: { id: auditoria.id, createdAt: auditoria.createdAt }, relations: { planta: true },
+    });
+    expect(carregada.planta?.id).toBe(planta.id);
+    expect(global.plantaId).toBeNull();
+    const metadata = AppDataSource.getMetadata(AuditLog);
+    expect(metadata.columns.filter((coluna) => coluna.databaseName === 'planta_id')).toHaveLength(1);
+    expect(metadata.relations.find((relacao) => relacao.propertyName === 'planta')?.joinColumns.map(
+      (coluna) => [coluna.databaseName, coluna.referencedColumn?.databaseName],
+    )).toEqual([['planta_id', 'id']]);
+
+    const plantaInexistente = uuidv7();
+    await expect(auditRepo.save(auditRepo.create({
+      plantaId: plantaInexistente, usuarioId: null, acao: 'H23_INVALIDO', entidadeTipo: 'teste', entidadeId: uuidv7(),
+    }))).rejects.toMatchObject({ driverError: expect.objectContaining({ code: '23503' }) });
+    await expect(plantaRepo.delete(planta.id)).rejects.toMatchObject({
+      driverError: expect.objectContaining({ code: '23503' }),
+    });
+
+    await AppDataSource.query(`SELECT "${SCHEMA}".garantir_particao_audit_log(2041)`);
+    const [futura] = (await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}".audit_log (planta_id, acao, entidade_tipo, entidade_id, created_at)
+       VALUES ($1, 'H23_AUDIT_FUTURA', 'teste', $2, TIMESTAMP '2041-03-01 12:00:00.123456')
+       RETURNING tableoid::regclass::text AS particao`, [planta.id, uuidv7()],
+    )) as Array<{ particao: string }>;
+    expect(futura.particao).toContain('audit_log_y2041');
+    await expect(AppDataSource.query(
+      `INSERT INTO "${SCHEMA}".audit_log (planta_id, acao, entidade_tipo, entidade_id, created_at)
+       VALUES ($1, 'H23_AUDIT_INVALIDA', 'teste', $2, TIMESTAMP '2041-03-02')`,
+      [plantaInexistente, uuidv7()],
+    )).rejects.toMatchObject({ driverError: expect.objectContaining({ code: '23503' }) });
+
+    const runner = AppDataSource.createQueryRunner();
+    const migration = new IntegridadeEventosPorPlanta1792607500000();
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      await migration.down(runner);
+      const idOrfao = uuidv7();
+      await runner.query(
+        `INSERT INTO "${SCHEMA}".audit_log (id, planta_id, acao, entidade_tipo, entidade_id)
+         VALUES ($1, $2, 'H23_ORFAO', 'teste', $3)`, [idOrfao, plantaInexistente, uuidv7()],
+      );
+      await expect(migration.up(runner)).rejects.toThrow('AuditLog possui referências a plantas inexistentes');
+      const [orfao] = (await runner.query(
+        `SELECT planta_id::text AS planta_id FROM "${SCHEMA}".audit_log WHERE id = $1`, [idOrfao],
+      )) as Array<{ planta_id: string }>;
+      expect(orfao.planta_id).toBe(plantaInexistente);
+      await runner.rollbackTransaction();
+      const [constraint] = (await AppDataSource.query(
+        `SELECT c.confdeltype::text AS exclusao, c.confupdtype::text AS atualizacao, c.convalidated
+         FROM pg_constraint c WHERE c.conrelid = '${SCHEMA}.audit_log'::regclass AND c.conname = 'fk_audit_log_planta'`,
+      )) as Array<{ exclusao: string; atualizacao: string; convalidated: boolean }>;
+      expect(constraint).toEqual({ exclusao: 'r', atualizacao: 'a', convalidated: true });
+      const [orfaoDepois] = (await AppDataSource.query(
+        `SELECT count(*)::int AS total FROM "${SCHEMA}".audit_log WHERE id = $1`, [idOrfao],
+      )) as Array<{ total: number }>;
+      expect(orfaoDepois.total).toBe(0);
+      expect((await auditRepo.findOneByOrFail({ id: auditoria.id, createdAt: auditoria.createdAt })).plantaId).toBe(planta.id);
+    } finally {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
 });

@@ -15,6 +15,7 @@ import { ConfigOpcao } from './ConfigOpcao';
 import { CatalogoPeca } from './CatalogoPeca';
 import { Planta } from './Planta';
 
+@Index('uq_pecas_planta_id_id', ['plantaId', 'id'], { unique: true })
 @Entity({ name: 'pecas' })
 @Index('uq_pecas_planta_codigo_barras', ['plantaId', 'codigoBarras'], { unique: true })
 @Index('idx_pecas_planta_modelo', ['plantaId', 'modeloId'])

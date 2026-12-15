@@ -57,6 +57,7 @@ export interface OrdemRotaSnapshot {
   slasPorSetor: Record<string, number>;
 }
 
+@Index('uq_ordens_teste_planta_id_id', ['plantaId', 'id'], { unique: true })
 @Entity({ name: 'ordens_teste' })
 @Index('idx_ordem_teste_planta_status_created', ['plantaId', 'status', 'createdAt'])
 @Index('idx_ordem_teste_status_data_inicio', ['status', 'dataInicio'])
