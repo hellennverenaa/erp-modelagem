@@ -1,4 +1,4 @@
-import { EntityManager } from 'typeorm';
+import { EntityManager, In } from 'typeorm';
 import { Planta } from '../entities/Planta';
 import { Setor } from '../entities/Setor';
 import { ConfigCategoria } from '../entities/ConfigCategoria';
@@ -78,36 +78,71 @@ export async function garantirSetoresOperacionaisPlantas(
 
   const opcoes = await opcaoRepo.find({
     where: {
+      plantaId: In(plantas.map((planta) => planta.id)),
       categoriaId: categoriaSetor.id,
     },
   });
 
-  const opcaoPorValor = new Map<string, ConfigOpcao>();
+  const opcoesPorPlantaEValor = new Map<string, Map<string, ConfigOpcao[]>>();
+  const idsOpcoesPorPlanta = new Map<string, Set<string>>();
   for (const op of opcoes) {
-    opcaoPorValor.set(op.valor.trim().toUpperCase(), op);
+    let opcoesPorValor = opcoesPorPlantaEValor.get(op.plantaId);
+    if (!opcoesPorValor) {
+      opcoesPorValor = new Map<string, ConfigOpcao[]>();
+      opcoesPorPlantaEValor.set(op.plantaId, opcoesPorValor);
+    }
+    const idsDaPlanta = idsOpcoesPorPlanta.get(op.plantaId) ?? new Set<string>();
+    idsDaPlanta.add(op.id);
+    idsOpcoesPorPlanta.set(op.plantaId, idsDaPlanta);
+
+    const valorNormalizado = op.valor.trim().toUpperCase();
+    const opcoesDoValor = opcoesPorValor.get(valorNormalizado) ?? [];
+    opcoesDoValor.push(op);
+    opcoesPorValor.set(valorNormalizado, opcoesDoValor);
   }
 
   for (const planta of plantas) {
     const setoresExistentes = await setorRepo.find({
       where: { plantaId: planta.id },
     });
-    const setorPorNome = new Map<string, Setor>();
+    const setoresPorNome = new Map<string, Setor[]>();
     for (const s of setoresExistentes) {
-      setorPorNome.set(s.nome.trim().toLowerCase(), s);
+      const nomeNormalizado = s.nome.trim().toLowerCase();
+      const setoresComNome = setoresPorNome.get(nomeNormalizado) ?? [];
+      setoresComNome.push(s);
+      setoresPorNome.set(nomeNormalizado, setoresComNome);
     }
 
     const novosSetores: Setor[] = [];
     const setoresParaAtualizar: Setor[] = [];
 
     for (const cfg of SETORES_OPERACIONAIS_PADRAO) {
-      const opcao = opcaoPorValor.get(cfg.tipo.toUpperCase());
-      if (!opcao) {
-        logger.warn({ tipo: cfg.tipo }, '[SetorService] Opção de setor_tipo não encontrada.');
+      const nomeNormalizado = cfg.nome.trim().toLowerCase();
+      const setoresComNome = setoresPorNome.get(nomeNormalizado) ?? [];
+      if (setoresComNome.length > 1) {
+        logger.warn(
+          { plantaId: planta.id, nome: cfg.nome, count: setoresComNome.length },
+          '[SetorService] Mais de um setor corresponde ao nome padrão; associação não será corrigida.',
+        );
         continue;
       }
 
-      const existente = setorPorNome.get(cfg.nome.trim().toLowerCase());
+      const existente = setoresComNome[0];
       if (!existente) {
+        const opcoesDoTipo = opcoesPorPlantaEValor
+          .get(planta.id)
+          ?.get(cfg.tipo.trim().toUpperCase()) ?? [];
+        if (opcoesDoTipo.length !== 1) {
+          logger.warn(
+            { plantaId: planta.id, tipo: cfg.tipo, count: opcoesDoTipo.length },
+            opcoesDoTipo.length === 0
+              ? '[SetorService] Opção de setor_tipo não encontrada para a planta.'
+              : '[SetorService] Opção de setor_tipo ambígua para a planta; setor não será criado.',
+          );
+          continue;
+        }
+
+        const opcao = opcoesDoTipo[0];
         novosSetores.push(
           setorRepo.create({
             plantaId: planta.id,
@@ -120,24 +155,50 @@ export async function garantirSetoresOperacionaisPlantas(
           }),
         );
       } else {
+        const opcoesDaPlanta = opcoesPorPlantaEValor.get(planta.id);
+        const associacaoValida = idsOpcoesPorPlanta.get(planta.id)?.has(existente.tipoOpcaoId) ?? false;
+        let mudouTipoOpcao = false;
+
+        if (!associacaoValida) {
+          const opcoesDoTipo = opcoesDaPlanta?.get(cfg.tipo.trim().toUpperCase()) ?? [];
+          if (opcoesDoTipo.length === 1) {
+            existente.tipoOpcaoId = opcoesDoTipo[0].id;
+            mudouTipoOpcao = true;
+          } else {
+            logger.warn(
+              {
+                plantaId: planta.id,
+                setorId: existente.id,
+                nome: existente.nome,
+                tipo: cfg.tipo,
+                tipoOpcaoIdAtual: existente.tipoOpcaoId,
+                count: opcoesDoTipo.length,
+              },
+              opcoesDoTipo.length === 0
+                ? '[SetorService] Associação de tipo inválida e opção correta não encontrada; setor preservado.'
+                : '[SetorService] Associação de tipo inválida e opção correta ambígua; setor preservado.',
+            );
+          }
+        }
+
         if (options?.preservarConfiguracoesExistentes) {
+          let mudou = mudouTipoOpcao;
           if (
             existente.slaPadraoMin === null ||
             (typeof existente.slaPadraoMin === 'number' && existente.slaPadraoMin <= 0)
           ) {
             existente.slaPadraoMin = cfg.slaPadraoMin;
+            mudou = true;
+          }
+          if (mudou) {
             setoresParaAtualizar.push(existente);
           }
           continue;
         }
 
-        let mudou = false;
+        let mudou = mudouTipoOpcao;
         if (!existente.ativo) {
           existente.ativo = true;
-          mudou = true;
-        }
-        if (existente.tipoOpcaoId !== opcao.id) {
-          existente.tipoOpcaoId = opcao.id;
           mudou = true;
         }
         if (existente.ordemFluxo !== cfg.ordem) {
