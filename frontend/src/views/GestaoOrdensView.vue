@@ -26,7 +26,7 @@ import OrderHubModal from '../components/ordens/OrderHubModal.vue'
 import PageHeader from '../components/ui/PageHeader.vue'
 import FilterBar from '../components/ui/FilterBar.vue'
 import StatusBadge from '../components/ui/StatusBadge.vue'
-import type { OrdemTeste, Modelo } from '../components/ordens/types'
+import type { OrdemTeste } from '../components/ordens/types'
 
 interface Toast {
   id: number
@@ -38,7 +38,7 @@ interface Toast {
 const route = useRoute()
 const router = useRouter()
 const ordens = ref<OrdemTeste[]>([])
-const modelos = computed<Modelo[]>(() => (configStore.modelos.value || []) as Modelo[])
+const modelos = computed(() => configStore.modelos.value)
 
 const loading = ref(true)
 const searchQuery = ref('')

@@ -13,11 +13,11 @@ import {
 import api from '../../api/axios'
 import { authStore } from '../../api/auth.store'
 import { toDateInputValue } from '../../utils/date'
-import type { Modelo } from './types'
+import type { ModeloDetalhe, ModeloDisponivel } from '../../api/modelos.types'
 
 const props = defineProps<{
   modelValue: boolean
-  modelos: Modelo[]
+  modelos: ModeloDisponivel[]
 }>()
 
 const emit = defineEmits<{
@@ -65,7 +65,7 @@ async function carregarResumoModelo(modeloId: string) {
   try {
     const plantaId = plantaAtivaId.value
     const [modeloRes, rotaRes] = await Promise.all([
-      api.get(`/admin/modelos/${modeloId}`, { signal: controller.signal }),
+      api.get<ModeloDetalhe>(`/admin/modelos/${modeloId}`, { signal: controller.signal }),
       plantaId
         ? api
             .get<{ rota?: any[] }>(`/rotas/${modeloId}`, {
@@ -80,9 +80,9 @@ async function carregarResumoModelo(modeloId: string) {
     if (mData?.dataCorte && !form.value.dataCorte) {
       form.value.dataCorte = toDateInputValue(mData.dataCorte)
     }
-    resumoPecas.value = (mData?.pecas || []).map((p: any) => ({
-      id: p.id || p.catalogoPecaId || p.nome,
-      numero: p.catalogoPeca?.numero || p.numero || '—',
+    resumoPecas.value = (mData?.pecas || []).map((p) => ({
+      id: p.id,
+      numero: p.catalogoPeca?.numero || '—',
       nome: p.catalogoPeca?.nome || p.nome || 'Peça',
     }))
     const rotaBruta = Array.isArray(rotaRes.data?.rota) ? rotaRes.data.rota : []

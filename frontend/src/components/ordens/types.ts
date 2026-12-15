@@ -1,36 +1,9 @@
-export interface PecaInfo {
-  id: string
-  nome: string
-  codigoBarras: string | null
-  descricao: string | null
-  setorCorteOpcaoId: string
-}
+import type { ModeloIdentificacao, PecaModelo, RotaModeloItem } from '../../api/modelos.types'
 
-export interface MarcaInfo {
-  id: string
-  nome: string
-}
-
-export interface RotaModeloItem {
-  id: string
-  ordem: number
-  obrigatorio: boolean
-  slaAlvoMin?: number | null
-  setor: {
-    id: string
-    nome: string
-  }
-}
-
-export interface Modelo {
-  id: string
-  nome: string
-  codigoProduto: string
+interface ModeloOrdem extends ModeloIdentificacao {
   dataCorte?: string | null
-  pecas?: PecaInfo[]
-  marca?: MarcaInfo
+  pecas?: PecaModelo[]
   rotas?: RotaModeloItem[]
-  slasPorSetor?: Record<string, number> | null
 }
 
 export interface DossieResumo {
@@ -82,7 +55,7 @@ export interface OrdemTeste {
   aprovacaoFinal?: AprovacaoFinalResumo | null
   createdAt: string
   updatedAt: string
-  modelo?: Modelo
+  modelo?: ModeloOrdem
 }
 
 export interface Planta {

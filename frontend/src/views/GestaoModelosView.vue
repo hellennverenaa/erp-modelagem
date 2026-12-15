@@ -80,7 +80,7 @@ const MODELO_STATUS_LABELS: Record<string, string> = {
 }
 
 function getModeloPecasCount(modelo: Modelo): number {
-  return typeof modelo.pecasCount === 'number' ? modelo.pecasCount : (modelo.pecas?.length ?? 0)
+  return modelo.pecasCount
 }
 
 function getModeloStatusLabel(modelo: Modelo): string {

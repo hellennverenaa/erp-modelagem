@@ -64,6 +64,7 @@ vi.mock('../../api/config.store', () => ({
   },
 }))
 
+import type { ModeloDetalhe } from '../../api/modelos.types'
 import { useGestaoModelos, type CatalogoItem, type Marca, type Modelo } from '../useGestaoModelos'
 
 const marcasFixture: Marca[] = [
@@ -81,6 +82,7 @@ const modelosFixture: Modelo[] = [
     ativo: true,
     marca: marcasFixture[0],
     marcaId: 'marca-1',
+    pecasCount: 0,
     createdAt: '2026-11-01T10:00:00.000Z',
   },
   {
@@ -92,6 +94,7 @@ const modelosFixture: Modelo[] = [
     ativo: true,
     marca: marcasFixture[1],
     marcaId: 'marca-2',
+    pecasCount: 0,
     createdAt: '2026-11-02T10:00:00.000Z',
   },
   {
@@ -103,6 +106,7 @@ const modelosFixture: Modelo[] = [
     ativo: true,
     marca: marcasFixture[0],
     marcaId: 'marca-1',
+    pecasCount: 0,
     createdAt: '2026-11-03T10:00:00.000Z',
   },
 ]
@@ -329,28 +333,24 @@ describe('useGestaoModelos', () => {
     unmount()
   })
 
-  it('abre edição de peças e envia PUT ao salvar em modo edição', async () => {
+  it('carrega peça sem corte e exige um subsetor antes de salvar a edição', async () => {
+    const detalhe: ModeloDetalhe = {
+      ...modelosFixture[0],
+      rotas: [],
+      pecas: [{
+        id: 'pm-1',
+        nome: 'Gáspea',
+        codigoBarras: null,
+        descricao: null,
+        catalogoPecaId: 'cat-1',
+        catalogoPeca: catalogoFixture[0],
+        setorCorteOpcaoId: null,
+        setorCorteOpcao: null,
+      }],
+    }
     apiGetMock.mockImplementation((url: string) => {
       if (url === '/catalogo-pecas') return Promise.resolve({ data: catalogoFixture })
-      if (url === '/admin/modelos/mod-1') {
-        return Promise.resolve({
-          data: {
-            id: 'mod-1',
-            marcaId: 'marca-1',
-            codigoProduto: '100200',
-            nome: 'Air Zoom Pegasus',
-            dataCorte: '2026-12-01T00:00:00.000Z',
-            pecas: [
-              {
-                id: 'pm-1',
-                catalogoPecaId: 'cat-1',
-                setorCorteOpcaoId: 'maq-1',
-                catalogoPeca: catalogoFixture[0],
-              },
-            ],
-          },
-        })
-      }
+      if (url === '/admin/modelos/mod-1') return Promise.resolve({ data: detalhe })
       return Promise.resolve({ data: [] })
     })
     apiPutMock.mockResolvedValueOnce({ data: { ok: true } })
@@ -364,7 +364,16 @@ describe('useGestaoModelos', () => {
     expect(gm.modalStep.value).toBe(2)
     expect(gm.editingModeloId.value).toBe('mod-1')
     expect(gm.pecasSelecionadas.value).toHaveLength(1)
+    expect(gm.pecasSelecionadas.value[0].setorCorteOpcaoId).toBe('')
 
+    await gm.handleCreateModelo()
+    expect(apiPutMock).not.toHaveBeenCalled()
+    expect(gm.toasts.value).toContainEqual(expect.objectContaining({
+      type: 'error',
+      message: 'Vincule cada peça do catálogo e selecione seu sub-setor de corte.',
+    }))
+
+    gm.pecasSelecionadas.value[0].setorCorteOpcaoId = 'maq-1'
     await gm.handleCreateModelo()
 
     expect(apiPutMock).toHaveBeenCalledWith('/admin/modelos/mod-1/pecas', {

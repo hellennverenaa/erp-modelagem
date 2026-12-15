@@ -1,4 +1,5 @@
 import { devError, devWarn } from '../utils/devLog'
+import type { ModeloDetalhe, PecaModelo } from '../api/modelos.types'
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   CheckCheck,
@@ -344,7 +345,7 @@ export function useRouteBuilder(
   const toggleCorteLaser = ref(false)
   const toggleCorteAtom = ref(false)
   const toggleCorteBalancim = ref(false)
-  const pecasDoModelo = ref<any[]>([])
+  const pecasDoModelo = ref<Pick<PecaModelo, 'setorCorteOpcao'>[]>([])
   const slaCorteAutomaticoMin = ref<number | null>(null)
   const savingRota = ref(false)
   let rotaAbortController: AbortController | null = null
@@ -1386,9 +1387,9 @@ export function useRouteBuilder(
     }
   }
 
-  function applyPecasToState(pecasList: any[]) {
+  function applyPecasToState(pecasList: Pick<PecaModelo, 'setorCorteOpcao'>[]) {
     pecasDoModelo.value = pecasList
-    const valores = pecasList.map((peca: any) =>
+    const valores = pecasList.map((peca) =>
       String(peca.setorCorteOpcao?.valor || peca.setorCorteOpcao?.label || '')
         .trim()
         .toUpperCase(),
@@ -1416,7 +1417,7 @@ export function useRouteBuilder(
     maquinasDoModelo.value = null
     pecasDoModelo.value = []
     try {
-      const { data } = await api.get(`/admin/modelos/${modeloId}`)
+      const { data } = await api.get<ModeloDetalhe>(`/admin/modelos/${modeloId}`)
       applyPecasToState(Array.isArray(data?.pecas) ? data.pecas : [])
     } catch (err) {
       devError('[RouteBuilder] Falha ao carregar sub-setores das peças:', err)

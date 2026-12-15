@@ -12,7 +12,7 @@ const baseModelo: Modelo = {
   ativo: true,
   marca: { id: 'marca-1', nome: 'Nike', ativo: true },
   marcaId: 'marca-1',
-  pecas: [],
+  pecasCount: 0,
   createdAt: '2026-12-01T10:00:00.000Z',
 }
 

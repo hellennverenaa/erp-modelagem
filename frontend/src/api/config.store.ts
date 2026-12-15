@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import api from './axios'
+import type { ModeloCatalogo, ModeloDisponivel } from './modelos.types'
 
 // ─── Interfaces de Metadados e Configuração ─────────────────────────────
 export interface Planta {
@@ -15,43 +16,7 @@ export interface Marca {
   id: string
   nome: string
   corHex?: string | null
-  ativo?: boolean
-}
-
-export interface RotaModeloItem {
-  id: string
-  ordem: number
-  obrigatorio: boolean
-  slaAlvoMin?: number | null
-  setor: {
-    id: string
-    nome: string
-  }
-}
-
-export interface PecaInfo {
-  id: string
-  nome: string
-  codigoBarras: string | null
-  descricao: string | null
-  setorCorteOpcaoId: string
-}
-
-export interface Modelo {
-  id: string
-  nome: string
-  codigoProduto: string
-  versao?: number
-  ativo?: boolean
-  dataCorte?: string | null
-  marcaId?: string
-  marca?: { id: string; nome: string }
-  plantaId?: string
-  planta?: Planta
-  pecas?: PecaInfo[]
-  pecasCount?: number
-  rotas?: RotaModeloItem[]
-  slasPorSetor?: Record<string, number> | null
+  ativo: boolean
 }
 
 export interface Setor {
@@ -99,8 +64,8 @@ function createCacheSlot<T>(): CacheItem<T> {
 const cache = {
   plantas: createCacheSlot<Planta>(),
   marcas: createCacheSlot<Marca>(),
-  modelos: createCacheSlot<Modelo>(),
-  catalogoModelos: createCacheSlot<Modelo>(),
+  modelos: createCacheSlot<ModeloDisponivel>(),
+  catalogoModelos: createCacheSlot<ModeloCatalogo>(),
   setores: createCacheSlot<Setor>(),
   maquinasCorte: createCacheSlot<ConfigOpcao>(),
 }
@@ -169,16 +134,16 @@ async function getMarcas(force = false): Promise<Marca[]> {
   }, force)
 }
 
-async function getModelos(force = false): Promise<Modelo[]> {
+async function getModelos(force = false): Promise<ModeloDisponivel[]> {
   return executeWithCache(cache.modelos, async () => {
-    const { data } = await api.get<Modelo[]>('/admin/modelos')
+    const { data } = await api.get<ModeloDisponivel[]>('/admin/modelos')
     return data || []
   }, force)
 }
 
-async function getCatalogoModelos(force = false): Promise<Modelo[]> {
+async function getCatalogoModelos(force = false): Promise<ModeloCatalogo[]> {
   return executeWithCache(cache.catalogoModelos, async () => {
-    const { data } = await api.get<Modelo[]>('/admin/modelos/catalogo')
+    const { data } = await api.get<ModeloCatalogo[]>('/admin/modelos/catalogo')
     return data || []
   }, force)
 }

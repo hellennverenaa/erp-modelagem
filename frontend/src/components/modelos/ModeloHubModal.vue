@@ -42,9 +42,7 @@ const statusLabel = computed(() => {
 
 const pecasCountLabel = computed(() => {
   const total =
-    typeof props.modelo?.pecasCount === 'number'
-      ? props.modelo.pecasCount
-      : (props.modelo?.pecas?.length ?? 0)
+    props.modelo?.pecasCount ?? 0
   if (total === 0) return 'Sem peças vinculadas'
   return `${total} peça${total !== 1 ? 's' : ''}`
 })

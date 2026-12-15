@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ModeloDetalhe } from '../../api/modelos.types'
 import { useWizardCriacaoTeste } from '../useWizardCriacaoTeste'
 
 const {
@@ -403,20 +404,32 @@ describe('useWizardCriacaoTeste', () => {
     wizard.showImportModal.value = true
     wizard.formOrdem.value.plantaId = 'planta-1'
 
+    const detalhe: ModeloDetalhe = {
+      id: 'modelo-exist-1',
+      nome: 'TENIS EXISTENTE',
+      codigoProduto: '554433',
+      marcaId: 'marca-1',
+      marca: { id: 'marca-1', nome: 'FILA', ativo: true },
+      dataCorte: null,
+      status: 'CADASTRADO',
+      ativo: true,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      rotas: [],
+      pecas: [{
+        id: 'p-1',
+        nome: 'Gáspea',
+        codigoBarras: null,
+        descricao: null,
+        catalogoPecaId: 'cat-1',
+        catalogoPeca: { id: 'cat-1', numero: '01', nome: 'Gáspea', codigoOriginal: null },
+        setorCorteOpcaoId: null,
+        setorCorteOpcao: null,
+      }],
+    }
+
     apiGetMock.mockImplementation((url: string) => {
       if (url === '/admin/modelos/modelo-exist-1') {
-        return Promise.resolve({
-          data: {
-            id: 'modelo-exist-1',
-            nome: 'TENIS EXISTENTE',
-            codigoProduto: '554433',
-            marcaId: 'marca-1',
-            dataCorte: null,
-            pecas: [
-              { id: 'p-1', catalogoPecaId: 'cat-1', setorCorteOpcaoId: null, catalogoPeca: { numero: '01', nome: 'Gáspea' } },
-            ],
-          },
-        })
+        return Promise.resolve({ data: detalhe })
       }
       if (url === '/rotas/modelo-exist-1') {
         return Promise.resolve({ data: { rota: [] } })
@@ -429,7 +442,12 @@ describe('useWizardCriacaoTeste', () => {
     expect(wizard.showImportModal.value).toBe(false)
     expect(wizard.activeModelId.value).toBe('modelo-exist-1')
     expect(wizard.currentStep.value).toBe(2)
-    expect(wizard.modeloPecasResumo.value[0].setorCorteLabel).toBe('A definir na Modelagem')
+    expect(wizard.modeloPecasResumo.value).toEqual([{
+      id: 'p-1',
+      numero: '01',
+      nome: 'Gáspea',
+      setorCorteLabel: 'A definir na Modelagem',
+    }])
   })
 
   it('exibe Corte Automático após Conferência Inicial antes mesmo de vincular peças, agrupa Lectra/Atom/Ponte/CN sem colidir com Pré-Fabricado e envia SLA único', async () => {

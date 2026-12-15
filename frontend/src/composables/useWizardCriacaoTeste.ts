@@ -1,7 +1,8 @@
 import { computed, ref } from 'vue'
 import api, { isTransientApiFailure } from '../api/axios'
 import { authStore } from '../api/auth.store'
-import { configStore, type Setor } from '../api/config.store'
+import type { ModeloDetalhe, ModeloDisponivel, ModeloIdentificacao } from '../api/modelos.types'
+import { configStore, type Marca, type Setor } from '../api/config.store'
 import { toDateInputValue } from '../utils/date'
 import { converterSlaParaMinutos, type SlaUnidade } from '../utils/sla'
 import { gerarUuidV4 } from './useKioskQueue'
@@ -27,26 +28,10 @@ function isCutMachineType(tipo?: string | null): boolean {
   return t.startsWith('CORTE_') && t !== CORTE_DUBLAGEM_TYPE
 }
 
-export interface Marca {
-  id: string
-  nome: string
-  ativo: boolean
-}
-
 export interface Planta {
   id: string
   nome: string
   cidade: string | null
-}
-
-export interface Modelo {
-  id: string
-  nome: string
-  codigoProduto: string
-  marcaId: string
-  marca?: Marca
-  dataCorte: string | null
-  pecas?: any[]
 }
 
 export interface OrdemTeste {
@@ -61,7 +46,7 @@ export interface OrdemTeste {
   permitirAvancoParcial?: boolean | null
   observacoes?: string | null
   slasPorSetor?: Record<string, number> | null
-  modelo?: Modelo
+  modelo?: ModeloIdentificacao & { marcaId?: string; dataCorte?: string | null }
   planta?: Planta
 }
 
@@ -162,7 +147,7 @@ export function useWizardCriacaoTeste() {
   const errorModelagem = ref('')
 
   const marcas = ref<Marca[]>([])
-  const modelosDisponiveis = ref<Modelo[]>([])
+  const modelosDisponiveis = ref<ModeloDisponivel[]>([])
   const ordensPendentes = ref<OrdemTeste[]>([])
   const selectedExistingModelId = ref('')
   const activeModelId = ref('')
@@ -314,7 +299,7 @@ export function useWizardCriacaoTeste() {
     if (!podeCriarPcp.value) return
     try {
       const data = await configStore.getModelos()
-      modelosDisponiveis.value = (data as any) || []
+      modelosDisponiveis.value = data
     } catch {
       toast('error', 'Não foi possível carregar os modelos sem ordem para retomada.')
     }
@@ -341,7 +326,7 @@ export function useWizardCriacaoTeste() {
       tarefas.push(
         (async () => {
           const data = await configStore.getMarcas()
-          marcas.value = (data as any) || []
+          marcas.value = data
         })(),
       )
       formOrdem.value.plantaId = plantaAtivaId.value
@@ -374,7 +359,7 @@ export function useWizardCriacaoTeste() {
       configStore.invalidateMarcas()
       tasks.push(
         configStore.getMarcas(true).then((data) => {
-          marcas.value = (data as any) || []
+          marcas.value = data
         }),
       )
     }
@@ -404,7 +389,7 @@ export function useWizardCriacaoTeste() {
     try {
       const targetPlantaId = plantaAtivaId.value
       const [modeloRes, maquinasRes, rotaRes] = await Promise.all([
-        api.get<Modelo>(`/admin/modelos/${selectedExistingModelId.value}`),
+        api.get<ModeloDetalhe>(`/admin/modelos/${selectedExistingModelId.value}`),
         configStore.getMaquinasCorte().catch(() => [] as MaquinaOpcao[]),
         targetPlantaId
           ? api
@@ -426,12 +411,12 @@ export function useWizardCriacaoTeste() {
       }
 
       const maqMap = new Map((maquinasRes || []).map((m) => [m.id, m.label || m.valor]))
-      modeloPecasResumo.value = (data.pecas || []).map((p: any) => ({
-        id: p.id || p.catalogoPecaId || p.nome,
-        numero: p.catalogoPeca?.numero || p.numero || '—',
+      modeloPecasResumo.value = (data.pecas || []).map((p) => ({
+        id: p.id,
+        numero: p.catalogoPeca?.numero || '—',
         nome: p.catalogoPeca?.nome || p.nome || 'Peça',
         setorCorteLabel:
-          maqMap.get(p.setorCorteOpcaoId) ||
+          (p.setorCorteOpcaoId ? maqMap.get(p.setorCorteOpcaoId) : undefined) ||
           p.setorCorteOpcao?.label ||
           p.setorCorteOpcao?.valor ||
           'A definir na Modelagem',
@@ -569,7 +554,7 @@ export function useWizardCriacaoTeste() {
 
     try {
       const [modeloRes, maquinasList, rotaRes, setoresList] = await Promise.all([
-        api.get<Modelo>(`/admin/modelos/${ordem.modeloId}`),
+        api.get<ModeloDetalhe>(`/admin/modelos/${ordem.modeloId}`),
         configStore.getMaquinasCorte(),
         api.get<{
           rota?: any[]
@@ -591,13 +576,13 @@ export function useWizardCriacaoTeste() {
       const setorPorId = new Map(setoresPlanta.value.map((s) => [s.id, s]))
 
       const modeloData = modeloRes.data
-      pecasSelecionadas.value = (modeloData.pecas || []).map((peca: any) => ({
+      pecasSelecionadas.value = (modeloData.pecas || []).map((peca) => ({
         id: peca.id,
-        catalogoPecaId: peca.catalogoPecaId,
-        numero: peca.catalogoPeca?.numero || peca.numero || '—',
+        catalogoPecaId: peca.catalogoPecaId ?? '',
+        numero: peca.catalogoPeca?.numero || '—',
         nome: peca.nome || peca.catalogoPeca?.nome || 'Peça',
         codigoOriginal: peca.catalogoPeca?.codigoOriginal || null,
-        setorCorteOpcaoId: peca.setorCorteOpcaoId || '',
+        setorCorteOpcaoId: peca.setorCorteOpcaoId ?? '',
       }))
 
       const rotaBruta = Array.isArray(rotaRes.data?.rota) ? rotaRes.data.rota : []

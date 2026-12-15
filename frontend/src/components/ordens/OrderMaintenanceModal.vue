@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ModeloDetalhe } from '../../api/modelos.types'
 import { devError, devWarn } from '../../utils/devLog'
 import { ref, watch } from 'vue'
 import {
@@ -110,7 +111,7 @@ async function inicializarModal(ordem: OrdemTeste) {
       })
     : Promise.resolve(null)
   const pecasModeloPromise = (ordem.modelo?.pecas || []).length === 0 && ordem.modeloId
-    ? api.get(`/admin/modelos/${ordem.modeloId}`).catch((err) => {
+    ? api.get<ModeloDetalhe>(`/admin/modelos/${ordem.modeloId}`).catch((err) => {
         devWarn('[OrderMaintenanceModal] Erro ao buscar peças dinâmicas:', err)
         return null
       })
@@ -173,7 +174,7 @@ async function inicializarModal(ordem: OrdemTeste) {
   if (pecasList.length === 0 && ordem.modeloId) {
     const resMod = await pecasModeloPromise
     if (resMod) {
-      const m = resMod.data.modelo || resMod.data
+      const m = resMod.data
       if (m && Array.isArray(m.pecas)) {
         pecasList = m.pecas
       }
@@ -188,8 +189,8 @@ async function inicializarModal(ordem: OrdemTeste) {
       nome: p.nome,
       setorCorteOpcaoId:
         ordem.pecasRemanejadas?.[p.id] ||
-        (p as any).setorCorteOpcaoId ||
-        (p as any).setorCorteOpcao?.id ||
+        p.setorCorteOpcaoId ||
+        p.setorCorteOpcao?.id ||
         '',
     })),
   }

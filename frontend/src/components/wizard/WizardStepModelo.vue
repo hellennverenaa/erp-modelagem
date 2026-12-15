@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { AlertCircle, ArrowRight, FileSpreadsheet, Layers, Loader2 } from '@lucide/vue'
-import type { Modelo } from '../../composables/useWizardCriacaoTeste'
+import type { ModeloIdentificacao } from '../../api/modelos.types'
 
 defineProps<{
   errorModelo: string
-  modelosDisponiveis: Modelo[]
+  modelosDisponiveis: ModeloIdentificacao[]
   loadingModelo: boolean
   podeAdministrarModelos: boolean
   selectedExistingModelId: string

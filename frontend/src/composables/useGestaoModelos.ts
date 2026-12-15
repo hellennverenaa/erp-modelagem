@@ -2,35 +2,12 @@ import { devError } from '../utils/devLog'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '../api/axios'
 import { authStore } from '../api/auth.store'
-import { configStore } from '../api/config.store'
+import type { CatalogoPecaItem as CatalogoItem, ModeloCatalogo as Modelo, ModeloDetalhe } from '../api/modelos.types'
+import { configStore, type Marca } from '../api/config.store'
 import { toDateInputValue } from '../utils/date'
 import { useConfirmModal } from './useConfirmModal'
 
-export interface Marca {
-  id: string
-  nome: string
-  ativo: boolean
-}
-
-export interface PecaInfo {
-  id: string
-  nome: string
-  setorCorteOpcaoId?: string
-}
-
-export interface Modelo {
-  id: string
-  nome: string
-  codigoProduto: string
-  dataCorte: string | null
-  status: string
-  ativo: boolean
-  marca: Marca | null
-  marcaId: string
-  pecas?: PecaInfo[]
-  pecasCount?: number
-  createdAt: string
-}
+export type { CatalogoItem, Marca, Modelo }
 
 const CODIGO_PRODUTO_REGEX = /^[A-Za-z0-9._/-]+$/
 const CATALOGO_SEARCH_DEBOUNCE_MS = 400
@@ -41,13 +18,6 @@ export interface GestaoModeloToast {
   id: number
   type: 'success' | 'error'
   message: string
-}
-
-export interface CatalogoItem {
-  id: string
-  numero: string
-  nome: string
-  codigoOriginal: string | null
 }
 
 export interface MaquinaOpcao {
@@ -176,7 +146,7 @@ export function useGestaoModelos() {
     loading.value = true
     try {
       const data = await configStore.getCatalogoModelos(force)
-      modelos.value = data as any
+      modelos.value = data
     } catch {
       addToast('error', 'Erro ao carregar catálogo de modelos.')
     } finally {
@@ -187,7 +157,7 @@ export function useGestaoModelos() {
   async function fetchMarcas(force = false) {
     try {
       const data = await configStore.getMarcas(force)
-      marcas.value = data as any
+      marcas.value = data
     } catch {
       addToast('error', 'Erro ao carregar marcas.')
     }
@@ -428,20 +398,20 @@ export function useGestaoModelos() {
     showModal.value = true
     await fetchStep2Options()
     try {
-      const { data } = await api.get(`/admin/modelos/${modelo.id}`)
+      const { data } = await api.get<ModeloDetalhe>(`/admin/modelos/${modelo.id}`)
       form.value = {
         marcaId: data.marcaId,
         codigoProduto: data.codigoProduto,
         nome: data.nome,
         dataCorte: toDateInputValue(data.dataCorte),
       }
-      pecasSelecionadas.value = (data.pecas || []).map((peca: any) => ({
+      pecasSelecionadas.value = (data.pecas || []).map((peca) => ({
         pecaModeloId: peca.id,
         catalogoPecaId: peca.catalogoPecaId || peca.catalogoPeca?.id || '',
         numero: peca.catalogoPeca?.numero || 'Vincular',
         nome: peca.catalogoPeca?.nome || peca.nome,
         codigoOriginal: peca.catalogoPeca?.codigoOriginal || null,
-        setorCorteOpcaoId: peca.setorCorteOpcaoId || '',
+        setorCorteOpcaoId: peca.setorCorteOpcaoId ?? '',
       }))
     } catch (err: any) {
       closeModal()

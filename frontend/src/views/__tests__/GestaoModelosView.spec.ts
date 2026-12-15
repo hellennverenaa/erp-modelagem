@@ -89,7 +89,7 @@ describe('GestaoModelosView', () => {
         ativo: true,
         marca: { id: 'marca-1', nome: 'Nike', ativo: true },
         marcaId: 'marca-1',
-        pecas: [{ id: 'p-1', nome: 'GÁSPEA' }],
+        pecasCount: 1,
         createdAt: '2026-11-01T10:00:00.000Z',
       },
     ])
