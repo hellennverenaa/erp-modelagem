@@ -7,13 +7,16 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Planta } from './Planta';
+import { ConfigOpcao } from './ConfigOpcao';
 import { EstacaoTrabalho } from './EstacaoTrabalho';
 import { Usuario } from './Usuario';
 import { PerfilPermissao } from './PerfilPermissao';
 
 @Entity({ name: 'setores' })
+@Index('idx_setores_planta_tipo_opcao', ['plantaId', 'tipoOpcaoId'])
 export class Setor {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -30,7 +33,18 @@ export class Setor {
   nome: string;
 
   // Referência dinâmica para config_opcoes (categoria 'setor_tipo').
-  // Definido como coluna para evitar dependência direta nesta fase inicial de entidades.
+  // Evita que a relação propague planta_id; a escrita usa os campos escalares e a FK composta.
+  @ManyToOne(() => ConfigOpcao, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_setores_planta_tipo_opcao',
+    },
+    { name: 'tipo_opcao_id', referencedColumnName: 'id' },
+  ])
+  tipoOpcao: ConfigOpcao;
+
   @Column({ name: 'tipo_opcao_id', type: 'uuid' })
   tipoOpcaoId: string;
 

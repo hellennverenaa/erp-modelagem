@@ -45,10 +45,14 @@ import { EventoTransferencia, DeclaracaoTransferencia } from '../../entities/Eve
 import { CatalogoPeca } from '../../entities/CatalogoPeca';
 import { EstacaoTrabalho } from '../../entities/EstacaoTrabalho';
 import { AuditLog } from '../../entities/AuditLog';
+import { Peca } from '../../entities/Peca';
+import { ChecklistTemplate } from '../../entities/ChecklistTemplate';
+import { CatalogoItemChecklist } from '../../entities/CatalogoItemChecklist';
 import { EtapaCorte, EtapaCorteTipo } from '../../entities/EtapaCorte';
 import { EtapaApoio, EtapaApoioStatus, EtapaApoioTipo } from '../../entities/EtapaApoio';
 import { AdicionaPermissaoReabrirSetorFluxo1792605900000 } from '../../migrations/1792605900000-AdicionaPermissaoReabrirSetorFluxo';
 import { ParticionamentoRastreamentosEStorageTuning1792605800000 } from '../../migrations/1792605800000-ParticionamentoRastreamentosEStorageTuning';
+import { FksCompostasConfigOpcaoPorPlanta1792607300000 } from '../../migrations/1792607300000-FksCompostasConfigOpcaoPorPlanta';
 import {
   GravidadeOcorrencia,
   OcorrenciaProducao,
@@ -194,18 +198,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
         }),
       );
 
-      let cat = await manager.getRepository(ConfigCategoria).findOne({
-        where: { slug: `setor_tipo_${suffix}` },
-      });
-      if (!cat) {
-        cat = await manager.getRepository(ConfigCategoria).save(
-          manager.getRepository(ConfigCategoria).create({
-            slug: `setor_tipo_${suffix}`,
-            nomeExibicao: `Tipo Setor ${suffix}`,
-            ativo: true,
-          }),
-        );
-      }
+      const cat = await manager.getRepository(ConfigCategoria).findOneByOrFail({ slug: 'setor_tipo' });
 
       const opcaoHandoffAuto = await manager.getRepository(ConfigOpcao).save(
         manager.getRepository(ConfigOpcao).create({
@@ -1110,5 +1103,684 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       `SELECT "chave" FROM "${SCHEMA}"."rbac_catalogo" WHERE "chave" = 'REABRIR_SETOR_FLUXO'`,
     )) as Array<{ chave: string }>;
     expect(rbacCatalogoPosRedo?.chave).toBe('REABRIR_SETOR_FLUXO');
+  });
+
+  it('isola referências a ConfigOpcao por planta e repara vínculos legados sem perder registros', async () => {
+    const relationMappings = [
+      {
+        entity: Setor,
+        property: 'tipoOpcao',
+        optionColumn: 'tipo_opcao_id',
+      },
+      {
+        entity: Peca,
+        property: 'setorCorteOpcao',
+        optionColumn: 'setor_corte_opcao_id',
+      },
+      {
+        entity: ChecklistTemplate,
+        property: 'setorTipoOpcao',
+        optionColumn: 'setor_tipo_opcao_id',
+      },
+      {
+        entity: CatalogoItemChecklist,
+        property: 'setorTipoOpcao',
+        optionColumn: 'setor_tipo_opcao_id',
+      },
+    ] as const;
+
+    for (const mapping of relationMappings) {
+      const metadata = AppDataSource.getMetadata(mapping.entity);
+      const relation = metadata.relations.find((item) => item.propertyName === mapping.property);
+      const joinColumnPairs = relation?.joinColumns.map((column) => ({
+        local: column.databaseName,
+        referenced: column.referencedColumn?.propertyName,
+      })) ?? [];
+      expect(metadata.columns.filter((column) => column.databaseName === 'planta_id')).toHaveLength(1);
+      expect(joinColumnPairs).toHaveLength(2);
+      expect(joinColumnPairs).toContainEqual({ local: 'planta_id', referenced: 'plantaId' });
+      expect(joinColumnPairs).toContainEqual({ local: mapping.optionColumn, referenced: 'id' });
+      expect(relation?.persistenceEnabled).toBe(false);
+    }
+    expect(AppDataSource.getMetadata(ConfigOpcao).indices.map((index) => index.name)).toContain(
+      'uq_config_opcoes_planta_id_id',
+    );
+
+    const [setorCategoria] = (await AppDataSource.query(
+      `SELECT id::text AS id FROM "${SCHEMA}"."config_categorias" WHERE slug = 'setor_tipo'`,
+    )) as Array<{ id: string }>;
+    const [corteCategoria] = (await AppDataSource.query(
+      `SELECT id::text AS id FROM "${SCHEMA}"."config_categorias" WHERE slug = 'subsetor_corte'`,
+    )) as Array<{ id: string }>;
+
+    const plantaA = uuidv7();
+    const plantaB = uuidv7();
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."plantas" (id, codigo, nome, ativo)
+       VALUES ($1, 'H2A', 'Planta H2 A', TRUE), ($2, 'H2B', 'Planta H2 B', TRUE)`,
+      [plantaA, plantaB],
+    );
+
+    const optionIds = {
+      setorLocal: uuidv7(),
+      setorLocalAlternativa: uuidv7(),
+      setorOutraPlanta: uuidv7(),
+      setorCategoriaIncorreta: uuidv7(),
+      corteLocal: uuidv7(),
+      corteLocalAlternativa: uuidv7(),
+      corteSemDestinoLocal: uuidv7(),
+      templateLocal: uuidv7(),
+      templateLocalAlternativa: uuidv7(),
+      templateOutraPlanta: uuidv7(),
+      catalogoLocal: uuidv7(),
+      catalogoLocalAlternativa: uuidv7(),
+      catalogoOutraPlanta: uuidv7(),
+    };
+    const options = [
+      {
+        id: optionIds.setorLocal,
+        plantaId: plantaA,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_SETOR',
+        label: 'Setor local preservado',
+        ordem: 41,
+        ativo: false,
+      },
+      {
+        id: optionIds.setorLocalAlternativa,
+        plantaId: plantaA,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_SETOR_ALTERNATIVA',
+        label: 'Setor alternativo local',
+        ordem: 42,
+        ativo: true,
+      },
+      {
+        id: optionIds.setorOutraPlanta,
+        plantaId: plantaB,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_SETOR',
+        label: 'Setor de outra planta',
+        ordem: 3,
+        ativo: true,
+      },
+      {
+        id: optionIds.setorCategoriaIncorreta,
+        plantaId: plantaB,
+        categoriaId: corteCategoria.id,
+        valor: 'H2_SETOR',
+        label: 'Categoria incorreta',
+        ordem: 4,
+        ativo: true,
+      },
+      {
+        id: optionIds.corteLocal,
+        plantaId: plantaA,
+        categoriaId: corteCategoria.id,
+        valor: 'H2_CORTE_EXISTENTE',
+        label: 'Corte local preservado',
+        ordem: 51,
+        ativo: false,
+      },
+      {
+        id: optionIds.corteLocalAlternativa,
+        plantaId: plantaA,
+        categoriaId: corteCategoria.id,
+        valor: 'H2_CORTE_ALTERNATIVA',
+        label: 'Corte alternativo local',
+        ordem: 52,
+        ativo: true,
+      },
+      {
+        id: optionIds.corteSemDestinoLocal,
+        plantaId: plantaB,
+        categoriaId: corteCategoria.id,
+        valor: 'H2_CORTE_CLONAR',
+        label: 'Subsetor copiado da origem',
+        ordem: 27,
+        ativo: false,
+      },
+      {
+        id: optionIds.templateLocal,
+        plantaId: plantaA,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_TEMPLATE',
+        label: 'Template local preservado',
+        ordem: 61,
+        ativo: false,
+      },
+      {
+        id: optionIds.templateLocalAlternativa,
+        plantaId: plantaA,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_TEMPLATE_ALTERNATIVA',
+        label: 'Template alternativo local',
+        ordem: 62,
+        ativo: true,
+      },
+      {
+        id: optionIds.templateOutraPlanta,
+        plantaId: plantaB,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_TEMPLATE',
+        label: 'Template de outra planta',
+        ordem: 5,
+        ativo: true,
+      },
+      {
+        id: optionIds.catalogoLocal,
+        plantaId: plantaA,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_CATALOGO',
+        label: 'Catálogo local preservado',
+        ordem: 71,
+        ativo: false,
+      },
+      {
+        id: optionIds.catalogoLocalAlternativa,
+        plantaId: plantaA,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_CATALOGO_ALTERNATIVA',
+        label: 'Catálogo alternativo local',
+        ordem: 72,
+        ativo: true,
+      },
+      {
+        id: optionIds.catalogoOutraPlanta,
+        plantaId: plantaB,
+        categoriaId: setorCategoria.id,
+        valor: 'H2_CATALOGO',
+        label: 'Catálogo de outra planta',
+        ordem: 6,
+        ativo: true,
+      },
+    ];
+    for (const option of options) {
+      await AppDataSource.query(
+        `INSERT INTO "${SCHEMA}"."config_opcoes"
+           (id, planta_id, categoria_id, valor, label, ordem, ativo)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [option.id, option.plantaId, option.categoriaId, option.valor, option.label, option.ordem, option.ativo],
+      );
+    }
+
+    const marcaId = uuidv7();
+    const modeloId = uuidv7();
+    const setorId = uuidv7();
+    const pecaId = uuidv7();
+    const templateId = uuidv7();
+    const itemCatalogoId = uuidv7();
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."marcas" (id, planta_id, nome) VALUES ($1, $2, 'Marca H2')`,
+      [marcaId, plantaA],
+    );
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."modelos" (id, planta_id, marca_id, codigo_produto, nome)
+       VALUES ($1, $2, $3, '987654321', 'Modelo H2')`,
+      [modeloId, plantaA, marcaId],
+    );
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."setores"
+         (id, planta_id, nome, tipo_opcao_id, ordem_fluxo, is_condicional, ativo)
+       VALUES ($1, $2, 'Setor H2', $3, 1, FALSE, TRUE)`,
+      [setorId, plantaA, optionIds.setorLocal],
+    );
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."pecas"
+         (id, planta_id, modelo_id, nome, setor_corte_opcao_id)
+       VALUES ($1, $2, $3, 'Peça H2', $4)`,
+      [pecaId, plantaA, modeloId, optionIds.corteLocal],
+    );
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."checklist_templates"
+         (id, planta_id, marca_id, setor_tipo_opcao_id, nome)
+       VALUES ($1, $2, $3, $4, 'Template H2')`,
+      [templateId, plantaA, marcaId, optionIds.templateLocal],
+    );
+    await AppDataSource.query(
+      `INSERT INTO "${SCHEMA}"."catalogo_itens_checklist"
+         (id, planta_id, setor_tipo_opcao_id, numero_item, descricao)
+       VALUES ($1, $2, $3, 1, 'Item H2')`,
+      [itemCatalogoId, plantaA, optionIds.catalogoLocal],
+    );
+
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = NULL WHERE id = $1`,
+      [pecaId],
+    );
+    const [pecaNula] = (await AppDataSource.query(
+      `SELECT setor_corte_opcao_id FROM "${SCHEMA}"."pecas" WHERE id = $1`,
+      [pecaId],
+    )) as Array<{ setor_corte_opcao_id: string | null }>;
+    expect(pecaNula.setor_corte_opcao_id).toBeNull();
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+      [optionIds.corteLocal, pecaId],
+    );
+
+    const configOpcaoRepo = AppDataSource.getRepository(ConfigOpcao);
+    const setorRepo = AppDataSource.getRepository(Setor);
+    const pecaRepo = AppDataSource.getRepository(Peca);
+    const templateRepo = AppDataSource.getRepository(ChecklistTemplate);
+    const catalogoItemRepo = AppDataSource.getRepository(CatalogoItemChecklist);
+    const [setorAlternativo, setorCruzado, corteAlternativo, corteCruzado, templateAlternativo,
+      templateCruzado, catalogoAlternativo, catalogoCruzado] = await Promise.all([
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.setorLocalAlternativa }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.setorOutraPlanta }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.corteLocalAlternativa }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.corteSemDestinoLocal }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.templateLocalAlternativa }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.templateOutraPlanta }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.catalogoLocalAlternativa }),
+      configOpcaoRepo.findOneByOrFail({ id: optionIds.catalogoOutraPlanta }),
+    ]);
+    const expectCompositeFkRejection = async (save: () => Promise<unknown>, constraint: string) => {
+      await expect(save()).rejects.toMatchObject({
+        driverError: expect.objectContaining({ constraint }),
+      });
+    };
+
+    const setorParaSalvar = await setorRepo.findOneByOrFail({ id: setorId });
+    setorParaSalvar.tipoOpcaoId = setorAlternativo.id;
+    setorParaSalvar.tipoOpcao = setorAlternativo;
+    await setorRepo.save(setorParaSalvar);
+    const [setorSalvo] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, tipo_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."setores" WHERE id = $1`,
+      [setorId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(setorSalvo).toEqual({ planta_id: plantaA, option_id: optionIds.setorLocalAlternativa });
+
+    const setorCruzadoParaSalvar = await setorRepo.findOneByOrFail({ id: setorId });
+    setorCruzadoParaSalvar.tipoOpcaoId = setorCruzado.id;
+    setorCruzadoParaSalvar.tipoOpcao = setorCruzado;
+    await expectCompositeFkRejection(
+      () => setorRepo.save(setorCruzadoParaSalvar),
+      'fk_setores_planta_tipo_opcao',
+    );
+    const [setorAposRejeicao] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, tipo_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."setores" WHERE id = $1`,
+      [setorId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(setorAposRejeicao).toEqual({ planta_id: plantaA, option_id: optionIds.setorLocalAlternativa });
+
+    const pecaParaSalvar = await pecaRepo.findOneByOrFail({ id: pecaId });
+    pecaParaSalvar.setorCorteOpcaoId = corteAlternativo.id;
+    pecaParaSalvar.setorCorteOpcao = corteAlternativo;
+    await pecaRepo.save(pecaParaSalvar);
+    const [pecaSalva] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, setor_corte_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."pecas" WHERE id = $1`,
+      [pecaId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(pecaSalva).toEqual({ planta_id: plantaA, option_id: optionIds.corteLocalAlternativa });
+
+    const pecaCruzadaParaSalvar = await pecaRepo.findOneByOrFail({ id: pecaId });
+    pecaCruzadaParaSalvar.setorCorteOpcaoId = corteCruzado.id;
+    pecaCruzadaParaSalvar.setorCorteOpcao = corteCruzado;
+    await expectCompositeFkRejection(
+      () => pecaRepo.save(pecaCruzadaParaSalvar),
+      'fk_pecas_planta_setor_corte_opcao',
+    );
+    const [pecaAposRejeicao] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, setor_corte_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."pecas" WHERE id = $1`,
+      [pecaId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(pecaAposRejeicao).toEqual({ planta_id: plantaA, option_id: optionIds.corteLocalAlternativa });
+
+    const templateParaSalvar = await templateRepo.findOneByOrFail({ id: templateId });
+    templateParaSalvar.setorTipoOpcaoId = templateAlternativo.id;
+    templateParaSalvar.setorTipoOpcao = templateAlternativo;
+    await templateRepo.save(templateParaSalvar);
+    const [templateSalvo] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, setor_tipo_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."checklist_templates" WHERE id = $1`,
+      [templateId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(templateSalvo).toEqual({ planta_id: plantaA, option_id: optionIds.templateLocalAlternativa });
+
+    const templateCruzadoParaSalvar = await templateRepo.findOneByOrFail({ id: templateId });
+    templateCruzadoParaSalvar.setorTipoOpcaoId = templateCruzado.id;
+    templateCruzadoParaSalvar.setorTipoOpcao = templateCruzado;
+    await expectCompositeFkRejection(
+      () => templateRepo.save(templateCruzadoParaSalvar),
+      'fk_checklist_templates_planta_setor_tipo_opcao',
+    );
+    const [templateAposRejeicao] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, setor_tipo_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."checklist_templates" WHERE id = $1`,
+      [templateId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(templateAposRejeicao).toEqual({
+      planta_id: plantaA,
+      option_id: optionIds.templateLocalAlternativa,
+    });
+
+    const catalogoItemParaSalvar = await catalogoItemRepo.findOneByOrFail({ id: itemCatalogoId });
+    catalogoItemParaSalvar.setorTipoOpcaoId = catalogoAlternativo.id;
+    catalogoItemParaSalvar.setorTipoOpcao = catalogoAlternativo;
+    await catalogoItemRepo.save(catalogoItemParaSalvar);
+    const [catalogoItemSalvo] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, setor_tipo_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."catalogo_itens_checklist" WHERE id = $1`,
+      [itemCatalogoId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(catalogoItemSalvo).toEqual({
+      planta_id: plantaA,
+      option_id: optionIds.catalogoLocalAlternativa,
+    });
+
+    const catalogoItemCruzadoParaSalvar = await catalogoItemRepo.findOneByOrFail({ id: itemCatalogoId });
+    catalogoItemCruzadoParaSalvar.setorTipoOpcaoId = catalogoCruzado.id;
+    catalogoItemCruzadoParaSalvar.setorTipoOpcao = catalogoCruzado;
+    await expectCompositeFkRejection(
+      () => catalogoItemRepo.save(catalogoItemCruzadoParaSalvar),
+      'fk_catalogo_itens_checklist_planta_setor_tipo_opcao',
+    );
+    const [catalogoItemAposRejeicao] = (await AppDataSource.query(
+      `SELECT planta_id::text AS planta_id, setor_tipo_opcao_id::text AS option_id
+       FROM "${SCHEMA}"."catalogo_itens_checklist" WHERE id = $1`,
+      [itemCatalogoId],
+    )) as Array<{ planta_id: string; option_id: string }>;
+    expect(catalogoItemAposRejeicao).toEqual({
+      planta_id: plantaA,
+      option_id: optionIds.catalogoLocalAlternativa,
+    });
+
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."setores" SET tipo_opcao_id = $1 WHERE id = $2`,
+      [optionIds.setorLocal, setorId],
+    );
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+      [optionIds.corteLocal, pecaId],
+    );
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."checklist_templates" SET setor_tipo_opcao_id = $1 WHERE id = $2`,
+      [optionIds.templateLocal, templateId],
+    );
+    await AppDataSource.query(
+      `UPDATE "${SCHEMA}"."catalogo_itens_checklist" SET setor_tipo_opcao_id = $1 WHERE id = $2`,
+      [optionIds.catalogoLocal, itemCatalogoId],
+    );
+
+    const invalidCrossPlantUpdates = [
+      [`UPDATE "${SCHEMA}"."setores" SET tipo_opcao_id = $1 WHERE id = $2`, optionIds.setorOutraPlanta, setorId],
+      [
+        `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+        optionIds.corteSemDestinoLocal,
+        pecaId,
+      ],
+      [
+        `UPDATE "${SCHEMA}"."checklist_templates" SET setor_tipo_opcao_id = $1 WHERE id = $2`,
+        optionIds.templateOutraPlanta,
+        templateId,
+      ],
+      [
+        `UPDATE "${SCHEMA}"."catalogo_itens_checklist" SET setor_tipo_opcao_id = $1 WHERE id = $2`,
+        optionIds.catalogoOutraPlanta,
+        itemCatalogoId,
+      ],
+    ] as const;
+    for (const [sql, crossPlantOptionId, entityId] of invalidCrossPlantUpdates) {
+      await expect(AppDataSource.query(sql, [crossPlantOptionId, entityId])).rejects.toThrow();
+    }
+
+    const migration = new FksCompostasConfigOpcaoPorPlanta1792607300000();
+    const queryRunner = AppDataSource.createQueryRunner();
+    await queryRunner.connect();
+    try {
+      await queryRunner.startTransaction();
+      await migration.down(queryRunner);
+      await queryRunner.commitTransaction();
+
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."setores" SET tipo_opcao_id = $1 WHERE id = $2`,
+        [optionIds.setorCategoriaIncorreta, setorId],
+      );
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+        [optionIds.corteSemDestinoLocal, pecaId],
+      );
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."checklist_templates" SET setor_tipo_opcao_id = $1 WHERE id = $2`,
+        [optionIds.templateOutraPlanta, templateId],
+      );
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."catalogo_itens_checklist" SET setor_tipo_opcao_id = $1 WHERE id = $2`,
+        [optionIds.catalogoOutraPlanta, itemCatalogoId],
+      );
+
+      await queryRunner.startTransaction();
+      await migration.up(queryRunner);
+      await queryRunner.commitTransaction();
+
+      const [repairedSetor] = (await AppDataSource.query(
+        `SELECT tipo_opcao_id::text AS option_id FROM "${SCHEMA}"."setores" WHERE id = $1`,
+        [setorId],
+      )) as Array<{ option_id: string }>;
+      expect(repairedSetor.option_id).toBe(optionIds.setorLocal);
+
+      const [repairedPeca] = (await AppDataSource.query(
+        `SELECT o.id::text AS option_id, o.planta_id::text AS planta_id,
+                o.categoria_id::text AS categoria_id, o.valor, o.label, o.ordem, o.ativo
+         FROM "${SCHEMA}"."pecas" p
+         JOIN "${SCHEMA}"."config_opcoes" o ON o.id = p.setor_corte_opcao_id
+         WHERE p.id = $1`,
+        [pecaId],
+      )) as Array<{
+        option_id: string;
+        planta_id: string;
+        categoria_id: string;
+        valor: string;
+        label: string;
+        ordem: number;
+        ativo: boolean;
+      }>;
+      expect(repairedPeca.planta_id).toBe(plantaA);
+      expect(repairedPeca.categoria_id).toBe(corteCategoria.id);
+      expect(repairedPeca.valor).toBe('H2_CORTE_CLONAR');
+      expect(repairedPeca.label).toBe('Subsetor copiado da origem');
+      expect(repairedPeca.ordem).toBe(27);
+      expect(repairedPeca.ativo).toBe(false);
+      expect(repairedPeca.option_id).not.toBe(optionIds.corteSemDestinoLocal);
+
+      const [configuracaoLocalPreservada] = (await AppDataSource.query(
+        `SELECT label, ordem, ativo FROM "${SCHEMA}"."config_opcoes" WHERE id = $1`,
+        [optionIds.setorLocal],
+      )) as Array<{ label: string; ordem: number; ativo: boolean }>;
+      expect(configuracaoLocalPreservada).toEqual({
+        label: 'Setor local preservado',
+        ordem: 41,
+        ativo: false,
+      });
+
+      const [repairedTemplate] = (await AppDataSource.query(
+        `SELECT setor_tipo_opcao_id::text AS option_id FROM "${SCHEMA}"."checklist_templates" WHERE id = $1`,
+        [templateId],
+      )) as Array<{ option_id: string }>;
+      const [repairedCatalogItem] = (await AppDataSource.query(
+        `SELECT setor_tipo_opcao_id::text AS option_id FROM "${SCHEMA}"."catalogo_itens_checklist" WHERE id = $1`,
+        [itemCatalogoId],
+      )) as Array<{ option_id: string }>;
+      expect(repairedTemplate.option_id).toBe(optionIds.templateLocal);
+      expect(repairedCatalogItem.option_id).toBe(optionIds.catalogoLocal);
+
+      const [preservedRows] = (await AppDataSource.query(
+        `SELECT
+           (SELECT count(*)::int FROM "${SCHEMA}"."setores" WHERE id = $1) AS setores,
+           (SELECT count(*)::int FROM "${SCHEMA}"."pecas" WHERE id = $2) AS pecas,
+           (SELECT count(*)::int FROM "${SCHEMA}"."checklist_templates" WHERE id = $3) AS templates,
+           (SELECT count(*)::int FROM "${SCHEMA}"."catalogo_itens_checklist" WHERE id = $4) AS catalogo`,
+        [setorId, pecaId, templateId, itemCatalogoId],
+      )) as Array<{ setores: number; pecas: number; templates: number; catalogo: number }>;
+      expect(preservedRows).toEqual({ setores: 1, pecas: 1, templates: 1, catalogo: 1 });
+
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = NULL WHERE id = $1`,
+        [pecaId],
+      );
+      const [nullStillAllowed] = (await AppDataSource.query(
+        `SELECT setor_corte_opcao_id FROM "${SCHEMA}"."pecas" WHERE id = $1`,
+        [pecaId],
+      )) as Array<{ setor_corte_opcao_id: string | null }>;
+      expect(nullStillAllowed.setor_corte_opcao_id).toBeNull();
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+        [repairedPeca.option_id, pecaId],
+      );
+
+      await queryRunner.startTransaction();
+      await migration.down(queryRunner);
+      await queryRunner.commitTransaction();
+
+      const [downStructure] = (await AppDataSource.query(
+        `SELECT
+           (SELECT count(*)::int FROM pg_catalog.pg_constraint c
+            JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = '${SCHEMA}' AND c.conname IN (
+              'fk_setores_planta_tipo_opcao',
+              'fk_pecas_planta_setor_corte_opcao',
+              'fk_checklist_templates_planta_setor_tipo_opcao',
+              'fk_catalogo_itens_checklist_planta_setor_tipo_opcao'
+            )) AS composite_fks,
+           (SELECT count(*)::int FROM pg_catalog.pg_constraint c
+            JOIN pg_catalog.pg_class child_table ON child_table.oid = c.conrelid
+            JOIN pg_catalog.pg_namespace child_schema ON child_schema.oid = child_table.relnamespace
+            JOIN pg_catalog.pg_attribute child_option
+              ON child_option.attrelid = child_table.oid AND child_option.attname = 'setor_tipo_opcao_id'
+            JOIN pg_catalog.pg_class parent_table ON parent_table.oid = c.confrelid
+            JOIN pg_catalog.pg_namespace parent_schema ON parent_schema.oid = parent_table.relnamespace
+            JOIN pg_catalog.pg_attribute parent_id
+              ON parent_id.attrelid = parent_table.oid AND parent_id.attname = 'id'
+            WHERE c.contype = 'f'
+              AND c.conname = 'fk_catalogo_itens_checklist_setor_tipo_opcao_legacy'
+              AND child_schema.nspname = '${SCHEMA}'
+              AND child_table.relname = 'catalogo_itens_checklist'
+              AND parent_schema.nspname = '${SCHEMA}'
+              AND parent_table.relname = 'config_opcoes'
+              AND cardinality(c.conkey) = 1 AND c.conkey[1] = child_option.attnum
+              AND cardinality(c.confkey) = 1 AND c.confkey[1] = parent_id.attnum
+              AND c.confdeltype = 'r' AND c.confupdtype = 'a') AS legacy_catalog_fk,
+           (SELECT count(*)::int FROM pg_catalog.pg_class i
+            JOIN pg_catalog.pg_namespace n ON n.oid = i.relnamespace
+            WHERE n.nspname = '${SCHEMA}' AND i.relkind = 'i' AND i.relname IN (
+              'uq_config_opcoes_planta_id_id',
+              'idx_setores_planta_tipo_opcao',
+              'idx_pecas_planta_setor_corte_opcao',
+              'idx_checklist_templates_planta_setor_tipo'
+            )) AS new_indexes,
+           (SELECT count(*)::int FROM pg_catalog.pg_class i
+            JOIN pg_catalog.pg_namespace n ON n.oid = i.relnamespace
+            WHERE n.nspname = '${SCHEMA}' AND i.relkind = 'i'
+              AND i.relname = 'idx_catalogo_itens_checklist_planta_setor')
+             AS retained_catalog_index`,
+      )) as Array<{
+        composite_fks: number;
+        legacy_catalog_fk: number;
+        new_indexes: number;
+        retained_catalog_index: number;
+      }>;
+      expect(downStructure).toEqual({
+        composite_fks: 0,
+        legacy_catalog_fk: 1,
+        new_indexes: 0,
+        retained_catalog_index: 1,
+      });
+
+      const [repairedDataAfterDown] = (await AppDataSource.query(
+        `SELECT
+           (SELECT tipo_opcao_id::text FROM "${SCHEMA}"."setores" WHERE id = $1) AS setor_option_id,
+           (SELECT setor_corte_opcao_id::text FROM "${SCHEMA}"."pecas" WHERE id = $2) AS peca_option_id,
+           (SELECT setor_tipo_opcao_id::text FROM "${SCHEMA}"."checklist_templates" WHERE id = $3) AS template_option_id,
+           (SELECT setor_tipo_opcao_id::text FROM "${SCHEMA}"."catalogo_itens_checklist" WHERE id = $4) AS catalogo_option_id,
+           (SELECT planta_id::text FROM "${SCHEMA}"."pecas" WHERE id = $2) AS peca_planta_id`,
+        [setorId, pecaId, templateId, itemCatalogoId],
+      )) as Array<{
+        setor_option_id: string;
+        peca_option_id: string;
+        template_option_id: string;
+        catalogo_option_id: string;
+        peca_planta_id: string;
+      }>;
+      expect(repairedDataAfterDown).toEqual({
+        setor_option_id: optionIds.setorLocal,
+        peca_option_id: repairedPeca.option_id,
+        template_option_id: optionIds.templateLocal,
+        catalogo_option_id: optionIds.catalogoLocal,
+        peca_planta_id: plantaA,
+      });
+
+      const [cloneAfterDown] = (await AppDataSource.query(
+        `SELECT planta_id::text AS planta_id, categoria_id::text AS categoria_id,
+                valor, label, ordem, ativo
+         FROM "${SCHEMA}"."config_opcoes" WHERE id = $1`,
+        [repairedPeca.option_id],
+      )) as Array<{
+        planta_id: string;
+        categoria_id: string;
+        valor: string;
+        label: string;
+        ordem: number;
+        ativo: boolean;
+      }>;
+      expect(cloneAfterDown).toEqual({
+        planta_id: plantaA,
+        categoria_id: corteCategoria.id,
+        valor: 'H2_CORTE_CLONAR',
+        label: 'Subsetor copiado da origem',
+        ordem: 27,
+        ativo: false,
+      });
+
+      await AppDataSource.query(
+        `INSERT INTO "${SCHEMA}"."config_opcoes"
+           (id, planta_id, categoria_id, valor, label, ordem, ativo)
+         VALUES ($1, $2, $3, ' h2_corte_clonar ', 'Ambíguo', 2, TRUE)`,
+        [uuidv7(), plantaA, corteCategoria.id],
+      );
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+        [optionIds.corteSemDestinoLocal, pecaId],
+      );
+      const [opcaoCountBeforeAmbiguity] = (await AppDataSource.query(
+        `SELECT count(*)::int AS count FROM "${SCHEMA}"."config_opcoes" WHERE planta_id = $1`,
+        [plantaA],
+      )) as Array<{ count: number }>;
+
+      await queryRunner.startTransaction();
+      try {
+        await expect(migration.up(queryRunner)).rejects.toThrow('ambígua');
+      } finally {
+        if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      }
+
+      const [opcaoCountAfterAmbiguity] = (await AppDataSource.query(
+        `SELECT count(*)::int AS count FROM "${SCHEMA}"."config_opcoes" WHERE planta_id = $1`,
+        [plantaA],
+      )) as Array<{ count: number }>;
+      const [unmodifiedAmbiguousReference] = (await AppDataSource.query(
+        `SELECT setor_corte_opcao_id::text AS option_id FROM "${SCHEMA}"."pecas" WHERE id = $1`,
+        [pecaId],
+      )) as Array<{ option_id: string }>;
+      expect(opcaoCountAfterAmbiguity.count).toBe(opcaoCountBeforeAmbiguity.count);
+      expect(unmodifiedAmbiguousReference.option_id).toBe(optionIds.corteSemDestinoLocal);
+
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."pecas" SET setor_corte_opcao_id = $1 WHERE id = $2`,
+        [repairedPeca.option_id, pecaId],
+      );
+      await queryRunner.startTransaction();
+      await migration.up(queryRunner);
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
   });
 });

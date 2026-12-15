@@ -18,6 +18,7 @@ import { Planta } from './Planta';
 @Entity({ name: 'pecas' })
 @Index('uq_pecas_planta_codigo_barras', ['plantaId', 'codigoBarras'], { unique: true })
 @Index('idx_pecas_planta_modelo', ['plantaId', 'modeloId'])
+@Index('idx_pecas_planta_setor_corte_opcao', ['plantaId', 'setorCorteOpcaoId'])
 export class Peca {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -55,11 +56,19 @@ export class Peca {
 
   // Referência dinâmica a config_opcoes (categoria 'subsetor_corte')
   // Determina para qual subsetor de máquina a peça vai na etapa de distribuição do corte.
+  // Evita que a relação propague planta_id; a escrita usa os campos escalares e a FK composta.
   @Column({ name: 'setor_corte_opcao_id', type: 'uuid', nullable: true })
   setorCorteOpcaoId: string | null;
 
-  @ManyToOne(() => ConfigOpcao, { nullable: true })
-  @JoinColumn({ name: 'setor_corte_opcao_id' })
+  @ManyToOne(() => ConfigOpcao, { nullable: true, onDelete: 'NO ACTION', persistence: false })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_pecas_planta_setor_corte_opcao',
+    },
+    { name: 'setor_corte_opcao_id', referencedColumnName: 'id' },
+  ])
   setorCorteOpcao: ConfigOpcao | null;
 
   // Rastreamentos associados às bipagens individuais desta peça

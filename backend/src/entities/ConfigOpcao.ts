@@ -13,6 +13,7 @@ import { Planta } from './Planta';
 
 @Entity({ name: 'config_opcoes' })
 @Index('uq_config_opcoes_planta_categoria_valor', ['plantaId', 'categoriaId', 'valor'], { unique: true })
+@Index('uq_config_opcoes_planta_id_id', ['plantaId', 'id'], { unique: true })
 export class ConfigOpcao {
   @PrimaryGeneratedColumn('uuid')
   id: string;

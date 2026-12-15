@@ -34,8 +34,16 @@ export class CatalogoItemChecklist {
   }
 
   // Setor associado via config_opcoes (categoria 'setor_tipo')
-  @ManyToOne(() => ConfigOpcao, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'setor_tipo_opcao_id' })
+  // Evita que a relação propague planta_id; a escrita usa os campos escalares e a FK composta.
+  @ManyToOne(() => ConfigOpcao, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_catalogo_itens_checklist_planta_setor_tipo_opcao',
+    },
+    { name: 'setor_tipo_opcao_id', referencedColumnName: 'id' },
+  ])
   setorTipoOpcao: ConfigOpcao;
 
   @Column({ name: 'setor_tipo_opcao_id', type: 'uuid' })
