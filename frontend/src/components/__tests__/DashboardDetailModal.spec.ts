@@ -66,8 +66,6 @@ describe('DashboardDetailModal', () => {
           interrompeSla: true,
           pecasAfetadas: [{ id: 'p-1', numero: '010', nome: 'PALMILHA' }],
           totalFotos: 1,
-          fotos: ['uploads/foto1.jpg'],
-          anexos: ['uploads/foto1.jpg'],
         },
       },
       { onFechar, onAbrirGaleria, onIrParaOrdem },
@@ -87,7 +85,7 @@ describe('DashboardDetailModal', () => {
     expect(btnFechar?.className).toContain('bg-[#2563eb]')
 
     btnFotos?.click()
-    expect(onAbrirGaleria).toHaveBeenCalledWith(['uploads/foto1.jpg'])
+    expect(onAbrirGaleria).toHaveBeenCalledWith('oc-1')
 
     btnVerOp?.click()
     expect(onIrParaOrdem).toHaveBeenCalledWith({ ordemId: 'ord-1', ordemCodigo: 'OP-900' })

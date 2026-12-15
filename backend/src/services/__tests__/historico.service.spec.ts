@@ -41,7 +41,7 @@ describe('buscarMovimentacoes', () => {
         dados_novos: null,
         detalhes: { tipoLote: 'LOTE_PRINCIPAL' },
         responsavel_nome: null,
-        total_linhas: '1',
+        total_linhas: '11',
       }]);
 
     const resultado = await buscarMovimentacoes(
@@ -56,7 +56,7 @@ describe('buscarMovimentacoes', () => {
       },
     );
 
-    expect(resultado).toMatchObject({ pagina: 2, limite: 10, total: 1, totalPaginas: 1 });
+    expect(resultado).toMatchObject({ pagina: 2, limite: 10, total: 11, totalPaginas: 2 });
     expect(resultado.itens[0]).toMatchObject({
       id: 'bipagem-entrada:registro-1',
       rotuloAcao: 'Entrada bipada',
@@ -89,6 +89,27 @@ describe('buscarMovimentacoes', () => {
       10,
       10,
     ]);
+  });
+
+  it('retorna total e página vazia fora do intervalo sem consultar a união novamente', async () => {
+    vi.mocked(AppDataSource.query).mockResolvedValueOnce([{ id: null, total_linhas: '27' }]);
+
+    const resultado = await buscarMovimentacoes(
+      { acessoTodasPlantas: false, plantaId: 'planta-1' },
+      { pagina: 9, limite: 10, dataFim: '2026-10-31' },
+    );
+
+    expect(resultado).toEqual({ itens: [], pagina: 9, limite: 10, total: 27, totalPaginas: 3 });
+    expect(AppDataSource.query).toHaveBeenCalledTimes(1);
+    const [sql, valores] = vi.mocked(AppDataSource.query).mock.calls[0];
+    expect(String(sql)).toContain('filtrados AS MATERIALIZED');
+    expect(String(sql)).toContain('SELECT COUNT(*) AS total_linhas FROM filtrados');
+    expect(String(sql)).toContain('ON TRUE');
+    expect(String(sql)).not.toContain('OVER()');
+    expect(String(sql)).toContain('auditoria.planta_id AS planta_id');
+    expect(String(sql)).toContain('rastreamento.created_at = etapa.rastreamento_created_at');
+    expect(String(sql)).toContain("evento.data_hora < ($2::date + INTERVAL '1 day')");
+    expect(valores).toEqual(['planta-1', '2026-10-31', 10, 80]);
   });
 
   it('não restringe a planta para um perfil com acesso global sem filtro de planta', async () => {

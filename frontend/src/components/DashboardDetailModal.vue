@@ -16,12 +16,13 @@ import type { DashboardDetailModalPayload } from '../types/dashboardGerencial'
 
 const props = defineProps<{
   payload: DashboardDetailModalPayload | null
+  erroGaleria?: string
   formatHour?: (value: number | null | undefined) => string
 }>()
 
 const emit = defineEmits<{
   (event: 'fechar'): void
-  (event: 'abrir-galeria', fotos: string[]): void
+  (event: 'abrir-galeria', ocorrenciaId: string): void
   (event: 'ir-para-ordem', destino: { ordemId?: string | null; ordemCodigo: string }): void
 }>()
 
@@ -169,13 +170,6 @@ const retrabalhosFiltrados = computed(() => {
   const filtroSetorId = props.payload.setorFiltro?.setorId
   if (!filtroSetorId) return props.payload.casos
   return props.payload.casos.filter((item) => item.setorOrigemId === filtroSetorId)
-})
-
-const fotosOcorrencia = computed(() => {
-  if (props.payload?.tipo !== 'ocorrencia') return []
-  const anexos = props.payload.ocorrencia.anexos
-  if (Array.isArray(anexos) && anexos.length > 0) return anexos
-  return Array.isArray(props.payload.ocorrencia.fotos) ? props.payload.ocorrencia.fotos : []
 })
 
 function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
@@ -457,14 +451,15 @@ function podeAbrirOrdem(ordemCodigo: string | null | undefined): boolean {
                 </div>
               </div>
 
-              <div v-if="fotosOcorrencia.length > 0" class="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-3.5 py-2.5">
+              <p v-if="erroGaleria" role="alert" class="text-xs text-rose-600">{{ erroGaleria }}</p>
+              <div v-if="payload.ocorrencia.totalFotos > 0" class="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-3.5 py-2.5">
                 <span class="text-xs font-medium text-slate-700">
-                  {{ fotosOcorrencia.length }} {{ fotosOcorrencia.length === 1 ? 'foto anexada à ocorrência' : 'fotos anexadas à ocorrência' }}
+                  {{ payload.ocorrencia.totalFotos }} {{ payload.ocorrencia.totalFotos === 1 ? 'foto anexada à ocorrência' : 'fotos anexadas à ocorrência' }}
                 </span>
                 <button
                   type="button"
                   class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#2563eb] transition-colors hover:bg-blue-50"
-                  @click="emit('abrir-galeria', fotosOcorrencia)"
+                  @click="emit('abrir-galeria', payload.ocorrencia.id)"
                 >
                   <ImageIcon :size="14" aria-hidden="true" />
                   <span>Visualizar Fotos</span>

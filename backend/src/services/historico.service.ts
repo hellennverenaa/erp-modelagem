@@ -61,11 +61,10 @@ interface LinhaEvento {
   dados_novos: Record<string, unknown> | null;
   detalhes: Record<string, unknown> | null;
   responsavel_nome: string | null;
-  total_linhas: string | number;
 }
 
 const EVENTOS_SQL = `
-WITH eventos AS (
+WITH eventos AS NOT MATERIALIZED (
   SELECT
     'auditoria:' || auditoria.id::text AS id,
     auditoria.created_at AS data_hora,
@@ -124,9 +123,9 @@ WITH eventos AS (
     ) AS descricao,
     auditoria.usuario_id::text AS usuario_id,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario) AS usuario_nome,
-    auditoria.planta_id::text AS planta_id,
+    auditoria.planta_id AS planta_id,
     planta.nome AS planta_nome,
-    setor.id::text AS setor_id,
+    setor.id AS setor_id,
     setor.nome AS setor_nome,
     ordem.id::text AS ordem_id,
     ordem.codigo_barras AS codigo_ordem,
@@ -164,9 +163,9 @@ WITH eventos AS (
     'Ordem de teste criada'::text,
     ordem.criado_por_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    NULL::text,
+    NULL::uuid,
     NULL::text,
     ordem.id::text,
     ordem.codigo_barras,
@@ -194,9 +193,9 @@ WITH eventos AS (
     'Entrada registrada no setor'::text,
     rastreamento.operador_entrada_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -228,9 +227,9 @@ WITH eventos AS (
     'Saída registrada do setor'::text,
     rastreamento.operador_saida_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -262,9 +261,9 @@ WITH eventos AS (
     'Inspeção de qualidade registrada'::text,
     inspecao.inspetor_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -305,9 +304,9 @@ WITH eventos AS (
     ocorrencia.titulo,
     ocorrencia.reportado_por_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -339,9 +338,9 @@ WITH eventos AS (
     'Ocorrência resolvida: ' || ocorrencia.titulo,
     ocorrencia.resolvido_por_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -370,9 +369,9 @@ WITH eventos AS (
     'Checklist preenchido: ' || template.nome,
     checklist.preenchido_por_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -413,9 +412,9 @@ WITH eventos AS (
     CASE WHEN validacao.aprovado THEN 'Setor validado' ELSE 'Validação do setor reprovada' END,
     validacao.validador_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -444,9 +443,9 @@ WITH eventos AS (
     'Aprovação final registrada',
     aprovacao.aprovador_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    NULL::text,
+    NULL::uuid,
     NULL::text,
     ordem.id::text,
     ordem.codigo_barras,
@@ -475,9 +474,9 @@ WITH eventos AS (
     'Divergência registrada',
     divergencia.reportado_por_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -508,9 +507,9 @@ WITH eventos AS (
     'Divergência resolvida',
     divergencia.resolvido_por_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -537,9 +536,9 @@ WITH eventos AS (
     'Retrabalho registrado',
     NULL::text,
     NULL::text,
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    origem.id::text,
+    origem.id,
     origem.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -571,9 +570,9 @@ WITH eventos AS (
     'Execução do retrabalho iniciada',
     NULL::text,
     NULL::text,
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    origem.id::text,
+    origem.id,
     origem.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -604,9 +603,9 @@ WITH eventos AS (
     'Retrabalho concluído',
     NULL::text,
     NULL::text,
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    origem.id::text,
+    origem.id,
     origem.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -637,9 +636,9 @@ WITH eventos AS (
     'Etapa de Corte registrada: ' || replace(lower(etapa.etapa::text), '_', ' '),
     etapa.operador_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -683,9 +682,9 @@ WITH eventos AS (
     'Etapa de Apoio iniciada: ' || replace(lower(etapa.etapa::text), '_', ' '),
     etapa.operador_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -718,9 +717,9 @@ WITH eventos AS (
     'Etapa de Apoio concluída: ' || replace(lower(etapa.etapa::text), '_', ' '),
     etapa.operador_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    ordem.planta_id::text,
+    ordem.planta_id,
     planta.nome,
-    setor.id::text,
+    setor.id,
     setor.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -764,9 +763,9 @@ WITH eventos AS (
     END,
     evento_tx.operador_id::text,
     COALESCE(NULLIF(BTRIM(usuario.nome_completo), ''), usuario.usuario),
-    evento_tx.planta_id::text,
+    evento_tx.planta_id,
     planta.nome,
-    destino.id::text,
+    destino.id,
     destino.nome,
     ordem.id::text,
     ordem.codigo_barras,
@@ -1048,25 +1047,29 @@ export async function buscarMovimentacoes(
     throw new PlantaScopeError('Usuário sem planta associada.', 403, FORBIDDEN_PLANT_SCOPE_CODE);
   }
   const { valores, where } = prepararFiltros(escopo, filtros);
-  const paginaSql = `${EVENTOS_SQL}
-    SELECT evento.*, COUNT(*) OVER()::bigint AS total_linhas FROM eventos evento
-    WHERE ${where}
-    ORDER BY evento.data_hora DESC, evento.id DESC
-    LIMIT $${valores.length + 1} OFFSET $${valores.length + 2}`;
+  // O CTE de eventos pode ser expandido para aplicar filtros nos ramos do UNION.
+  // A seleção filtrada é compartilhada entre a página e a contagem na mesma consulta.
+  const paginaSql = `${EVENTOS_SQL},
+    filtrados AS MATERIALIZED (
+      SELECT evento.* FROM eventos evento WHERE ${where}
+    )
+    SELECT evento.*, contagem.total_linhas
+    FROM (SELECT COUNT(*) AS total_linhas FROM filtrados) contagem
+    LEFT JOIN (
+      SELECT evento.* FROM filtrados evento
+      ORDER BY evento.data_hora DESC, evento.id DESC
+      LIMIT $${valores.length + 1} OFFSET $${valores.length + 2}
+    ) evento ON TRUE
+    ORDER BY evento.data_hora DESC, evento.id DESC`;
   const paginaValores = [...valores, filtros.limite, (filtros.pagina - 1) * filtros.limite];
 
-  const linhas = await AppDataSource.query(paginaSql, paginaValores) as LinhaEvento[];
-  let total = Number(linhas[0]?.total_linhas ?? 0);
-  if (linhas.length === 0 && filtros.pagina > 1) {
-    const contagem = await AppDataSource.query(
-      `${EVENTOS_SQL} SELECT COUNT(*)::bigint AS total FROM eventos evento WHERE ${where}`,
-      valores,
-    ) as Array<{ total: string | number }>;
-    total = Number(contagem[0]?.total ?? 0);
-  }
+  type LinhaComTotal = LinhaEvento & { total_linhas: string | number };
+  type LinhaPagina = LinhaComTotal | { id: null; total_linhas: string | number };
+  const linhas: LinhaPagina[] = await AppDataSource.query(paginaSql, paginaValores);
+  const total = Number(linhas[0]?.total_linhas ?? 0);
 
   return {
-    itens: linhas.map((evento) => ({
+    itens: linhas.filter((evento): evento is LinhaComTotal => evento.id !== null).map((evento) => ({
       id: evento.id,
       dataHora: evento.data_hora,
       categoria: evento.categoria,
@@ -1112,7 +1115,7 @@ export async function exportarMovimentacoesCsv(
   const { valores, where } = prepararFiltros(escopo, filtros);
   const limiteExportacao = Math.min(Math.max(filtros.limite || 1000, 1), 5000);
   const sql = `${EVENTOS_SQL}
-    SELECT evento.*, 0::bigint AS total_linhas FROM eventos evento
+    SELECT evento.* FROM eventos evento
     WHERE ${where}
     ORDER BY evento.data_hora DESC, evento.id DESC
     LIMIT $${valores.length + 1}`;

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { devError } from '../utils/devLog'
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import api from '../api/axios'
+import { criarCarregadorAnexosDashboard } from '../api/dashboard-anexos'
 import AuthenticatedImage from '../components/common/AuthenticatedImage.vue'
 import { getProductionSocket, subscribeSocketEvents } from '../api/socket'
 import { authStore } from '../api/auth.store'
@@ -88,6 +89,17 @@ const fotoIndexAtiva = ref(0)
 const modalGaleriaDialogRef = ref<HTMLElement | null>(null)
 const detailModalPayload = ref<DashboardDetailModalPayload | null>(null)
 let lastFocusedElement: HTMLElement | null = null
+const anexosDashboard = criarCarregadorAnexosDashboard()
+const erroGaleria = ref('')
+let aberturaGaleria = 0
+
+watch(plantaAtivaId, () => {
+  aberturaGaleria += 1
+  anexosDashboard.cancelar()
+  erroGaleria.value = ''
+  fecharGaleria()
+  fecharDetalhe()
+}, { flush: 'sync' })
 
 // Controle de rede e debounce para WebSocket
 let kpiAbortController: AbortController | null = null
@@ -265,9 +277,7 @@ async function fetchKpis() {
       responsavelNome: b.responsavelNome ?? b.reportadoPor ?? 'N/A',
       interrompeSla: Boolean(b.interrompeSla),
       pecasAfetadas: Array.isArray(b.pecasAfetadas) ? b.pecasAfetadas : [],
-      totalFotos: b.totalFotos ?? 0,
-      fotos: b.fotos ?? [],
-      anexos: b.anexos ?? b.fotos ?? []
+      totalFotos: b.totalFotos ?? 0
     }))
     kpiBTotal.value = Math.max(kpiB.value.length, Number(raw.kpiBTotal ?? kpiB.value.length) || 0)
     kpiBResumo.value = Array.isArray(raw.kpiBResumo)
@@ -422,13 +432,27 @@ function scheduleWsRefresh() {
 // ==========================================
 // GALERIA DE FOTOS (PRESERVADA 100%)
 // ==========================================
-async function abrirGaleria(fotos: string[]) {
-  if (!fotos?.length) return
-  lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  modalGaleriaFotos.value = fotos
-  fotoIndexAtiva.value = 0
-  await nextTick()
-  modalGaleriaDialogRef.value?.focus()
+async function abrirGaleria(ocorrenciaId: string) {
+  const abertura = ++aberturaGaleria
+  const origem = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  erroGaleria.value = ''
+  try {
+    const anexos = await anexosDashboard.carregar(plantaAtivaId.value, ocorrenciaId)
+    if (abertura !== aberturaGaleria) return
+    if (anexos.length === 0) {
+      erroGaleria.value = 'A ocorrência não possui fotos disponíveis.'
+      return
+    }
+    lastFocusedElement = origem
+    modalGaleriaFotos.value = anexos
+    fotoIndexAtiva.value = 0
+    await nextTick()
+    if (abertura === aberturaGaleria) modalGaleriaDialogRef.value?.focus()
+  } catch (error) {
+    if (abertura !== aberturaGaleria) return
+    erroGaleria.value = 'Não foi possível carregar as fotos. Tente novamente.'
+    devError('[Dashboard] Erro ao carregar anexos:', error)
+  }
 }
 
 function fecharGaleria() {
@@ -439,15 +463,19 @@ function fecharGaleria() {
 }
 
 function abrirDetalhe(payload: DashboardDetailModalPayload) {
+  aberturaGaleria += 1
+  erroGaleria.value = ''
   detailModalPayload.value = payload
 }
 
 function fecharDetalhe() {
+  aberturaGaleria += 1
+  erroGaleria.value = ''
   detailModalPayload.value = null
 }
 
 function irParaOrdem(destino: { ordemId?: string | null; ordemCodigo: string }) {
-  detailModalPayload.value = null
+  fecharDetalhe()
   const query = destino.ordemCodigo && destino.ordemCodigo !== 'N/A' ? { busca: destino.ordemCodigo } : {}
   void router.push({ name: 'ordens', query })
 }
@@ -510,6 +538,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  aberturaGaleria += 1
+  anexosDashboard.cancelar()
   window.removeEventListener('keydown', handleModalKeydown)
   if (wsRefreshTimer !== undefined) {
     clearTimeout(wsRefreshTimer)
@@ -756,8 +786,11 @@ onUnmounted(() => {
         @abrir-detalhe="abrirDetalhe"
       />
 
+      <p v-if="erroGaleria && !detailModalPayload" role="alert" class="mt-2 text-sm text-rose-600">{{ erroGaleria }}</p>
+
       <DashboardDetailModal
         :payload="detailModalPayload"
+        :erro-galeria="erroGaleria"
         :format-hour="formatHour"
         @fechar="fecharDetalhe"
         @abrir-galeria="abrirGaleria"

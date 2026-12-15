@@ -76,7 +76,6 @@ describe('DashboardGerencialMetrics', () => {
           setor: undefined,
           planta: undefined,
           dataOcorrencia: undefined,
-          fotos: undefined,
         },
       ],
       kpiC: {
@@ -153,7 +152,6 @@ describe('DashboardGerencialMetrics', () => {
         interrompeSla: true,
         pecasAfetadas: [{ id: 'p-1', numero: '010', nome: 'GÁSPEA' }],
         totalFotos: 2,
-        fotos: ['uploads/foto1.jpg', 'uploads/foto2.jpg'],
       },
     ]
 
@@ -274,7 +272,7 @@ describe('DashboardGerencialMetrics', () => {
     const btnGaleria = container.querySelector('button[aria-label*="fotos da ocorrência"]') as HTMLButtonElement | null
     expect(btnGaleria).not.toBeNull()
     btnGaleria?.click()
-    expect(onAbrirGaleria).toHaveBeenCalledWith(['uploads/foto1.jpg', 'uploads/foto2.jpg'])
+    expect(onAbrirGaleria).toHaveBeenCalledWith('oc-1')
 
     // FPY e Retrabalho
     expect(container.textContent).toContain('96.4%')
@@ -366,8 +364,6 @@ describe('DashboardGerencialMetrics', () => {
         interrompeSla: true,
         pecasAfetadas: [],
         totalFotos: 1,
-        fotos: ['uploads/oc1.jpg'],
-        anexos: ['uploads/oc1.jpg'],
       },
     ]
 
@@ -472,7 +468,7 @@ describe('DashboardGerencialMetrics', () => {
     // 5. Saúde Operacional (clique na foto não abre detalhe; clique no card abre detalhe)
     const countBeforePhoto = onAbrirDetalhe.mock.calls.length
     ;(container.querySelector('button[aria-label*="fotos da ocorrência"]') as HTMLElement)?.click()
-    expect(onAbrirGaleria).toHaveBeenCalledWith(['uploads/oc1.jpg'])
+    expect(onAbrirGaleria).toHaveBeenCalledWith('oc-1')
     expect(onAbrirDetalhe.mock.calls.length).toBe(countBeforePhoto)
 
     ;(container.querySelector('section[aria-label="Saúde Operacional"] article') as HTMLElement)?.click()

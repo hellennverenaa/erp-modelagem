@@ -74,8 +74,6 @@ export interface GargaloItem {
   interrompeSla?: boolean
   pecasAfetadas?: PecaAfetadaGargalo[]
   totalFotos: number
-  fotos: string[]
-  anexos?: string[]
 }
 
 export interface KpiBResumoItem {

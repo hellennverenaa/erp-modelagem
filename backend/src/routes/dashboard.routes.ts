@@ -186,4 +186,10 @@ router.get(
   dashboardController.getKpis,
 );
 
+router.get(
+  '/ocorrencias/:id/anexos',
+  exigirPermissao('TELA_TORRE_CONTROLE'),
+  dashboardController.getAnexosOcorrencia,
+);
+
 export default router;

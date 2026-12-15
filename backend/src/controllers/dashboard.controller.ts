@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { dashboardKpiService, DashboardRequestError } from '../services/dashboard-kpi.service';
 import { PlantaScopeError } from '../middlewares/planta-scope';
 import { logger } from '../config/logger';
@@ -39,6 +39,22 @@ export class DashboardController {
       }
       logger.error({ err: error, requestId: req.requestId, query: req.query }, '[DashboardController] Erro ao carregar filtros:');
       return res.status(500).json({ error: 'Erro ao carregar filtros do Dashboard' });
+    }
+  };
+
+  public getAnexosOcorrencia = async (req: Request, res: Response): Promise<Response> => {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) {
+      return res.status(400).json({ error: 'Identificador de ocorrência inválido.', code: 'VALIDATION_ERROR' });
+    }
+    try {
+      return res.json(await dashboardKpiService.carregarAnexosOcorrencia(req.user, id.data));
+    } catch (error) {
+      if (error instanceof DashboardRequestError || error instanceof PlantaScopeError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      logger.error({ err: error, requestId: req.requestId }, '[DashboardController] Erro ao carregar anexos da ocorrência:');
+      return res.status(500).json({ error: 'Erro ao carregar anexos da ocorrência.' });
     }
   };
 

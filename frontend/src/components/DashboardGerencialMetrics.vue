@@ -44,7 +44,7 @@ const leadTimeNumberFormatter = new Intl.NumberFormat('pt-BR', { maximumFraction
 const FPY_META_PERCENTUAL = 95
 
 const emit = defineEmits<{
-  (event: 'abrir-galeria', fotos: string[]): void
+  (event: 'abrir-galeria', ocorrenciaId: string): void
   (event: 'abrir-detalhe', payload: DashboardDetailModalPayload): void
 }>()
 
@@ -142,12 +142,6 @@ const safeKpiB = computed<GargaloItem[]>(() => {
   return rawList
     .filter((item): item is GargaloItem => Boolean(item && typeof item === 'object'))
     .map((item, idx) => {
-      const fotos = Array.isArray(item?.fotos)
-        ? item.fotos.filter((f): f is string => typeof f === 'string' && f.length > 0)
-        : []
-      const anexos = Array.isArray(item?.anexos)
-        ? item.anexos.filter((f): f is string => typeof f === 'string' && f.length > 0)
-        : fotos
       const setorNome = String(item?.setorNome ?? item?.setor ?? 'N/A')
       const responsavelNome = String(item?.responsavelNome ?? item?.reportadoPor ?? 'N/A')
       return {
@@ -174,9 +168,7 @@ const safeKpiB = computed<GargaloItem[]>(() => {
         pecasAfetadas: Array.isArray(item?.pecasAfetadas)
           ? item.pecasAfetadas.filter((p): p is NonNullable<GargaloItem['pecasAfetadas']>[number] => Boolean(p && typeof p === 'object'))
           : [],
-        totalFotos: toSafeNonNegative(item?.totalFotos),
-        fotos,
-        anexos
+        totalFotos: toSafeNonNegative(item?.totalFotos)
       }
     })
 })
@@ -964,15 +956,15 @@ function classeGravidade(gravidade: string | null | undefined) {
               <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
                 <span>Reportado por <strong class="font-semibold text-slate-700">{{ oc?.reportadoPor || 'N/A' }}</strong></span>
                 <button
-                  v-if="(oc?.fotos?.length ?? 0) > 0"
+                  v-if="oc.totalFotos > 0"
                   type="button"
                   class="num-exec inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-semibold text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-                  @click.stop="emit('abrir-galeria', oc.fotos)"
-                  :aria-label="'Abrir ' + (oc.totalFotos || oc.fotos.length) + ' fotos da ocorrência'"
-                  :title="'Abrir galeria · ' + (oc.totalFotos || oc.fotos.length) + ' fotos'"
+                  @click.stop="emit('abrir-galeria', oc.id)"
+                  :aria-label="'Abrir ' + oc.totalFotos + ' fotos da ocorrência'"
+                  :title="'Abrir galeria · ' + oc.totalFotos + ' fotos'"
                 >
                   <ImageIcon :size="12" aria-hidden="true" />
-                  {{ oc.totalFotos || oc.fotos.length }}
+                  {{ oc.totalFotos }}
                 </button>
               </div>
             </article>

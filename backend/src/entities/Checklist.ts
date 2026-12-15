@@ -1,5 +1,6 @@
 import {
   Entity,
+  Index,
   PrimaryColumn,
   BeforeInsert,
   Column,
@@ -23,6 +24,7 @@ export enum ChecklistStatus {
 }
 
 @Entity({ name: 'checklists' })
+@Index('idx_checklists_template', ['templateId'])
 export class Checklist {
   @PrimaryColumn('uuid')
   id: string;

@@ -394,6 +394,28 @@ export class DashboardKpiService {
     };
   }
 
+  public async carregarAnexosOcorrencia(user: PlantaScopeUser | undefined, ocorrenciaId: string) {
+    const plantaId = resolvePlantaScopeFromUser(user);
+    const linhas = await AppDataSource.getRepository(OcorrenciaProducao).createQueryBuilder('oc')
+      .innerJoin('oc.ordemTeste', 'ordem')
+      .leftJoin(
+        Anexo, 'anexo',
+        'anexo.entidadeId = oc.id AND anexo.entidadeTipo = :tipo AND (anexo.plantaId = ordem.plantaId OR anexo.plantaId IS NULL)',
+        { tipo: 'ocorrencias_producao' },
+      )
+      .select('anexo.caminhoArquivo', 'caminho')
+      .where('oc.id = :ocorrenciaId', { ocorrenciaId })
+      .andWhere('ordem.plantaId = :plantaId', { plantaId })
+      .orderBy('anexo.createdAt', 'ASC')
+      .addOrderBy('anexo.id', 'ASC')
+      .getRawMany<{ caminho: string | null }>();
+
+    if (linhas.length === 0) {
+      throw new DashboardRequestError(404, 'OCORRENCIA_NOT_FOUND', 'Ocorrência não encontrada.');
+    }
+    return { anexos: linhas.flatMap(({ caminho }) => caminho ? [caminho] : []) };
+  }
+
   private async calcularKpiB(escopo: EscopoPlantasDashboard, filtros: FiltrosDashboardInput) {
     const queryOcorrencias = AppDataSource
       .getRepository(OcorrenciaProducao)
@@ -452,22 +474,19 @@ export class DashboardKpiService {
     });
 
     const occurrenceIds = ocorrencias.map((ocorrencia) => ocorrencia.id);
-    const anexos = occurrenceIds.length > 0
-      ? await AppDataSource.getRepository(Anexo).find({
-          where: { entidadeTipo: 'ocorrencias_producao', entidadeId: In(occurrenceIds) },
-        })
+    const contagensAnexos = occurrenceIds.length > 0
+      ? await AppDataSource.getRepository(Anexo).createQueryBuilder('anexo')
+          .select('anexo.entidadeId', 'ocorrenciaId')
+          .addSelect('COUNT(*)', 'total')
+          .where('anexo.entidadeTipo = :tipo', { tipo: 'ocorrencias_producao' })
+          .andWhere('anexo.entidadeId IN (:...occurrenceIds)', { occurrenceIds })
+          .andWhere('(anexo.plantaId = :plantaId OR anexo.plantaId IS NULL)', { plantaId: escopo.plantaId })
+          .groupBy('anexo.entidadeId')
+          .getRawMany<{ ocorrenciaId: string; total: string }>()
       : [];
-
-    const anexosPorOcorrencia = new Map<string, Anexo[]>();
-    for (const anexo of anexos) {
-      const anexosDaOcorrencia = anexosPorOcorrencia.get(anexo.entidadeId) ?? [];
-      anexosDaOcorrencia.push(anexo);
-      anexosPorOcorrencia.set(anexo.entidadeId, anexosDaOcorrencia);
-    }
+    const totalPorOcorrencia = new Map(contagensAnexos.map(({ ocorrenciaId, total }) => [ocorrenciaId, Number(total)]));
 
     const itens = ocorrencias.map((ocorrencia) => {
-      const anexosOcorrencia = anexosPorOcorrencia.get(ocorrencia.id) ?? [];
-      const fotosOcorrencia = anexosOcorrencia.map((anexo) => anexo.caminhoArquivo);
       const setorNome = ocorrencia.setor?.nome ?? 'N/A';
       const responsavelNome = ocorrencia.reportadoPor?.nomeCompleto ?? 'N/A';
       const criadoEm = ocorrencia.dataOcorrencia ?? ocorrencia.createdAt;
@@ -493,9 +512,7 @@ export class DashboardKpiService {
         responsavelNome,
         interrompeSla: Boolean(ocorrencia.interrompeSla),
         pecasAfetadas: ocorrencia.pecasAfetadas ?? [],
-        totalFotos: anexosOcorrencia.length,
-        fotos: fotosOcorrencia,
-        anexos: fotosOcorrencia,
+        totalFotos: totalPorOcorrencia.get(ocorrencia.id) ?? 0,
       };
     });
 

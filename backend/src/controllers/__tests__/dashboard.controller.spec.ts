@@ -76,6 +76,42 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
+  it.each([
+    { linhas: [{ caminho: 'uploads/foto.jpg' }], resposta: { anexos: ['uploads/foto.jpg'] } },
+    { linhas: [{ caminho: null }], resposta: { anexos: [] } },
+    { linhas: [], resposta: { code: 'OCORRENCIA_NOT_FOUND' } },
+  ])('lista anexos sob demanda na planta autorizada: $resposta', async ({ linhas, resposta }) => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const qb = {
+      innerJoin: vi.fn().mockReturnThis(),
+      leftJoin: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockReturnThis(),
+      addOrderBy: vi.fn().mockReturnThis(),
+      getRawMany: vi.fn().mockResolvedValue(linhas),
+    };
+    vi.mocked(AppDataSource.getRepository).mockReturnValue({
+      createQueryBuilder: vi.fn(() => qb),
+    } as any);
+    const req = { params: { id }, user: { plantaId: 'planta-1' } } as unknown as Request;
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn() } as unknown as Response;
+
+    await new DashboardController().getAnexosOcorrencia(req, res);
+
+    expect(qb.where).toHaveBeenCalledWith('oc.id = :ocorrenciaId', { ocorrenciaId: id });
+    expect(qb.andWhere).toHaveBeenCalledWith('ordem.plantaId = :plantaId', { plantaId: 'planta-1' });
+    expect(qb.leftJoin).toHaveBeenCalledWith(
+      Anexo, 'anexo', expect.stringContaining('anexo.plantaId = ordem.plantaId'),
+      { tipo: 'ocorrencias_producao' },
+    );
+    expect(qb.getRawMany).toHaveBeenCalledTimes(1);
+    if (linhas.length === 0) expect(res.status).toHaveBeenCalledWith(404);
+    else expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining(resposta));
+  });
+
   it('calcula KPIs A (SQL CTE), B, C e D agregados com sucesso para usuário autorizado', async () => {
     vi.mocked(perfilPossuiPermissao).mockResolvedValue(true);
     const controller = new DashboardController();
@@ -255,11 +291,15 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
         ]),
     };
 
-    const mockAnexoRepo = {
-      find: vi.fn().mockResolvedValue([
-        { id: 'anx-1', entidadeId: 'oc-1', caminhoArquivo: '/uploads/foto1.jpg' },
-      ]),
+    const mockAnexoQB = {
+      select: vi.fn().mockReturnThis(),
+      addSelect: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      andWhere: vi.fn().mockReturnThis(),
+      groupBy: vi.fn().mockReturnThis(),
+      getRawMany: vi.fn().mockResolvedValue([{ ocorrenciaId: 'oc-1', total: '1' }]),
     };
+    const mockAnexoRepo = { createQueryBuilder: vi.fn(() => mockAnexoQB), find: vi.fn() };
 
     vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
       if (entity === OcorrenciaProducao) return { createQueryBuilder: () => mockOcorrenciaQB } as any;
@@ -280,6 +320,13 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
     } as unknown as Response;
 
     await controller.getKpis(req, res);
+
+    expect(mockAnexoQB.addSelect).toHaveBeenCalledWith('COUNT(*)', 'total');
+    expect(mockAnexoQB.getRawMany).toHaveBeenCalledTimes(1);
+    expect(mockAnexoRepo.find).not.toHaveBeenCalled();
+    const [payload] = vi.mocked(res.json).mock.calls[0];
+    expect(payload.kpiB[0]).not.toHaveProperty('fotos');
+    expect(payload.kpiB[0]).not.toHaveProperty('anexos');
 
     expect(mockOcorrenciaQB.take).toHaveBeenCalledWith(200);
 
@@ -333,8 +380,6 @@ describe('DashboardController - Otimizações de KPIs e Agregações', () => {
             interrompeSla: true,
             pecasAfetadas: [{ id: 'p-1', nome: 'GÁSPEA', numero: '010' }],
             totalFotos: 1,
-            fotos: ['/uploads/foto1.jpg'],
-            anexos: ['/uploads/foto1.jpg'],
           }),
         ]),
         kpiBTotal: 1,

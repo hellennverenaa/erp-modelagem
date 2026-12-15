@@ -1,5 +1,6 @@
 import {
   Entity,
+  Index,
   PrimaryColumn,
   BeforeInsert,
   Column,
@@ -13,6 +14,8 @@ import { Checklist } from './Checklist';
 import { ChecklistTemplateItem } from './ChecklistTemplateItem';
 
 @Entity({ name: 'checklist_itens' })
+@Index('idx_checklist_itens_checklist', ['checklistId'])
+@Index('idx_checklist_itens_template_item', ['templateItemId'])
 export class ChecklistItem {
   @PrimaryColumn('uuid')
   id: string;
