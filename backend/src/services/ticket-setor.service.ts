@@ -13,11 +13,14 @@ export async function garantirTicketsSetorDaOrdem(manager: EntityManager, ordem:
 
   const etapasPorSetor = new Map<string, (typeof snapshot.etapas)[number]>();
   const setorIds = [...new Set(snapshot.etapas.map((etapa) => etapa.setorId))];
-  const setoresAtivos = await manager.getRepository(Setor).find({
-    where: { id: In(setorIds), ativo: true },
-    select: { id: true },
+  const setores = await manager.getRepository(Setor).find({
+    where: { id: In(setorIds) },
+    select: { id: true, plantaId: true, ativo: true },
   });
-  const setorIdsAtivos = new Set(setoresAtivos.map((setor) => setor.id));
+  if (setores.some((setor) => setor.plantaId !== ordem.plantaId)) {
+    throw new Error(`A rota da ordem ${ordem.id} contém setor de outra planta; tickets não foram gerados.`);
+  }
+  const setorIdsAtivos = new Set(setores.filter((setor) => setor.ativo).map((setor) => setor.id));
   for (const etapa of snapshot.etapas) {
     if (setorIdsAtivos.has(etapa.setorId) && !etapasPorSetor.has(etapa.setorId)) {
       etapasPorSetor.set(etapa.setorId, etapa);

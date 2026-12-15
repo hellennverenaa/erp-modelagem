@@ -20,6 +20,8 @@ import { DossieModelo } from '../../entities/DossieModelo';
 import { ConfiguracaoSistema } from '../../entities/ConfiguracaoSistema';
 import { AuditLog } from '../../entities/AuditLog';
 import { EtapaCorte } from '../../entities/EtapaCorte';
+import { EstacaoTrabalho } from '../../entities/EstacaoTrabalho';
+import { Peca } from '../../entities/Peca';
 import { Divergencia } from '../../entities/Divergencia';
 import { LotesController } from '../../controllers/lotes.controller';
 import { RotasController } from '../../controllers/rotas.controller';
@@ -725,4 +727,36 @@ describe('planta-scope — Isolamento Rigoroso de Unidade (plantaId)', () => {
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: FORBIDDEN_PLANT_SCOPE_CODE }));
     });
   });
+
+  it.each(['OPERADOR', PERFIL_ADMIN_AUTOMACAO])(
+    'bipagem de corte consulta estação e peça pela planta efetiva de %s',
+    async (perfilNome) => {
+      const estacaoFind = vi.fn().mockResolvedValue({
+        id: 'estacao-1', setorId: 'setor-1', setor: { plantaId: PLANTA_ITABUNA },
+      });
+      const pecaFind = vi.fn().mockResolvedValue(null);
+      vi.mocked(AppDataSource.getRepository).mockImplementation((entity: any) => {
+        if (entity === EstacaoTrabalho) return { findOne: estacaoFind } as any;
+        if (entity === Peca) return { findOne: pecaFind } as any;
+        throw new Error(`Repositório não mockado: ${entity?.name}`);
+      });
+      const req = {
+        user: { userId: 'usr-1', perfilNome, plantaId: PLANTA_ITABUNA, plantaLotacaoId: PLANTA_SEST },
+        body: { codigoMaquina: 'MAQ-1', codigoPeca: 'PECA-1' },
+      } as unknown as Request;
+      const res = criarResponseMock();
+      res.locals = { validated: { body: req.body } };
+
+      await new CorteController().biparCorte(req, res);
+
+      expect(estacaoFind).toHaveBeenCalledWith({
+        where: { codigo: 'MAQ-1', plantaId: PLANTA_ITABUNA, ativo: true }, relations: { setor: true },
+      });
+      expect(pecaFind).toHaveBeenCalledWith({
+        where: { codigoBarras: 'PECA-1', plantaId: PLANTA_ITABUNA }, select: { id: true, modeloId: true },
+      });
+      expect(res.status).toHaveBeenCalledWith(404);
+    },
+  );
+
 });

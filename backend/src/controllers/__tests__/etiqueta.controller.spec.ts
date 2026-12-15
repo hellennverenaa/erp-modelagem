@@ -41,6 +41,7 @@ describe('EtiquetaController - Padronização de Tickets de Corte', () => {
 
     const ordem = {
       id: 'ordem-1',
+      plantaId: 'planta-1',
       codigoBarras: 'OT-890123',
       planta: { nome: 'Unidade SJE' },
       modelo: {
@@ -60,7 +61,7 @@ describe('EtiquetaController - Padronização de Tickets de Corte', () => {
         tipoLote: TipoLote.LOTE_PRINCIPAL,
         ordemEtapa: 3,
         rotaVersao: 2,
-        setor: { id: 's-lectra', ativo: true, tipoOpcaoId: 'tipo-corte-lectra' },
+        setor: { id: 's-lectra', plantaId: 'planta-1', ativo: true, tipoOpcaoId: 'tipo-corte-lectra' },
       },
     ] as unknown as TicketSetor[];
 
@@ -72,6 +73,18 @@ describe('EtiquetaController - Padronização de Tickets de Corte', () => {
     expect(etiquetas[0].ordemEtapa).toBe(3);
     expect(etiquetas[0].rotaVersao).toBe(2);
     expect(etiquetas[0].versao).toBe('ROTA 2');
+  });
+
+  it('rejeita ticket de corte com setor de outra planta', async () => {
+    (AppDataSource.getRepository as any).mockReturnValue({ find: vi.fn().mockResolvedValue([]) });
+    vi.spyOn(ordemPecasService, 'mapearSubsetoresParaTiposDeSetor').mockResolvedValue(new Map());
+    const ordem = {
+      id: 'ordem-1', plantaId: 'planta-1',
+      modelo: { pecas: [{ id: 'peca-1', nome: 'Peça', setorCorteOpcaoId: 'sub-1' }] },
+    } as unknown as OrdemTeste;
+    const tickets = [{ setor: { ativo: true, plantaId: 'planta-2' } }] as unknown as TicketSetor[];
+    await expect(montarEtiquetasCorte(ordem, tickets))
+      .rejects.toMatchObject({ code: 'TICKET_PLANTA_INCONSISTENTE', statusCode: 409 });
   });
 
   it('mantém fallback para codigoBarras da ordem quando não houver ticket de setor mapeado para o subsetor', async () => {
@@ -165,7 +178,7 @@ describe('EtiquetaController - Geração Rápida de Tickets LOTE_PRINCIPAL', () 
         ordemEtapa: 1,
         rotaVersao: 2,
         setorNomeSnapshot: 'Almoxarifado',
-        setor: { id: 'setor-1', ativo: true },
+        setor: { id: 'setor-1', plantaId: 'planta-1', ativo: true },
       },
       {
         id: 'tkt-2',
@@ -176,7 +189,7 @@ describe('EtiquetaController - Geração Rápida de Tickets LOTE_PRINCIPAL', () 
         ordemEtapa: 2,
         rotaVersao: 2,
         setorNomeSnapshot: 'Costura',
-        setor: { id: 'setor-2', ativo: true },
+        setor: { id: 'setor-2', plantaId: 'planta-1', ativo: true },
       },
     ] as unknown as TicketSetor[];
 
@@ -246,7 +259,7 @@ describe('EtiquetaController - Geração Rápida de Tickets LOTE_PRINCIPAL', () 
       ordemEtapa: 1,
       rotaVersao: 1,
       setorNomeSnapshot: 'Almoxarifado',
-      setor: { id: 'setor-1', ativo: true },
+      setor: { id: 'setor-1', plantaId: 'planta-1', ativo: true },
     } as unknown as TicketSetor;
 
     const mockOrdemRepo = { findOne: vi.fn().mockResolvedValue(ordemMock) };
@@ -303,7 +316,7 @@ describe('EtiquetaController - Geração Rápida de Tickets LOTE_PRINCIPAL', () 
       ordemEtapa: 1,
       rotaVersao: 1,
       setorNomeSnapshot: 'Almoxarifado',
-      setor: { id: 'setor-1', ativo: true },
+      setor: { id: 'setor-1', plantaId: 'planta-1', ativo: true },
     } as unknown as TicketSetor;
 
     const ticketAtualizado = {

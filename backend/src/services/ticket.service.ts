@@ -19,6 +19,12 @@ export class TicketServiceError extends Error {
   }
 }
 
+export function validarPlantaDosTickets(tickets: TicketSetor[], plantaId: string): void {
+  if (tickets.some((ticket) => ticket.setor && ticket.setor.plantaId !== plantaId)) {
+    throw new TicketServiceError('O ticket possui setor de outra unidade.', 409, 'TICKET_PLANTA_INCONSISTENTE');
+  }
+}
+
 export interface TicketSetorDTO {
   id: string;
   codigoBarras: string;
@@ -89,14 +95,14 @@ export class TicketService {
       });
     }
 
-    const tickets = await AppDataSource.getRepository(TicketSetor).find({
+    const ticketsExistentes = await AppDataSource.getRepository(TicketSetor).find({
       where: { ordemTesteId: ordemId },
       relations: { setor: true },
       order: { ordemEtapa: 'ASC', createdAt: 'ASC' },
-    }).then((registros) =>
-      registros.filter(
-        (ticket) => ticket.setor?.ativo && (ordem.possuiCaixaTeste || ticket.tipoLote !== 'CAIXA_TESTE'),
-      ),
+    });
+    validarPlantaDosTickets(ticketsExistentes, ordem.plantaId);
+    const tickets = ticketsExistentes.filter(
+      (ticket) => ticket.setor?.ativo && (ordem.possuiCaixaTeste || ticket.tipoLote !== 'CAIXA_TESTE'),
     );
 
     return {
@@ -145,6 +151,8 @@ export class TicketService {
     }
 
     assertPlantaScopeMatch(usuarioPlantaId, ticket.ordemTeste.plantaId, acessoTodasPlantas);
+
+    validarPlantaDosTickets([ticket], ticket.ordemTeste.plantaId);
 
     if (ticket.tipoLote === 'CAIXA_TESTE' && !ticket.ordemTeste.possuiCaixaTeste) {
       throw new TicketServiceError('A ordem não possui Caixa Teste ativa.', 409, 'CAIXA_TESTE_INATIVA');

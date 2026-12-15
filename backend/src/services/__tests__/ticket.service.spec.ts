@@ -63,6 +63,14 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
         .toThrow(new TicketServiceError('Ordem de teste não encontrada.', 404, 'LOTE_NOT_FOUND'));
     });
 
+    it('rejeita ticket existente com setor de outra planta ao listar', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      mockOrdemRepo.findOne.mockResolvedValueOnce({ id, plantaId: 'planta-1', rotaSnapshot: null });
+      mockTicketRepo.find.mockResolvedValueOnce([{ setor: { ativo: true, plantaId: 'planta-2' } }]);
+      await expect(TicketService.obterTicketsOrdem(id, 'planta-1'))
+        .rejects.toMatchObject({ code: 'TICKET_PLANTA_INCONSISTENTE', statusCode: 409 });
+    });
+
     it('deve retornar tickets ordenados por etapa e snapshot de rota', async () => {
       const validUuid = '11111111-1111-4111-8111-111111111111';
       const ordemMock = {
@@ -85,7 +93,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
           ordemEtapa: 1,
           rotaVersao: 1,
           setorNomeSnapshot: 'Corte',
-          setor: { ativo: true },
+          setor: { ativo: true, plantaId: 'planta-1' },
         },
       ];
 
@@ -125,7 +133,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
         id: 'tkt-cx-1',
         codigoBarras: 'TKT-CX-1',
         tipoLote: 'CAIXA_TESTE',
-        setor: { ativo: true },
+        setor: { ativo: true, plantaId: 'planta-1' },
         ordemTeste: {
           plantaId: 'planta-1',
           possuiCaixaTeste: false,
@@ -144,7 +152,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
         ordemTesteId: 'ordem-1',
         setorId: 'setor-corte',
         setorNomeSnapshot: 'Corte Dublagem',
-        setor: { ativo: true },
+        setor: { ativo: true, plantaId: 'planta-1' },
         tipoLote: 'LOTE_PRINCIPAL',
         ordemTeste: {
           plantaId: 'planta-1',
@@ -170,7 +178,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
         ordemTesteId: 'ordem-1',
         setorId: 'setor-costura',
         setorNomeSnapshot: 'Costura',
-        setor: { ativo: true },
+        setor: { ativo: true, plantaId: 'planta-1' },
         tipoLote: 'LOTE_PRINCIPAL',
         ordemTeste: {
           plantaId: 'planta-1',
@@ -198,7 +206,7 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
         ordemTesteId: 'ordem-1',
         setorId: 'setor-costura',
         setorNomeSnapshot: 'Costura',
-        setor: { ativo: true },
+        setor: { ativo: true, plantaId: 'planta-1' },
         tipoLote: 'LOTE_PRINCIPAL',
         ordemTeste: {
           plantaId: 'planta-1',
@@ -215,6 +223,16 @@ describe('TicketService - Regras de Gestão e Resolução de Tickets por Setor',
         relations: { ordemTeste: true, setor: true },
       });
       expect(res.codigoBarras).toBe(codigoLegado);
+    });
+
+    it('rejeita ticket cujo setor pertence a outra planta que a ordem', async () => {
+      mockTicketRepo.findOne.mockResolvedValueOnce({
+        setor: { ativo: true, plantaId: 'planta-2' },
+        ordemTeste: { plantaId: 'planta-1', possuiCaixaTeste: false },
+        tipoLote: 'LOTE_PRINCIPAL',
+      });
+      await expect(TicketService.obterTicketPorCodigo('TKT-CRUZADO', 'planta-1'))
+        .rejects.toMatchObject({ code: 'TICKET_PLANTA_INCONSISTENTE', statusCode: 409 });
     });
 
     it('deve rejeitar ticket de setor inativo', async () => {

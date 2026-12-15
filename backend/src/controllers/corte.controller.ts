@@ -172,8 +172,9 @@ export class CorteController {
         (res.locals?.validated?.body as BiparCorteBody | undefined) ??
         biparCorteBodySchema.parse(req.body ?? {});
 
+      const plantaId = resolvePlantaScope(req);
       const estacao = await AppDataSource.getRepository(EstacaoTrabalho).findOne({
-        where: { codigo: body.codigoMaquina, ativo: true },
+        where: { codigo: body.codigoMaquina, plantaId, ativo: true },
         relations: { setor: true },
       });
       if (!estacao || !estacao.setor) {
@@ -182,7 +183,7 @@ export class CorteController {
       assertPlantaAccess(req, estacao.setor.plantaId, 'A máquina informada pertence a outra unidade.');
 
       const peca = await AppDataSource.getRepository(Peca).findOne({
-        where: { codigoBarras: body.codigoPeca },
+        where: { codigoBarras: body.codigoPeca, plantaId },
         select: { id: true, modeloId: true },
       });
       if (!peca) {

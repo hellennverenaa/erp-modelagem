@@ -13,6 +13,7 @@ describe('ticket-setor.service - garantirTicketsSetorDaOrdem', () => {
   function criarOrdemBase(possuiCaixaTeste = true): OrdemTeste {
     return {
       id: 'ordem-1',
+      plantaId: 'planta-1',
       codigoBarras: 'OT-17890123',
       possuiCaixaTeste,
       rotaSnapshot: {
@@ -27,7 +28,7 @@ describe('ticket-setor.service - garantirTicketsSetorDaOrdem', () => {
 
   it('gera novos tickets no formato curto LP/CX e resolve colisão global', async () => {
     const ordem = criarOrdemBase(true);
-    const setoresAtivos = [{ id: 'setor-1' }, { id: 'setor-2' }] as Setor[];
+    const setoresAtivos = [{ id: 'setor-1', plantaId: 'planta-1', ativo: true }, { id: 'setor-2', plantaId: 'planta-1', ativo: true }] as Setor[];
     const inseridos: TicketSetor[] = [];
 
     const spyCriar = vi.spyOn(TicketSetor, 'criarCodigoBarras')
@@ -79,7 +80,7 @@ describe('ticket-setor.service - garantirTicketsSetorDaOrdem', () => {
 
   it('atualiza em lote tickets legados longos preservando o id UUID original', async () => {
     const ordem = criarOrdemBase(false);
-    const setoresAtivos = [{ id: 'setor-1' }, { id: 'setor-2' }] as Setor[];
+    const setoresAtivos = [{ id: 'setor-1', plantaId: 'planta-1', ativo: true }, { id: 'setor-2', plantaId: 'planta-1', ativo: true }] as Setor[];
     const ticketsExistentes = [
       {
         id: 'uuid-ticket-legado-1',
@@ -145,7 +146,7 @@ describe('ticket-setor.service - garantirTicketsSetorDaOrdem', () => {
 
   it('não executa UPDATE nem INSERT quando todos os tickets existem e já estão no formato curto', async () => {
     const ordem = criarOrdemBase(false);
-    const setoresAtivos = [{ id: 'setor-1' }, { id: 'setor-2' }] as Setor[];
+    const setoresAtivos = [{ id: 'setor-1', plantaId: 'planta-1', ativo: true }, { id: 'setor-2', plantaId: 'planta-1', ativo: true }] as Setor[];
     const ticketsExistentes = [
       {
         id: 'uuid-1',
@@ -183,4 +184,18 @@ describe('ticket-setor.service - garantirTicketsSetorDaOrdem', () => {
 
     expect(createQueryBuilder).not.toHaveBeenCalled();
   });
+
+  it('rejeita setor de outra planta no snapshot antes de criar ou atualizar tickets', async () => {
+    const ordem = criarOrdemBase();
+    const setorFind = vi.fn().mockResolvedValue([
+      { id: 'setor-1', plantaId: 'planta-1', ativo: true },
+      { id: 'setor-2', plantaId: 'planta-2', ativo: true },
+    ]);
+    const getRepository = vi.fn().mockReturnValue({ find: setorFind });
+    const manager = { getRepository } as unknown as import('typeorm').EntityManager;
+
+    await expect(garantirTicketsSetorDaOrdem(manager, ordem)).rejects.toThrow('setor de outra planta');
+    expect(getRepository).toHaveBeenCalledTimes(1);
+  });
+
 });
