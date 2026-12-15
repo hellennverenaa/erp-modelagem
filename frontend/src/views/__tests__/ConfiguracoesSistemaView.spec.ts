@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import ConfiguracoesSistemaView from '../ConfiguracoesSistemaView.vue'
 import { authStore } from '../../api/auth.store'
+import { configStore } from '../../api/config.store'
 import { useConfiguracoesSistema } from '../../composables/useConfiguracoesSistema'
 import BrandManagerModal from '../../components/BrandManagerModal.vue'
 import { configuracoesSistemaService } from '../../api/configuracoes-sistema.service'
@@ -712,13 +713,23 @@ describe('ConfiguracoesSistemaView', () => {
     }
   })
 
-  it('propaga a falha do fallback de marcas após 404', async () => {
-    apiGetMock.mockRejectedValueOnce({ response: { status: 404 } })
-    apiGetMock.mockRejectedValueOnce({ response: { status: 503 } })
-    await expect(configuracoesSistemaService.listarMarcas()).rejects.toMatchObject({
-      response: { status: 503 },
-    })
-    expect(apiGetMock).toHaveBeenNthCalledWith(2, '/admin/marcas')
+  it('usa listagens distintas para gerenciamento e seleção operacional de marcas', async () => {
+    const ativa = { id: 'm1', nome: 'Marca Alpha', ativo: true }
+    const inativa = { id: 'm2', nome: 'Marca Beta', ativo: false }
+    apiGetMock.mockResolvedValueOnce({ data: [ativa, inativa] })
+    apiGetMock.mockResolvedValueOnce({ data: [ativa] })
+
+    try {
+      await expect(configuracoesSistemaService.listarMarcas()).resolves.toEqual([ativa, inativa])
+      await expect(configStore.getMarcas(true)).resolves.toEqual([ativa])
+      await expect(configStore.getMarcas()).resolves.toEqual([ativa])
+      expect(apiGetMock.mock.calls).toEqual([
+        ['/admin/marcas/gerenciamento'],
+        ['/admin/marcas'],
+      ])
+    } finally {
+      configStore.invalidateMarcas(true)
+    }
   })
 
   it('rejeita payload inválido de marcas', async () => {
@@ -726,7 +737,7 @@ describe('ConfiguracoesSistemaView', () => {
     await expect(configuracoesSistemaService.listarMarcas()).rejects.toThrow('Resposta inválida')
   })
 
-  it.each([401, 403, 500])('propaga HTTP %s de marcas sem fallback', async (status) => {
+  it.each([401, 403, 404, 500])('propaga HTTP %s de marcas sem fallback', async (status) => {
     apiGetMock.mockRejectedValueOnce({ response: { status } })
     await expect(configuracoesSistemaService.listarMarcas()).rejects.toMatchObject({
       response: { status },

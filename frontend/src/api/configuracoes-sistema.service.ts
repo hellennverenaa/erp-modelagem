@@ -257,14 +257,8 @@ export const configuracoesSistemaService = {
   },
 
   async listarMarcas(): Promise<MarcaItem[]> {
-    try {
-      const { data } = await api.get<MarcaItem[]>('/admin/marcas/gerenciamento')
-      return validarLista(data)
-    } catch (err: any) {
-      if (err?.response?.status !== 404) throw err
-      const { data } = await api.get<MarcaItem[]>('/admin/marcas')
-      return validarLista(data)
-    }
+    const { data } = await api.get<MarcaItem[]>('/admin/marcas/gerenciamento')
+    return validarLista(data)
   },
 
   async atualizarMarca(
