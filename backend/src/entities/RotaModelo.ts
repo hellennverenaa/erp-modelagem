@@ -19,18 +19,12 @@ export enum TipoExecucao {
 
 @Entity({ name: 'rota_modelo' })
 @Index('idx_rota_modelo_planta_modelo_versao', ['plantaId', 'modeloId', 'versao'])
+@Index('idx_rota_modelo_planta_setor', ['plantaId', 'setorId'])
 export class RotaModelo {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  // Modelo associado à rota
-  @ManyToOne(() => Modelo, (modelo) => modelo.rotas, { nullable: false, onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'modelo_id' })
-  modelo: Modelo;
-
-  @Column({ name: 'modelo_id', type: 'uuid' })
-  modeloId: string;
-
+  // Keep planta before composite relations: TypeORM reuses planta_id in their join metadata.
   @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'planta_id' })
   planta: Planta;
@@ -38,9 +32,35 @@ export class RotaModelo {
   @Column({ name: 'planta_id', type: 'uuid' })
   plantaId: string;
 
+  // Modelo associado à rota
+  @ManyToOne(() => Modelo, (modelo) => modelo.rotas, {
+    nullable: false,
+    onDelete: 'CASCADE',
+    persistence: false,
+  })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_rota_modelo_planta_modelo',
+    },
+    { name: 'modelo_id', referencedColumnName: 'id' },
+  ])
+  modelo: Modelo;
+
+  @Column({ name: 'modelo_id', type: 'uuid' })
+  modeloId: string;
+
   // Setor por onde passa esta etapa da rota
-  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'setor_id' })
+  @ManyToOne(() => Setor, { nullable: false, onDelete: 'RESTRICT', persistence: false })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_rota_modelo_planta_setor',
+    },
+    { name: 'setor_id', referencedColumnName: 'id' },
+  ])
   setor: Setor;
 
   @Column({ name: 'setor_id', type: 'uuid' })

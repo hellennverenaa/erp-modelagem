@@ -16,6 +16,7 @@ import { Usuario } from './Usuario';
 import { PerfilPermissao } from './PerfilPermissao';
 
 @Entity({ name: 'setores' })
+@Index('uq_setores_planta_id_id', ['plantaId', 'id'], { unique: true })
 @Index('idx_setores_planta_tipo_opcao', ['plantaId', 'tipoOpcaoId'])
 export class Setor {
   @PrimaryGeneratedColumn('uuid')

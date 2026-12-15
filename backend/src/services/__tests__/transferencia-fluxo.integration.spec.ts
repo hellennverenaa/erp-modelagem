@@ -38,6 +38,7 @@ import { Perfil } from '../../entities/Perfil';
 import { Usuario } from '../../entities/Usuario';
 import { Marca } from '../../entities/Marca';
 import { Modelo, ModeloStatus } from '../../entities/Modelo';
+import { RotaModelo } from '../../entities/RotaModelo';
 import { OrdemTeste, OrdemTesteStatus } from '../../entities/OrdemTeste';
 import { Rastreamento, RastreamentoStatus, TipoLote } from '../../entities/Rastreamento';
 import { TicketSetor } from '../../entities/TicketSetor';
@@ -53,6 +54,7 @@ import { EtapaApoio, EtapaApoioStatus, EtapaApoioTipo } from '../../entities/Eta
 import { AdicionaPermissaoReabrirSetorFluxo1792605900000 } from '../../migrations/1792605900000-AdicionaPermissaoReabrirSetorFluxo';
 import { ParticionamentoRastreamentosEStorageTuning1792605800000 } from '../../migrations/1792605800000-ParticionamentoRastreamentosEStorageTuning';
 import { FksCompostasConfigOpcaoPorPlanta1792607300000 } from '../../migrations/1792607300000-FksCompostasConfigOpcaoPorPlanta';
+import { FksCompostasRelacionamentosOperacionaisPorPlanta1792607400000 } from '../../migrations/1792607400000-FksCompostasRelacionamentosOperacionaisPorPlanta';
 import {
   GravidadeOcorrencia,
   OcorrenciaProducao,
@@ -337,7 +339,7 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
         }),
       );
 
-      return { planta, perfil, modelo, ordem, setor1, setor2, usuario, ticketDestino };
+      return { planta, perfil, marca, modelo, ordem, setor1, setor2, usuario, ticketDestino };
     });
   }
 
@@ -1776,6 +1778,365 @@ describe('Integração Real PostgreSQL — Migrations UUIDv7, Trigram GIN e Conc
       await queryRunner.startTransaction();
       await migration.up(queryRunner);
       await queryRunner.commitTransaction();
+    } catch (error) {
+      if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+  });
+
+  it('impõe integridade por planta nos vínculos operacionais sem reparar dados automaticamente', async () => {
+    const relationMappings = [
+      {
+        entity: EstacaoTrabalho,
+        property: 'setor',
+        foreignKeyColumn: 'setor_id',
+        onDelete: 'RESTRICT',
+      },
+      {
+        entity: Modelo,
+        property: 'marca',
+        foreignKeyColumn: 'marca_id',
+        onDelete: 'RESTRICT',
+      },
+      {
+        entity: Peca,
+        property: 'modelo',
+        foreignKeyColumn: 'modelo_id',
+        onDelete: 'RESTRICT',
+      },
+      {
+        entity: RotaModelo,
+        property: 'modelo',
+        foreignKeyColumn: 'modelo_id',
+        onDelete: 'CASCADE',
+      },
+      {
+        entity: RotaModelo,
+        property: 'setor',
+        foreignKeyColumn: 'setor_id',
+        onDelete: 'RESTRICT',
+      },
+      {
+        entity: OrdemTeste,
+        property: 'modelo',
+        foreignKeyColumn: 'modelo_id',
+        onDelete: 'RESTRICT',
+      },
+    ] as const;
+
+    for (const mapping of relationMappings) {
+      const metadata = AppDataSource.getMetadata(mapping.entity);
+      const relation = metadata.relations.find((item) => item.propertyName === mapping.property);
+      const joinColumnPairs = relation?.joinColumns.map((column) => ({
+        local: column.databaseName,
+        referenced: column.referencedColumn?.propertyName,
+      })) ?? [];
+      expect(metadata.columns.filter((column) => column.databaseName === 'planta_id')).toHaveLength(1);
+      expect(joinColumnPairs).toHaveLength(2);
+      expect(joinColumnPairs).toContainEqual({ local: 'planta_id', referenced: 'plantaId' });
+      expect(joinColumnPairs).toContainEqual({ local: mapping.foreignKeyColumn, referenced: 'id' });
+      expect(relation?.persistenceEnabled).toBe(false);
+      expect(relation?.isNullable).toBe(false);
+      expect(relation?.onDelete).toBe(mapping.onDelete);
+
+      const [column] = (await AppDataSource.query(
+        `SELECT is_nullable FROM information_schema.columns
+         WHERE table_schema = $1 AND table_name = $2 AND column_name = $3`,
+        [SCHEMA, metadata.tableName, mapping.foreignKeyColumn],
+      )) as Array<{ is_nullable: string }>;
+      expect(column.is_nullable).toBe('NO');
+    }
+
+    const requiredUniqueIndexes = [
+      { entity: Setor, name: 'uq_setores_planta_id_id' },
+      { entity: Marca, name: 'uq_marcas_planta_id_id' },
+      { entity: Modelo, name: 'uq_modelos_planta_id_id' },
+    ] as const;
+    for (const required of requiredUniqueIndexes) {
+      expect(AppDataSource.getMetadata(required.entity).indices.map((index) => index.name)).toContain(
+        required.name,
+      );
+    }
+
+    const cenarioA = await seedCenarioTransferencia('H22_A');
+    const cenarioB = await seedCenarioTransferencia('H22_B');
+    const estacaoRepo = AppDataSource.getRepository(EstacaoTrabalho);
+    const modeloRepo = AppDataSource.getRepository(Modelo);
+    const pecaRepo = AppDataSource.getRepository(Peca);
+    const rotaRepo = AppDataSource.getRepository(RotaModelo);
+    const ordemRepo = AppDataSource.getRepository(OrdemTeste);
+
+    const estacao = await estacaoRepo.save(
+      estacaoRepo.create({
+        plantaId: cenarioA.planta.id,
+        setorId: cenarioA.setor1.id,
+        setor: cenarioA.setor1,
+        codigo: 'H22-ESTACAO',
+        ativo: true,
+      }),
+    );
+    const peca = await pecaRepo.save(
+      pecaRepo.create({
+        plantaId: cenarioA.planta.id,
+        modeloId: cenarioA.modelo.id,
+        modelo: cenarioA.modelo,
+        nome: 'Peça de integração H2.2',
+        catalogoPecaId: null,
+        setorCorteOpcaoId: null,
+      }),
+    );
+    const rota = await rotaRepo.save(
+      rotaRepo.create({
+        plantaId: cenarioA.planta.id,
+        modeloId: cenarioA.modelo.id,
+        modelo: cenarioA.modelo,
+        setorId: cenarioA.setor1.id,
+        setor: cenarioA.setor1,
+        ordem: 1,
+        slaAlvoMin: 1440,
+      }),
+    );
+
+    const estacaoCarregada = await estacaoRepo.findOne({
+      where: { id: estacao.id },
+      relations: { setor: true },
+    });
+    const modeloCarregado = await modeloRepo.findOne({
+      where: { id: cenarioA.modelo.id },
+      relations: { marca: true },
+    });
+    const pecaCarregada = await pecaRepo.findOne({
+      where: { id: peca.id },
+      relations: { modelo: true },
+    });
+    const rotaCarregada = await rotaRepo.findOne({
+      where: { id: rota.id },
+      relations: { modelo: true, setor: true },
+    });
+    const ordemCarregada = await ordemRepo.findOne({
+      where: { id: cenarioA.ordem.id },
+      relations: { modelo: true },
+    });
+    expect(estacaoCarregada?.setor.id).toBe(cenarioA.setor1.id);
+    expect(modeloCarregado?.marca.id).toBe(cenarioA.marca.id);
+    expect(pecaCarregada?.modelo.id).toBe(cenarioA.modelo.id);
+    expect(rotaCarregada?.modelo.id).toBe(cenarioA.modelo.id);
+    expect(rotaCarregada?.setor.id).toBe(cenarioA.setor1.id);
+    expect(ordemCarregada?.modelo.id).toBe(cenarioA.modelo.id);
+
+    const expectCompositeFkRejection = async (save: () => Promise<unknown>, constraint: string) => {
+      await expect(save()).rejects.toMatchObject({
+        driverError: expect.objectContaining({ constraint }),
+      });
+    };
+    const expectReferenceUnchanged = async (
+      table: 'estacoes_trabalho' | 'modelos' | 'pecas' | 'rota_modelo' | 'ordens_teste',
+      column: 'setor_id' | 'marca_id' | 'modelo_id',
+      id: string,
+      expectedReferenceId: string,
+    ) => {
+      const [row] = (await AppDataSource.query(
+        `SELECT planta_id::text AS planta_id, "${column}"::text AS reference_id
+         FROM "${SCHEMA}"."${table}" WHERE id = $1`,
+        [id],
+      )) as Array<{ planta_id: string; reference_id: string }>;
+      expect(row).toEqual({ planta_id: cenarioA.planta.id, reference_id: expectedReferenceId });
+    };
+
+    const estacaoComSetorCruzado = await estacaoRepo.findOneByOrFail({ id: estacao.id });
+    estacaoComSetorCruzado.setorId = cenarioB.setor1.id;
+    estacaoComSetorCruzado.setor = cenarioB.setor1;
+    await expectCompositeFkRejection(
+      () => estacaoRepo.save(estacaoComSetorCruzado),
+      'fk_estacoes_trabalho_planta_setor',
+    );
+    await expectReferenceUnchanged('estacoes_trabalho', 'setor_id', estacao.id, cenarioA.setor1.id);
+
+    const modeloComMarcaCruzada = await modeloRepo.findOneByOrFail({ id: cenarioA.modelo.id });
+    modeloComMarcaCruzada.marcaId = cenarioB.marca.id;
+    modeloComMarcaCruzada.marca = cenarioB.marca;
+    await expectCompositeFkRejection(
+      () => modeloRepo.save(modeloComMarcaCruzada),
+      'fk_modelos_planta_marca',
+    );
+    await expectReferenceUnchanged('modelos', 'marca_id', cenarioA.modelo.id, cenarioA.marca.id);
+
+    const pecaComModeloCruzado = await pecaRepo.findOneByOrFail({ id: peca.id });
+    pecaComModeloCruzado.modeloId = cenarioB.modelo.id;
+    pecaComModeloCruzado.modelo = cenarioB.modelo;
+    await expectCompositeFkRejection(
+      () => pecaRepo.save(pecaComModeloCruzado),
+      'fk_pecas_planta_modelo',
+    );
+    await expectReferenceUnchanged('pecas', 'modelo_id', peca.id, cenarioA.modelo.id);
+
+    const rotaComModeloCruzado = await rotaRepo.findOneByOrFail({ id: rota.id });
+    rotaComModeloCruzado.modeloId = cenarioB.modelo.id;
+    rotaComModeloCruzado.modelo = cenarioB.modelo;
+    await expectCompositeFkRejection(
+      () => rotaRepo.save(rotaComModeloCruzado),
+      'fk_rota_modelo_planta_modelo',
+    );
+    await expectReferenceUnchanged('rota_modelo', 'modelo_id', rota.id, cenarioA.modelo.id);
+
+    const rotaComSetorCruzado = await rotaRepo.findOneByOrFail({ id: rota.id });
+    rotaComSetorCruzado.setorId = cenarioB.setor1.id;
+    rotaComSetorCruzado.setor = cenarioB.setor1;
+    await expectCompositeFkRejection(
+      () => rotaRepo.save(rotaComSetorCruzado),
+      'fk_rota_modelo_planta_setor',
+    );
+    await expectReferenceUnchanged('rota_modelo', 'setor_id', rota.id, cenarioA.setor1.id);
+
+    const modeloSemOrdem = await modeloRepo.save(
+      modeloRepo.create({
+        plantaId: cenarioB.planta.id,
+        marcaId: cenarioB.marca.id,
+        codigoProduto: `${cenarioB.modelo.codigoProduto}1`,
+        nome: 'Modelo sem ordem H2.2',
+        status: ModeloStatus.EM_TESTE,
+        ativo: true,
+      }),
+    );
+    const ordemComModeloCruzado = await ordemRepo.findOneByOrFail({ id: cenarioA.ordem.id });
+    ordemComModeloCruzado.modeloId = modeloSemOrdem.id;
+    ordemComModeloCruzado.modelo = modeloSemOrdem;
+    await expectCompositeFkRejection(
+      () => ordemRepo.save(ordemComModeloCruzado),
+      'fk_ordens_teste_planta_modelo',
+    );
+    await expectReferenceUnchanged('ordens_teste', 'modelo_id', cenarioA.ordem.id, cenarioA.modelo.id);
+
+    const constraintNames = [
+      'fk_estacoes_trabalho_planta_setor',
+      'fk_modelos_planta_marca',
+      'fk_pecas_planta_modelo',
+      'fk_rota_modelo_planta_modelo',
+      'fk_rota_modelo_planta_setor',
+      'fk_ordens_teste_planta_modelo',
+    ];
+    const constraints = (await AppDataSource.query(
+      `SELECT c.conname, c.confdeltype::text AS delete_code, c.convalidated
+       FROM pg_constraint c
+       JOIN pg_class child_table ON child_table.oid = c.conrelid
+       JOIN pg_namespace child_schema ON child_schema.oid = child_table.relnamespace
+       WHERE c.contype = 'f' AND child_schema.nspname = $1 AND c.conname = ANY($2::text[])`,
+      [SCHEMA, constraintNames],
+    )) as Array<{ conname: string; delete_code: string; convalidated: boolean }>;
+    expect(Object.fromEntries(constraints.map((item) => [item.conname, item.delete_code]))).toEqual({
+      fk_estacoes_trabalho_planta_setor: 'r',
+      fk_modelos_planta_marca: 'r',
+      fk_pecas_planta_modelo: 'r',
+      fk_rota_modelo_planta_modelo: 'c',
+      fk_rota_modelo_planta_setor: 'r',
+      fk_ordens_teste_planta_modelo: 'r',
+    });
+    expect(constraints.every((item) => item.convalidated)).toBe(true);
+
+    const migration = new FksCompostasRelacionamentosOperacionaisPorPlanta1792607400000();
+    const queryRunner = AppDataSource.createQueryRunner();
+    await queryRunner.connect();
+    try {
+      await queryRunner.startTransaction();
+      await migration.down(queryRunner);
+      await queryRunner.commitTransaction();
+
+      const legacyConstraints = (await AppDataSource.query(
+        `SELECT c.conname, c.confdeltype::text AS delete_code FROM pg_constraint c
+         JOIN pg_class child_table ON child_table.oid = c.conrelid
+         JOIN pg_namespace child_schema ON child_schema.oid = child_table.relnamespace
+         WHERE c.contype = 'f' AND child_schema.nspname = $1 AND c.conname = ANY($2::text[])`,
+        [SCHEMA, [
+          'FK_ab66cf6956b1e15b6319be60102',
+          'FK_c0e31b1cdff2abf1f9dc0a5937e',
+          'FK_f1f0c9b53475914aa6d30963b5d',
+          'FK_0bf04179ffb14b7f91a801b18a3',
+          'FK_913e6348e9e301f48f96a5e5ce4',
+          'FK_b9624e03200c27394e1efee3adb',
+        ]],
+      )) as Array<{ conname: string; delete_code: string }>;
+      expect(Object.fromEntries(legacyConstraints.map((item) => [item.conname, item.delete_code]))).toEqual({
+        FK_ab66cf6956b1e15b6319be60102: 'r',
+        FK_c0e31b1cdff2abf1f9dc0a5937e: 'r',
+        FK_f1f0c9b53475914aa6d30963b5d: 'r',
+        FK_0bf04179ffb14b7f91a801b18a3: 'c',
+        FK_913e6348e9e301f48f96a5e5ce4: 'r',
+        FK_b9624e03200c27394e1efee3adb: 'r',
+      });
+
+      await expectReferenceUnchanged('estacoes_trabalho', 'setor_id', estacao.id, cenarioA.setor1.id);
+      await expectReferenceUnchanged('modelos', 'marca_id', cenarioA.modelo.id, cenarioA.marca.id);
+      await expectReferenceUnchanged('pecas', 'modelo_id', peca.id, cenarioA.modelo.id);
+      await expectReferenceUnchanged('rota_modelo', 'modelo_id', rota.id, cenarioA.modelo.id);
+      await expectReferenceUnchanged('rota_modelo', 'setor_id', rota.id, cenarioA.setor1.id);
+      await expectReferenceUnchanged('ordens_teste', 'modelo_id', cenarioA.ordem.id, cenarioA.modelo.id);
+
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."rota_modelo" SET setor_id = $1 WHERE id = $2`,
+        [cenarioB.setor1.id, rota.id],
+      );
+      const [inconsistenciaPreservadaAntes] = (await AppDataSource.query(
+        `SELECT planta_id::text AS planta_id, setor_id::text AS setor_id
+         FROM "${SCHEMA}"."rota_modelo" WHERE id = $1`,
+        [rota.id],
+      )) as Array<{ planta_id: string; setor_id: string }>;
+
+      await queryRunner.startTransaction();
+      try {
+        await expect(migration.up(queryRunner)).rejects.toThrow('não altera planta_id nem repara dados');
+      } finally {
+        if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      }
+
+      const [inconsistenciaPreservadaDepois] = (await AppDataSource.query(
+        `SELECT planta_id::text AS planta_id, setor_id::text AS setor_id
+         FROM "${SCHEMA}"."rota_modelo" WHERE id = $1`,
+        [rota.id],
+      )) as Array<{ planta_id: string; setor_id: string }>;
+      expect(inconsistenciaPreservadaDepois).toEqual(inconsistenciaPreservadaAntes);
+      expect(inconsistenciaPreservadaDepois).toEqual({
+        planta_id: cenarioA.planta.id,
+        setor_id: cenarioB.setor1.id,
+      });
+      const [partialMigrationObjects] = (await AppDataSource.query(
+        `SELECT count(*)::int AS count FROM pg_class index_table
+         JOIN pg_namespace index_schema ON index_schema.oid = index_table.relnamespace
+         WHERE index_schema.nspname = $1 AND index_table.relkind = 'i'
+           AND index_table.relname = ANY($2::text[])`,
+        [SCHEMA, [
+          'uq_setores_planta_id_id',
+          'uq_marcas_planta_id_id',
+          'uq_modelos_planta_id_id',
+          'idx_rota_modelo_planta_setor',
+          'idx_ordens_teste_planta_modelo',
+        ]],
+      )) as Array<{ count: number }>;
+      expect(partialMigrationObjects.count).toBe(0);
+      const [partialMigrationConstraints] = (await AppDataSource.query(
+        `SELECT count(*)::int AS count FROM pg_constraint c
+         JOIN pg_class child_table ON child_table.oid = c.conrelid
+         JOIN pg_namespace child_schema ON child_schema.oid = child_table.relnamespace
+         WHERE child_schema.nspname = $1 AND c.conname = ANY($2::text[])`,
+        [SCHEMA, constraintNames],
+      )) as Array<{ count: number }>;
+      expect(partialMigrationConstraints.count).toBe(0);
+
+      await AppDataSource.query(
+        `UPDATE "${SCHEMA}"."rota_modelo" SET setor_id = $1 WHERE id = $2`,
+        [cenarioA.setor1.id, rota.id],
+      );
+      await queryRunner.startTransaction();
+      await migration.up(queryRunner);
+      await queryRunner.commitTransaction();
+
+      await expectReferenceUnchanged('estacoes_trabalho', 'setor_id', estacao.id, cenarioA.setor1.id);
+      await expectReferenceUnchanged('modelos', 'marca_id', cenarioA.modelo.id, cenarioA.marca.id);
+      await expectReferenceUnchanged('pecas', 'modelo_id', peca.id, cenarioA.modelo.id);
+      await expectReferenceUnchanged('rota_modelo', 'modelo_id', rota.id, cenarioA.modelo.id);
+      await expectReferenceUnchanged('rota_modelo', 'setor_id', rota.id, cenarioA.setor1.id);
+      await expectReferenceUnchanged('ordens_teste', 'modelo_id', cenarioA.ordem.id, cenarioA.modelo.id);
     } catch (error) {
       if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
       throw error;

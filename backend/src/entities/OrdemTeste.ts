@@ -60,6 +60,7 @@ export interface OrdemRotaSnapshot {
 @Entity({ name: 'ordens_teste' })
 @Index('idx_ordem_teste_planta_status_created', ['plantaId', 'status', 'createdAt'])
 @Index('idx_ordem_teste_status_data_inicio', ['status', 'dataInicio'])
+@Index('idx_ordens_teste_planta_modelo', ['plantaId', 'modeloId'])
 export class OrdemTeste {
   @PrimaryColumn('uuid')
   id: string;
@@ -71,14 +72,7 @@ export class OrdemTeste {
     }
   }
 
-  // Modelo a ser testado nesta Ordem de Teste
-  @ManyToOne(() => Modelo, (modelo) => modelo.ordensTeste, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'modelo_id' })
-  modelo: Modelo;
-
-  @Column({ name: 'modelo_id', type: 'uuid' })
-  modeloId: string;
-
+  // Keep planta before the composite model relation: TypeORM reuses planta_id in its join metadata.
   // Planta onde o teste de produção será executado
   @ManyToOne(() => Planta, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'planta_id' })
@@ -86,6 +80,25 @@ export class OrdemTeste {
 
   @Column({ name: 'planta_id', type: 'uuid' })
   plantaId: string;
+
+  // Modelo a ser testado nesta Ordem de Teste
+  @ManyToOne(() => Modelo, (modelo) => modelo.ordensTeste, {
+    nullable: false,
+    onDelete: 'RESTRICT',
+    persistence: false,
+  })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_ordens_teste_planta_modelo',
+    },
+    { name: 'modelo_id', referencedColumnName: 'id' },
+  ])
+  modelo: Modelo;
+
+  @Column({ name: 'modelo_id', type: 'uuid' })
+  modeloId: string;
 
   // Usuário que criou a ordem de teste (geralmente PCP ou Modelista)
   @ManyToOne(() => Usuario, { nullable: false, onDelete: 'RESTRICT' })

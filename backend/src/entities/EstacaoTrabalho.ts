@@ -26,8 +26,19 @@ export class EstacaoTrabalho {
   plantaId: string;
 
   // Setor ao qual esta estação de trabalho / máquina pertence
-  @ManyToOne(() => Setor, (setor) => setor.estacoesTrabalho, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'setor_id' })
+  @ManyToOne(() => Setor, (setor) => setor.estacoesTrabalho, {
+    nullable: false,
+    onDelete: 'RESTRICT',
+    persistence: false,
+  })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_estacoes_trabalho_planta_setor',
+    },
+    { name: 'setor_id', referencedColumnName: 'id' },
+  ])
   setor: Setor;
 
   @Column({ name: 'setor_id', type: 'uuid' })

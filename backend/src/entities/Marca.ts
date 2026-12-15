@@ -13,6 +13,7 @@ import { Modelo } from './Modelo';
 import { Planta } from './Planta';
 
 @Entity({ name: 'marcas' })
+@Index('uq_marcas_planta_id_id', ['plantaId', 'id'], { unique: true })
 @Index('idx_marcas_planta_ativo', ['plantaId', 'ativo'])
 export class Marca {
   @PrimaryGeneratedColumn('uuid')

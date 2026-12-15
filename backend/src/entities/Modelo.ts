@@ -23,8 +23,10 @@ export enum ModeloStatus {
 }
 
 @Entity({ name: 'modelos' })
+@Index('uq_modelos_planta_id_id', ['plantaId', 'id'], { unique: true })
 @Index('uq_modelos_planta_codigo_produto', ['plantaId', 'codigoProduto'], { unique: true })
 @Index('idx_modelos_planta_ativo', ['plantaId', 'ativo'])
+@Index('idx_modelos_planta_marca', ['plantaId', 'marcaId'])
 export class Modelo {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -37,8 +39,19 @@ export class Modelo {
   plantaId: string;
 
   // Marca proprietária deste modelo
-  @ManyToOne(() => Marca, (marca) => marca.modelos, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'marca_id' })
+  @ManyToOne(() => Marca, (marca) => marca.modelos, {
+    nullable: false,
+    onDelete: 'RESTRICT',
+    persistence: false,
+  })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_modelos_planta_marca',
+    },
+    { name: 'marca_id', referencedColumnName: 'id' },
+  ])
   marca: Marca;
 
   @Column({ name: 'marca_id', type: 'uuid' })

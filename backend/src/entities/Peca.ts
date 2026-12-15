@@ -31,8 +31,19 @@ export class Peca {
   plantaId: string;
 
   // Modelo do qual esta peça faz parte
-  @ManyToOne(() => Modelo, (modelo) => modelo.pecas, { nullable: false, onDelete: 'RESTRICT' })
-  @JoinColumn({ name: 'modelo_id' })
+  @ManyToOne(() => Modelo, (modelo) => modelo.pecas, {
+    nullable: false,
+    onDelete: 'RESTRICT',
+    persistence: false,
+  })
+  @JoinColumn([
+    {
+      name: 'planta_id',
+      referencedColumnName: 'plantaId',
+      foreignKeyConstraintName: 'fk_pecas_planta_modelo',
+    },
+    { name: 'modelo_id', referencedColumnName: 'id' },
+  ])
   modelo: Modelo;
 
   @Column({ name: 'modelo_id', type: 'uuid' })
