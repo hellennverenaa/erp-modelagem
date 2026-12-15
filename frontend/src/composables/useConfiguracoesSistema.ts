@@ -351,99 +351,154 @@ export function useConfiguracoesSistema() {
   }
 
   const loadedTabs = new Set<ConfigTabId>()
-  const loadingTab = ref(false)
+  const inFlight = new Map<ConfigTabId, Promise<boolean>>()
+  const errosCarga = ref<Partial<Record<ConfigTabId, 'erro' | 'sem_permissao'>>>({})
+  let contextVersion = 0
 
-  async function carregarAba(tab: ConfigTabId, force = false) {
+  function carregarAba(tab: ConfigTabId, force = false): Promise<boolean> {
     if (authStore.token !== undefined && !authStore.token.value) {
       loading.value = false
-      return
+      return Promise.resolve(false)
     }
-    if (!force && loadedTabs.has(tab)) return
+    const pending = inFlight.get(tab)
+    if (pending) return pending
+    if (!force && loadedTabs.has(tab)) return Promise.resolve(true)
 
-    const isInitialLoad = loadedTabs.size === 0
-    if (isInitialLoad) {
-      loading.value = true
+    const version = contextVersion
+    if (loadedTabs.size === 0) loading.value = true
+    loadedTabs.delete(tab)
+    const request = carregarDadosAba(tab, version).finally(() => {
+      if (version !== contextVersion) return
+      inFlight.delete(tab)
+      if (inFlight.size === 0) loading.value = false
+    })
+    inFlight.set(tab, request)
+    return request
+  }
+
+  async function carregarDadosAba(tab: ConfigTabId, version: number): Promise<boolean> {
+    const falhas: Array<'erro' | 'sem_permissao' | 'sessao'> = []
+
+    async function carregarLista<T>(listar: () => Promise<T[]>, aplicar: (dados: T[]) => void) {
+      try {
+        const dados = await listar()
+        if (version === contextVersion) aplicar(dados)
+      } catch (err: any) {
+        const status = err?.response?.status
+        if (status === 401 || isAuthSessionRejected(err)) falhas.push('sessao')
+        else falhas.push(status === 403 ? 'sem_permissao' : 'erro')
+      }
+    }
+
+    if (tab === 'plantas_setores') {
+      await Promise.all([
+        carregarLista(() => configuracoesSistemaService.listarPlantas(true), (dados) => {
+          plantas.value = dados
+          if (isAdminAutomacao.value && !plantaFiltroSetores.value && dados.length > 0) {
+            const plantaUsuario = authStore.plantaAtivaId?.value ?? authStore.user.value?.plantaId
+            plantaFiltroSetores.value =
+              dados.find((p) => p.id === plantaUsuario)?.id ??
+              dados.find((p) => p.ativo)?.id ??
+              dados[0].id
+          }
+        }),
+        carregarLista(() => configuracoesSistemaService.listarSetores(true), (dados) => {
+          setores.value = dados
+          const drafts: Record<string, SlaDraft> = {}
+          for (const setor of dados) drafts[setor.id] = initSlaDraft(setor.slaPadraoMin)
+          slaDrafts.value = drafts
+        }),
+      ])
+    } else if (tab === 'parametros') {
+      await carregarLista(configuracoesSistemaService.listarConfiguracoes, (dados) => {
+        configuracoes.value = dados
+      })
+    } else if (tab === 'catalogos') {
+      const podeLerMarcas =
+        podeEditar.value ||
+        authStore.hasPermission('TELA_CATALOGO_MODELOS') ||
+        authStore.hasPermission('TELA_NOVA_ORDEM_TESTE') ||
+        authStore.hasPermission('TELA_CONFIGURACOES')
+
+      if (!podeLerMarcas) marcas.value = []
+      await Promise.all([
+        carregarLista(configuracoesSistemaService.listarCategorias, (dados) => {
+          categorias.value = dados.map((cat) => ({
+            ...cat,
+            opcoes: [...(cat.opcoes ?? [])].sort(
+              (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR'),
+            ),
+          }))
+          const selecionadaExiste =
+            selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG ||
+            categorias.value.some((c) => c.slug === selectedCategoriaSlug.value)
+          if (!selecionadaExiste) {
+            selectedCategoriaSlug.value = categorias.value[0]?.slug ?? MARCAS_CATALOGO_SLUG
+          }
+        }),
+        podeLerMarcas && carregarLista(configuracoesSistemaService.listarMarcas, (dados) => {
+          marcas.value = dados
+        }),
+      ])
+    } else if (podeEditar.value || authStore.hasPermission('TELA_TORRE_CONTROLE')) {
+      await carregarLista(configuracoesSistemaService.listarTransicoes, (dados) => {
+        transicoes.value = dados
+      })
     } else {
-      loadingTab.value = true
+      transicoes.value = []
     }
 
-    try {
-      if (tab === 'plantas_setores') {
-        const [plantasRes, setoresRes] = await Promise.all([
-          configuracoesSistemaService.listarPlantas(true).catch(() => []),
-          configuracoesSistemaService.listarSetores(true).catch(() => []),
-        ])
-        plantas.value = plantasRes
-        if (isAdminAutomacao.value && !plantaFiltroSetores.value && plantasRes.length > 0) {
-          const plantaUsuario = authStore.user.value?.plantaId
-          const encontrada = plantaUsuario && plantasRes.some((p) => p.id === plantaUsuario)
-          plantaFiltroSetores.value = encontrada
-            ? plantaUsuario
-            : (plantasRes.find((p) => p.ativo)?.id ?? plantasRes[0].id)
-        }
-        setores.value = setoresRes
-        const drafts: Record<string, SlaDraft> = {}
-        for (const s of setoresRes) {
-          drafts[s.id] = initSlaDraft(s.slaPadraoMin)
-        }
-        slaDrafts.value = drafts
-      } else if (tab === 'parametros') {
-        configuracoes.value = await configuracoesSistemaService.listarConfiguracoes()
-      } else if (tab === 'catalogos') {
-        const podeLerMarcas =
-          podeEditar.value ||
-          authStore.hasPermission('TELA_CATALOGO_MODELOS') ||
-          authStore.hasPermission('TELA_NOVA_ORDEM_TESTE') ||
-          authStore.hasPermission('TELA_CONFIGURACOES')
-
-        const [categoriasRes, marcasRes] = await Promise.all([
-          configuracoesSistemaService.listarCategorias().catch(() => []),
-          podeLerMarcas
-            ? configuracoesSistemaService.listarMarcas().catch(() => [])
-            : Promise.resolve([]),
-        ])
-
-        categorias.value = categoriasRes.map((cat) => ({
-          ...cat,
-          opcoes: [...(cat.opcoes ?? [])].sort(
-            (a, b) => a.ordem - b.ordem || a.label.localeCompare(b.label, 'pt-BR')
-          ),
-        }))
-        marcas.value = marcasRes
-        const selecionadaExiste =
-          selectedCategoriaSlug.value === MARCAS_CATALOGO_SLUG ||
-          categorias.value.some((c) => c.slug === selectedCategoriaSlug.value)
-        if (!selecionadaExiste) {
-          selectedCategoriaSlug.value = categorias.value[0]?.slug ?? MARCAS_CATALOGO_SLUG
-        }
-      } else if (tab === 'regras_fluxo') {
-        const podeLerTransicoes =
-          podeEditar.value || authStore.hasPermission('TELA_TORRE_CONTROLE')
-        transicoes.value = podeLerTransicoes
-          ? await configuracoesSistemaService.listarTransicoes().catch(() => [])
-          : []
-      }
-
+    if (version !== contextVersion) return false
+    if (falhas.length === 0) {
+      delete errosCarga.value[tab]
       loadedTabs.add(tab)
-    } catch (err: any) {
-      if (isAuthSessionRejected(err) || err?.response?.status === 401) {
-        return
-      }
-      addToast('error', 'Erro ao carregar dados das configurações do sistema.')
-    } finally {
-      loading.value = false
-      loadingTab.value = false
+      return true
     }
+    if (falhas.includes('sessao')) return false
+
+    if (falhas.includes('sem_permissao')) {
+      errosCarga.value[tab] = 'sem_permissao'
+      addToast('error', 'Sem permissão para carregar dados das configurações do sistema.')
+    }
+    if (falhas.includes('erro')) {
+      if (!falhas.includes('sem_permissao')) errosCarga.value[tab] = 'erro'
+      addToast('error', 'Erro ao carregar dados das configurações do sistema.')
+    }
+    return false
   }
 
   async function carregarTodosDados() {
-    loadedTabs.clear()
     await carregarAba(activeTab.value, true)
   }
 
   watch(activeTab, (tab) => {
     void carregarAba(tab)
   })
+
+  watch(
+    [
+      () => authStore.plantaAtivaId?.value ?? authStore.user.value?.plantaId,
+      () => authStore.user.value?.id,
+      () => Boolean(authStore.token?.value),
+    ],
+    () => {
+      contextVersion += 1
+      inFlight.clear()
+      loadedTabs.clear()
+      errosCarga.value = {}
+      toasts.value = []
+      configuracoes.value = []
+      transicoes.value = []
+      categorias.value = []
+      marcas.value = []
+      plantas.value = []
+      setores.value = []
+      slaDrafts.value = {}
+      plantaFiltroSetores.value = ''
+      selectedCategoriaSlug.value = 'subsetor_corte'
+      void carregarAba(activeTab.value)
+    },
+  )
 
   onMounted(() => {
     void carregarAba(activeTab.value)
@@ -903,8 +958,9 @@ export function useConfiguracoesSistema() {
 
   async function recarregarMarcas() {
     configStore.invalidateMarcas()
-    marcas.value = await configuracoesSistemaService.listarMarcas().catch(() => [])
-    addToast('success', 'Lista de marcas atualizada.')
+    if (await carregarAba('catalogos', true)) {
+      addToast('success', 'Lista de marcas atualizada.')
+    }
   }
 
   async function salvarPlanta(
@@ -1208,6 +1264,7 @@ export function useConfiguracoesSistema() {
     permissoesDisponiveis,
     categoriaAtiva,
     opcoesCategoriaAtiva,
+    errosCarga,
     carregarTodosDados,
     formatarData: formatarDataAuditoria,
     formatarValorVisual,

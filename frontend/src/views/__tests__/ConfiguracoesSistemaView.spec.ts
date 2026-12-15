@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import ConfiguracoesSistemaView from '../ConfiguracoesSistemaView.vue'
+import { authStore } from '../../api/auth.store'
+import { useConfiguracoesSistema } from '../../composables/useConfiguracoesSistema'
 import BrandManagerModal from '../../components/BrandManagerModal.vue'
 import { configuracoesSistemaService } from '../../api/configuracoes-sistema.service'
 
@@ -12,6 +14,7 @@ const { apiGetMock, apiPatchMock, apiDeleteMock, apiPostMock } = vi.hoisted(() =
 }))
 
 vi.mock('../../api/axios', () => ({
+  isAuthSessionRejected: () => false,
   default: {
     get: apiGetMock,
     patch: apiPatchMock,
@@ -21,13 +24,22 @@ vi.mock('../../api/axios', () => ({
   },
 }))
 
-vi.mock('../../api/auth.store', () => ({
-  authStore: {
-    user: { value: { id: 'u1', nomeCompleto: 'Hellen', plantaId: 'p1' } },
-    isAdminAutomacao: { value: true },
-    hasPermission: () => true,
-  },
-}))
+vi.mock('../../api/auth.store', async () => {
+  const { computed, ref } = await import('vue')
+  const plantaSelecionada = ref<string | null>('p1')
+
+  return {
+    authStore: {
+      plantaAtivaId: computed(() => plantaSelecionada.value),
+      user: { value: { id: 'u1', nomeCompleto: 'Hellen', plantaId: 'p1' } },
+      isAdminAutomacao: { value: true },
+      hasPermission: () => true,
+      setPlantaAtiva(plantaId: string | null) {
+        plantaSelecionada.value = plantaId
+      },
+    },
+  }
+})
 
 async function flushPromises() {
   await Promise.resolve()
@@ -632,10 +644,93 @@ describe('ConfiguracoesSistemaView', () => {
     expect(confirmMock).not.toHaveBeenCalled()
   })
 
-  it('não dispara fallback para /admin/marcas quando /admin/marcas/gerenciamento retorna 401', async () => {
-    apiGetMock.mockRejectedValueOnce({ response: { status: 401 } })
-    const res = await configuracoesSistemaService.listarMarcas()
-    expect(res).toEqual([])
+  function montarLoader() {
+    let loader!: ReturnType<typeof useConfiguracoesSistema>
+    app = createApp({
+      setup() {
+        loader = useConfiguracoesSistema()
+        return () => null
+      },
+    })
+    container = document.createElement('div')
+    app.mount(container)
+    return loader
+  }
+
+  it.each([[500, 'erro'], [403, 'sem_permissao']] as const)(
+    'preserva setores após HTTP %s e permite recarregar uma lista vazia',
+    async (status, estado) => {
+      const loader = montarLoader()
+      await flushPromises()
+      const anteriores = [...loader.setores.value]
+      expect(anteriores.length).toBeGreaterThan(0)
+
+      apiGetMock.mockResolvedValueOnce({ data: [] })
+      apiGetMock.mockRejectedValueOnce({ response: { status } })
+      await loader.carregarTodosDados()
+
+      expect(loader.errosCarga.value.plantas_setores).toBe(estado)
+      expect(loader.setores.value).toEqual(anteriores)
+
+      loader.activeTab.value = 'parametros'
+      await flushPromises()
+      apiGetMock.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [] })
+      loader.activeTab.value = 'plantas_setores'
+      await flushPromises()
+      expect(loader.errosCarga.value.plantas_setores).toBeUndefined()
+      expect(loader.setores.value).toEqual([])
+
+      loader.activeTab.value = 'parametros'
+      await flushPromises()
+      const chamadas = apiGetMock.mock.calls.length
+      loader.activeTab.value = 'plantas_setores'
+      await flushPromises()
+      expect(apiGetMock).toHaveBeenCalledTimes(chamadas)
+    },
+  )
+
+  it('deduplica a carga e ignora resposta tardia da planta anterior', async () => {
+    let resolverSetores!: (resposta: { data: unknown[] }) => void
+    apiGetMock.mockResolvedValueOnce({ data: [] }).mockImplementationOnce(
+      () => new Promise((resolve) => { resolverSetores = resolve }),
+    )
+    const loader = montarLoader()
+    const cargaAnterior = loader.carregarTodosDados()
+    expect(apiGetMock).toHaveBeenCalledTimes(2)
+
+    try {
+      apiGetMock.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [] })
+      authStore.setPlantaAtiva('p2')
+      await flushPromises()
+      expect(apiGetMock).toHaveBeenCalledTimes(4)
+
+      resolverSetores({ data: [{ id: 'antigo', plantaId: 'p1' }] })
+      await cargaAnterior
+      expect(loader.setores.value).toEqual([])
+    } finally {
+      authStore.setPlantaAtiva('p1')
+    }
+  })
+
+  it('propaga a falha do fallback de marcas após 404', async () => {
+    apiGetMock.mockRejectedValueOnce({ response: { status: 404 } })
+    apiGetMock.mockRejectedValueOnce({ response: { status: 503 } })
+    await expect(configuracoesSistemaService.listarMarcas()).rejects.toMatchObject({
+      response: { status: 503 },
+    })
+    expect(apiGetMock).toHaveBeenNthCalledWith(2, '/admin/marcas')
+  })
+
+  it('rejeita payload inválido de marcas', async () => {
+    apiGetMock.mockResolvedValueOnce({ data: null })
+    await expect(configuracoesSistemaService.listarMarcas()).rejects.toThrow('Resposta inválida')
+  })
+
+  it.each([401, 403, 500])('propaga HTTP %s de marcas sem fallback', async (status) => {
+    apiGetMock.mockRejectedValueOnce({ response: { status } })
+    await expect(configuracoesSistemaService.listarMarcas()).rejects.toMatchObject({
+      response: { status },
+    })
     expect(apiGetMock).toHaveBeenCalledTimes(1)
     expect(apiGetMock).toHaveBeenCalledWith('/admin/marcas/gerenciamento')
   })

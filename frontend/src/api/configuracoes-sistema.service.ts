@@ -103,10 +103,15 @@ export interface MarcaItem {
   ativo: boolean
 }
 
+function validarLista<T>(data: T[]): T[] {
+  if (!Array.isArray(data)) throw new Error('Resposta inválida ao carregar lista de configurações.')
+  return data
+}
+
 export const configuracoesSistemaService = {
   async listarConfiguracoes(filtros?: { categoria?: string; escopo?: string }): Promise<ConfiguracaoSistemaItem[]> {
     const { data } = await api.get<ConfiguracaoSistemaItem[]>('/configuracoes', { params: filtros })
-    return data || []
+    return validarLista(data)
   },
 
   async obterConfiguracaoPorChave(chave: string): Promise<ConfiguracaoSistemaItem> {
@@ -139,7 +144,7 @@ export const configuracoesSistemaService = {
 
   async listarTransicoes(): Promise<TransicaoFluxoItem[]> {
     const { data } = await api.get<TransicaoFluxoItem[]>('/admin/transicoes-fluxo')
-    return data || []
+    return validarLista(data)
   },
 
   async criarTransicao(payload: {
@@ -181,7 +186,7 @@ export const configuracoesSistemaService = {
 
   async listarCategorias(): Promise<ConfigCategoriaItem[]> {
     const { data } = await api.get<ConfigCategoriaItem[]>('/configuracoes/categorias')
-    return data || []
+    return validarLista(data)
   },
 
   async criarOpcao(payload: {
@@ -217,7 +222,7 @@ export const configuracoesSistemaService = {
       params: { incluirInativas },
       skipPlantaContext: true,
     })
-    return data || []
+    return validarLista(data)
   },
 
   async atualizarPlanta(
@@ -237,7 +242,7 @@ export const configuracoesSistemaService = {
       params.plantaId = plantaId
     }
     const { data } = await api.get<SetorItem[]>('/admin/setores', { params })
-    return data || []
+    return validarLista(data)
   },
 
   async atualizarSetor(
@@ -254,17 +259,11 @@ export const configuracoesSistemaService = {
   async listarMarcas(): Promise<MarcaItem[]> {
     try {
       const { data } = await api.get<MarcaItem[]>('/admin/marcas/gerenciamento')
-      return Array.isArray(data) ? data : []
+      return validarLista(data)
     } catch (err: any) {
-      if (err?.response?.status === 404) {
-        try {
-          const { data } = await api.get<MarcaItem[]>('/admin/marcas')
-          return Array.isArray(data) ? data : []
-        } catch {
-          return []
-        }
-      }
-      return []
+      if (err?.response?.status !== 404) throw err
+      const { data } = await api.get<MarcaItem[]>('/admin/marcas')
+      return validarLista(data)
     }
   },
 
